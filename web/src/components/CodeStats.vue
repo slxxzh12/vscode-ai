@@ -5,7 +5,7 @@ import { nodeFp } from '../nodeKey';
 import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
-import { t, locale } from '../i18n';
+import { t } from '../i18n';
 import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt } from '../pipeline';
 import { detectDocDefaults } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
@@ -89,21 +89,14 @@ async function persistDocState() {
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
-// 选中代码仓后：若代码仓下已存在对应文档目录，提示是否直接把它们作为文档仓。
+// 选中代码仓后：若代码仓下已存在对应文档目录，直接自动填入并勾选（不再弹确认）。
 async function autoFillFromCode(root: string) {
   if (!root || root === lastPromptedRoot) return;
   let r;
   try { r = await detectDocDefaults(root, { create: false }); } catch { return; }
   const hits = DOC_SLOTS.filter((s) => s !== 'code' && r.detected?.[s] && r.paths?.[s]);
-  if (!hits.length) return;   // 没有已存在的文档目录，不打扰
+  if (!hits.length) return;   // 没有已存在的文档目录，不填
   lastPromptedRoot = root;
-  const already = hits.every((s) => String(docState.value[s].path || '').trim() === r.paths[s]);
-  if (already) {
-    for (const s of hits) docState.value[s].selected = true;
-    return;
-  }
-  const names = hits.map((s) => t('codestat.docs.' + s)).join(locale.value === 'en' ? ', ' : '、');
-  if (!window.confirm(t('codestat.docs.adopt_code_docs_confirm', { dirs: names }))) return;
   let filled = 0;
   for (const s of hits) {
     if (String(docState.value[s].path || '').trim() !== r.paths[s]) filled += 1;
@@ -248,7 +241,7 @@ function onAutoMergeChange(e: Event) {
 function agentsHint(r: any): string {
   const a = r?.agents;
   if (!a?.ok) return '';
-  return a.action === 'created' || a.action === 'appended' ? ' · ' + t('codestat.docs.init_agents') : '';
+  return a.action === 'created' || a.action === 'prepended' || a.action === 'appended' ? ' · ' + t('codestat.docs.init_agents') : '';
 }
 async function applyDocDefaults() {
   const root = docState.value.code.path.trim() || docState.value.solution.path.trim();
