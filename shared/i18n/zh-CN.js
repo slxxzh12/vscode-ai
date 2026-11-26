@@ -1715,8 +1715,6 @@ export const messages = {
   'term.tab_dialog_desc': '详细描述',
   'term.tab_dialog_desc_ph': '填写任务的详细描述（仅作提示，不会自动发送）',
   'term.tab_desc_edit': '双击编辑描述',
-  'term.rename_syncing': '正在同步会话名称，请稍候…',
-  'term.rename_sync_skipped': '页签已改名；Agent 对话名未同步（会话还没开始对话或正忙）',
   'term.disconnected': '-- 已断开，正在重连 --',
   'termwf.group.requirement': '需求',
   'termwf.group.delivery': '开发交付',

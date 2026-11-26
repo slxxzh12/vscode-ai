@@ -1715,8 +1715,6 @@ export const messages = {
   'term.tab_dialog_desc': 'Details',
   'term.tab_dialog_desc_ph': 'Describe the task (hint only, not sent automatically)',
   'term.tab_desc_edit': 'Double-click to edit description',
-  'term.rename_syncing': 'Syncing session name, please wait…',
-  'term.rename_sync_skipped': 'Tab renamed; agent conversation name not synced (session not started or busy)',
   'term.disconnected': '-- Disconnected, reconnecting --',
   'termwf.group.requirement': 'Requirement',
   'termwf.group.delivery': 'Delivery',

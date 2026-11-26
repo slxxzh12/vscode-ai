@@ -45,7 +45,6 @@ import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRet
 import { copyText } from '../clipboard';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import { isAgentSession, phoneHintKey } from '../remote-coder/phoneMode';
-import { paletteOffersRename, renameDialogOpen, waitForScreen } from './sessionNaming';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
@@ -204,11 +203,6 @@ function tabLabel(id: string) {
   return id === agentSid.value ? `◈ ${currentAgent.value.name}` : sessionLabel(id);
 }
 // —— 页签双击弹框：页签名 + 详细描述（描述仅提示展示，随会话持久化）——
-// 页签改名同步 Agent 期间：置 true 打开全屏蒙层并掐断终端输入，避免用户操作干扰脚本化 /rename 时序
-const syncingRename = ref(false);
-let renameMaskEl: HTMLDivElement | null = null;
-function setRenameMask(el: unknown) { renameMaskEl = (el as HTMLDivElement | null) || null; }
-
 const tabDescs = ref<Record<string, string>>({});
 let tabDescsKey = 'devflow-tab-descs-none';
 function loadTabDescs() {
@@ -254,7 +248,6 @@ function onTabDialogConfirm(payload: { name: string; description: string }) {
     props.center.ensureSession(sid, tabLabel(sid), sessionState(sid), sessionProjectId(sid));
   }
   msgHistory.renameTab(sid, tabLabel(sid));   // 同步更新历史消息里记录的页签名
-  if (name) syncAgentRename(sid, name);       // 同步改 Agent 内的对话名
   tabDescs.value = setTabDescription(tabDescs.value, sid, payload.description);
   persistTabDescs();
 }
@@ -303,59 +296,6 @@ function viewportLines(): string[] {
   }
   return out;
 }
-// 页签改名后让 Agent 内的对话名跟着改：向 Agent 发 `/rename` → 回车 → 清掉预填的旧标题 → 输入新名 → 回车。
-// 关键：`/rename` 只有「已开始对话」的会话才有，且回车会选中面板高亮项——盲发会跑错命令，盲输的名字会被当消息发给模型。
-// 所以每步都先断言屏幕：面板出现 /rename 才回车；改名框真弹出才输入；断言失败就删掉残留输入并收手（不清屏、不发 Esc，
-// 避免打断正在生成的会话），同时提示用户没同步上。整个流程由全屏蒙层 + 输入闸门屏蔽用户操作。
-function syncAgentRename(sid: string, name: string) {
-  if (syncingRename.value) return;                     // 已在同步中：忽略再次触发，避免时序互相打架
-  if (!agentSids.value.has(sid)) return;               // 仅 Agent 会话
-  if (!props.terminal.state.sessions.some((s) => s.id === sid)) return;   // 会话已关闭：无处发送命令
-  if (sessionState(sid) !== 'running') return;
-  const prev = props.terminal.state.activeSessionId;
-  const needSwitch = prev !== sid;                     // input 只作用于活动会话：后台页签先切过去
-  syncingRename.value = true;
-  void nextTick(() => renameMaskEl?.focus());          // 蒙层抢焦点：否则键盘仍会漏进 xterm
-  if (needSwitch) props.terminal.switchTo(sid);
-  const at = () => props.terminal.state.activeSessionId === sid;
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-  const waitScreen = (pred: (lines: string[]) => boolean, timeoutMs: number) =>
-    waitForScreen(pred, { readScreen: viewportLines, isActive: at, timeoutMs });
-  const finish = (synced: boolean) => {
-    const done = () => {
-      syncingRename.value = false;
-      if (!synced) showRenameSyncHint();
-      void nextTick(() => term?.focus());
-    };
-    if (needSwitch && prev) setTimeout(() => { props.terminal.switchTo(prev); done(); }, 600);
-    else done();
-  };
-  // 断言失败：只删掉残留字符收手，绝不给 Agent 发回车/Esc（Esc 会打断正在生成的会话）
-  const abort = () => { if (at()) props.terminal.input('\x7f'.repeat(24)); finish(false); };
-  void (async () => {
-    if (needSwitch) await sleep(400);
-    if (!at()) return finish(false);
-    props.terminal.input('/rename');                   // 输入斜杠命令
-    if (!(await waitScreen(paletteOffersRename, 2500))) return abort();   // 面板没有 /rename（新会话还没对话）：收手
-    if (!at()) return finish(false);
-    props.terminal.input('\r');                        // 回车执行面板高亮的 /rename，打开改名输入框
-    if (!(await waitScreen(renameDialogOpen, 8000))) return abort();      // 改名框没弹出：收手
-    props.terminal.input('\x7f'.repeat(200));          // 清掉预填的旧标题
-    await sleep(200);
-    if (!at()) return finish(false);
-    props.terminal.input(name);                        // 输入新名
-    await sleep(350);
-    if (!at()) return finish(false);
-    props.terminal.input('\r');                        // 回车确认
-    await sleep(200);
-    if (await waitScreen((l) => !renameDialogOpen(l), 1500)) return finish(true);
-    if (!at()) return finish(false);
-    props.terminal.input('\r');                        // 回车没生效：补一次
-    await sleep(300);
-    finish(await waitScreen((l) => !renameDialogOpen(l), 1500));
-  })();
-}
-
 // —— 固定 Agent 首标签：交互式 Agent（列表可配置）+ 工作流（跑 opencode 自定义命令）——
 interface AgentDef { id: string; name: string; cmd: string; }
 // Agent 设置列表按名称字母序（同 id 兜底），加载/新增后排序一次，编辑时不跳动
@@ -700,16 +640,6 @@ function openNewAgent() {
 }
 watch(newName, () => { if (newNameError.value) newNameError.value = ''; });
 function closeNew() { newOpen.value = false; }
-// 名字留空时创建后的短暂提示
-const renameHint = ref('');
-let renameHintTimer: ReturnType<typeof setTimeout> | null = null;
-function showRenameHint(msg: string) {
-  renameHint.value = msg;
-  if (renameHintTimer) clearTimeout(renameHintTimer);
-  renameHintTimer = setTimeout(() => { renameHint.value = ''; renameHintTimer = null; }, 4000);
-}
-// Agent 侧改名没同步上（新会话还没对话、或会话正忙导致 /rename 打不开）：只提示，不误发消息
-function showRenameSyncHint() { showRenameHint(t('term.rename_sync_skipped')); }
 // 创建会话失败（服务端 reject）时的提示：项目目录不存在给专门文案，其余带原始错误
 function createErrorText(e: unknown): string {
   const err = e as { code?: string; message?: string } | null;
@@ -1424,7 +1354,7 @@ function init() {
     requestAnimationFrame(() => onResize());
   });
   resizeObserver.observe(hostRef.value!);
-  dataSub = term.onData((d: string) => { if (syncingRename.value) return; props.terminal.input(d); });
+  dataSub = term.onData((d: string) => { props.terminal.input(d); });
   selSub = term.onSelectionChange(() => { hasSelection.value = !!term?.hasSelection(); });
   props.terminal.bindIO({
     output: (d) => term?.write(d),
@@ -1656,7 +1586,6 @@ onBeforeUnmount(() => {
   for (const u of wfUnsubs) u();
   unsubList?.();
   unsubCfg?.();
-  if (renameHintTimer) { clearTimeout(renameHintTimer); renameHintTimer = null; }
   selSub?.dispose();
   selSub = null;
   dataSub?.dispose();
@@ -1689,7 +1618,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-    <div v-if="renameHint" class="renamehint">{{ renameHint }}</div>
     <div v-if="settingsOpen" class="setmask" @click.self="settingsOpen = false">
       <div class="setmodal">
         <header class="seth">
@@ -1875,9 +1803,6 @@ onBeforeUnmount(() => {
         <el-button @click="closeOverload">{{ $t('term.active_overload_later') }}</el-button>
       </template>
     </el-dialog>
-    <div v-if="syncingRename" :ref="setRenameMask" class="renamemask" tabindex="-1" @keydown.prevent @mousedown.prevent>
-      <div class="renamemask-box"><span class="renamemask-spin" />{{ $t('term.rename_syncing') }}</div>
-    </div>
     <TabRenameDialog v-if="dialogSid"
       :name="dialogName" :description="dialogDesc" :placeholder="dialogPlaceholder"
       @confirm="onTabDialogConfirm" @cancel="onTabDialogCancel" />
@@ -2189,10 +2114,6 @@ onBeforeUnmount(() => {
 .assoc-on { color: var(--ac2); }
 .acfg.gear { flex: none; }
 .setmask { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; display: flex; align-items: center; justify-content: center; }
-.renamemask { position: fixed; inset: 0; z-index: 4000; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; cursor: wait; outline: none; }
-.renamemask-box { display: inline-flex; align-items: center; gap: 10px; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; padding: 12px 20px; color: var(--tx1); font-size: 13px; box-shadow: 0 10px 34px rgba(0,0,0,.45); }
-.renamemask-spin { width: 14px; height: 14px; flex: none; border: 2px solid color-mix(in srgb, var(--ac2) 35%, transparent); border-top-color: var(--ac2); border-radius: 50%; animation: renamemask-rotate .7s linear infinite; }
-@keyframes renamemask-rotate { to { transform: rotate(360deg); } }
 .setmodal { width: 1280px; max-width: 98vw; height: 96vh; max-height: 96vh; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
 .seth { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--bg4); color: var(--tx1); font-weight: 700; flex: none; }
 .setx { background: none; border: none; color: var(--tx3); font-size: 16px; cursor: pointer; }
@@ -2244,7 +2165,6 @@ onBeforeUnmount(() => {
 .genname:hover { border-color: var(--ac2); color: var(--ac2); }
 .newname-hint { margin-top: 6px; color: var(--tx6); font-size: 11px; }
 .newname-err { margin-top: 6px; color: var(--err); font-size: 11px; }
-.renamehint { position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 3000; background: var(--bg1); border: 1px solid var(--bd2); color: var(--tx1); border-radius: 6px; padding: 8px 16px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .ni-label { font-size: 13px; font-weight: 600; }
 .ni-cmd { color: var(--tx6); font-family: Consolas, monospace; font-size: 11px; }
 .tabstrip { display: flex; align-items: center; gap: 2px; background: var(--bg2); border-bottom: 1px solid var(--bd); padding: 0 8px; height: 32px; overflow-x: auto; flex: none; }
