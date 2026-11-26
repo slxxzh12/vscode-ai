@@ -22,13 +22,17 @@ watch(model, () => {
   if (!model.value.some((w) => w.id === currentId.value)) currentId.value = model.value[0]?.id || '';
 });
 
-async function load(keep = false) {
-  const prev = currentId.value;
+async function load() {
   try {
     const r = await fetch('/api/workflows-xml?local=1').then((x) => x.json());
-    model.value = Array.isArray(r?.workflows) ? JSON.parse(JSON.stringify(r.workflows)) : [];
-  } catch { if (!keep) model.value = []; return; }
-  currentId.value = keep && model.value.some((w) => w.id === prev) ? prev : model.value[0]?.id || '';
+    const next = Array.isArray(r?.workflows) ? r.workflows : [];
+    // 内容没变化就不替换 model 引用：否则 2s 轮询 / 「从文件刷新」每次都会换新数组，
+    // 触发预览 watch(current) 反复把阶段重置到第一个，看起来像死循环闪动。
+    if (JSON.stringify(next) !== JSON.stringify(model.value)) {
+      model.value = JSON.parse(JSON.stringify(next));
+    }
+  } catch { return; }
+  if (!model.value.some((w) => w.id === currentId.value)) currentId.value = model.value[0]?.id || '';
 }
 
 async function refreshModel() {
@@ -141,7 +145,7 @@ function onDirDeleted() { void refreshFromFiles(); }
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void load();
-  timer = setInterval(() => { if (!busy.value) void load(true); }, 2000);
+  timer = setInterval(() => { if (!busy.value) void load(); }, 2000);
 });
 onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
 </script>
