@@ -20,6 +20,8 @@ import { createCodePrefs } from './code-prefs.js';
 import { createDocUpdateStore, selectedDocDirs } from './doc-update-store.js';
 import { createUsDev } from './pipeline/us-dev.js';
 import { createPipelineMount } from './pipeline/pipeline-mount.js';
+import { ensureAgentDocsConstraint } from './agent-docs.js';
+import { buildDocsAgentsSection } from './docs-agents.js';
 import { createComposerPrefs } from './composer-prefs.js';
 import { createSessionProjects } from './session-projects.js';
 import { createWindowState } from './window-state.js';
@@ -479,6 +481,30 @@ function buildWorkspace({ paths, port }) {
   const windowState = createWindowState({ file: paths.windowStateFile, logger: log });
   const startupPrefs = createStartupPrefs({ file: paths.startupPrefsFile, logger: log });
   const currentProject = createCurrentProjectStore({ file: path.join(paths.dir, 'current-project.json') });
+  // 新建 Agent（kind=agent）时，只有在「代码仓 + 文档仓都已选、且初始化后基础目录已存在」、
+  // 并且 Agent 工作目录就在代码仓内时，才注入文档编写约束；默认不加：
+  // 没有 .void 就创建；约束正文写 .void/devflow-docs-rules.md；AGENTS.md 最前面插入指向该文件的路径。
+  function prepareAgentCreate(msg = {}) {
+    if ((msg.kind || 'shell') !== 'agent') return null;
+    const ds = docUpdateStore.read() || {};
+    const codeDir = ds.code?.selected ? String(ds.code.path || '').trim() : '';
+    const solDir = ds.solution?.selected ? String(ds.solution.path || '').trim() : '';
+    const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+    if (!codeDir || !solDir || !isDir(codeDir) || !isDir(solDir)) return null;
+    const projectRoot = msg.projectId ? (projects.listProjects().find((p) => p.id === msg.projectId)?.root || '') : '';
+    const dir = String(msg.cwd || projectRoot || '').trim();
+    if (!dir) return null;
+    // 仅当 Agent 工作目录位于流水线代码仓内时才处理（其它项目默认不动）。
+    const rel = path.relative(path.resolve(codeDir), path.resolve(dir));
+    const inside = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    if (!inside) return null;
+    try {
+      return ensureAgentDocsConstraint(dir, { section: buildDocsAgentsSection() });
+    } catch (e) {
+      log.warn?.('prepareAgentCreate failed', (e && e.message) || e);
+      return null;
+    }
+  }
   const sessionLedger = createSessionLedger({ file: paths.sessionsFile, logsDir: paths.sessionLogsDir, logDirFor: (projectId) => path.join(projectDataDirOf(projectId), 'session-logs'), sessionsDirs: listProjectDataDirs, sessionsDirFor: projectDataDirOf, logger: log });
   // 一次性迁移：老单文件 message-history.jsonc 搬到按项目分目录的位置（按 sessionId 归属，无归属落 _global）
   function migrateHistoryToProjects() {
@@ -1008,7 +1034,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
 }
 
 // ---- 工作区（端口档案）----
@@ -1023,7 +1049,7 @@ function initWorkspace(paths, port) {
   // 远程访问令牌校验注入：slave 入群时校对本机活跃邀请
   ws.engine.verifyAccessToken = (tk) => { const inv = activeInvite(); return !!inv && safeEqual(tk, inv.token); };
   if (!gateway) {
-    gateway = createGateway({ httpServer: server, sessionManager: ws.sessionManager, workflowRunner: ws.workflowRunner, requireAuthWs, log, restoreSessionById: ws.restoreSessionById });
+    gateway = createGateway({ httpServer: server, sessionManager: ws.sessionManager, workflowRunner: ws.workflowRunner, requireAuthWs, log, restoreSessionById: ws.restoreSessionById, prepareAgentCreate: ws.prepareAgentCreate });
   }
   void ws.proxyEngine.startEnabled().catch((e) => log.warn('proxy start failed', (e && e.message) || e));
   void ws.aiSite.start().catch((e) => log.warn('ai-site start failed', (e && e.message) || e));
