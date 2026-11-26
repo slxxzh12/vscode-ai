@@ -21,7 +21,7 @@ class Conn {
   close() { this.alive = false; try { this.ws.close(); } catch { /* noop */ } }
 }
 
-export function createGateway({ httpServer, sessionManager, workflowRunner = null, requireAuthWs = null, restoreSessionById = null, log = console }) {
+export function createGateway({ httpServer, sessionManager, workflowRunner = null, requireAuthWs = null, restoreSessionById = null, prepareAgentCreate = null, log = console }) {
   const wss = new WebSocketServer({ noServer: true });
   const conns = new Set();
 
@@ -75,6 +75,10 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         conn.send({ type: S2C.SESSION_LIST, sessions: sessionManager.list() });
         break;
       case C2S.CREATE:
+        // 新建 Agent 前先准备好工作目录的文档约束（.void 规范 + AGENTS.md 引用），确保 Agent 启动即读到。
+        if ((msg.kind || 'shell') === 'agent' && prepareAgentCreate) {
+          try { prepareAgentCreate(msg); } catch (e) { log.warn?.('prepareAgentCreate failed', (e && e.message) || e); }
+        }
         sessionManager.create({
           projectId: msg.projectId || null, cwd: msg.cwd || null,
           cols: msg.cols || 80, rows: msg.rows || 24,

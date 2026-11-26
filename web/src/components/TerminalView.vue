@@ -667,7 +667,7 @@ function onOpenSettings(e: Event) {
   }
 }
 
-// 新建会话：输入会话名（Agent 必填、默认空，可点「生成名字」）再选择要执行的命令；不再倒计时自动创建
+// 新建会话：手动输入会话名（Agent 必填、默认空），选择要执行的命令后点「确定」创建；不自动生成名字、不自动创建
 const newOpen = ref(false);
 const newAgentOnly = ref(false);   // 从「新建 Agent」进入：只列 Agent，创建固定 Agent 会话
 const newSelected = ref('cmd');
@@ -681,28 +681,6 @@ const newChoices = computed(() => {
   ];
   return newAgentOnly.value ? list.filter((c) => c.id !== 'cmd') : list;
 });
-// 生成会话名：日期在最前 + 文件夹名 + 时间戳（如 20261126-devflow-1530）
-function pad2(n: number) { return String(n).padStart(2, '0'); }
-function dateStamp(d = new Date()): string {
-  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
-}
-// 名字最前面没有日期时自动补当天日期（如 修复登录 → 20261126-修复登录）
-function withDatePrefix(name: string): string {
-  const n = name.trim();
-  if (!n) return '';
-  if (/^\d{4}-?\d{2}-?\d{2}/.test(n)) return n;
-  return `${dateStamp()}-${n}`;
-}
-function generateSessionName(): string {
-  const base = (props.projectFolderName || '').trim() || 'agent';
-  const d = new Date();
-  return `${dateStamp(d)}-${base}-${pad2(d.getHours())}${pad2(d.getMinutes())}`;
-}
-function generateName() {
-  newName.value = generateSessionName();
-  newNameError.value = '';
-  void nextTick(() => { newNameEl.value?.focus(); newNameEl.value?.select(); });
-}
 function openNew() {
   newAgentOnly.value = false;
   const ids = newChoices.value.map((c) => c.id);
@@ -743,7 +721,7 @@ function createErrorText(e: unknown): string {
 }
 async function createNew(id: string) {
   const c = newChoices.value.find((x) => x.id === id) || newChoices.value[0];
-  // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（默认空，可点「生成名字」）
+  // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（手动输入）
   const isAgent = newAgentOnly.value || (c && c.id !== 'cmd');
   const name = newName.value.trim();
   if (isAgent && !name) {
@@ -751,7 +729,7 @@ async function createNew(id: string) {
     void nextTick(() => newNameEl.value?.focus());
     return;
   }
-  const finalName = withDatePrefix(name);
+  const finalName = name;
   newOpen.value = false;
   newName.value = '';
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
@@ -1696,16 +1674,18 @@ onBeforeUnmount(() => {
         <div class="newname">
           <div class="newname-row">
             <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
-            <button type="button" class="genname" @click="generateName">{{ $t('term.gen_name') }}</button>
           </div>
           <div v-if="newNameError" class="newname-err">{{ newNameError }}</div>
           <div v-else class="newname-hint">{{ $t('term.new_task_name_hint') }}</div>
         </div>
         <div class="newlist">
-          <button v-for="c in newChoices" :key="c.id" class="newitem" :class="{ on: newSelected === c.id }" @click="createNew(c.id)">
+          <button v-for="c in newChoices" :key="c.id" class="newitem" :class="{ on: newSelected === c.id }" @click="newSelected = c.id">
             <span class="ni-label">{{ c.label }}</span>
             <span class="ni-cmd">{{ c.cmd || $t('term.default_shell') }}</span>
           </button>
+        </div>
+        <div class="newfoot">
+          <button type="button" class="newok" @click="createNew(newSelected)">{{ $t('term.new_confirm') }}</button>
         </div>
       </div>
     </div>
@@ -2249,6 +2229,9 @@ onBeforeUnmount(() => {
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
 .newlist { display: flex; flex-direction: column; padding: 8px; gap: 4px; }
+.newfoot { padding: 4px 12px 12px; }
+.newok { width: 100%; background: var(--ac); color: #fff; border: none; border-radius: 6px; padding: 9px 12px; font-size: 13px; cursor: pointer; }
+.newok:hover { filter: brightness(1.08); }
 .newitem { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: none; border: 1px solid var(--bd); color: var(--tx1); border-radius: 6px; padding: 8px 12px; cursor: pointer; text-align: left; }
 .newitem:hover { border-color: var(--ac2); background: color-mix(in srgb, var(--ac) 8%, transparent); }
 .newitem.on { border-color: var(--ac); background: color-mix(in srgb, var(--ac) 16%, transparent); }

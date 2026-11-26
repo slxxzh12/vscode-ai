@@ -29,23 +29,24 @@ export function docsRepoRootOf(input) {
   return typeof input === 'string' ? String(input || '').trim() : '';
 }
 
-// 在文档仓根目录写入/追加方案规范。已存在同名段落时跳过；已有 AGENTS.md 时只追加，不覆盖。
+// 在文档仓根目录写入方案规范（系统提示）。已存在同名段落时跳过；已有 AGENTS.md 时把规范
+// **前置**到最前面（加载 AGENTS.md 时最先读到），不覆盖原有内容。
 export function ensureDocsAgents(docsRoot) {
   const root = String(docsRoot || '').trim();
   if (!root) return { ok: false, error: 'no-root' };
   const file = path.join(root, 'AGENTS.md');
-  const section = buildDocsAgentsSection();
+  const section = buildDocsAgentsSection().trimEnd();
   try {
     if (!fs.existsSync(file)) {
       fs.mkdirSync(root, { recursive: true });
-      fs.writeFileSync(file, `# AGENTS.md\n\n${section}\n`, 'utf8');
+      fs.writeFileSync(file, `${section}\n`, 'utf8');
       return { ok: true, path: file, action: 'created' };
     }
     const cur = fs.readFileSync(file, 'utf8');
     if (cur.includes(DOCS_AGENTS_MARKER)) return { ok: true, path: file, action: 'exists' };
-    const sep = cur.endsWith('\n') ? '\n' : '\n\n';
-    fs.appendFileSync(file, `${sep}${section}\n`, 'utf8');
-    return { ok: true, path: file, action: 'appended' };
+    // 系统提示放到最前面：保证加载 AGENTS.md 时先于其它内容生效。
+    fs.writeFileSync(file, `${section}\n\n${cur}`, 'utf8');
+    return { ok: true, path: file, action: 'prepended' };
   } catch (e) {
     return { ok: false, path: file, error: (e && e.code) || 'write-failed', message: (e && e.message) || String(e) };
   }
