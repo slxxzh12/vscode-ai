@@ -204,7 +204,7 @@ export function createConsumer({
           status = S.SUCCESS;
           result = { exitCode: 0, durationMs: now() - startedAt, reason: 'no-dirs' };
         } else {
-          const r = await updateGitDirs(dirs);
+          const r = await updateGitDirs(dirs, { autoRebase: true });
           const failed = r.results.filter((x) => !x.ok);
           status = failed.length ? S.FAILED : S.SUCCESS;
           result = {

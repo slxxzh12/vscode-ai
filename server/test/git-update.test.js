@@ -50,3 +50,74 @@ test('updateGitDirs：pull 失败返回 git-failed 与该目录错误信息', as
   assert.equal(r.results[0].code, 'git-failed');
   assert.match(r.results[0].message, /fast-forward/);
 });
+
+function divergedRun(calls, overrides = {}) {
+  return async (args) => {
+    calls.push(args);
+    if (args.includes('--is-inside-work-tree')) return 'true';
+    if (args.includes('pull')) {
+      const e = new Error('fatal: Not possible to fast-forward, aborting.');
+      e.code = 'git-failed';
+      throw e;
+    }
+    if (args.includes('status')) return overrides.status ?? '';
+    if (args.includes('--abbrev-ref')) return overrides.branch ?? 'master\n';
+    if (args.includes('fetch')) return '';
+    if (args.includes('rebase') && args.includes('--abort')) return '';
+    if (args.includes('rebase')) {
+      if (overrides.rebaseError) throw new Error(overrides.rebaseError);
+      return 'Successfully rebased and updated refs/heads/master.\n';
+    }
+    return '';
+  };
+}
+
+test('updateGitDirs：分叉且 autoRebase 时自动 rebase 保留本地提交', async () => {
+  const calls = [];
+  const r = await updateGitDirs(['D:\\repo'], {
+    autoRebase: true,
+    exists: () => true,
+    runGit: divergedRun(calls),
+  });
+  assert.equal(r.results[0].ok, true);
+  assert.equal(r.results[0].code, 'rebased');
+  assert.match(r.results[0].message, /rebased/);
+  assert.ok(calls.some((a) => a.includes('fetch')));
+  assert.ok(calls.some((a) => a.includes('rebase') && a.includes('origin/master')));
+});
+
+test('updateGitDirs：工作树有本地改动时不做 autoRebase', async () => {
+  const calls = [];
+  const r = await updateGitDirs(['D:\\repo'], {
+    autoRebase: true,
+    exists: () => true,
+    runGit: divergedRun(calls, { status: ' M a.js\n' }),
+  });
+  assert.equal(r.results[0].ok, false);
+  assert.equal(r.results[0].code, 'dirty-worktree');
+  assert.ok(!calls.some((a) => a.includes('fetch')));
+});
+
+test('updateGitDirs：autoRebase 冲突时 abort 并返回 rebase-conflict', async () => {
+  const calls = [];
+  const r = await updateGitDirs(['D:\\repo'], {
+    autoRebase: true,
+    exists: () => true,
+    runGit: divergedRun(calls, { rebaseError: 'CONFLICT (content): Merge conflict in a.js' }),
+  });
+  assert.equal(r.results[0].ok, false);
+  assert.equal(r.results[0].code, 'rebase-conflict');
+  assert.ok(calls.some((a) => a.includes('rebase') && a.includes('--abort')));
+});
+
+test('updateGitDirs：detached HEAD 时不做 autoRebase', async () => {
+  const calls = [];
+  const r = await updateGitDirs(['D:\\repo'], {
+    autoRebase: true,
+    exists: () => true,
+    runGit: divergedRun(calls, { branch: 'HEAD\n' }),
+  });
+  assert.equal(r.results[0].ok, false);
+  assert.equal(r.results[0].code, 'detached-head');
+  assert.ok(!calls.some((a) => a.includes('fetch')));
+});
