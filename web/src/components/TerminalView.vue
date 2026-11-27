@@ -40,6 +40,7 @@ import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
 import { captureToPngDataUrl } from '../snapshot';
+import { withDatePrefix } from '../sessionName';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
@@ -659,7 +660,8 @@ async function createNew(id: string) {
     void nextTick(() => newNameEl.value?.focus());
     return;
   }
-  const finalName = name;
+  // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
+  const finalName = newAgentOnly.value ? withDatePrefix(name) : name;
   newOpen.value = false;
   newName.value = '';
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
@@ -959,8 +961,14 @@ function openHistory() {
   window.dispatchEvent(new CustomEvent('df-open-history', { detail: { tab: 'messages' } }));
 }
 function onFillComposer(e: Event) {
-  const t = (e as CustomEvent).detail?.text;
-  if (typeof t === 'string') composerText.value = t;
+  const detail = (e as CustomEvent).detail || {};
+  const text = detail.text;
+  if (typeof text !== 'string') return;
+  const sid = typeof detail.sessionId === 'string' && detail.sessionId ? detail.sessionId : '';
+  if (!sid) { composerText.value = text; return; }
+  // 指定会话：先写进该会话草稿（切过去时由草稿 watcher 载入），当前就是该会话再同步到输入框
+  setComposerDraft(sid, text);
+  if (sid === props.terminal.state.activeSessionId) composerText.value = text;
 }
 
 // —— remote_coder：手机端发起发消息/截图 ——

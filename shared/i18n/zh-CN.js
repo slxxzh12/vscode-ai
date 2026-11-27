@@ -617,6 +617,7 @@ export const messages = {
   'hist.tree.restore_failed': '恢复失败：{reason}',
   'hist.tree.fresh_agent': '未找到可续对话，已重开会话',
   'hist.tree.recreated': '原会话记录已不存在，已新建同名会话（无上下文）',
+  'hist.msg.restore_confirm': '该消息属于会话「{name}」，当前未打开。是否恢复该会话？',
   'gitstat.need_repo': '请填写仓库路径',
   'gitstat.bad_range': '起始日期不能晚于结束日期',
   'gitstat.all': '全部',

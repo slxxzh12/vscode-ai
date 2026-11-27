@@ -46,6 +46,18 @@ describe('HistoryList', () => {
     expect(w.findAll('.row')).toHaveLength(1);
   });
 
+  it('消息搜索：除了文字，会话名也能命中', async () => {
+    const messages = [
+      { text: 'hello world', ts: 100, sessionId: 's1', tabName: '登录修复' },
+      { text: 'other text', ts: 200, sessionId: 's2', tabName: '购物车' },
+    ];
+    const w = mount({ tab: 'messages', filter: false, messages });
+    await w.vm.$nextTick();
+    await w.find('.searchinput').setValue('登录');
+    expect(w.findAll('.mrow')).toHaveLength(1);
+    expect(w.find('.mrow .mtext').text()).toBe('hello world');
+  });
+
   it('清空按钮在文件页签 emit clear', async () => {
     const w = mount({ items: [entry()] });
     await w.find('.clear').trigger('click');
@@ -204,6 +216,23 @@ describe('HistoryList', () => {
     await badge.trigger('click');
     expect(w.emitted('open-session')?.[0]).toEqual(['s1', 'A']);
     expect(w.emitted('open-message')).toBeUndefined();
+  });
+
+  it('全部会话：点消息行 emit open-message 并带上所属会话', async () => {
+    const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }];
+    const w = mount({ tab: 'messages', filter: false, messages });
+    await w.vm.$nextTick();
+    await w.find('.mrow').trigger('click');
+    expect(w.emitted('open-message')?.[0]).toEqual(['m1', 's1', 'A']);
+  });
+
+  it('会话树消息行 emit open-message 时带所属会话', async () => {
+    const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }];
+    const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
+    await w.vm.$nextTick();
+    await w.find('.tnode').trigger('click');
+    await w.find('.mrow').trigger('click');
+    expect(w.emitted('open-message')?.[0]).toEqual(['m1', 's1', 'A']);
   });
 
   it('全部会话：无 sessionId 的会话名不可点', async () => {

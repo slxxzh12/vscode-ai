@@ -617,6 +617,7 @@ export const messages = {
   'hist.tree.restore_failed': 'Restore failed: {reason}',
   'hist.tree.fresh_agent': 'No resumable conversation found; reopened the session',
   'hist.tree.recreated': 'Original session record is gone; opened a new session (no context)',
+  'hist.msg.restore_confirm': 'This message belongs to session "{name}", which is not open. Restore that session?',
   'gitstat.need_repo': 'Enter a repository path',
   'gitstat.bad_range': 'Start date cannot be later than end date',
   'gitstat.all': 'All',

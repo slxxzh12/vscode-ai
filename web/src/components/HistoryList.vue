@@ -31,7 +31,7 @@ const emit = defineEmits<{
   (e: 'open', it: HistoryEntry): void;
   (e: 'remove', projectId: string, path: string): void;
   (e: 'clear'): void;
-  (e: 'open-message', text: string): void;
+  (e: 'open-message', text: string, sessionId?: string, tabName?: string): void;
   (e: 'remove-message', msg: HistoryMessage): void;
   (e: 'open-session', sessionId: string, name: string): void;
   (e: 'edit-session', sessionId: string, name: string): void;
@@ -77,7 +77,7 @@ const filteredItems = computed(() => {
 const filteredMessages = computed(() => {
   const q = query.value.trim().toLowerCase();
   if (!q) return props.messages;
-  return props.messages.filter((m) => match(m.text, q));
+  return props.messages.filter((m) => match(m.text, q) || (!!m.tabName && match(m.tabName, q)));
 });
 
 const shownItems = computed(() => filteredItems.value.slice(0, fileLimit.value));
@@ -135,6 +135,11 @@ function msgSessionClass(m: HistoryMessage) { return sessionClass(m.sessionId ||
 function nodeSessionClass(n: SessionNode) { return sessionClass(n.sessionId || n.label || ''); }
 // 平铺视图点会话名：复用会话树的「打开」能力（已打开则激活页签，否则恢复会话）
 function openMsgSession(m: HistoryMessage) { if (m.sessionId) emit('open-session', m.sessionId, m.tabName || m.sessionId); }
+// 点消息行：带上所属会话，父组件据此在会话未打开时询问是否恢复；旧数据无 sessionId 时保持只传文本
+function openMessage(m: HistoryMessage) {
+  if (m.sessionId) emit('open-message', m.text, m.sessionId, m.tabName || '');
+  else emit('open-message', m.text);
+}
 
 // 按天插入明显隔断：返回 [{sep:日期} | {item}]
 type DayRow<T> = { sep: string } | { item: T };
@@ -255,7 +260,7 @@ function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sess
               <template v-if="expanded.has(n.key)">
                 <template v-for="(row, i) in nodeRows(n)" :key="i">
                   <div v-if="'sep' in row" class="daysep">{{ row.sep }}</div>
-                  <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="emit('open-message', row.item.text)">
+                  <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
                     <span class="ic">💬</span>
                     <span class="mbody">
                       <span class="mtext">{{ row.item.text }}</span>
@@ -274,7 +279,7 @@ function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sess
           <div v-else-if="noMatch" class="empty">{{ $t('hist.no_match') }}</div>
           <template v-for="(row, i) in msgRows" :key="i">
             <div v-if="'sep' in row" class="daysep">{{ row.sep }}</div>
-            <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="emit('open-message', row.item.text)">
+            <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
               <span class="ic">💬</span>
               <span class="mbody">
                 <span class="mtext">{{ row.item.text }}</span>

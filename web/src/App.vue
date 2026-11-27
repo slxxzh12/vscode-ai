@@ -487,9 +487,29 @@ function onOpenHistory(e: Event) {
   rail.value = 'explorer';
   historyTab.value = d.tab === 'messages' ? 'messages' : 'files';
 }
-function onOpenMessage(text: string) {
+function fillComposer(text: string, sessionId?: string) {
+  window.dispatchEvent(new CustomEvent('df-fill-composer', { detail: { text, sessionId } }));
+}
+// 点历史消息：消息所属会话未打开时先问是否恢复，恢复/切换后再把文字填进该会话输入框。
+// 用户拒绝恢复则维持旧行为（填当前活动会话）；没有活动会话时什么都不做。
+function onOpenMessage(text: string, sessionId?: string, tabName?: string) {
   rail.value = 'explorer';
-  window.dispatchEvent(new CustomEvent('df-fill-composer', { detail: { text } }));
+  if (!sessionId) { fillComposer(text); return; }
+  if (center.hasSession(sessionId)) {
+    center.activateSession(sessionId);
+    terminal.switchTo(sessionId);
+    void nextTick(() => fillComposer(text, sessionId));
+    return;
+  }
+  const name = tabName || sessionId;
+  if (!window.confirm(t('hist.msg.restore_confirm', { name }))) {
+    if (terminal.state.activeSessionId) fillComposer(text);
+    return;
+  }
+  void openHistorySession(sessionId, tabName).then((opened) => {
+    if (!opened) return;                                  // 恢复失败已提示
+    void nextTick(() => fillComposer(text, sessionId));
+  });
 }
 const detailToken = ref(0);
 const detailPath = ref('');
