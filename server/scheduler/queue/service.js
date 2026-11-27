@@ -18,6 +18,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       command: task.command, ai: task.ai,
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
       uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
+      partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
     },
     trigger,
@@ -38,18 +39,25 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return n > 0 ? n : SCHED_PARTITION_COUNT_DEFAULT;
   }
 
-  async function enqueueTask(task, { trigger = 'schedule', scheduledAt = null, createIP = null, createMachineId = null, parentJobId = null, traceId = null, useUniqueKey = true } = {}) {
+  async function enqueueTask(task, { trigger = 'schedule', scheduledAt = null, createIP = null, createMachineId = null, parentJobId = null, traceId = null, useUniqueKey = true, notBefore = null } = {}) {
     const count = await partitionCount();
-    const at = now();
+    const hasNotBefore = notBefore !== null && notBefore !== undefined && notBefore !== '' && Number.isFinite(Number(notBefore));
+    const at = hasNotBefore ? Number(notBefore) : now();
     const uniqueKey = useUniqueKey ? (task.uniqueKey || null) : null;
     const status = task.approvalRequired ? S.PENDING : S.QUEUED;
+    const rawPartition = task.partitionId;
+    const wanted = Number(rawPartition);
+    const hasPartition = rawPartition !== null && rawPartition !== undefined && rawPartition !== '';
+    const partitionId = hasPartition && Number.isInteger(wanted) && wanted >= 0 && wanted < count
+      ? wanted
+      : hashPartition(topic, task.id, count);
     const job = {
       jobId: 'j_' + crypto.randomBytes(8).toString('hex'),
       parentJobId: parentJobId || null,
       topic,
       groupName: task.groupName || 'default',
       taskId: task.id,
-      partitionId: hashPartition(topic, task.id, count),
+      partitionId,
       uniqueKey,
       activeKey: status === S.QUEUED ? uniqueKey : null,
       classname: 'scheduler.task',
@@ -170,6 +178,36 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return repo.deleteFinished({ topic, partitionId });
   }
 
+  async function getRetentionDays() {
+    const raw = await repo.getConfig('jobRetentionDays');
+    if (raw === null || raw === undefined || raw === '') return 90;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 90;
+    if (n < 0) return 0;
+    return Math.min(3650, Math.floor(n));
+  }
+
+  async function setRetentionDays(days) {
+    const n = Number(days);
+    if (!Number.isInteger(n) || n < 0 || n > 3650) return { error: 'invalid-days' };
+    await repo.setConfig('jobRetentionDays', String(n));
+    return { ok: true, days: n };
+  }
+
+  async function cleanupExpired({ before }) {
+    return repo.deleteExpired({ topic, before });
+  }
+
+  async function setJobPriority(jobId, weight) {
+    const w = Number(weight);
+    if (!Number.isInteger(w) || w < -1000000 || w > 1000000) return { error: 'invalid-weight' };
+    const job = await repo.getJob(jobId);
+    if (!job) return { error: 'not-found' };
+    if (job.status !== S.QUEUED && job.status !== S.PENDING) return { error: 'not-adjustable' };
+    const r = await repo.updateJob(jobId, { weight: w, lastUpdateTime: now() });
+    return r.error ? r : { ok: true, weight: w };
+  }
+
   async function purgeTaskJobs(taskId) {
     return repo.purgeTaskJobs(topic, taskId);
   }
@@ -249,11 +287,12 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   return {
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, complete,
     retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, failRunningByWorker, recoverRunning,
+    getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     setPartitionCount, rehash, applyCallback, recordPrompt, getLatestPrompt, getPromptByHash, listPrompts, deleteTaskPrompts,
     getJob: (id) => repo.getJob(id),
     get: (id) => repo.getJob(id),
     listJobs: (opts) => repo.listJobs({ topic, ...opts }),
-    summary: () => repo.summary(topic),
+    summary: (filters) => repo.summary(topic, filters),
     partitionStats: async () => repo.partitionStats(topic, await partitionCount()),
     parseParam: (job) => JSON.parse(job.paramStr),
   };

@@ -32,4 +32,28 @@ describe('JobsView', () => {
     expect(rows[0].text()).toContain('P3');
     expect(w.find('.sum-queued .num').text()).toBe('1');
   });
+
+  it('运行中显示 spinner；会话可点击进入', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_running', status: 3, partitionId: 0, createTime: 10, lastUpdateTime: 10,
+          uniqueKey: 'uk-1', weight: 5, result: JSON.stringify({ ngaSessionId: 'ses_x' }),
+          paramStr: '{"task":{"name":"run"}}',
+        }], summary: { queued: 0, running: 1, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/jobs/j_running/resume') return ok({ ok: true, sessionId: 's1' });
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.running-spinner').exists()).toBe(true);
+    expect(w.text()).toContain('uk-1');
+    expect(w.text()).toContain('5');
+    await w.find('.sess-open').trigger('click');
+    await flushPromises();
+    expect(onOpenSession).toHaveBeenCalledWith('s1');
+  });
 });

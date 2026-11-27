@@ -23,6 +23,20 @@ test('validateTask 校验各字段', () => {
   assert.ok(validateTask({ name: 'docs', type: 'docs', schedule: { mode: 'interval', interval: { every: 1, unit: 'minute' } } }).ok);
 });
 
+test('partitionId 校验与归一化', () => {
+  assert.ok(validateTask(shellTask({ partitionId: 2 })).ok);
+  assert.ok(validateTask(shellTask({ partitionId: null })).ok);
+  assert.ok(validateTask(shellTask({ partitionId: '' })).ok);
+  assert.equal(validateTask(shellTask({ partitionId: -1 })).error, 'partitionId invalid');
+  assert.equal(validateTask(shellTask({ partitionId: 'x' })).error, 'partitionId invalid');
+  const store = new SchedulerStore({ dir: tmpDir() });
+  const { task } = store.createTask(shellTask({ partitionId: 2 }));
+  assert.equal(task.partitionId, 2);
+  store.updateTask(task.id, { partitionId: '' });
+  assert.equal(store.getTask(task.id).partitionId, null);
+  assert.equal(store.updateTask(task.id, { partitionId: -1 }).error, 'partitionId invalid');
+});
+
 test('ensureTask：固定 id 幂等创建，已存在则复用', () => {
   const dir = tmpDir();
   const store = new SchedulerStore({ dir });

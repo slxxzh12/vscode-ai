@@ -234,3 +234,31 @@ test('us-dev：未开自动合并时成功后只发起 PR（不合并）', async
   assert.equal(it.mergeStatus, 'opened');
 });
 
+
+import { runAiViaTask } from '../pipeline/us-dev.js';
+
+test('runAiViaTask：按 US 从上次作业 result 续接 sessionId', async () => {
+  const us = 'US000001-2021-A';
+  const tasks = new Map();
+  const enqueued = [];
+  const scheduler = {
+    store: {
+      getTask: (id) => tasks.get(id),
+      ensureTask: (id, input) => { const t = { ...input, id }; tasks.set(id, t); return { task: t }; },
+      updateTask: (id, input) => { const t = { ...input, id }; tasks.set(id, t); return { task: t }; },
+      logPath: (p) => p,
+      logFileFor: (a, b) => a + '/' + b + '.log',
+    },
+    queue: {
+      partitionCount: async () => 16,
+      topic: 'scheduler.jobs',
+      listJobs: async () => [{ status: 2, result: JSON.stringify({ ngaSessionId: 'ses_old' }) }],
+      enqueueTask: async (task) => { enqueued.push(task); return { job: { jobId: 'j_new' } }; },
+      getJob: async () => ({ status: 1 }),
+    },
+  };
+  const r = await runAiViaTask({ scheduler, machineId: 'm1', us, cwd: 'C:/c', prompt: 'p', timeoutMs: 5000, logPath: '', resumeSessionId: '' });
+  assert.equal(r.ok, true);
+  assert.equal(enqueued[0].ai.sessionId, 'ses_old');
+});
+

@@ -50,6 +50,16 @@ export function createScheduler({
       engine.refreshAll();
       engine.notifyTasksChanged();
     }
+    if (role !== 'master') return;
+    try {
+      const days = await queue.getRetentionDays();
+      if (days > 0) {
+        const deleted = await queue.cleanupExpired({ before: at - days * 24 * 60 * 60 * 1000 });
+        if (deleted) logger?.info?.(`scheduler expired jobs cleaned ${deleted} (retention ${days}d)`);
+      }
+    } catch (e) {
+      logger?.warn?.('cleanup expired jobs failed', (e && e.message) || e);
+    }
   }
 
   function applyQueueConfig(c) {

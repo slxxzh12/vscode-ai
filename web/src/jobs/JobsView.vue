@@ -6,6 +6,7 @@ import { useJobs, type Job } from './useJobs';
 import { jobStatusLabel } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
+import RunningSpinner from '../components/RunningSpinner.vue';
 
 const jobs = useJobs();
 const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void }>();
@@ -14,29 +15,57 @@ let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => { void jobs.refresh(); void loadWorkers(); void loadConfig(); timer = setInterval(() => { void jobs.refresh(); void loadWorkers(); }, 2000); });
 onUnmounted(() => { if (timer) clearInterval(timer); });
 const detail = ref<Job | null>(null);
-async function resumeSession() {
-  const job = detail.value;
-  if (!job) return;
-  resuming.value = true;
-  try {
-    const r = await fetch(`/api/scheduler/jobs/${encodeURIComponent(job.jobId)}/resume`, { method: 'POST' }).then((x) => x.json());
-    if (!r || !r.ok || !r.sessionId) {
-      alert(t(r && r.error === 'no-session' ? 'jobs.resume.no_session' : 'jobs.resume.failed'));
-      return;
-    }
-    try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
-    detail.value = null;
-    props.onOpenSession?.(r.sessionId);
-  } catch { alert(t('jobs.resume.failed')); }
-  finally { resuming.value = false; }
-}
 const sortedJobs = computed(() => [...jobs.state.jobs].sort((a, b) =>
   (b.createTime || 0) - (a.createTime || 0) || String(b.jobId).localeCompare(String(a.jobId))));
 const userJobs = computed(() => sortedJobs.value.filter((j) => j.groupName === 'ai-site'));
 const workers = ref<any[]>([]);
 const isMaster = ref(false);
 const configOpen = ref(false);
-const config = ref({ backend: 'sqlite', host: '', port: 3306, user: '', database: '', hasPassword: false, password: '', partitionCount: 16 });
+const config = ref({ backend: 'sqlite', host: '', port: 3306, user: '', database: '', hasPassword: false, password: '', partitionCount: 16, retentionDays: 90 });
+const priorityInput = ref(0);
+
+function openDetail(row: Job) {
+  detail.value = row;
+  priorityInput.value = Number(row.weight) || 0;
+}
+async function applyPriority() {
+  if (!detail.value) return;
+  const w = Number(priorityInput.value);
+  if (!Number.isInteger(w) || w < -1000000 || w > 1000000) { alert(t('jobs.priority.invalid')); return; }
+  try {
+    await jobs.setPriority(detail.value.jobId, w);
+    detail.value = { ...detail.value, weight: w };
+    await jobs.refresh();
+    alert(t('jobs.priority.saved'));
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    alert(msg === 'not-adjustable' ? t('jobs.priority.not_adjustable') : msg === 'invalid-weight' ? t('jobs.priority.invalid') : msg);
+  }
+}
+async function saveRetention() {
+  const days = Number(config.value.retentionDays);
+  if (!Number.isInteger(days) || days < 0 || days > 3650) { alert(t('jobs.config.retention_invalid')); return; }
+  try {
+    await jobs.saveRetention(days);
+    alert(t('jobs.config.retention_saved'));
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    alert(msg === 'invalid-days' ? t('jobs.config.retention_invalid') : msg);
+  }
+}
+async function openExecution(job: Job) {
+  const sid = sessionIdOf(job);
+  if (!sid) { alert(t('jobs.session.preparing')); return; }
+  resuming.value = true;
+  try {
+    const r = await jobs.resume(job.jobId);
+    if (!r || !r.ok || !r.sessionId) { alert(t('jobs.resume.failed')); return; }
+    try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
+    detail.value = null;
+    props.onOpenSession?.(r.sessionId);
+  } catch { alert(t('jobs.resume.failed')); }
+  finally { resuming.value = false; }
+}
 
 async function loadWorkers() {
   try { workers.value = (await jobs.loadWorkers()).workers || []; } catch { workers.value = []; }
@@ -184,9 +213,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
     </section>
     <section v-if="userJobs.length" class="user-jobs">
       <div class="uj-title">{{ $t('jobs.user.title') }}</div>
-      <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="(row: Job) => (detail = row)">
-        <el-table-column :label="$t('sched.col.status')" width="96">
-          <template #default="{ row }"><el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag></template>
+      <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openDetail">
+        <el-table-column :label="$t('sched.col.status')" width="120">
+          <template #default="{ row }">
+            <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
+            <RunningSpinner v-if="row.status === 3" class="st-spin" />
+          </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ taskNameOf(row) }}</template>
@@ -195,7 +227,16 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <template #default="{ row }">{{ executorOf(row) }}</template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ sessionIdOf(row) || '—' }}</template>
+          <template #default="{ row }">
+            <button v-if="sessionIdOf(row)" class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+            <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.unique_key')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.uniqueKey || '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.weight')" width="90">
+          <template #default="{ row }">{{ row.weight ?? 0 }}</template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.time')" width="180">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
@@ -212,11 +253,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
         stripe
         class="jobs-table"
         :empty-text="$t('sched.jobs.empty')"
-        @row-click="(row: Job) => (detail = row)"
+        @row-click="openDetail"
       >
-        <el-table-column :label="$t('sched.col.status')" width="96">
+        <el-table-column :label="$t('sched.col.status')" width="120">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
+            <RunningSpinner v-if="row.status === 3" class="st-spin" />
           </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
@@ -226,7 +268,16 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <template #default="{ row }">{{ executorOf(row) }}</template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ sessionIdOf(row) || '—' }}</template>
+          <template #default="{ row }">
+            <button v-if="sessionIdOf(row)" class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+            <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.unique_key')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.uniqueKey || '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.weight')" width="90">
+          <template #default="{ row }">{{ row.weight ?? 0 }}</template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.partition')" width="80">
           <template #default="{ row }">P{{ row.partitionId }}</template>
@@ -250,14 +301,26 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <h3>{{ $t('jobs.detail.title') }}</h3>
       <div>jobId: {{ detail.jobId }}</div>
       <div>{{ $t('jobs.col.executor') }}: {{ executorOf(detail) }}</div>
-      <div>{{ $t('jobs.col.session') }}: {{ sessionIdOf(detail) || '—' }}</div>
+      <div>{{ $t('jobs.col.session') }}:
+        <button v-if="sessionIdOf(detail)" class="sess-open" @click="openExecution(detail)">{{ sessionIdOf(detail) }}</button>
+        <span v-else class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+      </div>
       <div>{{ $t('jobs.col.ip') }}: {{ detail.createIP || '—' }}</div>
       <div>parentJobId: {{ detail.parentJobId || '—' }}</div>
       <div>traceId: {{ detail.traceId || '—' }}</div>
+      <div>{{ $t('sched.field.topic') }}: {{ detail.topic || jobs.state.topic }}</div>
+      <div>uniqueKey: {{ detail.uniqueKey || '—' }}</div>
       <div>partition: P{{ detail.partitionId }}</div>
-      <div>status: {{ jobStatusLabel(detail.status) }}</div>
+      <div>{{ $t('jobs.col.weight') }}: {{ detail.weight ?? 0 }}</div>
+      <div>status: {{ jobStatusLabel(detail.status) }} <RunningSpinner v-if="detail.status === 3" /></div>
       <div>workIP: {{ detail.workIP || '—' }}</div>
       <div>runtime: {{ detail.runtime ?? '—' }} ms</div>
+      <div v-if="detail.status === 0 || detail.status === 4" class="priority-edit">
+        <label>{{ $t('jobs.col.weight') }}
+          <input type="number" min="-1000000" max="1000000" v-model.number="priorityInput" />
+        </label>
+        <button @click="applyPriority">{{ $t('jobs.action.set_priority') }}</button>
+      </div>
       <div v-if="detailNgaSession" class="dim">nga session: {{ detailNgaSession }}</div>
       <div v-if="detailReportId" class="dim">{{ $t('sched.report.id') }}: {{ detailReportId }}</div>
       <div v-if="detailReportArchive" class="dim" :title="detailReportArchive">{{ $t('sched.report.archive') }}: {{ detailReportArchive }}</div>
@@ -285,7 +348,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <div v-if="detailReport" ref="detailReportBody" class="report md-body" v-html="detailReportHtml" />
       <pre v-else class="report">{{ $t('sched.report.empty') }}</pre>
       <div class="acts">
-        <button v-if="detail && sessionIdOf(detail) && onOpenSession" :disabled="resuming" @click="resumeSession">{{ $t('jobs.action.resume_session') }}</button>
+        <button v-if="detail && sessionIdOf(detail) && onOpenSession" :disabled="resuming" @click="openExecution(detail)">{{ $t('jobs.action.resume_session') }}</button>
         <button v-if="detail.status === 4" @click="jobs.approve(detail.jobId)">{{ $t('jobs.action.approve') }}</button>
         <button v-if="detail.status === 4" @click="jobs.reject(detail.jobId)">{{ $t('jobs.action.reject') }}</button>
         <button v-if="detail.status === 0 || detail.status === 3" @click="jobs.cancel(detail.jobId)">{{ $t('jobs.action.cancel') }}</button>
@@ -301,7 +364,11 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <label>{{ $t('jobs.config.database') }} <input v-model="config.database" /></label>
       <label>{{ $t('jobs.config.password') }} <input type="password" v-model="config.password" :placeholder="config.hasPassword ? '******' : ''" /></label>
       <label>{{ $t('jobs.config.partition_count') }} <input type="number" v-model.number="config.partitionCount" /></label>
+      <div class="dim hint">{{ $t('jobs.config.partition_hint') }}</div>
       <button @click="savePartitions()">{{ $t('jobs.config.partition_count') }}</button>
+      <label>{{ $t('jobs.config.retention_days') }} <input type="number" min="0" max="3650" v-model.number="config.retentionDays" /></label>
+      <div class="dim hint">{{ $t('jobs.config.retention_hint') }}</div>
+      <button @click="saveRetention()">{{ $t('jobs.config.retention_days') }}</button>
       <button @click="saveConfig()">{{ $t('sched.save') }}</button>
       <button @click="configOpen = false">{{ $t('sched.cancel') }}</button>
     </div>
@@ -323,6 +390,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .user-jobs { margin-bottom: 12px; border: 1px solid var(--border-color, #333); border-radius: 6px; overflow: hidden; }
 .user-jobs .uj-title { padding: 8px 10px; font-weight: 600; border-bottom: 1px solid var(--border-color, #333); }
 .jobs-table { width: 100%; cursor: pointer; }
+.sess-open { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.sess-open:hover { text-decoration: underline; }
+.st-spin { margin-left: 6px; }
+.priority-edit { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.priority-edit input { width: 90px; }
+.hint { font-size: 12px; opacity: .65; }
 .jid { opacity: .55; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .job-drawer { position: fixed; right: 0; top: 0; bottom: 0; width: 360px; overflow: auto; padding: 14px; background: var(--panel-bg, #1e1e1e); border-left: 1px solid var(--border-color, #333); z-index: 20; }
 .job-drawer .close { float: right; }

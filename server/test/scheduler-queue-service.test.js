@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createSqliteDriver } from '../scheduler/queue/driver-sqlite.js';
 import { createRepository } from '../scheduler/queue/repository.js';
 import { createQueueService } from '../scheduler/queue/service.js';
+import { hashPartition } from '../scheduler/queue/partition.js';
 
 const task = {
   id: 't1', name: 'scan', type: 'shell', command: 'echo', enabled: true,
@@ -77,5 +78,41 @@ test('取消 / 删除任务 / 清理', async () => {
   const d = await svc.deleteTaskJobs('t1');
   assert.deepEqual(d.running, []);
   assert.equal((await svc.get(c.jobId)).status, 2);
+  await driver.close();
+});
+
+test('保留天数：默认 90，0 合法，非法拒绝', async () => {
+  const { svc, driver } = await setup();
+  assert.equal(await svc.getRetentionDays(), 90);
+  assert.deepEqual(await svc.setRetentionDays(0), { ok: true, days: 0 });
+  assert.equal(await svc.getRetentionDays(), 0);
+  assert.equal((await svc.setRetentionDays(-1)).error, 'invalid-days');
+  assert.equal((await svc.setRetentionDays(1.5)).error, 'invalid-days');
+  assert.equal((await svc.setRetentionDays(3651)).error, 'invalid-days');
+  await driver.close();
+});
+
+test('手动 partition 合法则用、越界回退哈希；notBefore 写入 createTime', async () => {
+  const { svc, driver } = await setup();
+  const auto = (await svc.enqueueTask(task)).job;
+  assert.equal(auto.partitionId, hashPartition('scheduler.jobs', task.id, 16));
+  const ok = (await svc.enqueueTask({ ...task, partitionId: 2 })).job;
+  assert.equal(ok.partitionId, 2);
+  assert.equal(JSON.parse(ok.paramStr).task.partitionId, 2);
+  const bad = (await svc.enqueueTask({ ...task, partitionId: 99 })).job;
+  assert.notEqual(bad.partitionId, 99);
+  const delayed = (await svc.enqueueTask(task, { notBefore: 5000 })).job;
+  assert.equal(delayed.createTime, 5000);
+  await driver.close();
+});
+
+test('调整优先级：排队/待审可调，运行中/非法值拒绝', async () => {
+  const { svc, driver } = await setup();
+  const { job } = await svc.enqueueTask(task);
+  assert.deepEqual(await svc.setJobPriority(job.jobId, 10), { ok: true, weight: 10 });
+  assert.equal((await svc.get(job.jobId)).weight, 10);
+  assert.equal((await svc.setJobPriority(job.jobId, 'x')).error, 'invalid-weight');
+  await svc.claim({ partitionId: job.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
+  assert.equal((await svc.setJobPriority(job.jobId, 1)).error, 'not-adjustable');
   await driver.close();
 });

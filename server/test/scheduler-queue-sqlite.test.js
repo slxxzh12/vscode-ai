@@ -68,3 +68,59 @@ test('列表 / 汇总 / 清理 / 配置 / worker', async () => {
   assert.equal((await repo.listWorkers('scheduler.jobs'))[0].hostport, 'w:1');
   await driver.close();
 });
+
+test('列表按 createTime DESC, jobId DESC；summary 支持筛选', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j_a', { createTime: 5, status: 0, partitionId: 1, taskId: 't1' }));
+  await repo.insertJob(job('j_b', { createTime: 5, status: 0, partitionId: 0, taskId: 't2' }));
+  await repo.insertJob(job('j_c', { createTime: 6, status: 1, partitionId: 0, taskId: 't1' }));
+  assert.deepEqual((await repo.listJobs({ limit: 10 })).map((r) => r.jobId), ['j_c', 'j_b', 'j_a']);
+  const queued = await repo.summary('scheduler.jobs', { status: 0 });
+  assert.equal(queued.queued, 2);
+  assert.equal(queued.total, 2);
+  const p0 = await repo.summary('scheduler.jobs', { partitionId: 0 });
+  assert.equal(p0.total, 2);
+  await driver.close();
+});
+
+test('claim 排序 weight DESC, createTime ASC, lastUpdateTime ASC；且只领 createTime<=now', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j1', { partitionId: 0, createTime: 1, lastUpdateTime: 5, weight: 0 }));
+  await repo.insertJob(job('j2', { partitionId: 0, createTime: 1, lastUpdateTime: 1, weight: 0 }));
+  await repo.insertJob(job('j3', { partitionId: 0, createTime: 2, weight: 5 }));
+  const first = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 10 });
+  assert.equal(first.jobId, 'j3');
+  const second = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 10 });
+  assert.equal(second.jobId, 'j2');
+  const third = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 10 });
+  assert.equal(third.jobId, 'j1');
+  await repo.insertJob(job('j_future', { partitionId: 1, createTime: 100 }));
+  assert.equal(await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 50 }), null);
+  assert.equal((await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 100 })).jobId, 'j_future');
+  await driver.close();
+});
+
+test('deleteExpired 只删已结束且 lastUpdateTime 超过保留期的作业', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j1', { status: 1, lastUpdateTime: 100 }));
+  await repo.insertJob(job('j2', { status: 1, lastUpdateTime: 500 }));
+  await repo.insertJob(job('j3', { status: 0, lastUpdateTime: 100 }));
+  await repo.insertJob(job('j4', { status: 2, lastUpdateTime: 400 }));
+  assert.equal(await repo.deleteExpired({ topic: 'scheduler.jobs', before: 300 }), 1);
+  assert.equal((await repo.listJobs({ limit: 10 })).length, 3);
+  await driver.close();
+});
+
+test('rehash 保留合法手动 partition，非 JSON/越界回退哈希', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j1', { status: 0, taskId: 't1', paramStr: JSON.stringify({ task: { partitionId: 3 } }) }));
+  await repo.insertJob(job('j2', { status: 0, taskId: 't2', paramStr: 'not-json' }));
+  await repo.insertJob(job('j3', { status: 0, taskId: 't3', paramStr: JSON.stringify({ task: { partitionId: 99 } }) }));
+  await repo.insertJob(job('j4', { status: 0, taskId: 't4', paramStr: JSON.stringify({ task: { partitionId: null } }) }));
+  await repo.rehash('scheduler.jobs', 4, () => 1);
+  assert.equal((await repo.getJob('j1')).partitionId, 3);
+  assert.equal((await repo.getJob('j2')).partitionId, 1);
+  assert.equal((await repo.getJob('j3')).partitionId, 1);
+  assert.equal((await repo.getJob('j4')).partitionId, 1);
+  await driver.close();
+});

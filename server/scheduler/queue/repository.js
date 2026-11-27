@@ -9,6 +9,24 @@ function pick(obj, fields) {
   return out;
 }
 
+function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null } = {}) {
+  const where = [];
+  const params = [];
+  if (topic) { where.push('topic=?'); params.push(topic); }
+  if (groupName) { where.push('groupName=?'); params.push(groupName); }
+  if (taskIds && taskIds.length) {
+    where.push(`taskId IN (${taskIds.map(() => '?').join(',')})`);
+    params.push(...taskIds);
+  }
+  if (status !== null && status !== undefined) {
+    const arr = Array.isArray(status) ? status : [status];
+    where.push(`status IN (${arr.map(() => '?').join(',')})`);
+    params.push(...arr);
+  }
+  if (partitionId !== null && partitionId !== undefined) { where.push('partitionId=?'); params.push(partitionId); }
+  return { where, params };
+}
+
 export function createRepository(driver) {
   async function insertJob(job) {
     const row = pick(job, JOB_FIELDS);
@@ -43,21 +61,8 @@ export function createRepository(driver) {
   }
 
   async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, limit = 500 } = {}) {
-    const where = [];
-    const params = [];
-    if (topic) { where.push('topic=?'); params.push(topic); }
-    if (groupName) { where.push('groupName=?'); params.push(groupName); }
-    if (taskIds && taskIds.length) {
-      where.push(`taskId IN (${taskIds.map(() => '?').join(',')})`);
-      params.push(...taskIds);
-    }
-    if (status !== null && status !== undefined) {
-      const arr = Array.isArray(status) ? status : [status];
-      where.push(`status IN (${arr.map(() => '?').join(',')})`);
-      params.push(...arr);
-    }
-    if (partitionId !== null && partitionId !== undefined) { where.push('partitionId=?'); params.push(partitionId); }
-    const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC LIMIT ?`;
+    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName });
+    const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)));
     return driver.query(sql, params);
   }
@@ -68,8 +73,9 @@ export function createRepository(driver) {
         `SELECT * FROM t_sched_job
           WHERE topic=? AND partitionId=? AND status=0
             AND (onlyLocal=0 OR createMachineId=?)
-          ORDER BY weight DESC, createTime ASC LIMIT 1`,
-        [topic, partitionId, machineId],
+            AND createTime<=?
+          ORDER BY weight DESC, createTime ASC, lastUpdateTime ASC LIMIT 1`,
+        [topic, partitionId, machineId, now],
       );
       const row = rows[0];
       if (!row) return null;
@@ -78,9 +84,13 @@ export function createRepository(driver) {
     });
   }
 
-  async function summary(topic) {
+  async function summary(topic, filters = {}) {
     const out = { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0 };
-    const rows = await driver.query('SELECT status, COUNT(*) AS n FROM t_sched_job WHERE topic=? GROUP BY status', [topic]);
+    const { where, params } = buildJobWhere({ topic, ...filters });
+    const rows = await driver.query(
+      `SELECT status, COUNT(*) AS n FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} GROUP BY status`,
+      params,
+    );
     const key = { 0: 'queued', 1: 'success', 2: 'failed', 3: 'running', 4: 'pending' };
     for (const r of rows) {
       out[key[r.status]] = Number(r.n);
@@ -115,13 +125,31 @@ export function createRepository(driver) {
     return r.changes;
   }
 
+  async function deleteExpired({ topic, before }) {
+    const r = await driver.run(
+      'DELETE FROM t_sched_job WHERE topic=? AND status IN (1,2) AND lastUpdateTime<?',
+      [topic, Number(before)],
+    );
+    return r.changes;
+  }
+
   async function rehash(topic, count, hashFn) {
-    const rows = await driver.query('SELECT jobId, taskId FROM t_sched_job WHERE topic=? AND status IN (0,4)', [topic]);
+    const rows = await driver.query('SELECT jobId, taskId, paramStr FROM t_sched_job WHERE topic=? AND status IN (0,4)', [topic]);
+    let changed = 0;
     for (const r of rows) {
       if (!r.taskId) continue;
-      await driver.run('UPDATE t_sched_job SET partitionId=? WHERE jobId=?', [hashFn(topic, r.taskId, count), r.jobId]);
+      let manual = null;
+      try {
+        const snap = JSON.parse(r.paramStr || '{}');
+        const raw = snap && snap.task ? snap.task.partitionId : null;
+        const p = Number(raw);
+        if (raw !== null && raw !== undefined && raw !== '' && Number.isInteger(p) && p >= 0 && p < count) manual = p;
+      } catch { /* 非 JSON 快照按哈希处理 */ }
+      const next = manual === null ? hashFn(topic, r.taskId, count) : manual;
+      await driver.run('UPDATE t_sched_job SET partitionId=? WHERE jobId=?', [next, r.jobId]);
+      changed += 1;
     }
-    return rows.length;
+    return changed;
   }
 
   async function upsertWorker(w) {
@@ -194,7 +222,7 @@ export function createRepository(driver) {
 
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
-    deleteFinished, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
+    deleteFinished, deleteExpired, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     markStaleWorkers, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,
   };

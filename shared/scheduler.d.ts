@@ -21,6 +21,7 @@ export interface SchedulerTask {
   onlyLocal?: boolean;
   uniqueKey?: string | null;
   weight?: number;
+  partitionId?: number | null;
   maxRunMilliSecond?: number | null;
   groupName?: string | null;
   createdAt: number;
@@ -64,6 +65,7 @@ export interface SchedulerJob {
   partitionId: number;
   status: number;
   weight?: number;
+  uniqueKey?: string | null;
   runtime?: number | null;
   createIP?: string | null;
   workIP?: string | null;

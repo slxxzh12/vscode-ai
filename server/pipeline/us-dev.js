@@ -71,6 +71,19 @@ function copyTaskLog(scheduler, taskId, jobId, logPath) {
 export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, timeoutMs, logPath, resumeSessionId }) {
   if (!scheduler?.store || !scheduler?.queue) return { ok: false, error: 'missing-scheduler' };
   const id = await resolveAiTaskId(scheduler, us);
+  let sid = resumeSessionId ? String(resumeSessionId) : '';
+  // 同一 US 重跑：优先复用该 US 上一条已结束 AI 作业记录的 agent 会话。
+  if (!sid) {
+    try {
+      const rows = await scheduler.queue.listJobs({ taskIds: [id], status: [S.SUCCESS, S.FAILED], limit: 20 });
+      for (const row of rows) {
+        let r = {};
+        try { r = JSON.parse(row.result || '{}'); } catch { r = {}; }
+        const found = String(r.sessionId || r.ngaSessionId || '');
+        if (found) { sid = found; break; }
+      }
+    } catch { /* 取不到历史会话按新会话执行 */ }
+  }
   const label = String(us).split(/[\\/]/).pop() || String(us);
   const input = {
     name: t('sched.pipeline.codegen_name', { us: label }),
@@ -80,7 +93,7 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
     type: 'ai',
     // 只把代码仓作为「运行目录」，cwd 保持空：避免把 void_manifest.json 写进代码仓、也避免同目录任务冲突。
     runCwd: cwd,
-    ai: { source: 'prompt', prompt, ...(resumeSessionId ? { sessionId: String(resumeSessionId) } : {}) },
+    ai: { source: 'prompt', prompt, ...(sid ? { sessionId: sid } : {}) },
     schedule: AI_TASK_SCHEDULE,
     onlyLocal: true,
     maxRunMilliSecond: timeoutMs,

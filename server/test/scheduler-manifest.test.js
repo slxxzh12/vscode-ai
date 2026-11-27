@@ -51,6 +51,21 @@ test('toManifest/fromManifest 往返（shell + runtime）', () => {
   assert.equal(back.enabled, false);
 });
 
+test('manifest 往返保留 partitionId / weight', () => {
+  const dir = tmpDir();
+  const task = {
+    id: 't3', name: 'p', enabled: true, type: 'shell', command: 'echo', cwd: dir,
+    partitionId: 3, weight: 7,
+    schedule: { mode: 'interval', interval: { every: 5, unit: 'minute' } },
+  };
+  const m = toManifest(task, dir);
+  assert.equal(m.partitionId, 3);
+  assert.equal(m.weight, 7);
+  const back = fromManifest(m, dir);
+  assert.equal(back.partitionId, 3);
+  assert.equal(back.weight, 7);
+});
+
 test('toManifest ai file 源转相对、fromManifest 转回绝对', () => {
   const dir = tmpDir();
   const task = {

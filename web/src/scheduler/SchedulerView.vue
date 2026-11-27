@@ -10,6 +10,8 @@ import { scheduleSummary, formatTime, runStatusLabel, recentJobsOf, typeLabel } 
 import { t } from '../i18n';
 import { pickErrorText } from '../pickFolder';
 import CodeEditor from '../components/CodeEditor.vue';
+import RunningSpinner from '../components/RunningSpinner.vue';
+import { SCHED_QUEUE_TOPIC } from '@devflow/shared/scheduler';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 
@@ -38,7 +40,7 @@ function emptyForm() {
     name: '', enabled: true, once: false, cwd: '', filePath: '', type: 'ai', command: '',
     ai: { source: 'prompt', commandName: '', prompt: '' },
     schedule: { mode: 'interval', interval: { every: 30, unit: 'minute' }, daily: { at: '09:30', weekdays: [] } },
-    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, maxRunMilliSecond: 0, groupName: 'default',
+    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, groupName: 'default',
   };
 }
 function taskIcon(t: TaskView): string {
@@ -66,7 +68,7 @@ async function openEdit(task: TaskView) {
     name: task.name, enabled: task.enabled, once: !!task.once, cwd: task.cwd || '', filePath: task.filePath || '', type: task.type,
     command: task.command || '', ai: task.ai || { source: 'command', commandName: '', prompt: '' }, schedule: task.schedule,
     approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal, uniqueKey: task.uniqueKey || '',
-    weight: task.weight || 0, maxRunMilliSecond: task.maxRunMilliSecond || 0, groupName: task.groupName || 'default',
+    weight: task.weight || 0, partitionId: task.partitionId ?? null, maxRunMilliSecond: task.maxRunMilliSecond || 0, groupName: task.groupName || 'default',
   }));
   showEditor.value = true;
   if (task.type !== 'ai' || task.ai?.source !== 'prompt') return;
@@ -155,6 +157,8 @@ async function save() {
   if (body.type !== 'shell') delete body.command;
   if (body.type !== 'ai') delete body.ai;
   if (body.uniqueKey === '') body.uniqueKey = null;
+  if (body.partitionId === '' || body.partitionId == null || !Number.isInteger(Number(body.partitionId))) body.partitionId = null;
+  else body.partitionId = Number(body.partitionId);
   if (!body.maxRunMilliSecond) body.maxRunMilliSecond = null;
   if (body.once) body.enabled = false;
   else body.once = false;
@@ -618,7 +622,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="statuscol">
-            <span v-if="isRunning(t)" class="spinner" />
+            <RunningSpinner v-if="isRunning(t)" />
             <span class="st-dot" :class="t.enabled ? 'on' : 'paused'" />
             <span class="st" :class="t.enabled ? 'on' : 'paused'">{{ t.enabled ? $t('sched.status.running') : $t('sched.status.paused') }}</span>
           </div>
@@ -733,6 +737,9 @@ onBeforeUnmount(() => {
         <label class="inline"><input type="checkbox" v-model="form.onlyLocal" /> {{ $t('sched.field.only_local') }}</label>
         <label class="inline">{{ $t('sched.field.unique_key') }} <input v-model="form.uniqueKey" /></label>
         <label class="inline">{{ $t('sched.field.weight') }} <input type="number" v-model.number="form.weight" class="num" /></label>
+        <label class="inline">{{ $t('sched.field.topic') }} <input :value="SCHED_QUEUE_TOPIC" disabled /></label>
+        <label class="inline">{{ $t('sched.field.partition') }} <input type="number" min="0" v-model.number="form.partitionId" class="num" :placeholder="$t('sched.field.partition')" /></label>
+        <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
         <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" v-model.number="form.maxRunMilliSecond" class="num" /></label>
 
         <div class="modalacts">
@@ -934,8 +941,7 @@ onBeforeUnmount(() => {
 .dot.failed, .dot.timeout { background: #e5534b; }
 .dot.killed { background: var(--tx5); }
 .running { display: inline-flex; align-items: center; gap: 4px; color: var(--ac2); font-size: 12px; }
-.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--tx5); border-top-color: var(--ac2); border-radius: 50%; animation: sched-spin .8s linear infinite; }
-@keyframes sched-spin { to { transform: rotate(360deg); } }
+
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .modal { background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; padding: 16px; width: 460px; max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .modal.wide { width: 720px; }

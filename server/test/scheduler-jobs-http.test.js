@@ -15,11 +15,15 @@ function call(mount, method, url, body) {
 }
 
 function setup(role = 'master') {
+  const calls = [];
   const q = {
-    listJobs: async () => [{ jobId: 'j1', status: 0 }],
-    summary: async () => ({ queued: 1, running: 0, pending: 0, success: 0, failed: 0, total: 1 }),
+    listJobs: async (opts) => { calls.push({ fn: 'listJobs', opts }); return [{ jobId: 'j1', status: 0 }]; },
+    summary: async (filters) => { calls.push({ fn: 'summary', filters }); return { queued: 1, running: 0, pending: 0, success: 0, failed: 0, total: 1 }; },
     partitionStats: async () => [{ id: 0, queued: 1, running: 0, pending: 0 }],
     partitionCount: async () => 16,
+    getRetentionDays: async () => 90,
+    setRetentionDays: async (days) => (days === 999 ? { error: 'invalid-days' } : { ok: true, days }),
+    setJobPriority: async (id, weight) => (id === 'bad' ? { error: 'not-adjustable' } : { ok: true, weight }),
     getJob: async (id) => ({ jobId: id, status: 4 }),
     approve: async () => ({ ok: true }),
     reject: async () => ({ ok: true }),
@@ -29,7 +33,7 @@ function setup(role = 'master') {
     setPartitionCount: async (n) => ({ ok: true, count: n }),
     config: { publicConfig: () => ({ backend: 'sqlite', hasPassword: false }), save: () => ({ ok: true }) },
   };
-  return { mount: createJobsMount({ queue: q, role, logger: console }), q };
+  return { mount: createJobsMount({ queue: q, role, logger: console }), q, calls };
 }
 
 test('GET /api/scheduler/jobs 返回作业与统计', async () => {
@@ -37,6 +41,42 @@ test('GET /api/scheduler/jobs 返回作业与统计', async () => {
   const r = await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=0');
   assert.equal(r.status, 200);
   assert.equal(JSON.parse(r.body).jobs.length, 1);
+});
+
+test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
+  const { mount, calls } = setup();
+  await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=2&taskId=t1');
+  const list = calls.find((c) => c.fn === 'listJobs');
+  const sum = calls.find((c) => c.fn === 'summary');
+  assert.deepEqual(list.opts.status, 0);
+  assert.deepEqual(list.opts.partitionId, 2);
+  assert.deepEqual(list.opts.taskIds, ['t1']);
+  assert.deepEqual(sum.filters.status, 0);
+  assert.deepEqual(sum.filters.partitionId, 2);
+  assert.deepEqual(sum.filters.taskIds, ['t1']);
+});
+
+test('GET /queue/config 带 retentionDays', async () => {
+  const { mount } = setup();
+  const r = await call(mount, 'GET', '/api/scheduler/queue/config');
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(r.body).retentionDays, 90);
+});
+
+test('PUT /queue/retention：master 生效，slave 403，非法 400', async () => {
+  const master = setup();
+  assert.equal((await call(master.mount, 'PUT', '/api/scheduler/queue/retention', { days: 30 })).status, 200);
+  assert.equal((await call(master.mount, 'PUT', '/api/scheduler/queue/retention', { days: 999 })).status, 400);
+  const slave = setup('slave');
+  assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/queue/retention', { days: 30 })).status, 403);
+});
+
+test('PUT /jobs/:id/priority 路由可达、权限与错误', async () => {
+  const master = setup();
+  assert.equal((await call(master.mount, 'PUT', '/api/scheduler/jobs/j1/priority', { weight: 5 })).status, 200);
+  assert.equal((await call(master.mount, 'PUT', '/api/scheduler/jobs/bad/priority', { weight: 5 })).status, 409);
+  const slave = setup('slave');
+  assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/jobs/j1/priority', { weight: 5 })).status, 403);
 });
 
 test('slave 不能审批', async () => {

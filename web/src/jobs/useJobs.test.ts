@@ -36,4 +36,15 @@ describe('useJobs', () => {
     await j.refresh();
     expect(calls.some((c) => c.url.includes('partition=3'))).toBe(true);
   });
+  it('保留天数 / 优先级 / 会话接口', async () => {
+    const j = useJobs();
+    await j.saveRetention(30);
+    expect(j.state.retentionDays).toBe(30);
+    await j.setPriority('j1', 5);
+    await j.resume('j1');
+    const urls = calls.map((c) => c.url);
+    expect(urls).toContain('/api/scheduler/queue/retention');
+    expect(urls).toContain('/api/scheduler/jobs/j1/priority');
+    expect(urls).toContain('/api/scheduler/jobs/j1/resume');
+  });
 });

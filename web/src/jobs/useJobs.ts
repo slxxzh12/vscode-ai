@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 
 export interface Job {
   jobId: string; parentJobId?: string | null; topic?: string; groupName?: string | null;
-  partitionId: number; status: number; weight?: number; runtime?: number | null;
+  uniqueKey?: string | null; partitionId: number; status: number; weight?: number; runtime?: number | null;
   createIP?: string | null; workIP?: string | null; traceId?: string | null;
   createTime: number; lastUpdateTime: number; paramStr?: string; result?: string | null;
   maxRunMilliSecond?: number;
@@ -23,7 +23,7 @@ async function api(method: string, path: string, body?: unknown) {
 export function useJobs() {
   const state = reactive({
     jobs: [] as Job[], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0 } as JobSummary,
-    partitions: [] as PartitionStat[], partitionCount: 16, topic: 'scheduler.jobs',
+    partitions: [] as PartitionStat[], partitionCount: 16, topic: 'scheduler.jobs', retentionDays: 90,
     status: null as number | null, partition: null as number | null, taskId: '', loading: false, error: '',
   });
   async function refresh() {
@@ -49,8 +49,19 @@ export function useJobs() {
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'), retry: action('retry'),
     cleanup: (partitionId?: number) => api('POST', '/api/scheduler/jobs/cleanup', { partitionId }),
     loadWorkers: () => api('GET', '/api/scheduler/workers'),
-    loadConfig: () => api('GET', '/api/scheduler/queue/config'),
+    loadConfig: async () => {
+      const d = await api('GET', '/api/scheduler/queue/config');
+      if (typeof d.retentionDays === 'number') state.retentionDays = d.retentionDays;
+      return d;
+    },
     saveConfig: (body: unknown) => api('PUT', '/api/scheduler/queue/config', body),
     setPartitions: (count: number) => api('PUT', '/api/scheduler/queue/partitions', { count }),
+    saveRetention: async (days: number) => {
+      const r = await api('PUT', '/api/scheduler/queue/retention', { days });
+      state.retentionDays = days;
+      return r;
+    },
+    setPriority: (id: string, weight: number) => api('PUT', `/api/scheduler/jobs/${encodeURIComponent(id)}/priority`, { weight }),
+    resume: (id: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/resume`),
   };
 }

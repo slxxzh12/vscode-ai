@@ -34,7 +34,8 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
     get repo() { return service?.repo || null; },
   };
   for (const name of ['partitionCount', 'enqueueTask', 'enqueueExternalJob', 'updateExternalJob', 'approve', 'reject', 'cancel', 'claim', 'complete', 'retry',
-    'cleanupFinished', 'deleteTaskJobs', 'purgeTaskJobs', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
+    'cleanupFinished', 'deleteExpired', 'cleanupExpired', 'getRetentionDays', 'setRetentionDays', 'setJobPriority',
+    'deleteTaskJobs', 'purgeTaskJobs', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
     'getJob', 'listJobs', 'summary', 'partitionStats', 'parseParam',
     'recordPrompt', 'getLatestPrompt', 'getPromptByHash', 'listPrompts', 'deleteTaskPrompts']) {
     proxy[name] = async (...args) => (await init())[name](...args);

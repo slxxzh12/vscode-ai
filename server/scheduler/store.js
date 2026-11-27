@@ -22,6 +22,11 @@ function toAbs(p, cwd) {
   if (!p || typeof p !== 'string') return null;
   return path.isAbsolute(p) ? p : path.resolve(cwd || process.cwd(), p);
 }
+function normPartitionId(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
 
 export function validateTask(input) {
   const t = input || {};
@@ -37,6 +42,10 @@ export function validateTask(input) {
   }
   const sc = t.schedule || {};
   if (sc.mode !== 'interval' && sc.mode !== 'daily') return { error: 'schedule.mode must be interval|daily' };
+  if (t.partitionId !== undefined && t.partitionId !== null && t.partitionId !== '') {
+    const p = Number(t.partitionId);
+    if (!Number.isInteger(p) || p < 0) return { error: 'partitionId invalid' };
+  }
   if (sc.mode === 'interval') {
     const iv = sc.interval || {};
     if (!(Number(iv.every) > 0)) return { error: 'interval.every must be > 0' };
@@ -115,6 +124,7 @@ export class SchedulerStore {
       onlyLocal: !!input.onlyLocal,
       uniqueKey: input.uniqueKey ? String(input.uniqueKey).slice(0, 191) : null,
       weight: Number(input.weight) || 0,
+      partitionId: normPartitionId(input.partitionId),
       maxRunMilliSecond: Number(input.maxRunMilliSecond) > 0 ? Number(input.maxRunMilliSecond) : null,
       groupName: input.groupName ? String(input.groupName).slice(0, 128) : 'default',
       createdAt: base.createdAt || now,
@@ -203,9 +213,13 @@ export class SchedulerStore {
     if (i < 0) return { error: 'not-found' };
     const prev = this.tasks[i];
     const merged = { ...prev, ...patch, id, createdAt: prev.createdAt, updatedAt: Date.now() };
+    if (Object.prototype.hasOwnProperty.call(patch, 'partitionId')) {
+      merged.partitionId = patch.partitionId === '' ? null : patch.partitionId;
+    }
     merged.filePath = toAbs(merged.filePath, merged.cwd);
     const v = validateTask(merged);
     if (v.error) return { error: v.error };
+    merged.partitionId = normPartitionId(merged.partitionId);
     if (this._cwdMissing(merged)) return { error: 'cwd-missing' };
     if (this._dirConflict(merged)) return { error: 'dir-taken' };
     const moved = !this._sameDir(prev, merged);

@@ -23,19 +23,19 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const taskId = url.searchParams.get('taskId');
         const groupName = url.searchParams.get('groupName');
         const limit = Number(url.searchParams.get('limit')) || 500;
-        const jobs = await queue.listJobs({
+        const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
           taskIds: taskId ? [taskId] : null,
           groupName: groupName || null,
-          limit,
-        });
+        };
+        const jobs = await queue.listJobs({ ...filters, limit });
         return sendJson(res, 200, {
-          jobs, summary: await queue.summary(), partitions: await queue.partitionStats(),
+          jobs, summary: await queue.summary(filters), partitions: await queue.partitionStats(),
           topic: queue.topic, partitionCount: await queue.partitionCount(),
         });
       }
-      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report))?$/);
+      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);
         const action = m[2];
@@ -93,6 +93,13 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           if (r.error) return sendJson(res, 409, { error: r.error });
           return sendJson(res, 200, r);
         }
+        if (action === 'priority' && req.method === 'PUT') {
+          if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+          const body = await readBody(req);
+          const r = await queue.setJobPriority(id, body.weight);
+          if (r.error) return sendJson(res, r.error === 'not-found' ? 404 : 409, { error: r.error });
+          return sendJson(res, 200, r);
+        }
       }
       if (p === '/api/scheduler/jobs/cleanup' && req.method === 'POST') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
@@ -105,11 +112,21 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         return sendJson(res, 200, { workers: reg ? await reg.list() : [] });
       }
       if (p === '/api/scheduler/queue/config' && req.method === 'GET') {
-        return sendJson(res, 200, { ...queue.config.publicConfig(), partitionCount: await queue.partitionCount(), role });
+        return sendJson(res, 200, {
+          ...queue.config.publicConfig(), partitionCount: await queue.partitionCount(),
+          retentionDays: await queue.getRetentionDays(), role,
+        });
       }
       if (p === '/api/scheduler/queue/config' && req.method === 'PUT') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
         const r = queue.config.save(await readBody(req));
+        if (r.error) return sendJson(res, 400, r);
+        return sendJson(res, 200, r);
+      }
+      if (p === '/api/scheduler/queue/retention' && req.method === 'PUT') {
+        if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+        const body = await readBody(req);
+        const r = await queue.setRetentionDays(body.days);
         if (r.error) return sendJson(res, 400, r);
         return sendJson(res, 200, r);
       }
