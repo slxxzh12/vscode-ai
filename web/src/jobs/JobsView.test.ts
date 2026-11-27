@@ -38,7 +38,7 @@ describe('JobsView', () => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {
         return ok({ jobs: [{
           jobId: 'j_running', status: 3, partitionId: 0, createTime: 10, lastUpdateTime: 10,
-          uniqueKey: 'uk-1', weight: 5, result: JSON.stringify({ ngaSessionId: 'ses_x' }),
+          uniqueKey: 'uk-1', weight: 5, traceId: 'tr-1', result: JSON.stringify({ ngaSessionId: 'ses_x' }),
           paramStr: '{"task":{"name":"run"}}',
         }], summary: { queued: 0, running: 1, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
       }
@@ -51,6 +51,7 @@ describe('JobsView', () => {
     await flushPromises();
     expect(w.find('.running-spinner').exists()).toBe(true);
     expect(w.text()).toContain('uk-1');
+    expect(w.text()).toContain('tr-1');
     expect(w.text()).toContain('5');
     await w.find('.sess-open').trigger('click');
     await flushPromises();

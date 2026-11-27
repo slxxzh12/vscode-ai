@@ -22,6 +22,7 @@ export interface SchedulerTask {
   uniqueKey?: string | null;
   weight?: number;
   partitionId?: number | null;
+  traceId?: string | null;
   maxRunMilliSecond?: number | null;
   groupName?: string | null;
   createdAt: number;

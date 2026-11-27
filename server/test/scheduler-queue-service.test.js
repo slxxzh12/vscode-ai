@@ -81,6 +81,37 @@ test('取消 / 删除任务 / 清理', async () => {
   await driver.close();
 });
 
+test('traceId 默认取标题 【...】 编号，取不到回退 UUID', async () => {
+  const { svc, driver } = await setup();
+  const titled = (await svc.enqueueTask({ ...task, name: '任务【TR-001】' })).job;
+  assert.equal(titled.traceId, 'TR-001');
+  const plain = (await svc.enqueueTask(task)).job;
+  assert.match(plain.traceId, /^[0-9a-f-]{36}$/i);
+  const explicit = (await svc.enqueueTask(task, { traceId: 'manual-1' })).job;
+  assert.equal(explicit.traceId, 'manual-1');
+  await driver.close();
+});
+
+test('同一 traceId 的 AI 任务入队时续接上次 session', async () => {
+  const { svc, driver } = await setup();
+  const aiTask = { ...task, id: 'ai1', type: 'ai', name: '任务【T-9】', ai: { source: 'prompt', prompt: 'x' } };
+  const first = (await svc.enqueueTask(aiTask)).job;
+  assert.equal(first.traceId, 'T-9');
+  await svc.complete(first.jobId, { status: 1, runtime: 1, workIP: 'w:1', result: { ngaSessionId: 'ses_T' } });
+  const second = (await svc.enqueueTask(aiTask)).job;
+  const snap = JSON.parse(second.paramStr);
+  assert.equal(snap.task.ai.sessionId, 'ses_T');
+  await driver.close();
+});
+
+test('任务最长执行 1 小时：默认 1 小时，超过截断', async () => {
+  const { svc, driver } = await setup();
+  assert.equal((await svc.enqueueTask(task)).job.maxRunMilliSecond, 3600000);
+  const long = (await svc.enqueueTask({ ...task, maxRunMilliSecond: 99999999 })).job;
+  assert.equal(long.maxRunMilliSecond, 3600000);
+  await driver.close();
+});
+
 test('保留天数：默认 90，0 合法，非法拒绝', async () => {
   const { svc, driver } = await setup();
   assert.equal(await svc.getRetentionDays(), 90);

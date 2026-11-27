@@ -238,6 +238,9 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.weight')" width="90">
           <template #default="{ row }">{{ row.weight ?? 0 }}</template>
         </el-table-column>
+        <el-table-column :label="$t('jobs.col.trace_id')" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }"><span class="jid">{{ row.traceId || '—' }}</span></template>
+        </el-table-column>
         <el-table-column :label="$t('jobs.col.time')" width="180">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
@@ -278,6 +281,9 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('jobs.col.weight')" width="90">
           <template #default="{ row }">{{ row.weight ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.trace_id')" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }"><span class="jid">{{ row.traceId || '—' }}</span></template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.partition')" width="80">
           <template #default="{ row }">P{{ row.partitionId }}</template>

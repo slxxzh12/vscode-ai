@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManifest, isDir } from './manifest.js';
+import { traceIdFromTitle } from './trace-id.js';
+import { MAX_RUN_MS } from './limits.js';
 
 const TYPES = new Set(['shell', 'ai', 'docs']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
@@ -125,7 +127,8 @@ export class SchedulerStore {
       uniqueKey: input.uniqueKey ? String(input.uniqueKey).slice(0, 191) : null,
       weight: Number(input.weight) || 0,
       partitionId: normPartitionId(input.partitionId),
-      maxRunMilliSecond: Number(input.maxRunMilliSecond) > 0 ? Number(input.maxRunMilliSecond) : null,
+      traceId: input.traceId ? String(input.traceId).slice(0, 64) : (traceIdFromTitle(input.name) || null),
+      maxRunMilliSecond: Number(input.maxRunMilliSecond) > 0 ? Math.min(MAX_RUN_MS, Number(input.maxRunMilliSecond)) : null,
       groupName: input.groupName ? String(input.groupName).slice(0, 128) : 'default',
       createdAt: base.createdAt || now,
       updatedAt: now,
@@ -220,6 +223,12 @@ export class SchedulerStore {
     const v = validateTask(merged);
     if (v.error) return { error: v.error };
     merged.partitionId = normPartitionId(merged.partitionId);
+    if (Object.prototype.hasOwnProperty.call(patch, 'traceId')) {
+      merged.traceId = patch.traceId ? String(patch.traceId).slice(0, 64) : (traceIdFromTitle(merged.name) || null);
+    } else if (patch.name !== undefined) {
+      merged.traceId = traceIdFromTitle(merged.name) || prev.traceId || null;
+    }
+    if (merged.maxRunMilliSecond) merged.maxRunMilliSecond = Math.min(MAX_RUN_MS, Number(merged.maxRunMilliSecond));
     if (this._cwdMissing(merged)) return { error: 'cwd-missing' };
     if (this._dirConflict(merged)) return { error: 'dir-taken' };
     const moved = !this._sameDir(prev, merged);

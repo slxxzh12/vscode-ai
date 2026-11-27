@@ -9,11 +9,12 @@ function pick(obj, fields) {
   return out;
 }
 
-function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null } = {}) {
+function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null } = {}) {
   const where = [];
   const params = [];
   if (topic) { where.push('topic=?'); params.push(topic); }
   if (groupName) { where.push('groupName=?'); params.push(groupName); }
+  if (traceId) { where.push('traceId=?'); params.push(traceId); }
   if (taskIds && taskIds.length) {
     where.push(`taskId IN (${taskIds.map(() => '?').join(',')})`);
     params.push(...taskIds);
@@ -60,8 +61,8 @@ export function createRepository(driver) {
     return rows[0] || null;
   }
 
-  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, limit = 500 } = {}) {
-    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName });
+  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, limit = 500 } = {}) {
+    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)));
     return driver.query(sql, params);
@@ -70,11 +71,15 @@ export function createRepository(driver) {
   async function claim({ topic, partitionId, machineId, hostport, now }) {
     return driver.transaction(async (tx) => {
       const rows = await tx.query(
-        `SELECT * FROM t_sched_job
-          WHERE topic=? AND partitionId=? AND status=0
-            AND (onlyLocal=0 OR createMachineId=?)
-            AND createTime<=?
-          ORDER BY weight DESC, createTime ASC, lastUpdateTime ASC LIMIT 1`,
+        `SELECT * FROM t_sched_job j
+          WHERE j.topic=? AND j.partitionId=? AND j.status=0
+            AND (j.onlyLocal=0 OR j.createMachineId=?)
+            AND j.createTime<=?
+            AND NOT EXISTS (
+              SELECT 1 FROM t_sched_job r
+              WHERE r.topic=j.topic AND r.traceId=j.traceId AND r.status=3
+            )
+          ORDER BY j.weight DESC, j.createTime ASC, j.lastUpdateTime ASC LIMIT 1`,
         [topic, partitionId, machineId, now],
       );
       const row = rows[0];

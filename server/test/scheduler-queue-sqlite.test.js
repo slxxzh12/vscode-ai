@@ -17,7 +17,7 @@ function job(id, extra = {}) {
     jobId: id, parentJobId: null, topic: 'scheduler.jobs', groupName: 'default', taskId: 't1', partitionId: 0,
     uniqueKey: null, activeKey: null, classname: 'scheduler.task', methodName: 'shell',
     paramStr: '{}', result: null, status: 0, weight: 0, runtime: null, maxRunMilliSecond: 1000,
-    createIP: 'a:1', workIP: null, traceId: 'tr', createTime: 1, lastUpdateTime: 1,
+    createIP: 'a:1', workIP: null, traceId: id, createTime: 1, lastUpdateTime: 1,
     createMachineId: 'm1', onlyLocal: 0, ...extra,
   };
 }
@@ -97,6 +97,18 @@ test('claim 排序 weight DESC, createTime ASC, lastUpdateTime ASC；且只领 c
   await repo.insertJob(job('j_future', { partitionId: 1, createTime: 100 }));
   assert.equal(await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 50 }), null);
   assert.equal((await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 100 })).jobId, 'j_future');
+  await driver.close();
+});
+
+test('同一 traceId 串行：有运行中作业时后续不领取', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('a', { partitionId: 0, traceId: 'T', createTime: 1 }));
+  await repo.insertJob(job('b', { partitionId: 1, traceId: 'T', createTime: 1 }));
+  assert.equal((await repo.listJobs({ traceId: 'T', limit: 10 })).length, 2);
+  assert.equal((await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 10 })).jobId, 'a');
+  assert.equal(await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 10 }), null);
+  await repo.updateJob('a', { status: 1, lastUpdateTime: 10 });
+  assert.equal((await repo.claim({ topic: 'scheduler.jobs', partitionId: 1, machineId: 'm1', hostport: 'w:1', now: 10 })).jobId, 'b');
   await driver.close();
 });
 

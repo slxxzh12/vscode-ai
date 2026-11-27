@@ -740,7 +740,8 @@ onBeforeUnmount(() => {
         <label class="inline">{{ $t('sched.field.topic') }} <input :value="SCHED_QUEUE_TOPIC" disabled /></label>
         <label class="inline">{{ $t('sched.field.partition') }} <input type="number" min="0" v-model.number="form.partitionId" class="num" :placeholder="$t('sched.field.partition')" /></label>
         <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
-        <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" v-model.number="form.maxRunMilliSecond" class="num" /></label>
+        <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" min="0" max="3600000" v-model.number="form.maxRunMilliSecond" class="num" /></label>
+        <div class="dim">{{ $t('sched.field.max_run_hint') }}</div>
 
         <div class="modalacts">
           <button @click="showEditor = false">{{ $t('sched.cancel') }}</button>

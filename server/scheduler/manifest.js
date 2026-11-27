@@ -65,6 +65,7 @@ export function toManifest(task, dir, runtime = null) {
   if (task.runCwd) m.runCwd = toRel(task.runCwd, dir);
   if (task.partitionId !== null && task.partitionId !== undefined) m.partitionId = Number(task.partitionId);
   if (Number.isFinite(Number(task.weight))) m.weight = Number(task.weight);
+  if (task.traceId) m.traceId = String(task.traceId);
   if (task.type === 'shell') m.command = task.command;
   if (task.type === 'ai') {
     m.ai = { ...(task.ai || {}) };
@@ -90,6 +91,7 @@ export function fromManifest(obj, dir) {
   if (obj.runCwd) task.runCwd = toAbs(obj.runCwd, dir);
   if (obj.partitionId !== null && obj.partitionId !== undefined) task.partitionId = Number(obj.partitionId);
   if (Number.isFinite(Number(obj.weight))) task.weight = Number(obj.weight);
+  if (obj.traceId) task.traceId = String(obj.traceId);
   if (obj.type === 'shell') task.command = obj.command;
   if (obj.type === 'ai') {
     task.ai = { ...(obj.ai || {}) };

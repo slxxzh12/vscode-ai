@@ -924,7 +924,7 @@ function buildWorkspace({ paths, port }) {
       maxRunMilliSecond: 5 * 60 * 1000,
     });
     if (r && r.created) log.info('scheduler ensured auto docs update task');
-    scheduler.store.updateTask('auto_docs_update', { maxRunMilliSecond: 6 * 60 * 60 * 1000 });
+      scheduler.store.updateTask('auto_docs_update', { maxRunMilliSecond: 60 * 60 * 1000 });
   } catch (e) { log.warn('ensure auto docs update task failed', (e && e.message) || e); }
   scheduler.store.setRuntimeProvider((id) => ({
     nextRunAt: scheduler.engine.nextRunAtOf(id),

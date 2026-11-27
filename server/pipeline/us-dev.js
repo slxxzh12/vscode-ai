@@ -3,6 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { buildSpawnSpec } from '../scheduler/runner.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
+import { traceIdFromTitle } from '../scheduler/trace-id.js';
+import { clampMaxRun } from '../scheduler/limits.js';
 import { SchedulerJobStatus as S } from '@devflow/shared/scheduler';
 import { t } from '../i18n.js';
 import { createUsConfigStore } from './us-config.js';
@@ -71,9 +73,12 @@ function copyTaskLog(scheduler, taskId, jobId, logPath) {
 export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, timeoutMs, logPath, resumeSessionId }) {
   if (!scheduler?.store || !scheduler?.queue) return { ok: false, error: 'missing-scheduler' };
   const id = await resolveAiTaskId(scheduler, us);
+  const label = String(us).split(/[\\/]/).pop() || String(us);
+  const name = t('sched.pipeline.codegen_name', { us: label });
+  const traceId = traceIdFromTitle(name);
   let sid = resumeSessionId ? String(resumeSessionId) : '';
-  // 同一 US 重跑：优先复用该 US 上一条已结束 AI 作业记录的 agent 会话。
-  if (!sid) {
+  // 没有 traceId 时回退按 US 任务 id 取上次已结束作业的会话；有 traceId 由入队层按 traceId 续接。
+  if (!sid && !traceId) {
     try {
       const rows = await scheduler.queue.listJobs({ taskIds: [id], status: [S.SUCCESS, S.FAILED], limit: 20 });
       for (const row of rows) {
@@ -84,9 +89,8 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
       }
     } catch { /* 取不到历史会话按新会话执行 */ }
   }
-  const label = String(us).split(/[\\/]/).pop() || String(us);
   const input = {
-    name: t('sched.pipeline.codegen_name', { us: label }),
+    name,
     enabled: true,
     once: true,
     deleteAfter: Date.now() + AI_TASK_KEEP_MS,
@@ -96,7 +100,8 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
     ai: { source: 'prompt', prompt, ...(sid ? { sessionId: sid } : {}) },
     schedule: AI_TASK_SCHEDULE,
     onlyLocal: true,
-    maxRunMilliSecond: timeoutMs,
+    maxRunMilliSecond: clampMaxRun(timeoutMs),
+    traceId: traceId || undefined,
     // 去重：以「方案路径」作为唯一键。同一方案已入队/执行中时，队列不会再添加重复作业。
     uniqueKey: String(us),
   };

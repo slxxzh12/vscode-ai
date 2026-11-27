@@ -37,6 +37,17 @@ test('partitionId 校验与归一化', () => {
   assert.equal(store.updateTask(task.id, { partitionId: -1 }).error, 'partitionId invalid');
 });
 
+test('traceId 默认取标题 【...】；maxRun 最长 1 小时', () => {
+  const store = new SchedulerStore({ dir: tmpDir() });
+  const { task } = store.createTask(shellTask({ name: '任务【TR-1】', maxRunMilliSecond: 99999999 }));
+  assert.equal(task.traceId, 'TR-1');
+  assert.equal(task.maxRunMilliSecond, 3600000);
+  store.updateTask(task.id, { name: '任务【TR-2】' });
+  assert.equal(store.getTask(task.id).traceId, 'TR-2');
+  const plain = store.createTask(shellTask({ name: 'no-bracket' }));
+  assert.equal(plain.task.traceId, null);
+});
+
 test('ensureTask：固定 id 幂等创建，已存在则复用', () => {
   const dir = tmpDir();
   const store = new SchedulerStore({ dir });

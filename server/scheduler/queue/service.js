@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import { hashPartition } from './partition.js';
+import { traceIdFromTitle } from '../trace-id.js';
+import { clampMaxRun } from '../limits.js';
 import {
   SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SchedulerJobStatus as S,
 } from '@devflow/shared/scheduler';
 
-const DEFAULT_MS = { ai: 1800000, shell: 600000 };
-
 function maxRunFor(task) {
-  return Number(task.maxRunMilliSecond) > 0 ? Number(task.maxRunMilliSecond) : (DEFAULT_MS[task.type] || 600000);
+  return clampMaxRun(task.maxRunMilliSecond);
 }
 
 export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
@@ -20,6 +20,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
+      traceId: task.traceId || null,
     },
     trigger,
     scheduledAt: scheduledAt || null,
@@ -39,6 +40,20 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return n > 0 ? n : SCHED_PARTITION_COUNT_DEFAULT;
   }
 
+  async function previousSessionForTrace(traceId) {
+    if (!traceId) return '';
+    try {
+      const rows = await repo.listJobs({ topic, traceId, status: [S.SUCCESS, S.FAILED], limit: 20 });
+      for (const row of rows) {
+        let r = {};
+        try { r = JSON.parse(row.result || '{}'); } catch { r = {}; }
+        const sid = String(r.sessionId || r.ngaSessionId || '');
+        if (sid) return sid;
+      }
+    } catch { /* 查询失败按新会话执行 */ }
+    return '';
+  }
+
   async function enqueueTask(task, { trigger = 'schedule', scheduledAt = null, createIP = null, createMachineId = null, parentJobId = null, traceId = null, useUniqueKey = true, notBefore = null } = {}) {
     const count = await partitionCount();
     const hasNotBefore = notBefore !== null && notBefore !== undefined && notBefore !== '' && Number.isFinite(Number(notBefore));
@@ -51,6 +66,12 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     const partitionId = hasPartition && Number.isInteger(wanted) && wanted >= 0 && wanted < count
       ? wanted
       : hashPartition(topic, task.id, count);
+    const resolvedTraceId = traceId || task.traceId || traceIdFromTitle(task.name) || crypto.randomUUID();
+    let effectiveTask = task;
+    if (task.type === 'ai' && !(task.ai && task.ai.sessionId)) {
+      const sid = await previousSessionForTrace(resolvedTraceId);
+      if (sid) effectiveTask = { ...task, ai: { ...(task.ai || {}), sessionId: sid } };
+    }
     const job = {
       jobId: 'j_' + crypto.randomBytes(8).toString('hex'),
       parentJobId: parentJobId || null,
@@ -62,15 +83,15 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       activeKey: status === S.QUEUED ? uniqueKey : null,
       classname: 'scheduler.task',
       methodName: task.type,
-      paramStr: JSON.stringify(buildSnapshot(task, trigger, scheduledAt, createMachineId)),
+      paramStr: JSON.stringify(buildSnapshot(effectiveTask, trigger, scheduledAt, createMachineId)),
       result: null,
       status,
       weight: Number(task.weight) || 0,
       runtime: null,
-      maxRunMilliSecond: maxRunFor(task),
+      maxRunMilliSecond: maxRunFor(effectiveTask),
       createIP: createIP || null,
       workIP: null,
-      traceId: traceId || crypto.randomUUID(),
+      traceId: resolvedTraceId,
       createTime: at,
       lastUpdateTime: at,
       createMachineId: createMachineId || null,
@@ -127,6 +148,11 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   async function enqueueExternalJob(job = {}) {
     const at = Number(job.createTime) || now();
     const count = await partitionCount();
+    let externalName = '';
+    try {
+      const p = typeof job.paramStr === 'string' ? JSON.parse(job.paramStr) : job.paramStr;
+      externalName = p && p.task ? p.task.name : '';
+    } catch { externalName = ''; }
     const row = {
       jobId: job.jobId,
       parentJobId: job.parentJobId || null,
@@ -143,10 +169,10 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       status: Number.isInteger(job.status) ? job.status : S.RUNNING,
       weight: Number(job.weight) || 0,
       runtime: job.runtime ?? null,
-      maxRunMilliSecond: Number(job.maxRunMilliSecond) || 600000,
+      maxRunMilliSecond: clampMaxRun(job.maxRunMilliSecond),
       createIP: job.createIP || null,
       workIP: job.workIP || null,
-      traceId: job.traceId || crypto.randomUUID(),
+      traceId: job.traceId || traceIdFromTitle(externalName) || crypto.randomUUID(),
       createTime: at,
       lastUpdateTime: at,
       createMachineId: job.createMachineId || null,
