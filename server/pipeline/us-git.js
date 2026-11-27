@@ -94,6 +94,36 @@ export async function prepareUserBranch(cwd, user) {
   return { branch };
 }
 
+// 在目标分支（默认 master）上直接工作：确保本地切到 base 并快进到 origin/base，且工作区干净。
+// 不创建/切到用户分支；用户分支只在提交后由 pushToUserBranch 推送。
+export async function prepareWorkOnBase(cwd, { base = 'master' } = {}) {
+  const b = String(base || '').trim() || 'master';
+  const fetched = await run(cwd, ['fetch', 'origin']);
+  if (fetched.code !== 0) return { error: 'fetch-failed', message: fetched.stderr.trim() };
+  const head = await run(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const cur = head.code === 0 ? head.stdout.trim() : '';
+  if (cur !== b) {
+    const co = await run(cwd, ['checkout', b]);
+    if (co.code !== 0) return { error: 'checkout-failed', message: co.stderr.trim() };
+  }
+  const merged = await run(cwd, ['merge', '--ff-only', `origin/${b}`]);
+  if (merged.code !== 0) return { error: 'sync-failed', message: merged.stderr.trim() };
+  const status = await run(cwd, ['status', '--porcelain']);
+  if (status.stdout.trim()) return { error: 'dirty-worktree' };
+  return { workBranch: b };
+}
+
+// 不切换本地分支：直接把 fromBranch 的当前提交推到远端用户分支 origin/feature/<user>。
+export async function pushToUserBranch(cwd, fromBranch, user) {
+  const target = branchFor(user);
+  if (!target) return { error: 'missing-user-name' };
+  const src = String(fromBranch || '').trim();
+  if (!src) return { error: 'bad-args' };
+  const pushed = await run(cwd, ['push', 'origin', `${src}:${target}`]);
+  if (pushed.code !== 0) return { error: 'push-rejected', message: pushed.stderr.trim() };
+  return { ok: true, target };
+}
+
 export async function commitAll(cwd, message) {
   const status = await run(cwd, ['status', '--porcelain']);
   if (!status.stdout.trim()) return { commit: null };

@@ -27,13 +27,17 @@ export async function runOneUs({
     logFiles: [], commands: {}, startedAt: now(), finishedAt: null,
   };
 
-  const prepared = await git.prepareUserBranch(codeDir, user);
+  const prepared = git.prepareWorkOnBase
+    ? await git.prepareWorkOnBase(codeDir, { base: baseBranch })
+    : await git.prepareUserBranch(codeDir, user);
   if (prepared.error) {
     item.error = prepared.error;
     item.finishedAt = now();
     return item;
   }
-  item.branch = prepared.branch;
+  // 在目标分支（base，默认 master）上工作；用户分支只作为提交后的推送目标。
+  const workBranch = prepared.workBranch || baseBranch;
+  item.branch = (git.branchFor ? git.branchFor(user) : '') || prepared.branch || '';
 
   const collected = collectUsDocs(path.join(solutionDir, us));
   const files = Object.fromEntries(collected.docs.map((d) => [d.rel, d.text]));
@@ -45,7 +49,7 @@ export async function runOneUs({
   }
 
   const prompt = renderUsPrompt(template, {
-    us, branch: prepared.branch, base: baseBranch, cwd: codeDir, docs: collected.docs, commands,
+    us, branch: workBranch, base: baseBranch, cwd: codeDir, docs: collected.docs, commands,
   });
   const aiLog = path.join(logDir, 'ai.log');
   let aiOk = false;
@@ -85,8 +89,10 @@ export async function runOneUs({
     item.error = committed.error;
   } else {
     item.commit = committed.commit || null;
-    if (item.commit && git.pushBranch) {
-      const pushed = await git.pushBranch(codeDir, prepared.branch);
+    if (item.commit && (git.pushToUserBranch || git.pushBranch)) {
+      const pushed = git.pushToUserBranch
+        ? await git.pushToUserBranch(codeDir, workBranch, user)
+        : await git.pushBranch(codeDir, prepared.branch);
       if (!pushed.ok) item.error = pushed.error || 'push-failed';
       else item.status = ok && !item.error ? 'success' : 'failed';
     } else if (!item.error) {

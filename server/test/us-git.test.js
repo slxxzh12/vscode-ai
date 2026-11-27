@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   sanitizeBranchUser, branchFor, getGitUserName, prepareUserBranch, commitAll, pushBranch, detectRemoteDefault,
+  prepareWorkOnBase, pushToUserBranch,
 } from '../pipeline/us-git.js';
 
 function git(cwd, args) {
@@ -62,4 +63,21 @@ test('us-git：提交并推送分支', async () => {
   assert.equal(p.ok, true);
   const branches = execFileSync('git', ['branch'], { cwd: bare, encoding: 'utf8' });
   assert.match(branches, /feature\/zhangsan/);
+});
+
+test('us-git：在 master 上工作、不切用户分支，commit 后 push 到用户分支', async () => {
+  const { work, bare } = tempRepo();
+  const r = await prepareWorkOnBase(work, { base: 'master' });
+  assert.equal(r.workBranch, 'master');
+  assert.equal(git(work, ['rev-parse', '--abbrev-ref', 'HEAD']), 'master');
+  fs.writeFileSync(path.join(work, 'm.txt'), 'm');
+  const c = await commitAll(work, 'feat(US000003): demo');
+  assert.equal(c.commit.length, 40);
+  const p = await pushToUserBranch(work, 'master', 'zhangsan');
+  assert.equal(p.ok, true);
+  assert.equal(p.target, 'feature/zhangsan');
+  // 本地仍停留在 master：没有 checkout 到用户分支
+  assert.equal(git(work, ['rev-parse', '--abbrev-ref', 'HEAD']), 'master');
+  const remoteHead = execFileSync('git', ['rev-parse', 'feature/zhangsan'], { cwd: bare, encoding: 'utf8' }).trim();
+  assert.equal(remoteHead, c.commit);
 });

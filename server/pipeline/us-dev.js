@@ -84,6 +84,8 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
     schedule: AI_TASK_SCHEDULE,
     onlyLocal: true,
     maxRunMilliSecond: timeoutMs,
+    // 去重：以「方案路径」作为唯一键。同一方案已入队/执行中时，队列不会再添加重复作业。
+    uniqueKey: String(us),
   };
   const saved = scheduler.store.getTask(id)
     ? scheduler.store.updateTask(id, input)
@@ -99,9 +101,19 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
   } catch { jobId = ''; }
   if (!jobId) {
     const enq = await scheduler.queue.enqueueTask(saved.task, { trigger: 'pipeline', createMachineId: machineId || null });
-    if (!enq || enq.error || !enq.job) return { ok: false, error: `ai-enqueue-${enq?.error || 'failed'}` };
-    jobId = enq.job.jobId;
+    if (enq && enq.error === 'unique-conflict') {
+      // 同 uniqueKey（方案路径）的作业已在队列/执行中：复用它，不重复添加。
+      try {
+        const active = await scheduler.queue.listJobs({ taskIds: [saved.task.id], status: [0, 3, 4], limit: 1 });
+        if (Array.isArray(active) && active.length) jobId = active[0].jobId;
+      } catch { /* ignore */ }
+    } else if (!enq || enq.error || !enq.job) {
+      return { ok: false, error: `ai-enqueue-${enq?.error || 'failed'}` };
+    } else {
+      jobId = enq.job.jobId;
+    }
   }
+  if (!jobId) return { ok: false, error: 'ai-enqueue-no-job' };
   const deadline = Date.now() + Math.max(1000, Number(timeoutMs) || 0);
   while (Date.now() < deadline) {
     await sleep(AI_TASK_POLL_MS);
@@ -287,7 +299,7 @@ export function createUsDev({
               item.error = m.error || 'merge-failed';
             } else {
               item.mergeStatus = 'merged';
-              if (git.syncBranchToRemote) await git.syncBranchToRemote(codeDir, item.branch, m.base);
+              // 不在本地切换用户分支：合并后保持当前工作分支（base）不动。
             }
           } else if (!m.ok) {
             // 发起 PR 失败不改变“编码成功”，仅记录原因供人工处理

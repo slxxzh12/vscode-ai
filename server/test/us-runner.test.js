@@ -88,6 +88,33 @@ test('us-runner：构建失败提交 wip 并标记 failed', async () => {
   assert.equal(item.error, 'build-failed');
 });
 
+test('us-runner：在 master 上编码并把提交推到用户分支（不切用户分支）', async () => {
+  const f = fixtures();
+  const pushCalls = [];
+  let promptSeen = '';
+  const git = {
+    prepareWorkOnBase: async (_cwd, { base }) => { assert.equal(base, 'master'); return { workBranch: 'master' }; },
+    branchFor: (u) => `feature/${u}`,
+    commitAll: async () => ({ commit: 'c'.repeat(40) }),
+    pushToUserBranch: async (cwd, from, user) => {
+      pushCalls.push({ cwd, from, user });
+      return { ok: true, target: `feature/${user}` };
+    },
+  };
+  const runAi = async ({ prompt }) => { promptSeen = prompt; return { ok: true, exitCode: 0 }; };
+  const item = await runOneUs({
+    us: f.us, solutionDir: f.solutionDir, codeDir: f.codeDir, user: 'zhangsan',
+    logDir: f.logDir, runId: 'j_test', template, git,
+    exec: async () => ({ ok: true, exitCode: 0 }), runAi,
+  });
+  assert.equal(item.status, 'success');
+  assert.equal(item.branch, 'feature/zhangsan');
+  assert.equal(pushCalls.length, 1);
+  assert.equal(pushCalls[0].from, 'master');
+  assert.equal(pushCalls[0].user, 'zhangsan');
+  assert.match(promptSeen, /B=master/);
+});
+
 test('us-runner：缺少 build 命令直接失败，不调用 AI', async () => {
   const f = fixtures();
   fs.writeFileSync(path.join(f.solutionDir, f.us, 'pipeline.json'), '{"test":"npm test"}');
