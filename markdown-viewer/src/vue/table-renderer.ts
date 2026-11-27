@@ -4,10 +4,30 @@ import en from 'element-plus/es/locale/lang/en';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import type { MarkdownLocale, MarkdownMessages } from '../core/i18n';
 
-export type TableData = { headers: string[]; rows: string[][] };
+export type SrcRange = { from: number; to: number };
+
+export type TableData = {
+  headers: string[];
+  rows: string[][];
+  cellRanges: { header: (SrcRange | null)[]; rows: (SrcRange | null)[][] };
+};
 
 export interface TableRenderer {
   (host: HTMLElement, data: TableData): { dispose(): void };
+}
+
+function readRange(el: Element): SrcRange | null {
+  const from = el.getAttribute('data-src-from');
+  const to = el.getAttribute('data-src-to');
+  if (from == null || to == null) return null;
+  const f = Number(from);
+  const t = Number(to);
+  if (!Number.isFinite(f) || !Number.isFinite(t)) return null;
+  return { from: f, to: t };
+}
+
+function rangeAttrs(r: SrcRange | null | undefined): Record<string, string> {
+  return r ? { 'data-src-from': String(r.from), 'data-src-to': String(r.to) } : {};
 }
 
 function isPlainCell(node: Element): node is HTMLTableCellElement {
@@ -63,16 +83,19 @@ export function extractTable(table: HTMLTableElement): TableData | null {
   const cells = Array.from(headRow.children);
   if (!cells.length || !cells.every(isPlainCell)) return null;
   const headers = cells.map((c) => c.innerHTML.trim());
+  const headerRanges = cells.map(readRange);
 
   const bodyRows = Array.from(table.querySelectorAll('tbody tr'));
   if (!bodyRows.length) return null;
   const rows: string[][] = [];
+  const rowRanges: (SrcRange | null)[][] = [];
   for (const tr of bodyRows) {
     const tds = Array.from(tr.children);
     if (tds.length !== headers.length || !tds.every(isPlainCell)) return null;
     rows.push(tds.map((c) => c.innerHTML.trim()));
+    rowRanges.push(tds.map(readRange));
   }
-  return { headers, rows };
+  return { headers, rows, cellRanges: { header: headerRanges, rows: rowRanges } };
 }
 
 function localeFor(locale: MarkdownLocale, messages: MarkdownMessages) {
@@ -90,15 +113,18 @@ const TableHost = defineComponent({
   props: {
     headers: { type: Array as PropType<string[]>, required: true },
     rows: { type: Array as PropType<string[][]>, required: true },
+    cellRanges: { type: Object as PropType<TableData['cellRanges']>, required: true },
     locale: { type: Object as PropType<typeof zhCn>, required: true },
   },
   setup(props) {
     const data = computed(() =>
-      props.rows.map((cells) => {
+      props.rows.map((cells, ri) => {
         const obj: Record<string, string> = {};
         cells.forEach((cell, i) => {
           obj[`c${i}`] = cell;
         });
+        // ElTable 会把行对象包成响应式代理，用原对象做 WeakMap 键会失效；挂行号字符串最稳。
+        obj.__ri = String(ri);
         return obj;
       }),
     );
@@ -137,9 +163,11 @@ const TableHost = defineComponent({
                   filterPlacement: 'bottom-end',
                 },
                 {
-                  header: () => h('span', { innerHTML: label }),
-                  default: ({ row }: { row: Record<string, string> }) =>
-                    h('span', { innerHTML: row[`c${i}`] ?? '' }),
+                  header: () => h('span', { innerHTML: label, ...rangeAttrs(props.cellRanges.header[i]) }),
+                  default: ({ row }: { row: Record<string, string> }) => {
+                    const ri = Number(row.__ri);
+                    return h('span', { innerHTML: row[`c${i}`] ?? '', ...rangeAttrs(props.cellRanges.rows[ri]?.[i]) });
+                  },
                 },
               );
             }),

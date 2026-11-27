@@ -96,6 +96,116 @@ function parseImageSize(text) {
   return Object.keys(out).length ? out : null;
 }
 
+// —— 源码偏移（sourcePos）：给渲染结果打绝对字符偏移，供分栏编辑做 DOM↔源码映射 ——
+const SOURCE_POS_BLOCK_OPEN = new Set([
+  'paragraph_open',
+  'heading_open',
+  'blockquote_open',
+  'bullet_list_open',
+  'ordered_list_open',
+  'list_item_open',
+  'table_open',
+  'thead_open',
+  'tbody_open',
+  'tr_open',
+]);
+
+function lineStartOffsets(src) {
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) {
+    if (src.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function unescapedPipeIndices(text) {
+  const out = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '|') continue;
+    let backslashes = 0;
+    for (let j = i - 1; j >= 0 && text[j] === '\\'; j--) backslashes++;
+    if (backslashes % 2 === 1) continue;
+    out.push(i);
+  }
+  return out;
+}
+
+function trimRange(text, from, to) {
+  while (from < to && /\s/.test(text[from])) from++;
+  while (to > from && /\s/.test(text[to - 1])) to--;
+  return { from, to };
+}
+
+// 解析单行表格的每个单元格内容范围（相对行首），跳过转义 `\|` 与首尾装饰竖线
+function cellRangesInLine(src, lineFrom, lineTo) {
+  const text = src.slice(lineFrom, lineTo);
+  const pipes = unescapedPipeIndices(text);
+  if (!pipes.length) return null;
+  const first = pipes[0];
+  const last = pipes[pipes.length - 1];
+  const leading = text.slice(0, first).trim() === '';
+  const trailing = text.slice(last + 1).trim() === '';
+  const startPos = leading ? first : -1;
+  const endPos = trailing ? last : text.length;
+  const bounds = [startPos];
+  for (const p of pipes) if (p > startPos && p < endPos) bounds.push(p);
+  bounds.push(endPos);
+  const ranges = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const r = trimRange(text, bounds[i] + 1, bounds[i + 1]);
+    ranges.push({ from: lineFrom + r.from, to: lineFrom + r.to });
+  }
+  return ranges;
+}
+
+function installSourcePos(md) {
+  md.core.ruler.push('df_source_pos', (state) => {
+    const opt = state.env && state.env.opt;
+    if (!opt || !opt.sourcePos) return;
+    const src = state.src;
+    const starts = lineStartOffsets(src);
+    const lineCount = starts.length;
+    const lineEnd = (i) => (i < lineCount ? starts[i] : src.length);
+    const tokens = state.tokens;
+
+    for (const tk of tokens) {
+      if (!tk.map || tk.hidden) continue;
+      const t = tk.type;
+      const isBlockOpen = SOURCE_POS_BLOCK_OPEN.has(t);
+      const isLeaf = t === 'fence' || t === 'code_block' || t === 'hr' || t === 'html_block';
+      if (!isBlockOpen && !isLeaf) continue;
+      tk.attrSet('data-src-from', String(starts[tk.map[0]]));
+      tk.attrSet('data-src-to', String(lineEnd(tk.map[1])));
+    }
+
+    // 表格单元格：tr_open.map 给出各自行号，按未转义 `|` 拆分出每格内容范围
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].type !== 'table_open' || !tokens[i].map) continue;
+      let rowLine = tokens[i].map[0];
+      let colIdx = 0;
+      let ranges = null;
+      for (let j = i + 1; j < tokens.length; j++) {
+        const t = tokens[j];
+        if (t.type === 'table_close') break;
+        if (t.type === 'tr_open') {
+          rowLine = t.map ? t.map[0] : rowLine;
+          colIdx = 0;
+          ranges = null;
+          continue;
+        }
+        if (t.type !== 'th_open' && t.type !== 'td_open') continue;
+        if (!ranges) ranges = cellRangesInLine(src, starts[rowLine], lineEnd(rowLine + 1));
+        const r = ranges && ranges[colIdx];
+        if (r) {
+          t.attrSet('data-src-from', String(r.from));
+          t.attrSet('data-src-to', String(r.to));
+        }
+        colIdx++;
+      }
+    }
+  });
+}
+
 export function createMarkdown(opts = {}) {
   const md = new MarkdownIt({ html: opts.html === true, linkify: true, highlight: highlightCode });
   md.core.ruler.after('inline', 'df_image_size', (state) => {
@@ -188,6 +298,7 @@ export function createMarkdown(opts = {}) {
     }
     return defaultFence(tokens, idx, options, env, self);
   };
+  installSourcePos(md);
   return md;
 }
 

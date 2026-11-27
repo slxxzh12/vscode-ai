@@ -12,6 +12,7 @@ import type { DocSource, DocReadResult } from '../tools/doc/docSource';
 import { t, locale } from '../i18n';
 import { isMarkdownFile, renderMarkdown, printMarkdown, collectAssetRefs } from '../markdown';
 import { enhanceMarkdown, disposeMarkdown } from '../markdown-enhance';
+import { useDocSync } from '../md-sync/useDocSync';
 import { makeReadAsset } from '../markdownAssets';
 import { splitMarkdownSlides } from '../markdownSlides';
 import { extractStyleBlocks, type MarkdownStyleBlock } from '@devflow/shared/markdown-css';
@@ -100,7 +101,7 @@ const canCurl = computed(() => kind.value === 'text' && status.value === 'ok' &&
 const isYaml = computed(() => ['yml', 'yaml'].includes(ext.value));
 const isCurlFile = computed(() => ['http', 'rest', 'curl'].includes(ext.value));
 const isCsv = computed(() => ext.value === 'csv');
-type ViewMode = 'preview' | 'code' | 'visual' | 'curl' | 'table';
+type ViewMode = 'preview' | 'code' | 'visual' | 'curl' | 'table' | 'split';
 function defaultMode(): ViewMode {
   if (isCsv.value) return 'table';
   if (isMarkdownFile(props.name) || isHtmlFile.value) return 'preview';
@@ -108,7 +109,7 @@ function defaultMode(): ViewMode {
   return 'code';
 }
 const viewMode = ref<ViewMode>(defaultMode());
-const showEditor = computed(() => kind.value === 'text' && viewMode.value === 'code');
+const showEditor = computed(() => kind.value === 'text' && (viewMode.value === 'code' || viewMode.value === 'split'));
 
 const status = ref<'loading' | 'ok' | 'error'>('loading');
 const errMsg = ref('');
@@ -139,6 +140,37 @@ const dirty = ref(false);
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle');
 const saveMsg = ref('');
 let disposed = false;
+
+// —— 分栏编辑：预览 + 源码并排，双向联动 ——
+const mdScrollRef = ref<HTMLDivElement | null>(null);
+const bodyRef = ref<HTMLDivElement | null>(null);
+const splitRatio = ref(0.5);
+const syncAutoScroll = ref(true);
+let splitDragging = false;
+let splitPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+const docSync = useDocSync({
+  preview: () => mdScrollRef.value,
+  view: () => view,
+  active: () => viewMode.value === 'split',
+  autoScroll: syncAutoScroll,
+});
+function onSplitDragDown(ev: MouseEvent) {
+  ev.preventDefault();
+  splitDragging = true;
+  window.addEventListener('mousemove', onSplitDragMove);
+  window.addEventListener('mouseup', onSplitDragUp);
+}
+function onSplitDragMove(ev: MouseEvent) {
+  if (!splitDragging || !bodyRef.value) return;
+  const rect = bodyRef.value.getBoundingClientRect();
+  const ratio = (ev.clientX - rect.left) / Math.max(1, rect.width);
+  splitRatio.value = Math.min(0.75, Math.max(0.25, ratio));
+}
+function onSplitDragUp() {
+  splitDragging = false;
+  window.removeEventListener('mousemove', onSplitDragMove);
+  window.removeEventListener('mouseup', onSplitDragUp);
+}
 
 // —— 底部常驻状态栏：最近一次工具反馈（保存状态单独在最左）——
 const toolMsg = ref('');
@@ -339,11 +371,13 @@ function mountEditor(doc: string) {
       ...(lang ? [lang] : []),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) docChanged();
+        if (u.selectionSet && viewMode.value === 'split') docSync.onEditorSelection(u.state.selection.main.head);
         if (u.selectionSet && b64Open.value) refreshB64Encode();
       }),
     ],
     parent: editorHost.value,
   });
+  docSync.attachEditor(view);
 }
 watch(isDark, () => {
   if (!view) return;
@@ -482,7 +516,8 @@ async function renderMdContent(text: string, extraStyleBlocks?: MarkdownStyleBlo
 async function applyPreview() {
   const seq = ++previewSeq;
   mdErr.value = '';
-  if (viewMode.value !== 'preview' || status.value !== 'ok') { previewPending.value = false; return; }
+  if ((viewMode.value !== 'preview' && viewMode.value !== 'split') || status.value !== 'ok') { previewPending.value = false; return; }
+  docSync.setActive(null);
   previewPending.value = hasMermaidFence(raw.value);
   try {
     props.source.releaseMarkdownAssets?.();
@@ -496,6 +531,7 @@ async function applyPreview() {
       fileDir: fileDirOf(props.path),
       assetMap,
       html: true,
+      sourcePos: isMd.value,
     });
   } catch (e: any) {
     previewPending.value = false;
@@ -504,6 +540,7 @@ async function applyPreview() {
   }
   await nextTick();
   if (seq !== previewSeq) return;
+  docSync.attachPreview(mdScrollRef.value);
   const body = mdBodyRef.value;
   if (!body) { previewPending.value = false; return; }
   try {
@@ -569,7 +606,13 @@ function closePpt(restore = true) { ppt?.close(restore); }
 function togglePpt() { if (pptOpen.value) closePpt(); else openPpt(); }
 function prevSlide() { ppt?.prev(); }
 function nextSlide() { ppt?.next(); }
-watch(raw, () => { if (pptOpen.value) ppt?.refresh(); });
+watch(raw, () => {
+  if (pptOpen.value) ppt?.refresh();
+  if (viewMode.value === 'split' && isMd.value && status.value === 'ok') {
+    if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
+    splitPreviewTimer = setTimeout(() => { void applyPreview(); }, 200);
+  }
+});
 
 // 找出文档中关键词的全部位置（整串匹配，长度 < 2 忽略）；供黄色高亮。
 function locateRanges(doc: string, q: string, caseSensitive: boolean): { from: number; to: number }[] {
@@ -969,8 +1012,17 @@ async function formatDoc() {
 watch(() => [props.source, props.path], () => { closePpt(false); void load(); }, { immediate: true });
 watch(viewMode, (m) => {
   applyPreview();
-  if (m === 'code') { nextTick(() => { mountEditor(raw.value); requestMeasure(); }); }
-  else { flush(); }   // 切到预览前先把编辑落盘
+  if (m === 'code' || m === 'split') {
+    nextTick(() => {
+      mountEditor(raw.value);
+      docSync.attachEditor(view);
+      requestMeasure();
+      docSync.attachPreview(mdScrollRef.value);
+    });
+  } else {
+    if (splitPreviewTimer) { clearTimeout(splitPreviewTimer); splitPreviewTimer = null; }
+    flush();   // 切到预览前先把编辑落盘
+  }
 });
 watch([status, viewMode], applyPreview);
 
@@ -984,6 +1036,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   if (ppt) { ppt.destroy(); ppt = null; }
+  docSync.dispose();
+  onSplitDragUp();
+  if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
   window.removeEventListener('keydown', onGlobalKey);
   mdBodyRef.value?.removeEventListener('df-edit-flowchart', onEditFlowchart);
   unbindTools?.();
@@ -1014,8 +1069,12 @@ onBeforeUnmount(() => {
           <button class="fmt-btn" :disabled="status === 'loading'" :title="$t('fp.refresh')" @click="reload">{{ $t('fp.refresh') }}</button>
           <div v-if="hasPreviewToggle" class="seg">
             <button type="button" :class="{ on: viewMode === 'preview' }" @click="viewMode = 'preview'">{{ $t('fp.preview') }}</button>
+            <button v-if="isMd" type="button" :class="{ on: viewMode === 'split' }" @click="viewMode = 'split'">{{ $t('fp.view.split') }}</button>
             <button type="button" :class="{ on: viewMode === 'code' }" @click="viewMode = 'code'">{{ isHtmlFile ? $t('fp.source') : $t('fp.code') }}</button>
           </div>
+          <label v-if="isMd && viewMode === 'split'" class="synctoggle" :title="$t('fp.split.autoscroll')">
+            <input type="checkbox" v-model="syncAutoScroll" /><span>{{ $t('fp.split.autoscroll') }}</span>
+          </label>
           <div v-else-if="isYaml" class="seg">
             <button type="button" :class="{ on: viewMode === 'visual' }" @click="viewMode = 'visual'">{{ $t('fp.view.visual') }}</button>
             <button type="button" :class="{ on: viewMode === 'code' }" @click="viewMode = 'code'">{{ $t('fp.code') }}</button>
@@ -1077,19 +1136,23 @@ onBeforeUnmount(() => {
           <button v-if="capReveal" class="fmt-btn binbtn" @click="revealInExplorer()">{{ $t('fp.reveal') }}</button>
         </div>
         <template v-else>
-        <div v-show="viewMode === 'preview'" class="pane">
-          <div v-if="isMd" class="scroll">
-            <div v-if="mdErr" class="note err">{{ mdErr }}</div>
-            <div v-show="!mdErr" ref="mdBodyRef" class="md-body" :data-df-pending="previewPending ? '1' : null" v-html="mdHtml" @click="onMdBodyClick" />
+        <div class="body" :class="{ 'body-split': viewMode === 'split' }" ref="bodyRef"
+          :style="{ '--split-left': splitRatio, '--split-right': 1 - splitRatio }">
+          <div v-show="viewMode === 'preview' || viewMode === 'split'" class="pane">
+            <div v-if="isMd" class="scroll" ref="mdScrollRef">
+              <div v-if="mdErr" class="note err">{{ mdErr }}</div>
+              <div v-show="!mdErr" ref="mdBodyRef" class="md-body" :data-df-pending="previewPending ? '1' : null" v-html="mdHtml" @click="onMdBodyClick" />
+            </div>
+            <iframe v-else-if="isHtmlFile" class="html-frame" :srcdoc="raw" sandbox="allow-scripts allow-modals" />
           </div>
-          <iframe v-else-if="isHtmlFile" class="html-frame" :srcdoc="raw" sandbox="allow-scripts allow-modals" />
+          <div v-show="viewMode === 'split'" class="splitter" :title="$t('fp.split.drag')" @mousedown="onSplitDragDown" />
+          <div v-show="showEditor" ref="editorHost" class="editor" />
+          <div v-if="isCsv && viewMode === 'table' && status === 'ok' && !isBinary" class="csv-pane">
+            <CsvTable :text="raw" />
+          </div>
+          <CurlView v-if="viewMode === 'curl' && status === 'ok' && !isBinary" project-id="" :path="path" :text="raw" @update:text="applyExternalText" />
+          <YamlView v-else-if="viewMode === 'visual' && status === 'ok' && !isBinary" :text="raw" @update:text="applyExternalText" />
         </div>
-        <div v-if="isCsv && viewMode === 'table' && status === 'ok' && !isBinary" class="csv-pane">
-          <CsvTable :text="raw" />
-        </div>
-        <div v-show="showEditor" ref="editorHost" class="editor" />
-        <CurlView v-if="viewMode === 'curl' && status === 'ok' && !isBinary" project-id="" :path="path" :text="raw" @update:text="applyExternalText" />
-        <YamlView v-else-if="viewMode === 'visual' && status === 'ok' && !isBinary" :text="raw" @update:text="applyExternalText" />
 
         <Base64Panel v-if="b64Open && status === 'ok'" ref="b64Panel" :get-text="currentText" />
 
@@ -1269,6 +1332,21 @@ onBeforeUnmount(() => {
 .seg { display: flex; gap: 2px; background: var(--bg2); border: 1px solid var(--bd3); border-radius: 4px; padding: 1px; }
 .seg button { background: transparent; border: none; color: var(--tx3); font-size: 11px; padding: 2px 10px; cursor: pointer; border-radius: 3px; }
 .seg button.on { background: var(--ac); color: var(--onac); }
+.synctoggle { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--tx3); cursor: pointer; white-space: nowrap; user-select: none; }
+.synctoggle input { margin: 0; }
+.body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.body-split { flex-direction: row; }
+.body-split > .pane, .body-split > .editor { min-width: 0; }
+.body-split > .pane { flex: var(--split-left, 0.5) 1 0; }
+.body-split > .editor { flex: var(--split-right, 0.5) 1 0; }
+.splitter { flex: none; width: 6px; cursor: col-resize; background: var(--bd); touch-action: none; }
+.splitter:hover { background: color-mix(in srgb, var(--ac) 55%, var(--bd)); }
+.md-body :deep(.df-src-active) { outline: 2px solid color-mix(in srgb, var(--ac) 65%, transparent); outline-offset: 1px; border-radius: 3px; transition: outline-color .12s; }
+@media (max-width: 720px) {
+  .body.body-split { flex-direction: column; }
+  .body-split > .pane, .body-split > .editor { flex: 1 1 0; }
+  .splitter { display: none; }
+}
 .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .csv-pane { flex: 1; min-height: 0; display: flex; }
 .scroll { flex: 1; overflow: auto; min-height: 0; padding: 14px 20px 40px; position: relative; contain: layout paint; }

@@ -17,6 +17,8 @@ export interface MarkdownOptions {
   assetMap?: Map<string, string>;
   // 默认渲染原始 HTML（经 DOMPurify 消毒）；显式传 false 时按纯文本转义。
   html?: boolean;
+  // 给渲染结果注入 data-src-from/to（分栏编辑用于 DOM↔源码联动）；默认关。
+  sourcePos?: boolean;
   extraStyleBlocks?: MarkdownStyleBlock[];
 }
 
