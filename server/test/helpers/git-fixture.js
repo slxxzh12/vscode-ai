@@ -20,6 +20,18 @@ export function commit(repo, msg, iso) {
   execFileSync('git', ['-C', repo, 'commit', '-q', '-m', msg], { env, windowsHide: true });
 }
 
+// 以指定作者/时间提交（用于按人归属测试）。
+export function commitAs(repo, msg, iso, name, email) {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email,
+    GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso,
+  };
+  execFileSync('git', ['-C', repo, 'add', '-A'], { env, windowsHide: true });
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', msg], { env, windowsHide: true });
+}
+
 export function makeRepo() {
   const repo = tmpDir();
   git(repo, ['init', '-q']);
