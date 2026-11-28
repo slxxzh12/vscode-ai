@@ -19,12 +19,13 @@ class FakeSocket {
   emitClose() { this.readyState = 3; this.fire('close'); }
 }
 
-function makeHook() {
+function makeHook(extra: Record<string, any> = {}) {
   const sockets: FakeSocket[] = [];
   const term = useTerminal({
     url: () => 'ws://t/ws',
     wsFactory: (u: string) => { const s = new FakeSocket(u); sockets.push(s); return s; },
     retryBaseMs: 50, maxRetryMs: 100,
+    ...extra,
   });
   return { term, sockets };
 }
@@ -159,5 +160,67 @@ describe('useTerminal', () => {
     expect(ws.sent.at(-1)).toMatchObject({ type: C2S.INPUT, data: 'other\r', sessionId: 's2' });
     hook.term.resize(120, 40);
     expect(ws.sent.at(-1)).toMatchObject({ type: C2S.RESIZE, cols: 120, rows: 40 });
+  });
+
+  it('心跳：定时发 PING，收到 PONG 不重连', () => {
+    const h = makeHook({ heartbeatMs: 100, pongTimeoutMs: 50 });
+    h.term.connect();
+    const ws = h.sockets[0];
+    ws.emitOpen();
+    vi.advanceTimersByTime(100);
+    expect(ws.sent.some((m) => m.type === C2S.PING)).toBe(true);
+    ws.emitMessage({ type: S2C.PONG });
+    vi.advanceTimersByTime(50);
+    expect(h.sockets.length).toBe(1);
+    h.term.disconnect();
+  });
+
+  it('心跳：没收到 PONG 判定断线并重连', () => {
+    const h = makeHook({ heartbeatMs: 100, pongTimeoutMs: 50, retryBaseMs: 10, maxRetryMs: 10 });
+    h.term.connect();
+    const ws0 = h.sockets[0];
+    ws0.emitOpen();
+    vi.advanceTimersByTime(100);
+    expect(ws0.sent.some((m) => m.type === C2S.PING)).toBe(true);
+    vi.advanceTimersByTime(50);
+    expect(ws0.closed).toBe(true);
+    vi.advanceTimersByTime(10);
+    expect(h.sockets.length).toBe(2);
+    h.term.disconnect();
+  });
+
+  it('网络恢复（online）时立即重连', () => {
+    const listeners: Record<string, ((e: any) => void)[]> = {};
+    const win = {
+      addEventListener(t: string, f: any) { (listeners[t] ||= []).push(f); },
+      removeEventListener(t: string, f: any) { listeners[t] = (listeners[t] || []).filter((x) => x !== f); },
+      fire(t: string) { (listeners[t] || []).forEach((f) => f({})); },
+    };
+    const doc = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
+    const h = makeHook({ win, doc });
+    h.term.connect();
+    h.sockets[0].emitOpen();
+    h.sockets[0].emitClose();
+    expect(h.term.state.status).toBe('reconnecting');
+    win.fire('online');
+    expect(h.sockets.length).toBe(2);
+    h.term.disconnect();
+  });
+
+  it('页面回到前台（visible）时立即探活发 PING', () => {
+    const docListeners: Record<string, ((e: any) => void)[]> = {};
+    const doc = {
+      visibilityState: 'visible',
+      addEventListener(t: string, f: any) { (docListeners[t] ||= []).push(f); },
+      removeEventListener(t: string, f: any) { docListeners[t] = (docListeners[t] || []).filter((x) => x !== f); },
+      fire(t: string) { (docListeners[t] || []).forEach((f) => f({})); },
+    };
+    const h = makeHook({ win: null, doc });
+    h.term.connect();
+    const ws = h.sockets[0];
+    ws.emitOpen();
+    doc.fire('visibilitychange');
+    expect(ws.sent.some((m) => m.type === C2S.PING)).toBe(true);
+    h.term.disconnect();
   });
 });

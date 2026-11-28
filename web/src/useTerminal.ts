@@ -10,6 +10,11 @@ export interface UseTerminalOptions {
   wsFactory?: (url: string) => any;
   retryBaseMs?: number;
   maxRetryMs?: number;
+  heartbeatMs?: number;                                   // 应用层心跳间隔（0 关闭）
+  pongTimeoutMs?: number;                                 // 发出 PING 后等 PONG 的超时，超时即判定断线
+  bindWindowEvents?: boolean;                             // 是否监听 online/visibilitychange/focus（默认开）
+  win?: any;                                              // 可注入的 window（测试用）
+  doc?: any;                                              // 可注入的 document（测试用）
   onStatusChange?: (s: ConnStatus) => void;
 }
 
@@ -20,6 +25,8 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
   const wsFactory = opts.wsFactory || ((u: string) => new WebSocket(u));
   const retryBaseMs = opts.retryBaseMs ?? 1000;
   const maxRetryMs = opts.maxRetryMs ?? 10000;
+  const heartbeatMs = opts.heartbeatMs ?? 15000;
+  const pongTimeoutMs = opts.pongTimeoutMs ?? 8000;
 
   const state = reactive({
     status: 'idle' as ConnStatus,
@@ -32,6 +39,11 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
   let manualClose = false;
   let retry = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let hbTimer: ReturnType<typeof setInterval> | null = null;
+  let pongTimer: ReturnType<typeof setTimeout> | null = null;
+  let eventsBound = false;
+  let evWin: any = null;
+  let evDoc: any = null;
   const handlers = new Map<string, Set<Handler>>();
   let listResolve: ((s: SessionSummary[]) => void) | null = null;
   let createdResolve: ((s: SessionSummary) => void) | null = null;
@@ -50,19 +62,98 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
   }
   function flushOutbox() { while (outbox.length) { const m = outbox.shift(); if (ws && ws.readyState === WS_OPEN) ws.send(JSON.stringify(m)); } }
 
+  // —— 心跳：发 PING，等 PONG；超时说明连接半死（半开/网络断但没收到 close），主动重连 ——
+  function markAlive() { if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; } }
+  function heartbeatTick() {
+    if (!ws || ws.readyState !== WS_OPEN) return;
+    send(C2S.PING);
+    if (pongTimer) clearTimeout(pongTimer);
+    pongTimer = setTimeout(() => {
+      pongTimer = null;
+      if (ws && ws.readyState === WS_OPEN) dropAndReconnect();
+    }, pongTimeoutMs);
+  }
+  function startHeartbeat() {
+    stopHeartbeat();
+    if (heartbeatMs > 0) hbTimer = setInterval(heartbeatTick, heartbeatMs);
+  }
+  function stopHeartbeat() {
+    if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+    if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+  }
+
+  // —— 重连调度 ——
+  function scheduleReconnect() {
+    if (manualClose) return;
+    const delay = Math.min(retryBaseMs * 2 ** retry, maxRetryMs);
+    retry += 1;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
+  }
+  function dropAndReconnect() {
+    stopHeartbeat();
+    const sock = ws;
+    ws = null;
+    if (sock) { try { sock.close(); } catch { /* ignore */ } }
+    if (manualClose) return;
+    setStatus('reconnecting');
+    scheduleReconnect();
+  }
+
+  // —— 页面事件兜底：网络恢复/切回前台/聚焦时，若未连上就重连，已连上就立即探活 ——
+  function resolveTargets() {
+    if (opts.bindWindowEvents === false) return { win: null, doc: null };
+    const win = opts.win !== undefined ? opts.win : (typeof window !== 'undefined' ? window : null);
+    const doc = opts.doc !== undefined ? opts.doc : (typeof document !== 'undefined' ? document : null);
+    return { win, doc };
+  }
+  function nudge() {
+    if (manualClose) return;
+    if (!ws || ws.readyState !== WS_OPEN) { connect(); return; }
+    heartbeatTick();
+  }
+  function onOnline() { if (manualClose) return; retry = 0; nudge(); }
+  function onFocus() { nudge(); }
+  function onVisible() {
+    if (evDoc && (evDoc.visibilityState === 'hidden' || evDoc.hidden === true)) return;
+    nudge();
+  }
+  function bindEvents() {
+    if (eventsBound) return;
+    const { win, doc } = resolveTargets();
+    if (!win && !doc) return;
+    eventsBound = true;
+    evWin = win;
+    evDoc = doc;
+    win?.addEventListener?.('online', onOnline);
+    win?.addEventListener?.('focus', onFocus);
+    doc?.addEventListener?.('visibilitychange', onVisible);
+  }
+  function unbindEvents() {
+    if (!eventsBound) return;
+    try {
+      evWin?.removeEventListener?.('online', onOnline);
+      evWin?.removeEventListener?.('focus', onFocus);
+      evDoc?.removeEventListener?.('visibilitychange', onVisible);
+    } catch { /* ignore */ }
+    eventsBound = false;
+    evWin = null;
+    evDoc = null;
+  }
+
   function onOpen() {
     retry = 0;
     setStatus('open');
     flushOutbox();
     send(C2S.LIST);
     if (state.activeSessionId) send(C2S.START, { sessionId: state.activeSessionId });
+    startHeartbeat();
   }
   function onClose() {
+    stopHeartbeat();
     setStatus(manualClose ? 'closed' : 'reconnecting');
     if (manualClose) return;
-    const delay = Math.min(retryBaseMs * 2 ** retry, maxRetryMs);
-    retry += 1;
-    retryTimer = setTimeout(() => { connect(); }, delay);
+    scheduleReconnect();
   }
   function onMessage(raw: string) {
     let msg: any;
@@ -103,20 +194,32 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
   }
 
   function connect() {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws && (ws.readyState === WS_CONNECTING || ws.readyState === WS_OPEN)) return;
     manualClose = false;
     setStatus('connecting');
-    ws = wsFactory(url());
-    ws.addEventListener('open', onOpen);
-    ws.addEventListener('message', (e: any) => onMessage(e.data));
-    ws.addEventListener('close', onClose);
-    ws.addEventListener('error', () => { /* close 会触发重连 */ });
+    bindEvents();
+    const sock = wsFactory(url());
+    ws = sock;
+    sock.addEventListener('open', () => { if (ws !== sock) return; onOpen(); });
+    sock.addEventListener('message', (e: any) => { if (ws !== sock) return; markAlive(); onMessage(e.data); });
+    sock.addEventListener('close', () => { if (ws !== sock) return; ws = null; onClose(); });
+    sock.addEventListener('error', () => { /* close 会触发重连 */ });
   }
 
   return {
     state,
     connect,
-    disconnect() { manualClose = true; outbox.length = 0; if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } if (ws) { try { ws.close(); } catch { /* noop */ } } },
+    disconnect() {
+      manualClose = true;
+      outbox.length = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      stopHeartbeat();
+      unbindEvents();
+      const sock = ws;
+      ws = null;
+      if (sock) { try { sock.close(); } catch { /* noop */ } }
+    },
     send,
     on(type: string, h: Handler): () => void {
       let s = handlers.get(type);
