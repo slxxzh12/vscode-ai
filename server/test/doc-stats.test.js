@@ -56,6 +56,25 @@ test('collectDocStats 非 git 目录只标记该类别失败，不影响其它�
   assert.equal(r.entries.length, 1);
 });
 
+test('collectDocStats 方案类：一层/两层布局归并为 US 条目，作者取首次新增提交', async () => {
+  const repo = makeRepo();
+  const dir = path.join(repo, 'docs', 'version');
+  fs.mkdirSync(path.join(dir, 'US000001-20260901-A'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'US000001-20260901-A', 'README.md'), 'x');
+  fs.writeFileSync(path.join(dir, 'US000001-20260901-A', '01.md'), 'x');
+  commitAs(repo, 'us1', '2026-09-02T10:00:00', 'Ann', 'ann@x');
+  fs.mkdirSync(path.join(dir, 'F0001-特性', 'US000002-20260903-B'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'F0001-特性', 'US000002-20260903-B', 'README.md'), 'x');
+  commitAs(repo, 'us2', '2026-09-04T10:00:00', 'Bob', 'bob@x');
+
+  const r = await collectDocStats({ ...RANGE, categories: [{ key: 'solution', dir, kind: 'version' }] });
+  assert.deepEqual(r.entries.map((e) => e.entry).sort(), ['F0001-特性/US000002-20260903-B', 'US000001-20260901-A']);
+  const us1 = r.entries.find((e) => e.entry === 'US000001-20260901-A');
+  assert.equal(us1.isVersion, true);
+  assert.equal(us1.author, 'Ann');
+  assert.equal(r.commits.length, 2);
+});
+
 test('collectDocStats 坏日期/反序抛错', async () => {
   await assert.rejects(
     () => collectDocStats({ since: '2026/09/01', until: '2026-09-10', categories: [] }),

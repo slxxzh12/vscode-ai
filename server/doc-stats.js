@@ -1,4 +1,5 @@
 import { runGitRaw } from './git-log.js';
+import { usRefOfPath } from './pipeline/us-detect.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STATUS_MAP = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'modified', T: 'modified' };
@@ -49,7 +50,7 @@ function baseName(p) {
   return s[s.length - 1] || '';
 }
 
-async function collectCategory({ key, dir, since, until, runGit }) {
+async function collectCategory({ key, dir, kind, since, until, runGit }) {
   const out = await runGit([
     '-C', dir, '-c', 'core.quotepath=false', 'log',
     `--since=${since}T00:00:00`, `--until=${until}T23:59:59`, '--no-merges', '-M', '--relative',
@@ -67,10 +68,17 @@ async function collectCategory({ key, dir, since, until, runGit }) {
     for (const f of c.files) {
       if (f.status !== 'added') continue;
       if (SKIP_NAMES.has(baseName(f.path))) continue;
-      const entry = f.path;
+      let entry = f.path;
+      let isVersion = false;
+      if (kind === 'version') {
+        const ref = usRefOfPath(f.path);
+        if (!ref) continue;
+        entry = ref;
+        isVersion = true;
+      }
       if (seen.has(entry)) continue;
       seen.add(entry);
-      entries.push({ category: key, entry, isVersion: false, date: c.date, author: c.author, email: c.email });
+      entries.push({ category: key, entry, isVersion, date: c.date, author: c.author, email: c.email });
     }
   }
   return { entries, commits, truncated: parsed.length > MAX_COMMITS };
@@ -87,8 +95,9 @@ export async function collectDocStats({ since, until, categories, runGit = runGi
     const key = String((c && c.key) || '');
     const dir = String((c && c.dir) || '').trim();
     if (!key || !dir) continue;
+    const kind = (c && c.kind) === 'version' ? 'version' : 'files';
     try {
-      const r = await collectCategory({ key, dir, since, until, runGit });
+      const r = await collectCategory({ key, dir, kind, since, until, runGit });
       cats.push({ key, dir, ok: true, ...(r.truncated ? { truncated: true } : {}) });
       entries.push(...r.entries);
       commits.push(...r.commits);
