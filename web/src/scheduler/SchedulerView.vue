@@ -284,6 +284,27 @@ function toggleWeekday(v: number) {
 // 近 N 次执行结果（左→右 时间递增）
 const RECENT_N = 10;
 function lastJobs(task: TaskView) { return recentJobsOf(task.recentJobs, RECENT_N); }
+function jobSessionOf(job: any): string {
+  try {
+    const r = JSON.parse(job?.result || '{}');
+    return String(r.sessionId || r.ngaSessionId || '');
+  } catch { return ''; }
+}
+function latestSessionOf(task: TaskView): { jobId: string; sessionId: string } | null {
+  for (const job of task.recentJobs || []) {
+    const sid = jobSessionOf(job);
+    if (sid) return { jobId: job.jobId, sessionId: sid };
+  }
+  return null;
+}
+async function openTaskSession(task: TaskView) {
+  const hit = latestSessionOf(task);
+  if (!hit) return;
+  try {
+    const r = await fetch(`/api/scheduler/jobs/${encodeURIComponent(hit.jobId)}/resume`, { method: 'POST' }).then((x) => x.json());
+    if (r && r.ok && r.sessionId) props.onOpenSession?.(r.sessionId);
+  } catch { /* 忽略，保持列表 */ }
+}
 function barClass(status: number): string {
   if (status === 1) return 'success';
   if (status === 2) return 'failed';
@@ -630,6 +651,7 @@ onBeforeUnmount(() => {
             <span v-for="j in lastJobs(t)" :key="j.jobId" class="vbar" :class="barClass(j.status)" :title="`${runStatusLabel(j.status)} · ${formatTime(j.createTime)}`" />
           </div>
           <div class="acts">
+            <button v-if="latestSessionOf(t)" @click.stop="openTaskSession(t)" :title="latestSessionOf(t)?.sessionId">{{ $t('sched.open_session') }}</button>
             <button v-if="t.enabled" @click.stop="toggle(t)">{{ $t('sched.pause') }}</button>
             <button v-else @click.stop="toggle(t)">{{ $t('sched.start') }}</button>
             <button v-if="!isRunning(t)" @click.stop="runNow(t)">{{ $t('sched.run') }}</button>

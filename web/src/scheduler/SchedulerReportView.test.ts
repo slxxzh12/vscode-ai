@@ -54,6 +54,24 @@ describe('SchedulerReportView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s1');
   });
 
+  it('只有 ngaSessionId 时通过 resume 打开会话', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(url);
+      return { ok: true, json: async () => ({ ok: true, sessionId: 's2' }) } as any;
+    }));
+    const onOpenSession = vi.fn();
+    const w = mountView({
+      loadJobs: vi.fn(async () => [{ jobId: 'j1', status: 1, createTime: 1, result: JSON.stringify({ ngaSessionId: 'nga1', reportMarkdown: '# r' }) }]),
+      onOpenSession,
+    });
+    await flushPromises();
+    await w.find('.rv-session').trigger('click');
+    await flushPromises();
+    expect(calls.some((u) => u === '/api/scheduler/jobs/j1/resume')).toBe(true);
+    expect(onOpenSession).toHaveBeenCalledWith('s2');
+  });
+
   it('点击 AI 任务按 sha256 选中并展示原始提示词与版本', async () => {
     const aiTask = {
       ...task,

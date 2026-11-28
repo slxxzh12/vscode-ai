@@ -66,8 +66,18 @@ async function refreshPrompts() {
 }
 function openSession() {
   const sid = activeResult.value.sessionId;
-  if (sid) props.onOpenSession?.(sid);
+  if (sid) { props.onOpenSession?.(sid); return; }
+  const job = activeJob.value;
+  const nga = activeResult.value.ngaSessionId;
+  if (!job || !nga) return;
+  void (async () => {
+    try {
+      const r = await fetch(`/api/scheduler/jobs/${encodeURIComponent(job.jobId)}/resume`, { method: 'POST' }).then((x) => x.json());
+      if (r && r.ok && r.sessionId) props.onOpenSession?.(r.sessionId);
+    } catch { /* 忽略，保持当前页 */ }
+  })();
 }
+const hasSession = computed(() => !!(activeResult.value.sessionId || activeResult.value.ngaSessionId));
 
 onMounted(async () => {
   await Promise.all([refreshJobs(), refreshPrompts()]);
@@ -83,7 +93,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <span class="rv-title">{{ task.name }}</span>
       <span v-if="activeJob" class="rv-meta">{{ runStatusLabel(activeJob.status) }} · {{ formatTime(activeJob.createTime) }}</span>
       <span v-if="activeResult.ngaSessionId" class="rv-meta" :title="String(activeResult.ngaSessionId)">Nga: {{ activeResult.ngaSessionId }}</span>
-      <button v-if="activeResult.sessionId" class="rv-session" @click="openSession">{{ $t('sched.open_session') }}</button>
+      <button v-if="hasSession" class="rv-session" @click="openSession">{{ $t('sched.open_session') }}</button>
     </header>
     <div class="rv-body">
       <div class="rv-list">
