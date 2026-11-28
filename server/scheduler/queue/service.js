@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { hashPartition } from './partition.js';
 import { traceIdFromTitle } from '../trace-id.js';
 import { clampMaxRun } from '../limits.js';
+import { classifyPeriod } from '@devflow/shared/peak-window';
 import {
   SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SchedulerJobStatus as S,
 } from '@devflow/shared/scheduler';
@@ -34,7 +35,7 @@ function failedResult(reason, error = null) {
   return JSON.stringify({ exitCode: null, error: error || reason, durationMs: null, reportFile: null, reportMarkdown: null, logPath: null, sessionId: null, reason });
 }
 
-export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () => Date.now(), logger = console } = {}) {
+export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () => Date.now(), logger = console, classify = (ts) => classifyPeriod(ts) } = {}) {
   async function partitionCount() {
     const n = Number(await repo.getConfig('partitionCount'));
     return n > 0 ? n : SCHED_PARTITION_COUNT_DEFAULT;
@@ -175,6 +176,8 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       traceId: job.traceId || traceIdFromTitle(externalName) || crypto.randomUUID(),
       createTime: at,
       lastUpdateTime: at,
+      startTime: at,
+      category: classify(at),
       createMachineId: job.createMachineId || null,
       onlyLocal: 0,
     };
@@ -345,6 +348,9 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     listJobs: (opts) => repo.listJobs({ topic, ...opts }),
     countFinished: (opts) => repo.countFinished({ topic, ...opts }),
     summary: (filters) => repo.summary(topic, filters),
+    periodStats: (opts = {}) => repo.periodStats({ topic, ...opts }),
+    reclassify: () => repo.reclassify({ topic }),
+    backfillCategories: () => repo.backfillCategories({ topic }),
     partitionStats: async () => repo.partitionStats(topic, await partitionCount()),
     parseParam: (job) => JSON.parse(job.paramStr),
   };

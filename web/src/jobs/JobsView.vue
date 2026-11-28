@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { loadPipelineConfig, retryPipelineUs } from '../pipeline';
 import { useJobs, type Job } from './useJobs';
-import { jobStatusLabel } from './format';
+import { jobStatusLabel, periodLabel, periodTagType } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import RunningSpinner from '../components/RunningSpinner.vue';
@@ -16,10 +16,11 @@ let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
   await jobs.refresh();
+  void jobs.loadPeriodStats();
   void loadWorkers();
   void loadConfig();
   if (props.initialJobId) openJobById(props.initialJobId);
-  timer = setInterval(() => { void jobs.refresh(); void loadWorkers(); }, 2000);
+  timer = setInterval(() => { void jobs.refresh(); void jobs.loadPeriodStats(); void loadWorkers(); }, 2000);
 });
 function openJobById(jobId: string) {
   const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
@@ -40,6 +41,15 @@ const isMaster = ref(false);
 const configOpen = ref(false);
 const config = ref({ backend: 'sqlite', host: '', port: 3306, user: '', database: '', hasPassword: false, password: '', partitionCount: 16, retentionDays: 90 });
 const priorityInput = ref(0);
+const offPeakRatioText = computed(() => `${((Number(jobs.state.periodStats.offPeakRatio) || 0) * 100).toFixed(1)}%`);
+const byTypeText = computed(() => jobs.state.periodStats.byType.map((x) => `${x.type} ${x.total}`).join(' · '));
+async function reclassify() {
+  if (!window.confirm(t('jobs.stats.reclassify_confirm'))) return;
+  const r: any = await jobs.reclassify();
+  await jobs.refresh();
+  await jobs.loadPeriodStats();
+  alert(t('jobs.stats.reclassified', { n: r?.updated ?? 0 }));
+}
 
 function openDetail(row: Job) {
   detail.value = row;
@@ -212,8 +222,14 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <option :value="1">{{ $t('jobs.status.success') }}</option>
         <option :value="2">{{ $t('jobs.status.failed') }}</option>
       </select>
+      <select v-model="jobs.state.category" @change="applyFilters()">
+        <option value="all">{{ $t('jobs.filter.period_all') }}</option>
+        <option value="peak">{{ $t('jobs.filter.peak') }}</option>
+        <option value="offPeak">{{ $t('jobs.filter.off_peak') }}</option>
+      </select>
       <input v-model="jobs.state.taskId" :placeholder="$t('jobs.filter.task')" @keyup.enter="applyFilters()" />
       <button @click="cleanupOpen = true">{{ $t('jobs.action.cleanup') }}</button>
+      <button v-if="isMaster" @click="reclassify">{{ $t('jobs.action.reclassify') }}</button>
       <button v-if="isMaster" @click="configOpen = true; loadConfig()">{{ $t('jobs.config.title') }}</button>
     </header>
     <div class="summary">
@@ -222,6 +238,15 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <div class="sum-card sum-pending"><span class="num">{{ jobs.state.summary.pending }}</span><span>{{ $t('jobs.summary.pending') }}</span></div>
       <div class="sum-card sum-success"><span class="num">{{ jobs.state.summary.success }}</span><span>{{ $t('jobs.summary.success') }}</span></div>
       <div class="sum-card sum-failed"><span class="num">{{ jobs.state.summary.failed }}</span><span>{{ $t('jobs.summary.failed') }}</span></div>
+    </div>
+    <div class="summary period-summary">
+      <div class="sum-card"><span class="num">{{ jobs.state.periodStats.total }}</span><span>{{ $t('jobs.stats.ai_total') }}</span></div>
+      <div class="sum-card sum-peak"><span class="num">{{ jobs.state.periodStats.peak }}</span><span>{{ $t('jobs.stats.peak') }}</span></div>
+      <div class="sum-card sum-offpeak"><span class="num">{{ jobs.state.periodStats.offPeak }}</span><span>{{ $t('jobs.stats.off_peak') }}</span></div>
+      <div class="sum-card"><span class="num">{{ offPeakRatioText }}</span><span>{{ $t('jobs.stats.off_peak_ratio') }}</span></div>
+      <div v-if="jobs.state.periodStats.byType.length" class="sum-card period-bytype">
+        <span class="num">{{ byTypeText }}</span><span>{{ $t('jobs.stats.by_type') }}</span>
+      </div>
     </div>
     <section class="workers">
       <span v-for="w in workers" :key="w.id" class="worker" :class="{ off: !w.online }">
@@ -242,6 +267,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.period')" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.category" size="small" :type="periodTagType(row.category)">{{ periodLabel(row.category) }}</el-tag>
+            <span v-else class="dim">—</span>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
@@ -286,6 +317,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('jobs.col.period')" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.category" size="small" :type="periodTagType(row.category)">{{ periodLabel(row.category) }}</el-tag>
+            <span v-else class="dim">—</span>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
@@ -408,6 +445,8 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .summary { display: flex; gap: 8px; margin: 12px 0; }
 .sum-card { display: flex; flex-direction: column; min-width: 72px; padding: 8px 10px; border: 1px solid var(--border-color, #333); border-radius: 6px; }
 .sum-card .num { font-size: 20px; font-weight: 600; }
+.period-summary { flex-wrap: wrap; gap: 6px; }
+.period-bytype .num { font-size: 12px; font-weight: 400; opacity: .85; }
 .workers { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; opacity: .8; }
 .worker.off { opacity: .45; }
 .job-list { border: 1px solid var(--border-color, #333); border-radius: 6px; overflow: hidden; }

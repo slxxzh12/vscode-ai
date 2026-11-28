@@ -23,18 +23,35 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const partition = url.searchParams.get('partition');
         const taskId = url.searchParams.get('taskId');
         const groupName = url.searchParams.get('groupName');
+        const categoryRaw = url.searchParams.get('category');
+        const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
         const limit = Number(url.searchParams.get('limit')) || 500;
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
           taskIds: taskId ? [taskId] : null,
           groupName: groupName || null,
+          category,
         };
         const jobs = await queue.listJobs({ ...filters, limit });
         return sendJson(res, 200, {
           jobs, summary: await queue.summary(filters), partitions: await queue.partitionStats(),
           topic: queue.topic, partitionCount: await queue.partitionCount(),
         });
+      }
+      if (p === '/api/scheduler/jobs/off-peak-stats' && req.method === 'GET') {
+        const now = Date.now();
+        const toRaw = Number(url.searchParams.get('to'));
+        const to = Number.isFinite(toRaw) && toRaw > 0 ? toRaw : now;
+        const fromRaw = Number(url.searchParams.get('from'));
+        const from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : to - 90 * 86400000;
+        const type = url.searchParams.get('type') || null;
+        return sendJson(res, 200, await queue.periodStats({ from, to, type }));
+      }
+      if (p === '/api/scheduler/jobs/reclassify' && req.method === 'POST') {
+        if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+        const updated = await queue.reclassify();
+        return sendJson(res, 200, { ok: true, updated });
       }
       const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority))?$/);
       if (m) {

@@ -6,9 +6,16 @@ export interface Job {
   createIP?: string | null; workIP?: string | null; traceId?: string | null;
   createTime: number; lastUpdateTime: number; paramStr?: string; result?: string | null;
   maxRunMilliSecond?: number;
+  startTime?: number | null;
+  category?: 'peak' | 'offPeak' | null;
 }
 export interface PartitionStat { id: number; queued: number; running: number; pending: number; }
 export interface JobSummary { queued: number; running: number; pending: number; success: number; failed: number; total: number; }
+export interface PeriodTypeStat { type: string; total: number; peak: number; offPeak: number; }
+export interface PeriodStats { from?: number; to?: number; total: number; peak: number; offPeak: number; offPeakRatio: number; byType: PeriodTypeStat[]; }
+export type JobCategoryFilter = 'all' | 'peak' | 'offPeak';
+
+const EMPTY_PERIOD_STATS: PeriodStats = { total: 0, peak: 0, offPeak: 0, offPeakRatio: 0, byType: [] };
 
 async function api(method: string, path: string, body?: unknown) {
   const init: RequestInit = { method };
@@ -25,7 +32,10 @@ export function useJobs() {
     jobs: [] as Job[], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0 } as JobSummary,
     partitions: [] as PartitionStat[], partitionCount: 16, topic: 'scheduler.jobs', retentionDays: 90,
     recordRetentionDays: 30, onceRetentionDays: 15, role: 'master',
-    status: null as number | null, partition: null as number | null, taskId: '', loading: false, error: '',
+    status: null as number | null, partition: null as number | null, taskId: '',
+    category: 'all',
+    periodStats: { ...EMPTY_PERIOD_STATS } as PeriodStats,
+    loading: false, error: '',
   });
   async function refresh() {
     state.loading = true;
@@ -34,6 +44,7 @@ export function useJobs() {
       if (state.status !== null) q.set('status', String(state.status));
       if (state.partition !== null) q.set('partition', String(state.partition));
       if (state.taskId.trim()) q.set('taskId', state.taskId.trim());
+      if (state.category !== 'all') q.set('category', state.category);
       const d = await api('GET', `/api/scheduler/jobs?${q}`);
       state.jobs = d.jobs || [];
       state.summary = { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0, ...(d.summary || {}) };
@@ -44,10 +55,17 @@ export function useJobs() {
     } catch (e: any) { state.error = String(e?.message || e); }
     finally { state.loading = false; }
   }
+  async function loadPeriodStats() {
+    try {
+      const d = await api('GET', '/api/scheduler/jobs/off-peak-stats');
+      state.periodStats = { ...EMPTY_PERIOD_STATS, ...(d || {}) };
+    } catch { /* 保留上次统计结果 */ }
+  }
   const action = (name: string) => (id: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/${name}`);
   return {
-    state, refresh,
+    state, refresh, loadPeriodStats,
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'), retry: action('retry'),
+    reclassify: () => api('POST', '/api/scheduler/jobs/reclassify'),
     cleanup: (opts?: { days?: number; all?: boolean; partitionId?: number }) => api('POST', '/api/scheduler/jobs/cleanup', opts || {}),
     cleanupPreview: (days?: number) => api('GET', `/api/scheduler/jobs/cleanup/preview${typeof days === 'number' ? `?days=${days}` : ''}`),
     cleanupAll: () => api('POST', '/api/scheduler/jobs/cleanup', { all: true }),

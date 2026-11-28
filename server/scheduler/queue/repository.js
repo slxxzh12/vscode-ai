@@ -1,4 +1,5 @@
 import { JOB_COLUMNS } from './schema.js';
+import { classifyPeriod } from '@devflow/shared/peak-window';
 
 const JOB_FIELDS = new Set(JOB_COLUMNS);
 const WORK_FIELDS = new Set(['id', 'hostport', 'status', 'lastUpdateTime', 'partitionIds', 'role', 'version', 'topic']);
@@ -9,12 +10,13 @@ function pick(obj, fields) {
   return out;
 }
 
-function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null } = {}) {
+function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null } = {}) {
   const where = [];
   const params = [];
   if (topic) { where.push('topic=?'); params.push(topic); }
   if (groupName) { where.push('groupName=?'); params.push(groupName); }
   if (traceId) { where.push('traceId=?'); params.push(traceId); }
+  if (category) { where.push('category=?'); params.push(category); }
   if (taskIds && taskIds.length) {
     where.push(`taskId IN (${taskIds.map(() => '?').join(',')})`);
     params.push(...taskIds);
@@ -28,7 +30,7 @@ function buildJobWhere({ topic = null, taskIds = null, status = null, partitionI
   return { where, params };
 }
 
-export function createRepository(driver) {
+export function createRepository(driver, { classify = (ts) => classifyPeriod(ts) } = {}) {
   async function insertJob(job) {
     const row = pick(job, JOB_FIELDS);
     const cols = Object.keys(row);
@@ -61,14 +63,15 @@ export function createRepository(driver) {
     return rows[0] || null;
   }
 
-  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, limit = 500 } = {}) {
-    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId });
+  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, limit = 500 } = {}) {
+    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId, category });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)));
     return driver.query(sql, params);
   }
 
   async function claim({ topic, partitionId, machineId, hostport, now }) {
+    const category = classify(now);
     return driver.transaction(async (tx) => {
       const rows = await tx.query(
         `SELECT * FROM t_sched_job j
@@ -84,8 +87,11 @@ export function createRepository(driver) {
       );
       const row = rows[0];
       if (!row) return null;
-      await tx.run('UPDATE t_sched_job SET status=3, workIP=?, activeKey=NULL, lastUpdateTime=? WHERE jobId=?', [hostport, now, row.jobId]);
-      return { ...row, status: 3, workIP: hostport, activeKey: null, lastUpdateTime: now };
+      await tx.run(
+        'UPDATE t_sched_job SET status=3, workIP=?, activeKey=NULL, lastUpdateTime=?, startTime=?, category=? WHERE jobId=?',
+        [hostport, now, now, category, row.jobId],
+      );
+      return { ...row, status: 3, workIP: hostport, activeKey: null, lastUpdateTime: now, startTime: now, category };
     });
   }
 
@@ -233,8 +239,80 @@ export function createRepository(driver) {
     return r.changes;
   }
 
+  function effectiveStart(row) {
+    const s = Number(row.startTime);
+    if (Number.isFinite(s) && s > 0) return s;
+    return Number(row.createTime) || 0;
+  }
+
+  function categoryOf(row) {
+    const c = String(row.category || '');
+    if (c === 'peak' || c === 'offPeak') return c;
+    return classify(effectiveStart(row));
+  }
+
+  async function periodStats({ topic, from, to, type = null } = {}) {
+    const where = ['topic=?', 'status IN (1,2,3)', 'COALESCE(startTime, createTime) BETWEEN ? AND ?'];
+    const params = [topic, Number(from), Number(to)];
+    if (type) { where.push('methodName=?'); params.push(type); }
+    const rows = await driver.query(
+      `SELECT methodName, category, startTime, createTime FROM t_sched_job WHERE ${where.join(' AND ')}`,
+      params,
+    );
+    let total = 0;
+    let peak = 0;
+    let offPeak = 0;
+    const byType = new Map();
+    for (const r of rows) {
+      const c = categoryOf(r);
+      total += 1;
+      if (c === 'peak') peak += 1; else offPeak += 1;
+      const key = String(r.methodName || 'unknown');
+      let t = byType.get(key);
+      if (!t) { t = { type: key, total: 0, peak: 0, offPeak: 0 }; byType.set(key, t); }
+      t.total += 1;
+      if (c === 'peak') t.peak += 1; else t.offPeak += 1;
+    }
+    return {
+      from: Number(from),
+      to: Number(to),
+      total,
+      peak,
+      offPeak,
+      offPeakRatio: total ? offPeak / total : 0,
+      byType: [...byType.values()].sort((a, b) => b.total - a.total),
+    };
+  }
+
+  async function reclassify({ topic } = {}) {
+    const rows = await driver.query(
+      'SELECT jobId, startTime, createTime FROM t_sched_job WHERE topic=? AND status IN (1,2,3)',
+      [topic],
+    );
+    let updated = 0;
+    for (const r of rows) {
+      await driver.run('UPDATE t_sched_job SET category=? WHERE jobId=?', [classify(effectiveStart(r)), r.jobId]);
+      updated += 1;
+    }
+    return updated;
+  }
+
+  async function backfillCategories({ topic } = {}) {
+    const rows = await driver.query(
+      "SELECT jobId, startTime, createTime FROM t_sched_job WHERE topic=? AND status IN (1,2,3) AND (category IS NULL OR category='')",
+      [topic],
+    );
+    let updated = 0;
+    for (const r of rows) {
+      await driver.run('UPDATE t_sched_job SET category=? WHERE jobId=?', [classify(effectiveStart(r)), r.jobId]);
+      updated += 1;
+    }
+    return updated;
+  }
+
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
+    periodStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
     markStaleWorkers, getConfig, setConfig,

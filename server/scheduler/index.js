@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { SchedulerStore } from './store.js';
 import { createEngine } from './engine.js';
 import { createRunner } from './runner.js';
@@ -7,6 +8,7 @@ import { readAiCommand } from './ai-commands.js';
 import { createQueue } from './queue/index.js';
 import { createWorkerRegistry } from './queue/workers.js';
 import { createConsumer } from './queue/consumer.js';
+import { createHolidayProvider } from './holidays.js';
 import { cleanupRecords } from './cleanup.js';
 
 export function createScheduler({
@@ -16,7 +18,8 @@ export function createScheduler({
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
   operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null,
 }) {
-  const queue = createQueue({ dir, dbFile, logger });
+  const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
+  const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
   const store = new SchedulerStore({
     dir, logger, ...(manifestRoot ? { manifestRoot } : {}),
     onPromptChange: (task, prompt, meta) => {
@@ -106,6 +109,7 @@ export function createScheduler({
       applyQueueConfig(c);
     }
     await queue.ready();
+    try { await queue.backfillCategories(); } catch (e) { logger?.warn?.('scheduler category backfill failed', (e && e.message) || e); }
     await cleanupExpiredOnce();
     for (const task of store.listTasks()) {
       const prompt = store.promptTextOf(task);

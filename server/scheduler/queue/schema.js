@@ -2,7 +2,7 @@ export const JOB_COLUMNS = [
   'jobId', 'parentJobId', 'topic', 'groupName', 'taskId', 'partitionId', 'uniqueKey', 'activeKey',
   'classname', 'methodName', 'paramStr', 'result', 'status', 'weight', 'runtime',
   'maxRunMilliSecond', 'createIP', 'workIP', 'traceId', 'createTime', 'lastUpdateTime',
-  'createMachineId', 'onlyLocal',
+  'createMachineId', 'onlyLocal', 'startTime', 'category',
 ];
 
 export const WORK_COLUMNS = [
@@ -34,9 +34,12 @@ const MYSQL = [
     lastUpdateTime BIGINT NOT NULL,
     createMachineId VARCHAR(64) NULL,
     onlyLocal TINYINT NOT NULL DEFAULT 0,
+    startTime BIGINT NULL,
+    category VARCHAR(16) NULL,
     KEY idx_claim (topic, status, partitionId, weight, createTime),
     KEY idx_task (topic, groupName, createTime),
     KEY idx_task_id (topic, taskId),
+    KEY idx_category (topic, category, startTime),
     UNIQUE KEY uk_active (activeKey)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   `CREATE TABLE IF NOT EXISTS t_work_status (
@@ -75,7 +78,8 @@ const SQLITE = [
     status INTEGER NOT NULL, weight INTEGER NOT NULL DEFAULT 0, runtime INTEGER,
     maxRunMilliSecond INTEGER NOT NULL, createIP TEXT, workIP TEXT, traceId TEXT,
     createTime INTEGER NOT NULL, lastUpdateTime INTEGER NOT NULL,
-    createMachineId TEXT, onlyLocal INTEGER NOT NULL DEFAULT 0
+    createMachineId TEXT, onlyLocal INTEGER NOT NULL DEFAULT 0,
+    startTime INTEGER, category TEXT
   )`,
   'CREATE UNIQUE INDEX IF NOT EXISTS uk_active ON t_sched_job(activeKey)',
   'CREATE INDEX IF NOT EXISTS idx_claim ON t_sched_job(topic, status, partitionId, weight, createTime)',
@@ -103,6 +107,41 @@ const SQLITE = [
 
 export function ddl(dialect) { return dialect === 'mysql' ? MYSQL : SQLITE; }
 
+async function jobColumnNames(driver, dialect) {
+  if (dialect === 'mysql') {
+    const rows = await driver.query(
+      "SELECT COLUMN_NAME AS name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='t_sched_job'",
+    );
+    return new Set(rows.map((r) => String(r.name || '').toLowerCase()));
+  }
+  const rows = await driver.query('PRAGMA table_info(t_sched_job)');
+  return new Set(rows.map((r) => String(r.name || '').toLowerCase()));
+}
+
+// 旧库补列 + 补索引（幂等）。新库由上面的 DDL 直接建好，这里探测后跳过。
+async function migrateJobColumns(driver, dialect) {
+  const cols = await jobColumnNames(driver, dialect);
+  if (!cols.has('starttime')) {
+    await driver.exec(`ALTER TABLE t_sched_job ADD COLUMN startTime ${dialect === 'mysql' ? 'BIGINT NULL' : 'INTEGER NULL'}`);
+  }
+  if (!cols.has('category')) {
+    await driver.exec(`ALTER TABLE t_sched_job ADD COLUMN category ${dialect === 'mysql' ? 'VARCHAR(16) NULL' : 'TEXT NULL'}`);
+  }
+  try {
+    if (dialect === 'mysql') {
+      const idx = await driver.query(
+        "SELECT INDEX_NAME AS name FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='t_sched_job'",
+      );
+      if (!idx.some((r) => String(r.name || '').toLowerCase() === 'idx_category')) {
+        await driver.exec('CREATE INDEX idx_category ON t_sched_job (topic, category, startTime)');
+      }
+    } else {
+      await driver.exec('CREATE INDEX IF NOT EXISTS idx_category ON t_sched_job(topic, category, startTime)');
+    }
+  } catch { /* 索引尽力而为，失败不影响主流程 */ }
+}
+
 export async function ensureSchema(driver, dialect) {
   for (const sql of ddl(dialect)) await driver.exec(sql);
+  await migrateJobColumns(driver, dialect);
 }

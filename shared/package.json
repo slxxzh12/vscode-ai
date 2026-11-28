@@ -9,6 +9,7 @@
     ".": { "types": "./index.d.ts", "default": "./index.js" },
     "./collab": { "types": "./collab.d.ts", "default": "./collab.js" },
     "./scheduler": { "types": "./scheduler.d.ts", "default": "./scheduler.js" },
+    "./peak-window": { "types": "./peak-window.d.ts", "default": "./peak-window.js" },
     "./i18n": { "types": "./i18n/index.d.ts", "default": "./i18n/index.js" },
     "./csv": { "types": "./csv.d.ts", "default": "./csv.js" },
     "./file-icon": { "types": "./file-icon.d.ts", "default": "./file-icon.js" },

@@ -9,6 +9,9 @@ beforeEach(() => {
     if (url.startsWith('/api/scheduler/jobs?') || url === '/api/scheduler/jobs') {
       return { ok: true, text: async () => JSON.stringify({ jobs: [{ jobId: 'j1', status: 0 }], summary: { queued: 1 }, partitions: [{ id: 0, queued: 1 }], partitionCount: 16 }) } as any;
     }
+    if (url === '/api/scheduler/jobs/off-peak-stats') {
+      return { ok: true, text: async () => JSON.stringify({ total: 3, peak: 1, offPeak: 2, offPeakRatio: 2 / 3, byType: [{ type: 'ai', total: 3, peak: 1, offPeak: 2 }] }) } as any;
+    }
     return { ok: true, text: async () => JSON.stringify({ ok: true }) } as any;
   }));
 });
@@ -35,6 +38,16 @@ describe('useJobs', () => {
     j.state.partition = 3;
     await j.refresh();
     expect(calls.some((c) => c.url.includes('partition=3'))).toBe(true);
+  });
+  it('按时段筛选并拉取错峰统计', async () => {
+    const j = useJobs();
+    j.state.category = 'offPeak';
+    await j.refresh();
+    expect(calls.some((c) => c.url.includes('category=offPeak'))).toBe(true);
+    await j.loadPeriodStats();
+    expect(j.state.periodStats.total).toBe(3);
+    expect(j.state.periodStats.offPeak).toBe(2);
+    expect(j.state.periodStats.byType[0].type).toBe('ai');
   });
   it('保留天数 / 优先级 / 会话接口', async () => {
     const j = useJobs();

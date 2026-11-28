@@ -1,11 +1,12 @@
 import path from 'node:path';
+import { classifyPeriod } from '@devflow/shared/peak-window';
 import { createQueueConfig } from './config.js';
 import { createSqliteDriver } from './driver-sqlite.js';
 import { createMysqlDriver } from './driver-mysql.js';
 import { createRepository } from './repository.js';
 import { createQueueService } from './service.js';
 
-export function createQueue({ dir, dbFile = null, logger = console, now = () => Date.now() }) {
+export function createQueue({ dir, dbFile = null, logger = console, now = () => Date.now(), classify = (ts) => classifyPeriod(ts) }) {
   const config = createQueueConfig({ dir, logger });
   let service = null;
   let driver = null;
@@ -21,8 +22,8 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
     } else {
       driver = await createSqliteDriver({ file: dbFile || path.join(dir, '..', 'void.db') });
     }
-    const repo = createRepository(driver);
-    service = createQueueService({ repo, now, logger });
+    const repo = createRepository(driver, { classify });
+    service = createQueueService({ repo, now, logger, classify });
     return service;
   }
 
@@ -37,6 +38,7 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
     'cleanupFinished', 'deleteExpired', 'cleanupExpired', 'getRetentionDays', 'setRetentionDays', 'setJobPriority',
     'deleteTaskJobs', 'purgeTaskJobs', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
     'getJob', 'listJobs', 'summary', 'partitionStats', 'parseParam',
+    'periodStats', 'reclassify', 'backfillCategories',
     'recordPrompt', 'getLatestPrompt', 'getPromptByHash', 'listPrompts', 'deleteTaskPrompts']) {
     proxy[name] = async (...args) => (await init())[name](...args);
   }
