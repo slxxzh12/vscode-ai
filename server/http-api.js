@@ -27,6 +27,37 @@ import { savePastedImage } from './paste-image.js';
 
 export const requireAuthHttp = async () => true; // TODO(安全): 认证暂缓，接入反向代理 Token 后在此实现
 
+// 方案统计：前端可显式传入文档目录 [{key, dir, kind}] 或 ["<dir>", ...]；
+// 未传（非数组）时回落到代码流水线（doc-update）已勾选目录。
+function normalizeDocStatCategories(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  let auto = 0;
+  for (const it of raw) {
+    let key = '';
+    let dir = '';
+    let kind = 'files';
+    if (typeof it === 'string') {
+      dir = it.trim();
+    } else if (it && typeof it === 'object') {
+      key = String(it.key || '').trim();
+      dir = String(it.dir || '').trim();
+      kind = it.kind === 'version' ? 'version' : 'files';
+    } else {
+      continue;
+    }
+    if (!dir) continue;
+    if (!key) key = 'dir:' + (auto++);
+    if (key.length > 64) key = key.slice(0, 64);
+    const dedupe = key + '\u0000' + dir;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    out.push({ key, dir, kind });
+  }
+  return out;
+}
+
 // —— git 分支列表：本地分支在前，远端分支去掉 remote 前缀后去重补齐 ——
 function parseBranchRefs(out) {
   return String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -596,13 +627,18 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
       }
       if (url.pathname === '/api/doc-stats' && req.method === 'POST') {
         const body = await readJsonBody(req);
-        const state = docUpdateStore ? docUpdateStore.read() : {};
-        const categories = [];
-        for (const slot of DOC_SLOTS) {
-          if (slot === 'code') continue;
-          const dir = String(state?.[slot]?.path || '').trim();
-          if (!state?.[slot]?.selected || !dir) continue;
-          categories.push({ key: slot, dir, kind: slot === 'solution' ? 'version' : 'files' });
+        let categories;
+        if (Array.isArray(body.categories)) {
+          categories = normalizeDocStatCategories(body.categories);
+        } else {
+          categories = [];
+          const state = docUpdateStore ? docUpdateStore.read() : {};
+          for (const slot of DOC_SLOTS) {
+            if (slot === 'code') continue;
+            const dir = String(state?.[slot]?.path || '').trim();
+            if (!state?.[slot]?.selected || !dir) continue;
+            categories.push({ key: slot, dir, kind: slot === 'solution' ? 'version' : 'files' });
+          }
         }
         sendJson(res, 200, await collectDocStats({ since: body.since, until: body.until, categories }));
         return;

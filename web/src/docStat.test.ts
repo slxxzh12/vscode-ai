@@ -86,6 +86,17 @@ describe('fetchDocStats', () => {
     expect(calls[0].init.method).toBe('POST');
   });
 
+  it('显式 categories 写入请求体', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ categories: [], entries: [], commits: [] }) };
+    }));
+    await fetchDocStats({ ...params, categories: [{ key: 'solution', dir: 'D:/sol', kind: 'version' }] });
+    expect(JSON.parse(String(calls[0].init.body)).categories)
+      .toEqual([{ key: 'solution', dir: 'D:/sol', kind: 'version' }]);
+  });
+
   it('失败：拼 error 与 message', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 400, json: async () => ({ error: 'bad date' }) })));
     await expect(fetchDocStats(params)).rejects.toThrow('bad date');

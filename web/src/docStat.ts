@@ -106,11 +106,15 @@ export function bucketTrend(
   return { buckets, series };
 }
 
-export async function fetchDocStats(params: { since: string; until: string }): Promise<DocStatsResult> {
+export interface DocStatDirInput { key: string; dir: string; kind?: 'files' | 'version' }
+
+export async function fetchDocStats(params: { since: string; until: string; categories?: DocStatDirInput[] }): Promise<DocStatsResult> {
+  const body: Record<string, unknown> = { since: params.since, until: params.until };
+  if (Array.isArray(params.categories)) body.categories = params.categories;
   const res = await fetch('/api/doc-stats', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;

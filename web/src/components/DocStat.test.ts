@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { mountC } from '../test-utils';
 import { t } from '../i18n';
@@ -12,12 +12,32 @@ const RESULT = {
   commits: [{ category: 'knowledge', hash: 'h', short: 'h', author: 'Ann', email: 'ann@x', date: '2026-09-02T10:00:00', subject: 'c', files: [] }],
 };
 
-afterEach(() => vi.unstubAllGlobals());
+const PIPE = {
+  knowledge: { path: 'D:/kb', selected: true },
+  solution: { path: 'D:/sol', selected: true },
+  rules: { path: 'D:/rules', selected: false },
+};
+
+const DIRS_KEY = 'devflow-docstat-dirs';
+
+function mockFetch(result: any, pipe: any = PIPE) {
+  const calls: Array<{ url: string; init: any }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url) === '/api/doc-update') return { ok: true, json: async () => pipe };
+    return { ok: true, json: async () => result };
+  }));
+  return calls;
+}
+
+beforeEach(() => { localStorage.removeItem(DIRS_KEY); });
+afterEach(() => { vi.unstubAllGlobals(); localStorage.removeItem(DIRS_KEY); });
 
 describe('DocStat', () => {
   it('查询后渲染概览与按人表', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => RESULT })));
+    mockFetch(RESULT);
     const w = mountC(DocStat);
+    await flushPromises();
     await w.find('.go').trigger('click');
     await flushPromises();
     expect(w.text()).toContain('Ann');
@@ -25,19 +45,35 @@ describe('DocStat', () => {
   });
 
   it('未配置目录显示提示', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ...RESULT, categories: [], entries: [], commits: [] }) })));
+    mockFetch({ ...RESULT, categories: [], entries: [], commits: [] }, {});
     const w = mountC(DocStat);
+    await flushPromises();
     await w.find('.go').trigger('click');
     await flushPromises();
     expect(w.text()).toContain(t('docstat.need_config'));
   });
 
   it('挂载即自动统计（无需点击查询）', async () => {
-    const f = vi.fn(async () => ({ ok: true, json: async () => RESULT }));
-    vi.stubGlobal('fetch', f);
+    const calls = mockFetch(RESULT);
     const w = mountC(DocStat);
     await flushPromises();
-    expect(f).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c.url === '/api/doc-stats').length).toBe(1);
     expect(w.text()).toContain('Ann');
+  });
+
+  it('默认从流水线已勾选目录填充，并在统计请求里带上 categories', async () => {
+    const calls = mockFetch(RESULT);
+    const w = mountC(DocStat);
+    await flushPromises();
+    const inputs = w.findAll('.dirrow input');
+    expect(inputs.length).toBe(2);
+    expect((inputs[0].element as HTMLInputElement).value).toBe('D:/kb');
+    expect((inputs[1].element as HTMLInputElement).value).toBe('D:/sol');
+    const statsCall = calls.find((c) => c.url === '/api/doc-stats')!;
+    const body = JSON.parse(String(statsCall.init.body));
+    expect(body.categories).toEqual([
+      { key: 'knowledge', dir: 'D:/kb', kind: 'files' },
+      { key: 'solution', dir: 'D:/sol', kind: 'version' },
+    ]);
   });
 });

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { t } from '../i18n';
 import {
   defaultDocRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
   type DocStatsResult, type DocStatGranularity, type DocStatMetric,
 } from '../docStat';
 import { toCsv, zipStamp, downloadZip } from '../csv';
+import { DOC_SLOTS } from '../docUpdate';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 
 const RANGE_KEY = 'devflow-docstat-range';
@@ -38,11 +39,77 @@ const granularity = ref<DocStatGranularity>('week');
 const exporting = ref(false);
 const subTab = ref<'stats' | 'auto'>('stats');
 
+interface DirItem { key: string; dir: string; kind: 'files' | 'version'; label?: string }
+const DIRS_KEY = 'devflow-docstat-dirs';
+const dirs = ref<DirItem[]>([]);
+let dirsLoaded = false;
+function baseName(p: string): string {
+  const s = String(p || '').split(/[\\/]/);
+  return s[s.length - 1] || String(p || '');
+}
+function nextCustomKey(): string {
+  let n = 1;
+  while (dirs.value.some((d) => d.key === `custom:${n}`)) n += 1;
+  return `custom:${n}`;
+}
+function normalizeDirItem(raw: any): DirItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const dir = String(raw.dir || '').trim();
+  if (!dir) return null;
+  const kind = raw.kind === 'version' ? 'version' : 'files';
+  const key = String(raw.key || '').trim() || `custom:${Math.random().toString(36).slice(2, 8)}`;
+  const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined;
+  return { key, dir, kind, ...(label ? { label } : {}) };
+}
+function loadSavedDirs(): DirItem[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DIRS_KEY) || 'null');
+    if (!Array.isArray(raw)) return [];
+    return raw.map(normalizeDirItem).filter(Boolean) as DirItem[];
+  } catch { return []; }
+}
+function saveDirs() {
+  if (!dirsLoaded) return;
+  try { localStorage.setItem(DIRS_KEY, JSON.stringify(dirs.value)); } catch { /* ignore */ }
+}
+async function prefillFromPipeline(): Promise<DirItem[]> {
+  try {
+    const st = await fetch('/api/doc-update').then((x) => (x.ok ? x.json() : null));
+    if (!st || typeof st !== 'object') return [];
+    const out: DirItem[] = [];
+    for (const slot of DOC_SLOTS) {
+      if (slot === 'code') continue;
+      const src = (st as any)?.[slot];
+      const path = String(src?.path || '').trim();
+      if (!src?.selected || !path) continue;
+      out.push({ key: slot, dir: path, kind: slot === 'solution' ? 'version' : 'files' });
+    }
+    return out;
+  } catch { return []; }
+}
+async function loadDirs() {
+  const saved = loadSavedDirs();
+  dirs.value = saved.length ? saved : await prefillFromPipeline();
+  dirsLoaded = true;
+}
+function addDir() {
+  dirs.value.push({ key: nextCustomKey(), dir: '', kind: 'files' });
+}
+function removeDir(i: number) { dirs.value.splice(i, 1); }
+async function importFromPipeline() {
+  const list = await prefillFromPipeline();
+  if (list.length) dirs.value = list;
+  saveDirs();
+}
+watch(dirs, saveDirs, { deep: true });
+
 const CAT_KEYS = ['solution', 'rules', 'knowledge', 'experience', 'workflow', 'skills'];
 const GRANS: DocStatGranularity[] = ['day', 'week', 'month'];
 
 function catLabel(key: string): string {
-  return CAT_KEYS.includes(key) ? t('docstat.cat.' + key) : key;
+  if (CAT_KEYS.includes(key)) return t('docstat.cat.' + key);
+  const hit = dirs.value.find((d) => d.key === key);
+  return hit ? (hit.label || baseName(hit.dir) || key) : key;
 }
 
 const categories = computed(() => result.value?.categories ?? []);
@@ -77,7 +144,10 @@ async function run() {
   loading.value = true;
   error.value = '';
   try {
-    const r = await fetchDocStats({ since: since.value, until: until.value });
+    const categories = dirs.value
+      .filter((d) => d.dir.trim())
+      .map((d) => ({ key: d.key, dir: d.dir.trim(), kind: d.kind }));
+    const r = await fetchDocStats({ since: since.value, until: until.value, categories });
     if (my !== seq) return;
     result.value = r;
     saveRange();
@@ -89,7 +159,10 @@ async function run() {
   }
 }
 
-onMounted(() => { void run(); });
+onMounted(async () => {
+  await loadDirs();
+  void run();
+});
 onBeforeUnmount(() => { seq += 1; });
 
 async function exportCsv() {
@@ -124,6 +197,19 @@ async function exportCsv() {
       <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" /></label>
       <button class="go" :disabled="loading" @click="run">{{ loading ? $t('gitstat.querying') : $t('gitstat.query') }}</button>
       <button class="ghost" :disabled="exporting || !result" @click="exportCsv">{{ $t('codestat.export') }}</button>
+    </div>
+
+    <div class="dirs">
+      <div class="dirs-head">
+        <span class="dirs-title">{{ $t('docstat.dirs.title') }}</span>
+        <button class="ghost sm" @click="importFromPipeline">{{ $t('docstat.dirs.from_pipeline') }}</button>
+        <button class="ghost sm" @click="addDir">{{ $t('docstat.dirs.add') }}</button>
+      </div>
+      <div v-for="(d, i) in dirs" :key="d.key" class="dirrow">
+        <input v-model="d.dir" :placeholder="$t('docstat.dirs.placeholder')" spellcheck="false" />
+        <button class="rm" :title="$t('docstat.dirs.remove')" @click="removeDir(i)">×</button>
+      </div>
+      <div v-if="!dirs.length" class="hint">{{ $t('docstat.dirs.empty') }}</div>
     </div>
 
     <div v-if="error" class="err">{{ error }}</div>
@@ -256,6 +342,14 @@ async function exportCsv() {
 .go { background: var(--ac); color: var(--onac); border: none; border-radius: 4px; padding: 9px 36px; font-size: 14px; font-weight: 600; cursor: pointer; margin-left: auto; }
 .go:disabled { opacity: .6; cursor: default; }
 .ghost { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 9px 18px; font-size: 13px; cursor: pointer; }
+.dirs { display: flex; flex-direction: column; gap: 6px; }
+.dirs-head { display: flex; align-items: center; gap: 8px; }
+.dirs-title { font-size: 12px; color: var(--tx3); }
+.ghost.sm { padding: 4px 10px; font-size: 12px; }
+.dirrow { display: flex; gap: 6px; align-items: center; }
+.dirrow input { flex: 1; background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+.rm { background: transparent; border: 0; color: var(--tx3); cursor: pointer; font-size: 16px; padding: 0 6px; }
+.rm:hover { color: var(--err); }
 .err { padding: 6px 10px; border-radius: 4px; background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); font-size: 12px; }
 .warn { padding: 6px 10px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); font-size: 12px; word-break: break-all; }
 .hint { padding: 10px; color: var(--tx3); font-size: 13px; }

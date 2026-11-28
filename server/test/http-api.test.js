@@ -1051,3 +1051,41 @@ test('/api/doc-stats 坏日期 400', async (t) => {
   const res = await post(server, '/api/doc-stats', { since: '2026/09/01', until: '2026-09-10' });
   assert.equal(res.status, 400);
 });
+
+test('/api/doc-stats 显式 categories 优先并支持自定义 key', async (t) => {
+  const root = tmpDir();
+  git(root, ['init', '-q']);
+  git(root, ['config', 'user.name', 'tester']);
+  git(root, ['config', 'user.email', 't@t']);
+  const kb = path.join(root, 'docs', 'knowledge');
+  fs.mkdirSync(kb, { recursive: true });
+  fs.writeFileSync(path.join(kb, 'a.md'), 'a');
+  commit(root, 'add a', '2026-09-02T10:00:00');
+  const store = createDocUpdateStore({ file: path.join(root, 'doc-update.json') });
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root }] }), { docUpdateStore: store });
+  t.after(() => server.close());
+
+  const res = await post(server, '/api/doc-stats', {
+    since: '2026-09-01', until: '2026-09-10',
+    categories: [{ key: 'custom:1', dir: kb, kind: 'files' }],
+  });
+  assert.equal(res.status, 200);
+  const j = JSON.parse(res.body);
+  assert.equal(j.categories.length, 1);
+  assert.equal(j.categories[0].key, 'custom:1');
+  assert.ok(j.entries.some((e) => e.entry === 'a.md'));
+});
+
+test('/api/doc-stats 传空 categories 不回落到流水线配置', async (t) => {
+  const root = tmpDir();
+  const kb = path.join(root, 'docs', 'knowledge');
+  fs.mkdirSync(kb, { recursive: true });
+  const store = createDocUpdateStore({ file: path.join(root, 'doc-update.json') });
+  store.write({ knowledge: { path: kb, selected: true } });
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root }] }), { docUpdateStore: store });
+  t.after(() => server.close());
+
+  const res = await post(server, '/api/doc-stats', { since: '2026-09-01', until: '2026-09-10', categories: [] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.body).categories, []);
+});
