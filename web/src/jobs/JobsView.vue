@@ -7,6 +7,7 @@ import { jobStatusLabel } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import RunningSpinner from '../components/RunningSpinner.vue';
+import CleanupDialog from '../scheduler/CleanupDialog.vue';
 
 const jobs = useJobs();
 const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void }>();
@@ -15,6 +16,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => { void jobs.refresh(); void loadWorkers(); void loadConfig(); timer = setInterval(() => { void jobs.refresh(); void loadWorkers(); }, 2000); });
 onUnmounted(() => { if (timer) clearInterval(timer); });
 const detail = ref<Job | null>(null);
+const cleanupOpen = ref(false);
 const sortedJobs = computed(() => [...jobs.state.jobs].sort((a, b) =>
   (b.createTime || 0) - (a.createTime || 0) || String(b.jobId).localeCompare(String(a.jobId))));
 const userJobs = computed(() => sortedJobs.value.filter((j) => j.groupName === 'ai-site'));
@@ -196,7 +198,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <option :value="2">{{ $t('jobs.status.failed') }}</option>
       </select>
       <input v-model="jobs.state.taskId" :placeholder="$t('jobs.filter.task')" @keyup.enter="applyFilters()" />
-      <button v-if="isMaster" @click="cleanup()">{{ $t('jobs.action.cleanup') }}</button>
+      <button @click="cleanupOpen = true">{{ $t('jobs.action.cleanup') }}</button>
       <button v-if="isMaster" @click="configOpen = true; loadConfig()">{{ $t('jobs.config.title') }}</button>
     </header>
     <div class="summary">
@@ -378,6 +380,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <button @click="saveConfig()">{{ $t('sched.save') }}</button>
       <button @click="configOpen = false">{{ $t('sched.cancel') }}</button>
     </div>
+    <CleanupDialog :open="cleanupOpen" :role="isMaster ? 'master' : 'slave'" @close="cleanupOpen = false" @changed="jobs.refresh()" />
   </div>
 </template>
 

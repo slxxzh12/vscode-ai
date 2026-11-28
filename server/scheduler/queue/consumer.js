@@ -311,9 +311,9 @@ export function createConsumer({
       callbacks.delete(job.jobId);
     }
 
-    // 一次性任务：本次执行完成后保留 15 天，到期由调度器清理。
+    // 一次性任务：本次执行完成后打完成标记，清理期按当前保留天数计算（成功/失败/中止都算）。
     if (task.once) {
-      try { store.updateTask(task.id, { deleteAfter: now() + 15 * 24 * 60 * 60 * 1000 }); } catch { /* ignore */ }
+      try { store.updateTask(task.id, { completedAt: now(), deleteAfter: null }); } catch { /* ignore */ }
     }
 
     const cur = queue.getJob ? await queue.getJob(job.jobId).catch(() => null) : null;

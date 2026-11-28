@@ -11,6 +11,7 @@ import { t } from '../i18n';
 import { pickErrorText } from '../pickFolder';
 import CodeEditor from '../components/CodeEditor.vue';
 import RunningSpinner from '../components/RunningSpinner.vue';
+import CleanupDialog from './CleanupDialog.vue';
 import { SCHED_QUEUE_TOPIC } from '@devflow/shared/scheduler';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
@@ -29,6 +30,7 @@ const form = ref<any>(emptyForm());
 const detailTask = ref<TaskView | null>(null);
 const mainTab = ref<'tasks' | 'jobs'>('tasks');
 const taskFilter = ref<'all' | 'once' | 'recurring'>('all');
+const cleanupOpen = ref(false);
 const filteredTasks = computed(() => state.tasks.filter((t) => {
   if (taskFilter.value === 'once') return !!t.once;
   if (taskFilter.value === 'recurring') return !t.once;
@@ -598,6 +600,7 @@ onBeforeUnmount(() => {
       <button @click="showImport = true">{{ $t('sched.import') }}</button>
       <button @click="exportAllTasks">{{ $t('sched.export_all') }}</button>
       <button @click="pickImportAll">{{ $t('sched.import_all') }}</button>
+      <button @click="cleanupOpen = true">{{ $t('sched.cleanup.open') }}</button>
       <input ref="importAllInput" class="hidden-file" type="file" accept="application/json,.json" @change="onImportAllFile" />
     </header>
 
@@ -864,6 +867,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    <CleanupDialog :open="cleanupOpen" @close="cleanupOpen = false" @changed="sched.refresh()" />
   </div>
 </template>
 

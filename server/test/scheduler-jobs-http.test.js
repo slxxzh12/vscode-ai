@@ -22,7 +22,11 @@ function setup(role = 'master') {
     partitionStats: async () => [{ id: 0, queued: 1, running: 0, pending: 0 }],
     partitionCount: async () => 16,
     getRetentionDays: async () => 90,
+    getRecordRetentionDays: async () => 30,
+    getOnceRetentionDays: async () => 15,
     setRetentionDays: async (days) => (days === 999 ? { error: 'invalid-days' } : { ok: true, days }),
+    setRecordRetentionDays: async (days) => (days === 999 ? { error: 'invalid-days' } : { ok: true, days }),
+    setOnceRetentionDays: async (days) => (days === 999 ? { error: 'invalid-days' } : { ok: true, days }),
     setJobPriority: async (id, weight) => (id === 'bad' ? { error: 'not-adjustable' } : { ok: true, weight }),
     getJob: async (id) => ({ jobId: id, status: 4 }),
     approve: async () => ({ ok: true }),
@@ -30,6 +34,8 @@ function setup(role = 'master') {
     cancel: async () => ({ ok: true }),
     retry: async () => ({ job: { jobId: 'j2' } }),
     cleanupFinished: async () => 1,
+    cleanupExpired: async () => 2,
+    countFinished: async () => 3,
     setPartitionCount: async (n) => ({ ok: true, count: n }),
     config: { publicConfig: () => ({ backend: 'sqlite', hasPassword: false }), save: () => ({ ok: true }) },
   };
@@ -56,11 +62,14 @@ test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
   assert.deepEqual(sum.filters.taskIds, ['t1']);
 });
 
-test('GET /queue/config 带 retentionDays', async () => {
+test('GET /queue/config 带保留天数', async () => {
   const { mount } = setup();
   const r = await call(mount, 'GET', '/api/scheduler/queue/config');
   assert.equal(r.status, 200);
-  assert.equal(JSON.parse(r.body).retentionDays, 90);
+  const body = JSON.parse(r.body);
+  assert.equal(body.retentionDays, 90);
+  assert.equal(body.recordRetentionDays, 30);
+  assert.equal(body.onceRetentionDays, 15);
 });
 
 test('PUT /queue/retention：master 生效，slave 403，非法 400', async () => {
@@ -119,4 +128,60 @@ test('GET /api/scheduler/jobs/:id/log 返回作业日志', async () => {
   assert.equal(r.status, 200);
   assert.match(r.body, /line-1/);
   assert.match(r.body, /line-2/);
+});
+
+test('GET /jobs/cleanup/preview 返回将删除数量', async () => {
+  const { mount } = setup();
+  const r = await call(mount, 'GET', '/api/scheduler/jobs/cleanup/preview?days=30');
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body), { count: 3, days: 30 });
+  const slave = setup('slave');
+  assert.equal((await call(slave.mount, 'GET', '/api/scheduler/jobs/cleanup/preview')).status, 403);
+});
+
+test('POST /jobs/cleanup 按天数清过期；0 不清空；all 清空', async () => {
+  const { mount } = setup();
+  let r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { days: 30 });
+  assert.deepEqual(JSON.parse(r.body), { deleted: 2, days: 30 });
+  r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { days: 0 });
+  assert.equal(JSON.parse(r.body).deleted, 0);
+  assert.equal(JSON.parse(r.body).skipped, 'retention-off');
+  r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { all: true });
+  assert.deepEqual(JSON.parse(r.body), { deleted: 1, all: true });
+});
+
+test('PUT /queue/cleanup-config：job 需 master，once/record 任意角色', async () => {
+  const master = setup();
+  const r = await call(master.mount, 'PUT', '/api/scheduler/queue/cleanup-config', {
+    jobRetentionDays: 30, recordRetentionDays: 10, onceRetentionDays: 7,
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body), { ok: true, jobRetentionDays: 30, recordRetentionDays: 10, onceRetentionDays: 7 });
+  const slave = setup('slave');
+  assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/queue/cleanup-config', { jobRetentionDays: 30 })).status, 403);
+  assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/queue/cleanup-config', { recordRetentionDays: 10 })).status, 200);
+  assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/queue/cleanup-config', { onceRetentionDays: 999 })).status, 400);
+});
+
+test('POST /records/cleanup 按记录保留天数清理本机', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-clean-'));
+  try {
+    const old = path.join(dir, 'tasks', 't1', 'r1');
+    fs.mkdirSync(old, { recursive: true });
+    const past = new Date(Date.now() - 30 * 86400000);
+    fs.utimesSync(old, past, past);
+    const recent = path.join(dir, 'tasks', 't2', 'r2');
+    fs.mkdirSync(recent, { recursive: true });
+    const mount = createJobsMount({ queue: setup().q, role: 'slave', logger: console, store: { dir } });
+    const r = await call(mount, 'POST', '/api/scheduler/records/cleanup', { days: 1 });
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.body).deleted.tasks, 1);
+    assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(recent), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

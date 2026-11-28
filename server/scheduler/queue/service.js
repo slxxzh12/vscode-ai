@@ -204,20 +204,44 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return repo.deleteFinished({ topic, partitionId });
   }
 
-  async function getRetentionDays() {
-    const raw = await repo.getConfig('jobRetentionDays');
-    if (raw === null || raw === undefined || raw === '') return 90;
+  async function getDaysConfig(key, dflt) {
+    const raw = await repo.getConfig(key);
+    if (raw === null || raw === undefined || raw === '') return dflt;
     const n = Number(raw);
-    if (!Number.isFinite(n)) return 90;
+    if (!Number.isFinite(n)) return dflt;
     if (n < 0) return 0;
     return Math.min(3650, Math.floor(n));
   }
 
-  async function setRetentionDays(days) {
+  async function setDaysConfig(key, days) {
     const n = Number(days);
     if (!Number.isInteger(n) || n < 0 || n > 3650) return { error: 'invalid-days' };
-    await repo.setConfig('jobRetentionDays', String(n));
+    await repo.setConfig(key, String(n));
     return { ok: true, days: n };
+  }
+
+  async function getRetentionDays() {
+    return getDaysConfig('jobRetentionDays', 90);
+  }
+
+  async function setRetentionDays(days) {
+    return setDaysConfig('jobRetentionDays', days);
+  }
+
+  async function getRecordRetentionDays() {
+    return getDaysConfig('recordRetentionDays', 30);
+  }
+
+  async function setRecordRetentionDays(days) {
+    return setDaysConfig('recordRetentionDays', days);
+  }
+
+  async function getOnceRetentionDays() {
+    return getDaysConfig('onceRetentionDays', 15);
+  }
+
+  async function setOnceRetentionDays(days) {
+    return setDaysConfig('onceRetentionDays', days);
   }
 
   async function cleanupExpired({ before }) {
@@ -314,10 +338,12 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, complete,
     retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, failRunningByWorker, recoverRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
+    getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,
     setPartitionCount, rehash, applyCallback, recordPrompt, getLatestPrompt, getPromptByHash, listPrompts, deleteTaskPrompts,
     getJob: (id) => repo.getJob(id),
     get: (id) => repo.getJob(id),
     listJobs: (opts) => repo.listJobs({ topic, ...opts }),
+    countFinished: (opts) => repo.countFinished({ topic, ...opts }),
     summary: (filters) => repo.summary(topic, filters),
     partitionStats: async () => repo.partitionStats(topic, await partitionCount()),
     parseParam: (job) => JSON.parse(job.paramStr),

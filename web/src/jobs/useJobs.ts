@@ -24,6 +24,7 @@ export function useJobs() {
   const state = reactive({
     jobs: [] as Job[], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0 } as JobSummary,
     partitions: [] as PartitionStat[], partitionCount: 16, topic: 'scheduler.jobs', retentionDays: 90,
+    recordRetentionDays: 30, onceRetentionDays: 15, role: 'master',
     status: null as number | null, partition: null as number | null, taskId: '', loading: false, error: '',
   });
   async function refresh() {
@@ -47,11 +48,16 @@ export function useJobs() {
   return {
     state, refresh,
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'), retry: action('retry'),
-    cleanup: (partitionId?: number) => api('POST', '/api/scheduler/jobs/cleanup', { partitionId }),
+    cleanup: (opts?: { days?: number; all?: boolean; partitionId?: number }) => api('POST', '/api/scheduler/jobs/cleanup', opts || {}),
+    cleanupPreview: (days?: number) => api('GET', `/api/scheduler/jobs/cleanup/preview${typeof days === 'number' ? `?days=${days}` : ''}`),
+    cleanupAll: () => api('POST', '/api/scheduler/jobs/cleanup', { all: true }),
     loadWorkers: () => api('GET', '/api/scheduler/workers'),
     loadConfig: async () => {
       const d = await api('GET', '/api/scheduler/queue/config');
       if (typeof d.retentionDays === 'number') state.retentionDays = d.retentionDays;
+      if (typeof d.recordRetentionDays === 'number') state.recordRetentionDays = d.recordRetentionDays;
+      if (typeof d.onceRetentionDays === 'number') state.onceRetentionDays = d.onceRetentionDays;
+      if (d.role) state.role = d.role;
       return d;
     },
     saveConfig: (body: unknown) => api('PUT', '/api/scheduler/queue/config', body),
@@ -59,6 +65,13 @@ export function useJobs() {
     saveRetention: async (days: number) => {
       const r = await api('PUT', '/api/scheduler/queue/retention', { days });
       state.retentionDays = days;
+      return r;
+    },
+    saveCleanupConfig: async (patch: { jobRetentionDays?: number; recordRetentionDays?: number; onceRetentionDays?: number }) => {
+      const r = await api('PUT', '/api/scheduler/queue/cleanup-config', patch);
+      if (typeof patch.jobRetentionDays === 'number') state.retentionDays = patch.jobRetentionDays;
+      if (typeof patch.recordRetentionDays === 'number') state.recordRetentionDays = patch.recordRetentionDays;
+      if (typeof patch.onceRetentionDays === 'number') state.onceRetentionDays = patch.onceRetentionDays;
       return r;
     },
     setPriority: (id: string, weight: number) => api('PUT', `/api/scheduler/jobs/${encodeURIComponent(id)}/priority`, { weight }),

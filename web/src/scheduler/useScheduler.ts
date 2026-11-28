@@ -111,6 +111,24 @@ export function useScheduler(terminal?: TerminalLike) {
     await refresh();
     return d;
   }
+  async function loadCleanupConfig(): Promise<{ role: string; jobRetentionDays: number; recordRetentionDays: number; onceRetentionDays: number }> {
+    const d = await api('GET', '/api/scheduler/queue/config');
+    return {
+      role: d.role || 'master',
+      jobRetentionDays: typeof d.retentionDays === 'number' ? d.retentionDays : 90,
+      recordRetentionDays: typeof d.recordRetentionDays === 'number' ? d.recordRetentionDays : 30,
+      onceRetentionDays: typeof d.onceRetentionDays === 'number' ? d.onceRetentionDays : 15,
+    };
+  }
+  function saveCleanupConfig(patch: { jobRetentionDays?: number; recordRetentionDays?: number; onceRetentionDays?: number }) {
+    return api('PUT', '/api/scheduler/queue/cleanup-config', patch);
+  }
+  function cleanupRecords(days?: number) {
+    return api('POST', '/api/scheduler/records/cleanup', typeof days === 'number' ? { days } : {});
+  }
+  function cleanupOnceTasks(preview = false) {
+    return api('POST', `/api/scheduler/tasks/cleanup-once${preview ? '?preview=1' : ''}`);
+  }
 
   const unsubs: Array<() => void> = [];
   if (terminal) {
@@ -120,5 +138,5 @@ export function useScheduler(terminal?: TerminalLike) {
     unsubs.push(terminal.on(SchedulerS2C.SCHED_RUN_END, onAny));
   }
 
-  return { state, refresh, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, dispose: () => unsubs.forEach((u) => u()) };
+  return { state, refresh, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
 }

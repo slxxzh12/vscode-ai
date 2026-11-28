@@ -138,6 +138,14 @@ export function createRepository(driver) {
     return r.changes;
   }
 
+  async function countFinished({ topic, before }) {
+    const rows = await driver.query(
+      'SELECT COUNT(*) AS n FROM t_sched_job WHERE topic=? AND status IN (1,2) AND lastUpdateTime<?',
+      [topic, Number(before)],
+    );
+    return Number(rows[0] && rows[0].n) || 0;
+  }
+
   async function rehash(topic, count, hashFn) {
     const rows = await driver.query('SELECT jobId, taskId, paramStr FROM t_sched_job WHERE topic=? AND status IN (0,4)', [topic]);
     let changed = 0;
@@ -228,6 +236,7 @@ export function createRepository(driver) {
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
     deleteFinished, deleteExpired, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
+    countFinished,
     markStaleWorkers, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,
   };

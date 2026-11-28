@@ -87,6 +87,27 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
         engine.notifyTasksChanged();
         return sendJson(res, 200, result);
       }
+      if (p === '/api/scheduler/tasks/cleanup-once' && req.method === 'POST') {
+        const preview = url.searchParams.get('preview') === '1';
+        const targets = store.listTasks().filter((t) => t && t.once && (Number(t.completedAt) > 0 || Number(t.deleteAfter) > 0));
+        if (preview) {
+          return sendJson(res, 200, { count: targets.length, tasks: targets.map((t) => ({ id: t.id, name: t.name })) });
+        }
+        let deleted = 0;
+        for (const t of targets) {
+          try {
+            try { await engine.stop(t.id); } catch { /* ignore */ }
+            await queue.deleteTaskJobs(t.id);
+            const r = store.deleteTask(t.id);
+            if (!r || !r.error) deleted += 1;
+          } catch {
+            /* ignore single failure */
+          }
+        }
+        engine.refreshAll();
+        engine.notifyTasksChanged();
+        return sendJson(res, 200, { deleted });
+      }
       const m = p.match(/^\/api\/scheduler\/tasks\/([^/]+)(?:\/(run|stop|prompts))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);

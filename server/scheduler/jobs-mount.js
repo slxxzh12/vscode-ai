@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { readLogTail } from './report.js';
+import { cleanupRecords } from './cleanup.js';
 const sendJson = (res, status, obj) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -101,11 +102,40 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           return sendJson(res, 200, r);
         }
       }
+      if (p === '/api/scheduler/jobs/cleanup/preview' && req.method === 'GET') {
+        if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+        const raw = url.searchParams.get('days');
+        const days = raw === null || raw === '' ? await queue.getRetentionDays() : Number(raw);
+        if (!Number.isInteger(days) || days < 0 || days > 3650) return sendJson(res, 400, { error: 'invalid-days' });
+        const count = days === 0 ? 0 : await queue.countFinished({ before: Date.now() - days * 86400000 });
+        return sendJson(res, 200, { count, days });
+      }
       if (p === '/api/scheduler/jobs/cleanup' && req.method === 'POST') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
         const body = await readBody(req);
-        const deleted = await queue.cleanupFinished({ partitionId: body.partitionId ?? null });
-        return sendJson(res, 200, { deleted });
+        if (body && body.all) {
+          const deleted = await queue.cleanupFinished({ partitionId: body.partitionId ?? null });
+          return sendJson(res, 200, { deleted, all: true });
+        }
+        const days = body && body.days !== undefined && body.days !== null && body.days !== ''
+          ? Number(body.days)
+          : await queue.getRetentionDays();
+        if (!Number.isInteger(days) || days < 0 || days > 3650) return sendJson(res, 400, { error: 'invalid-days' });
+        if (days === 0) return sendJson(res, 200, { deleted: 0, days, skipped: 'retention-off' });
+        const deleted = await queue.cleanupExpired({ before: Date.now() - days * 86400000 });
+        return sendJson(res, 200, { deleted, days });
+      }
+      if (p === '/api/scheduler/records/cleanup' && req.method === 'POST') {
+        if (!store) return sendJson(res, 501, { error: 'unavailable' });
+        const body = await readBody(req);
+        const days = body && body.days !== undefined && body.days !== null && body.days !== ''
+          ? Number(body.days)
+          : await queue.getRecordRetentionDays();
+        if (!Number.isInteger(days) || days < 0 || days > 3650) return sendJson(res, 400, { error: 'invalid-days' });
+        const deleted = days === 0
+          ? { tasks: 0, logs: 0, reports: 0, failed: 0 }
+          : await cleanupRecords({ dir: store.dir, before: Date.now() - days * 86400000 });
+        return sendJson(res, 200, { days, deleted });
       }
       if (p === '/api/scheduler/workers' && req.method === 'GET') {
         const reg = registry();
@@ -114,7 +144,9 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
       if (p === '/api/scheduler/queue/config' && req.method === 'GET') {
         return sendJson(res, 200, {
           ...queue.config.publicConfig(), partitionCount: await queue.partitionCount(),
-          retentionDays: await queue.getRetentionDays(), role,
+          retentionDays: await queue.getRetentionDays(),
+          recordRetentionDays: await queue.getRecordRetentionDays(),
+          onceRetentionDays: await queue.getOnceRetentionDays(), role,
         });
       }
       if (p === '/api/scheduler/queue/config' && req.method === 'PUT') {
@@ -129,6 +161,28 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const r = await queue.setRetentionDays(body.days);
         if (r.error) return sendJson(res, 400, r);
         return sendJson(res, 200, r);
+      }
+      if (p === '/api/scheduler/queue/cleanup-config' && req.method === 'PUT') {
+        const body = await readBody(req);
+        const has = (k) => Object.prototype.hasOwnProperty.call(body || {}, k);
+        const out = {};
+        if (has('jobRetentionDays')) {
+          if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+          const r = await queue.setRetentionDays(body.jobRetentionDays);
+          if (r.error) return sendJson(res, 400, r);
+          out.jobRetentionDays = r.days;
+        }
+        if (has('recordRetentionDays')) {
+          const r = await queue.setRecordRetentionDays(body.recordRetentionDays);
+          if (r.error) return sendJson(res, 400, r);
+          out.recordRetentionDays = r.days;
+        }
+        if (has('onceRetentionDays')) {
+          const r = await queue.setOnceRetentionDays(body.onceRetentionDays);
+          if (r.error) return sendJson(res, 400, r);
+          out.onceRetentionDays = r.days;
+        }
+        return sendJson(res, 200, { ok: true, ...out });
       }
       if (p === '/api/scheduler/queue/partitions' && req.method === 'PUT') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });

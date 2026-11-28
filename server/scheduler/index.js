@@ -7,6 +7,7 @@ import { readAiCommand } from './ai-commands.js';
 import { createQueue } from './queue/index.js';
 import { createWorkerRegistry } from './queue/workers.js';
 import { createConsumer } from './queue/consumer.js';
+import { cleanupRecords } from './cleanup.js';
 
 export function createScheduler({
   dir, projectResolver = () => null, logger = console, runner = null, agentCmd = 'opencode',
@@ -36,25 +37,52 @@ export function createScheduler({
   async function cleanupExpiredOnce() {
     const at = Date.now();
     let changed = false;
-    for (const task of store.listTasks()) {
-      if (!task.once || !task.deleteAfter || task.deleteAfter > at) continue;
-      try {
-        await queue.deleteTaskJobs(task.id);
-        store.deleteTask(task.id);
-        changed = true;
-      } catch (e) {
-        logger?.warn?.('cleanup once task failed', (e && e.message) || e);
+
+    // 一次性任务：按 completedAt + 当前保留天数删到期（0 关闭）；兼容旧 deleteAfter。
+    try {
+      const onceDays = await queue.getOnceRetentionDays();
+      if (onceDays > 0) {
+        const cutoff = at - onceDays * 86400000;
+        for (const task of store.listTasks()) {
+          if (!task.once) continue;
+          const done = Number(task.completedAt) || Number(task.deleteAfter) || 0;
+          if (!done || done > cutoff) continue;
+          try {
+            await queue.deleteTaskJobs(task.id);
+            store.deleteTask(task.id);
+            changed = true;
+          } catch (e) {
+            logger?.warn?.('cleanup once task failed', (e && e.message) || e);
+          }
+        }
       }
+    } catch (e) {
+      logger?.warn?.('cleanup once tasks failed', (e && e.message) || e);
     }
+
     if (changed) {
       engine.refreshAll();
       engine.notifyTasksChanged();
     }
+
+    // 记录/报告：所有角色按本机配置异步清理。
+    try {
+      const recordDays = await queue.getRecordRetentionDays();
+      if (recordDays > 0) {
+        const r = await cleanupRecords({ dir: store.dir, before: at - recordDays * 86400000 });
+        if (r.tasks || r.logs || r.reports) {
+          logger?.info?.(`scheduler records cleaned ${r.tasks}/${r.logs}/${r.reports} (retention ${recordDays}d)`);
+        }
+      }
+    } catch (e) {
+      logger?.warn?.('cleanup records failed', (e && e.message) || e);
+    }
+
     if (role !== 'master') return;
     try {
       const days = await queue.getRetentionDays();
       if (days > 0) {
-        const deleted = await queue.cleanupExpired({ before: at - days * 24 * 60 * 60 * 1000 });
+        const deleted = await queue.cleanupExpired({ before: at - days * 86400000 });
         if (deleted) logger?.info?.(`scheduler expired jobs cleaned ${deleted} (retention ${days}d)`);
       }
     } catch (e) {

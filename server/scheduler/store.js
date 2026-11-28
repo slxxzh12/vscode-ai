@@ -216,6 +216,7 @@ export class SchedulerStore {
     if (i < 0) return { error: 'not-found' };
     const prev = this.tasks[i];
     const merged = { ...prev, ...patch, id, createdAt: prev.createdAt, updatedAt: Date.now() };
+    if (patch.once === false) merged.completedAt = null;
     if (Object.prototype.hasOwnProperty.call(patch, 'partitionId')) {
       merged.partitionId = patch.partitionId === '' ? null : patch.partitionId;
     }
