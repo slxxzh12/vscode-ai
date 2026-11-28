@@ -634,7 +634,7 @@ onBeforeUnmount(() => {
             <div class="name">
               <span class="badge" :class="t.type"><span class="bi">{{ taskIcon(t) }}</span>{{ typeLabel(t.type) }}</span>
               <span v-if="t.once" class="badge once">{{ $t('sched.once_badge') }}</span>
-              {{ t.name }}
+              <span class="nname" :title="t.name">{{ t.name }}</span>
               <span class="dim">{{ scheduleSummary(t.schedule) }}</span>
             </div>
             <div class="meta">
@@ -925,7 +925,10 @@ onBeforeUnmount(() => {
 }
 .row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 6px; margin-bottom: 6px; background: var(--bg1); cursor: pointer; }
 .rowmain { flex: 1; min-width: 0; }
-.name { color: var(--tx1); display: flex; align-items: center; gap: 8px; }
+.name { color: var(--tx1); display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.name .badge { flex: none; }
+.name .nname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name .dim { flex: none; white-space: nowrap; }
 .badge { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--bg5, var(--bg4)); color: var(--tx2); }
 .badge.ai { background: var(--ac2); color: #fff; }
 .badge.script { background: var(--warn, #b58900); color: #000; }
@@ -933,30 +936,32 @@ onBeforeUnmount(() => {
 .badge .bi { margin-right: 4px; }
 .runsess { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .runsess button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
-.meta { color: var(--tx4); font-size: 12px; margin-top: 2px; display: flex; gap: 12px; align-items: center; }
+.meta { color: var(--tx4); font-size: 12px; margin-top: 2px; display: flex; gap: 12px; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
+.meta .nextline { flex: none; }
+.meta .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nextline { color: var(--tx3); font-size: 12px; }
 .path { font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
 .dim { color: var(--tx5); font-size: 12px; }
 .listhead { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px; color: var(--tx5); font-size: 11px; }
 .listhead .lh-main { flex: 1; }
-.listhead .lh-status { width: 72px; text-align: center; }
-.listhead .lh-hist { width: 148px; text-align: left; }
-.listhead .lh-acts { width: 370px; text-align: right; }
-.statuscol { display: flex; align-items: center; justify-content: center; gap: 4px; width: 72px; flex: none; }
-.statuscol .st { font-size: 11px; color: var(--tx5); }
+.listhead .lh-status { width: 72px; min-width: 72px; max-width: 72px; text-align: center; white-space: nowrap; }
+.listhead .lh-hist { width: 148px; min-width: 148px; max-width: 148px; text-align: left; white-space: nowrap; }
+.listhead .lh-acts { width: 460px; text-align: right; }
+.statuscol { display: flex; align-items: center; justify-content: center; gap: 4px; width: 72px; min-width: 72px; max-width: 72px; flex: none; white-space: nowrap; overflow: hidden; }
+.statuscol .st { font-size: 11px; color: var(--tx5); white-space: nowrap; }
 .statuscol .st.on { color: #3fb950; }
 .statuscol .st.paused { color: #d29922; }
 .st-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .st-dot.on { background: #3fb950; }
 .st-dot.paused { background: #d29922; }
-.histcol { display: flex; gap: 4px; align-items: center; justify-content: flex-start; width: 148px; flex: none; }
-.vbar { width: 9px; height: 24px; border-radius: 3px; background: var(--tx5); }
+.histcol { display: flex; gap: 4px; align-items: center; justify-content: flex-start; width: 148px; min-width: 148px; max-width: 148px; flex: none; overflow: hidden; }
+.vbar { width: 9px; height: 24px; border-radius: 3px; background: var(--tx5); flex: none; }
 .vbar.success { background: #3fb950; }
 .vbar.failed { background: #e5534b; }
 .vbar.running { background: var(--ac2); }
 .vbar.killed { background: var(--tx5); }
-.acts { display: flex; gap: 4px; align-items: center; flex: none; width: 370px; justify-content: flex-end; }
-.acts button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
+.acts { display: flex; gap: 4px; align-items: center; flex: none; width: 460px; justify-content: flex-end; overflow: hidden; }
+.acts button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; white-space: nowrap; flex: none; }
 .sw { color: var(--tx4); font-size: 12px; display: flex; align-items: center; gap: 3px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx5); margin-right: 4px; }
 .dot.running { background: var(--ac2); }
