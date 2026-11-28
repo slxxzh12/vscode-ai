@@ -178,3 +178,25 @@ describe('PPT 导出按钮', () => {
     expect(count()).toBe('3 / 3');
   });
 });
+
+describe('PPT 封面页', () => {
+  it('slideKind 为 cover 时正文容器带封面类，翻页后移除', async () => {
+    ppt = createPptPresenter({
+      document: window.document,
+      mount: document.body,
+      showOpenButton: false,
+      slideCount: () => 2,
+      slideTitle: (i) => `S${i}`,
+      slideKind: (i) => (i === 0 ? 'cover' : 'content'),
+      renderSlide: (i) => `<p>slide ${i}</p>`,
+    });
+    ppt.open(0);
+    await flushPromises();
+    const body = ppt.element.querySelector('.df-ppt-body') as HTMLElement;
+    expect(body.classList.contains('df-ppt-body--cover')).toBe(true);
+
+    ppt.next();
+    await flushPromises();
+    expect(body.classList.contains('df-ppt-body--cover')).toBe(false);
+  });
+});

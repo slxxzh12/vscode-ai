@@ -35,3 +35,106 @@ export function splitMarkdownSlides(md, maxLevel = 1) {
   if (!slides.length) slides.push({ title: '', content: String(md || '') });
   return slides;
 }
+
+// —— YAML frontmatter：保守解析，只认「首行 --- + 有闭合 + 至少一条 key: value」——
+const FRONTMATTER_KEY = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/;
+
+function stripQuotes(value) {
+  const s = value.trim();
+  if (s.length >= 2) {
+    const head = s[0];
+    const tail = s[s.length - 1];
+    if ((head === '"' && tail === '"') || (head === "'" && tail === "'")) return s.slice(1, -1);
+  }
+  return s;
+}
+
+/**
+ * 解析文档顶部的 YAML frontmatter（仅支持扁平的 key: value）。
+ * @param {string} text
+ * @returns {{ meta: Record<string,string>, body: string, hasFrontmatter: boolean }}
+ */
+export function parseFrontmatter(text) {
+  const original = String(text == null ? '' : text);
+  const normalized = original.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+  const lines = normalized.split('\n');
+  let start = 0;
+  while (start < lines.length && lines[start].trim() === '') start++;
+  if (start >= lines.length || lines[start].trim() !== '---') {
+    return { meta: {}, body: original, hasFrontmatter: false };
+  }
+  let close = -1;
+  for (let i = start + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === '---' || t === '...') { close = i; break; }
+  }
+  if (close < 0) return { meta: {}, body: original, hasFrontmatter: false };
+  const meta = {};
+  let valid = 0;
+  for (let i = start + 1; i < close; i++) {
+    const s = lines[i].trim();
+    if (!s || s.startsWith('#')) continue;
+    const m = FRONTMATTER_KEY.exec(s);
+    if (!m) continue;
+    meta[m[1]] = stripQuotes(m[2]);
+    valid++;
+  }
+  if (!valid) return { meta: {}, body: original, hasFrontmatter: false };
+  return { meta, body: lines.slice(close + 1).join('\n'), hasFrontmatter: true };
+}
+
+/**
+ * 解析 frontmatter 并按一级标题切页；正文首个一级标题与 meta.title 相同时去重。
+ * @param {string} md
+ * @param {number} [maxLevel]
+ * @returns {{ meta: Record<string,string>, slides: { title: string, content: string }[] }}
+ */
+export function splitMarkdownDeck(md, maxLevel = 1) {
+  const { meta, body, hasFrontmatter } = parseFrontmatter(md);
+  const slides = hasFrontmatter && !body.trim() ? [] : splitMarkdownSlides(body, maxLevel);
+  if (meta.title) {
+    const first = slides[0];
+    if (first && first.title === meta.title) {
+      const lines = first.content.split('\n');
+      const headingAt = lines.findIndex((line) => {
+        const m = /^#{1,6}\s+(.*)$/.exec(line);
+        return !!m && m[1].trim() === meta.title;
+      });
+      if (headingAt >= 0) {
+        lines.splice(headingAt, 1);
+        const content = lines.join('\n').trim();
+        if (content) slides[0] = { title: first.title, content };
+        else slides.shift();
+      }
+    }
+  }
+  return { meta, slides };
+}
+
+/**
+ * 把 frontmatter 区域替换为等长空白（保留换行），用于普通预览：既不显示原文，又不破坏源码字符偏移。
+ * @param {string} text
+ * @returns {string}
+ */
+export function maskFrontmatter(text) {
+  const s = String(text == null ? '' : text);
+  if (!parseFrontmatter(s).hasFrontmatter) return s;
+  const parts = s.split(/(\r\n|\r|\n)/);
+  const lineCount = Math.ceil(parts.length / 2);
+  const lineAt = (i) => parts[i * 2] || '';
+  let open = -1;
+  for (let i = 0; i < lineCount; i++) {
+    if (lineAt(i).trim() !== '') { open = i; break; }
+  }
+  if (open < 0 || lineAt(open).trim() !== '---') return s;
+  let close = -1;
+  for (let i = open + 1; i < lineCount; i++) {
+    const t = lineAt(i).trim();
+    if (t === '---' || t === '...') { close = i; break; }
+  }
+  if (close < 0) return s;
+  for (let i = open; i <= close; i++) {
+    parts[i * 2] = ' '.repeat(lineAt(i).length);
+  }
+  return parts.join('');
+}

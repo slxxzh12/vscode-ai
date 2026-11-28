@@ -3,4 +3,18 @@ export interface MarkdownSlide {
   content: string;
 }
 
+export interface FrontmatterResult {
+  meta: Record<string, string>;
+  body: string;
+  hasFrontmatter: boolean;
+}
+
+export interface MarkdownDeck {
+  meta: Record<string, string>;
+  slides: MarkdownSlide[];
+}
+
 export function splitMarkdownSlides(md: string, maxLevel?: number): MarkdownSlide[];
+export function parseFrontmatter(text: string): FrontmatterResult;
+export function splitMarkdownDeck(md: string, maxLevel?: number): MarkdownDeck;
+export function maskFrontmatter(text: string): string;

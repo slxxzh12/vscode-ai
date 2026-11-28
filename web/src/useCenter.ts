@@ -60,6 +60,16 @@ export function useCenter() {
       setActive(s ? s.id : visibleTabs.value[0]?.id ?? null);
     }
   }
+  // 按存档顺序重排页签：存档里没有的（新开/未记录）保持相对顺序追加到末尾。
+  function applyTabOrder(order: string[]) {
+    if (!order.length) return;
+    const rank = new Map<string, number>();
+    for (const id of order) if (!rank.has(id)) rank.set(id, rank.size);
+    if (!tabs.value.some((t) => rank.has(t.id))) return;
+    const known = tabs.value.filter((t) => rank.has(t.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    const rest = tabs.value.filter((t) => !rank.has(t.id));
+    tabs.value = [...known, ...rest];
+  }
   function openTool(tool: string, label?: string) {
     const id = tid(tool);
     upsert({ id, kind: 'tool', label: label ?? tool, tool });
@@ -118,5 +128,5 @@ export function useCenter() {
     if (activeId.value === id) { const s = activeSessionTab.value; setActive(s ? s.id : null); }
   }
 
-  return { tabs, activeId, active, activeKind, visibleTabs, scopeProjectId, ensureSession, hasSession, removeSession, activateSession, openFile, closeFile, closeById, setActive, activateFileTab, openTool, openRun, openLocalRoot, openLocalFile };
+  return { tabs, activeId, active, activeKind, visibleTabs, scopeProjectId, ensureSession, hasSession, removeSession, activateSession, openFile, closeFile, closeById, setActive, activateFileTab, applyTabOrder, openTool, openRun, openLocalRoot, openLocalFile };
 }

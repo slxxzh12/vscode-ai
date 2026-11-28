@@ -1,6 +1,7 @@
 import { createPptPresenter, type PptPresenter } from '../core/markdown-ppt.js';
 import { exportPptx, pptFileName } from '../core/markdown-ppt-export.js';
-import { splitMarkdownSlides } from '../core/markdown-slides.js';
+import { splitMarkdownDeck } from '../core/markdown-slides.js';
+import { buildCoverHtml } from '../core/markdown-cover.js';
 import { renderMarkdown } from '../core/render';
 import type { MarkdownLocale, MarkdownMessages } from '../core/i18n';
 import { enhanceElementMarkdown, disposeElementMarkdown } from './enhance';
@@ -16,11 +17,19 @@ export interface PptControllerOptions {
 }
 
 export function createPptController(options: PptControllerOptions): PptPresenter | null {
-  const slides = splitMarkdownSlides(options.content).map((s) => ({
-    title: s.title,
-    html: renderMarkdown(s.content, { html: true, sanitize: true }),
-  }));
-  if (!slides.length) return null;
+  const { meta, slides } = splitMarkdownDeck(options.content);
+  const deck: { title: string; kind: 'cover' | 'content'; html: string }[] = [];
+  if (meta.title) {
+    deck.push({
+      title: meta.title,
+      kind: 'cover',
+      html: renderMarkdown(buildCoverHtml(meta), { html: true, sanitize: true }),
+    });
+  }
+  for (const s of slides) {
+    deck.push({ title: s.title, kind: 'content', html: renderMarkdown(s.content, { html: true, sanitize: true }) });
+  }
+  if (!deck.length) return null;
 
   const enhance = (body: HTMLElement) =>
     enhanceElementMarkdown(body, {
@@ -33,9 +42,10 @@ export function createPptController(options: PptControllerOptions): PptPresenter
   const ppt = createPptPresenter({
     showOpenButton: true,
     filename: options.title,
-    slideCount: () => slides.length,
-    slideTitle: (i) => slides[i]?.title || '',
-    renderSlide: (i) => slides[i]?.html || '',
+    slideCount: () => deck.length,
+    slideTitle: (i) => deck[i]?.title || '',
+    slideKind: (i) => deck[i]?.kind || 'content',
+    renderSlide: (i) => deck[i]?.html || '',
     enhance,
     dispose: (body) => disposeElementMarkdown(body),
     labels: {

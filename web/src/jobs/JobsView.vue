@@ -6,7 +6,7 @@ import { useJobs, type Job } from './useJobs';
 import { jobStatusLabel, periodLabel, periodTagType } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
-import RunningSpinner from '../components/RunningSpinner.vue';
+import JobQueueIcon from './JobQueueIcon.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
 
 const jobs = useJobs();
@@ -259,7 +259,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('sched.col.status')" width="120">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
-            <RunningSpinner v-if="row.status === 3" class="st-spin" />
+            <JobQueueIcon :status="row.status" class="st-icon" />
           </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
@@ -309,7 +309,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('sched.col.status')" width="120">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
-            <RunningSpinner v-if="row.status === 3" class="st-spin" />
+            <JobQueueIcon :status="row.status" class="st-icon" />
           </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
@@ -372,7 +372,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <div>uniqueKey: {{ detail.uniqueKey || '—' }}</div>
       <div>partition: P{{ detail.partitionId }}</div>
       <div>{{ $t('jobs.col.weight') }}: {{ detail.weight ?? 0 }}</div>
-      <div>status: {{ jobStatusLabel(detail.status) }} <RunningSpinner v-if="detail.status === 3" /></div>
+      <div>status: {{ jobStatusLabel(detail.status) }} <JobQueueIcon :status="detail.status" class="st-icon" /></div>
       <div>workIP: {{ detail.workIP || '—' }}</div>
       <div>runtime: {{ detail.runtime ?? '—' }} ms</div>
       <div v-if="detail.status === 0 || detail.status === 4" class="priority-edit">
@@ -455,7 +455,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .jobs-table { width: 100%; cursor: pointer; }
 .sess-open { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .sess-open:hover { text-decoration: underline; }
-.st-spin { margin-left: 6px; }
+.st-icon { margin-left: 6px; }
 .priority-edit { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .priority-edit input { width: 90px; }
 .hint { font-size: 12px; opacity: .65; }

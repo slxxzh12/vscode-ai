@@ -1,0 +1,42 @@
+---
+title: 云原生迁移工程路线图
+subtitle: 从单体到弹性架构的 12 个月计划
+author: 基础架构组
+date: 2026-11-28
+company: 某某科技
+logo: ../markdown_data/sample-image.svg
+background: tech-blue-grid
+version: v1.3
+department: Infrastructure
+---
+
+# 1 迁移目标
+
+一年内完成核心系统容器化与编排，交付周期从 14 天降到 7 天。
+
+| 指标 | 现状 | 目标 |
+| --- | ---: | ---: |
+| 交付周期 | 14 天 | 7 天 |
+| 部署频率 | 每周 1 次 | 每天多次 |
+| 故障恢复 | 2 小时 | 15 分钟 |
+
+# 2 季度节奏
+
+```mermaid
+xychart-beta
+  title "每季度迁移服务数"
+  x-axis "季度" [Q1, Q2, Q3, Q4]
+  y-axis "服务数" 0 --> 80
+  bar "迁移" [12, 22, 28, 18]
+  line "累计" [12, 34, 62, 80]
+```
+
+# 3 关键风险
+
+- 数据一致性与灰度切换
+- 旧环境并行期成本
+- 团队云原生技能补齐
+
+---
+
+本样例使用蓝图网格封面（`background: tech-blue-grid`），配三角折线与扫描光带。

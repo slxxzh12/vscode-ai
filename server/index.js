@@ -103,6 +103,7 @@ import { createProxyStore, deepseekFlashSample } from './proxy-store.js';
 import { createProxyCapture } from './proxy-capture.js';
 import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
+import { createReportMount } from './report-mount.js';
 import { createAiSite } from './ai-site/index.js';
 import { createDiskCleanStore } from './disk-clean/store.js';
 import { createDiskCleanScanner } from './disk-clean/scan.js';
@@ -996,6 +997,7 @@ function buildWorkspace({ paths, port }) {
   const proxyCapture = createProxyCapture({ rootDir: paths.proxyCapturesDir, onEvent: broadcastNginx });
   const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log });
   const proxyMount = createProxyMount({ store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log });
+  const reportMount = createReportMount({ store: proxyStore, logger: log });
   const aiSite = createAiSite({
     dir: paths.aiSiteDir,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
@@ -1065,7 +1067,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
 }
 
 // ---- 工作区（端口档案）----
@@ -1860,6 +1862,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/api/scheduler')) { await ws.scheduler.mount(req, res); return; }
   if (url.pathname.startsWith('/api/navicat')) { await ws.navicatMount(req, res, url); return; }
+  if (url.pathname.startsWith('/api/report')) {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    await ws.reportMount(req, res, url); return;
+  }
   if (url.pathname.startsWith('/api/nginx')) { await ws.proxyMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/ai-site')) { await ws.aiSite.mount(req, res, url); return; }
   if (url.pathname.startsWith('/api/disk-clean')) { await ws.diskCleanMount(req, res, url); return; }

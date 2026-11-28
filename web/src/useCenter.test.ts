@@ -131,6 +131,26 @@ test('默认 activeKind 为 session', () => {
   expect(c.active.value).toBeNull();
 });
 
+test('applyTabOrder 按存档顺序重排，未记录的页签保持相对顺序追加到末尾', () => {
+  const c = useCenter();
+  c.ensureSession('a', 'A', 'running');
+  c.ensureSession('b', 'B', 'running');
+  c.openFile('p', 'x.ts', 'x.ts');
+  c.openTool('notepad');
+  c.applyTabOrder(['t:notepad', 's:b', 's:a']);
+  expect(c.tabs.value.map((t) => t.id)).toEqual(['t:notepad', 's:b', 's:a', 'f:p|x.ts']);
+});
+
+test('applyTabOrder 忽略存档里不存在的 id；空顺序不动', () => {
+  const c = useCenter();
+  c.ensureSession('a', 'A', 'running');
+  c.ensureSession('b', 'B', 'running');
+  c.applyTabOrder([]);
+  expect(c.tabs.value.map((t) => t.id)).toEqual(['s:a', 's:b']);
+  c.applyTabOrder(['s:missing', 's:b', 's:a']);
+  expect(c.tabs.value.map((t) => t.id)).toEqual(['s:b', 's:a']);
+});
+
 test('openTool 新增并激活工具页签；重复打开只激活', () => {
   const c = useCenter();
   c.openTool('notepad');

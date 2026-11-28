@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { toSavedTabs, fileTabsOf, planRestore, saveWindowState, flushWindowState } from './windowState';
+import { toSavedTabs, fileTabsOf, tabOrderOf, planRestore, saveWindowState, flushWindowState } from './windowState';
 import type { WindowState } from './windowState';
 import type { CenterTab } from './useCenter';
 
@@ -42,6 +42,17 @@ describe('fileTabsOf', () => {
       { projectId: 'p', path: '' },
       null,
     ] } as unknown as WindowState)).toEqual([{ projectId: 'p1', path: 'a.ts', label: 'a.ts' }]);
+  });
+});
+
+describe('tabOrderOf', () => {
+  it('过滤非法项、去重保序、上限截断', () => {
+    expect(tabOrderOf(null)).toEqual([]);
+    expect(tabOrderOf({})).toEqual([]);
+    expect(tabOrderOf({ tabOrder: 'nope' } as unknown as WindowState)).toEqual([]);
+    expect(tabOrderOf({ tabOrder: ['s:1', '', 3 as unknown as string, 's:1', 's:2'] })).toEqual(['s:1', 's:2']);
+    const many = Array.from({ length: 55 }, (_, i) => `s:${i}`);
+    expect(tabOrderOf({ tabOrder: many })).toHaveLength(50);
   });
 });
 
@@ -98,6 +109,14 @@ describe('planRestore', () => {
     expect(planRestore(null, { projectIds: [], hashRail: null, hashHistoryTab: null, deepLinkOpened: false, newWindow: true }).historyTab).toBe('messages');
     const plan = planRestore({ historyTab: 'files' }, { projectIds: [], hashRail: null, hashHistoryTab: 'tree', deepLinkOpened: false, newWindow: true });
     expect(plan.historyTab).toBeUndefined();
+  });
+
+  it('刷新恢复 tabOrder；新窗口不继承顺序', () => {
+    const st = { tabOrder: ['s:1', 'f:p1|a.ts'] };
+    const opts = { projectIds: ['p1'], hashRail: null, hashHistoryTab: null, deepLinkOpened: false };
+    expect(planRestore(st, opts).tabOrder).toEqual(['s:1', 'f:p1|a.ts']);
+    expect(planRestore(st, { ...opts, newWindow: true }).tabOrder).toBeUndefined();
+    expect(planRestore({}, opts).tabOrder).toBeUndefined();
   });
 
   it('恢复合法的 msgAllStyle，忽略非法值', () => {

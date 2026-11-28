@@ -74,6 +74,7 @@ let term: Terminal | null = null;
 let fit: FitAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let repaintTimer: ReturnType<typeof setTimeout> | null = null;
+let repaintRaf = 0;
 let dataSub: { dispose(): void } | null = null;
 let selSub: { dispose(): void } | null = null;
 let unsubList: (() => void) | null = null;
@@ -1267,8 +1268,7 @@ function endTask() {
 function refreshTerminalView() {
   setTimeout(() => {
     if (!term) return;
-    term.refresh(0, term.rows - 1);
-    onResize();
+    manualRefresh();
   }, 400);
 }
 
@@ -1477,13 +1477,31 @@ function onResize() {
   scheduleRepaint();
 }
 // xterm 的 DOM 渲染器在大块重画/改尺寸后会残留旧行；而 fit 在行列数不变时不会触发重绘。
-// 这里在尺寸变化（含拖动输入框边框）、切换会话回放后，延迟强制整屏 refresh 一次，消除残影。
+// 这里在尺寸变化（含拖动左右分隔条）、切换会话回放后，layout 稳定（双 rAF）后强制整屏 refresh 一次，消除残影。
 function scheduleRepaint(delay = 80) {
-  if (repaintTimer) clearTimeout(repaintTimer);
+  if (repaintTimer) { clearTimeout(repaintTimer); repaintTimer = null; }
+  if (repaintRaf) { cancelAnimationFrame(repaintRaf); repaintRaf = 0; }
   repaintTimer = setTimeout(() => {
     repaintTimer = null;
-    if (term) term.refresh(0, term.rows - 1);
+    repaintRaf = requestAnimationFrame(() => {
+      repaintRaf = requestAnimationFrame(() => {
+        repaintRaf = 0;
+        if (term) term.refresh(0, term.rows - 1);
+      });
+    });
   }, delay);
+}
+// 手动兜底刷新：重新 fit 到当前尺寸并整屏重绘（右上角「↻」按钮 / 快捷键 / 布局稳定后调用）
+function manualRefresh() {
+  onResize();
+  scheduleRepaint(0);
+}
+// 快捷键 Ctrl+Alt+R：手动整屏重绘当前终端（不影响会话内容）
+function onRefreshKey(e: KeyboardEvent) {
+  if (e.ctrlKey && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+    e.preventDefault();
+    manualRefresh();
+  }
 }
 function termTheme(dark: boolean) {
   const base = dark
@@ -1556,6 +1574,8 @@ onMounted(async () => {
   props.center.scopeProjectId.value = props.projectId ?? null;
   init();
   window.addEventListener('resize', onResize);
+  window.addEventListener('df-layout-settled', manualRefresh);
+  window.addEventListener('keydown', onRefreshKey);
   window.addEventListener('df-open-agent-settings', onOpenSettings);
   window.addEventListener('df-fill-composer', onFillComposer);
   window.addEventListener('df-remote-send', onRemoteSend);
@@ -1581,6 +1601,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   setComposerDraft(draftSid, composerText.value);
   window.removeEventListener('resize', onResize);
+  window.removeEventListener('df-layout-settled', manualRefresh);
+  window.removeEventListener('keydown', onRefreshKey);
   resizeObserver?.disconnect();
   resizeObserver = null;
   window.removeEventListener('df-open-agent-settings', onOpenSettings);
@@ -1591,6 +1613,7 @@ onBeforeUnmount(() => {
   stopMemoryPolling();
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
   if (repaintTimer) { clearTimeout(repaintTimer); repaintTimer = null; }
+  if (repaintRaf) { cancelAnimationFrame(repaintRaf); repaintRaf = 0; }
   for (const u of wfUnsubs) u();
   unsubList?.();
   unsubCfg?.();
@@ -1834,6 +1857,7 @@ onBeforeUnmount(() => {
       <div class="term-layer" ref="hostRef" />
       <div v-if="phoneHint" class="phone-empty">{{ $t(phoneHint) }}</div>
       <button class="copyfloat" :disabled="!hasSelection" :title="$t('term.copy_sel')" @mousedown.stop @click="copySel">{{ copiedSel ? $t('term.copied') : $t('term.copy_sel') }}</button>
+      <button class="refreshfloat" :title="$t('term.refresh_view')" @mousedown.stop @click="manualRefresh">↻</button>
     </div>
     <div v-show="props.center.activeKind.value === 'file'" class="file-layer">
       <FilePreview v-if="activeFile && activeFile.projectId && activeFile.path"
@@ -2189,9 +2213,11 @@ onBeforeUnmount(() => {
 .net { margin-left: auto; color: var(--warn); flex: none; }
 .term-wrap { flex: 1; min-height: 0; position: relative; display: flex; }
 .term-layer { flex: 1; padding: 2px 6px; overflow: hidden; min-height: 0; }
-.copyfloat { position: absolute; top: 8px; right: 14px; z-index: 3; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 8px; line-height: 18px; font-size: 11px; cursor: pointer; }
+.copyfloat { position: absolute; top: 8px; right: 46px; z-index: 3; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 8px; line-height: 18px; font-size: 11px; cursor: pointer; }
 .copyfloat:hover:not(:disabled) { border-color: var(--ac2); color: var(--ac2); }
 .copyfloat:disabled { opacity: .4; cursor: default; pointer-events: none; }
+.refreshfloat { position: absolute; top: 8px; right: 14px; z-index: 3; width: 24px; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 0; line-height: 18px; font-size: 13px; text-align: center; cursor: pointer; }
+.refreshfloat:hover { border-color: var(--ac2); color: var(--ac2); }
 .file-layer { flex: 1; min-height: 0; overflow: hidden; }
 .run-layer { flex: 1; min-height: 0; overflow: hidden; }
 .tool-layer { flex: 1; min-height: 0; overflow: hidden; }

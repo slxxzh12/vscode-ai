@@ -15,6 +15,7 @@ export interface PptOptions {
   slideCount: () => number;
   slideTitle?: (index: number) => string;
   renderSlide: (index: number) => string | Promise<string>;
+  slideKind?: (index: number) => 'cover' | 'content';
   enhance?: (body: HTMLElement) => Promise<unknown> | unknown;
   dispose?: (body: HTMLElement) => void;
   renderError?: (error: unknown) => string;

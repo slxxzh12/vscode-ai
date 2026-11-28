@@ -146,3 +146,153 @@
     top: 8px;
   }
 }
+
+/* —— PPT 封面页（frontmatter 驱动）：铺满全屏 + 静态科技风背景 —— */
+.df-ppt-body--cover {
+  padding: 0;
+  margin: 0;
+  height: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+.df-ppt-cover {
+  position: relative;
+  height: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7vh 6vw;
+  text-align: center;
+  color: #e8f0ff;
+  isolation: isolate;
+  background: radial-gradient(120% 120% at 50% 0%, #0d2f66 0%, #081a3a 45%, #03060f 100%);
+}
+.df-ppt-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(60% 60% at 20% 15%, rgba(56, 189, 248, 0.22), transparent 60%),
+    radial-gradient(55% 55% at 82% 88%, rgba(129, 140, 248, 0.22), transparent 60%);
+}
+.df-ppt-cover-geo {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.df-ppt-cover-geo svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.df-ppt-cover[data-bg='tech-blue'] { background: radial-gradient(120% 120% at 50% 0%, #0d2f66 0%, #081a3a 45%, #03060f 100%); }
+.df-ppt-cover[data-bg='tech-blue-grid'] { background: radial-gradient(120% 120% at 50% 0%, #0b2b63 0%, #071a3a 46%, #03060f 100%); }
+.df-ppt-cover[data-bg='tech-blue-orbit'] { background: radial-gradient(120% 120% at 62% 38%, #0e3170 0%, #061634 50%, #02040c 100%); }
+.df-ppt-cover[data-bg='tech-dark'] { background: radial-gradient(120% 120% at 50% 0%, #12203f 0%, #0a1226 45%, #05070f 100%); }
+.df-ppt-cover[data-bg='tech-purple'] { background: radial-gradient(120% 120% at 50% 0%, #2a1550 0%, #160a2e 48%, #07040f 100%); }
+.df-ppt-cover[data-bg='tech-cyan'] { background: radial-gradient(120% 120% at 50% 0%, #063b45 0%, #052430 48%, #020d12 100%); }
+.df-ppt-cover[data-bg='image'] { background: #05070f; }
+.df-ppt-cover[data-bg='image']::after {
+  background: linear-gradient(180deg, rgba(5, 7, 15, 0.55) 0%, rgba(5, 7, 15, 0.35) 50%, rgba(5, 7, 15, 0.68) 100%);
+}
+.df-ppt-cover-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.6;
+  z-index: -2;
+}
+.df-ppt-cover-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: min(1100px, 92%);
+}
+.df-ppt-cover-title {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: clamp(28px, 5.2vw, 68px);
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #f4f9ff;
+  text-shadow: 0 0 24px rgba(56, 189, 248, 0.45), 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+.df-ppt-cover-subtitle {
+  margin: 0;
+  font-size: clamp(16px, 2.2vw, 28px);
+  font-weight: 500;
+  color: #b9d4ff;
+}
+.df-ppt-cover-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: clamp(13px, 1.5vw, 18px);
+  color: #9fb6d8;
+}
+.df-ppt-cover-dot { opacity: 0.6; }
+.df-ppt-cover-logo {
+  position: absolute;
+  top: 5vh;
+  left: 5vw;
+  max-height: 64px;
+  max-width: 180px;
+  object-fit: contain;
+  z-index: 2;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.5));
+}
+.df-ppt-cover-extra {
+  position: absolute;
+  right: 4vw;
+  bottom: 4vh;
+  z-index: 2;
+  margin: 0;
+  padding: 10px 14px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 44%;
+  border-radius: 10px;
+  background: rgba(8, 16, 32, 0.42);
+  border: 1px solid rgba(120, 190, 255, 0.18);
+  font-size: clamp(11px, 1.1vw, 14px);
+  color: #a9c1e0;
+}
+.df-ppt-cover-extra li {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0;
+}
+.df-ppt-cover-extra-key {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+.df-ppt-cover-extra-val {
+  color: #d6e6ff;
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .df-ppt-body--cover { padding: 0; }
+  .df-ppt-cover { padding: 8vh 5vw; }
+  .df-ppt-cover-logo { top: 3vh; left: 5vw; max-height: 40px; }
+  .df-ppt-cover-extra { max-width: 70%; font-size: 11px; }
+}

@@ -188,6 +188,22 @@ describe('HistoryList', () => {
     expect(names).toEqual(['自定义A', '自定义B']);
   });
 
+  it('全部会话：agent 会话节点名自动补日期，shell 不变', async () => {
+    const created = new Date(2026, 10, 28, 9, 0, 0).getTime();
+    const w = mount({
+      tab: 'messages', filter: false, allStyle: 'tree', messages: [],
+      sessions: [
+        { id: 'sa', name: 'AgentA', kind: 'agent', createdAt: created, updatedAt: created },
+        { id: 'ss', name: 'ShellB', kind: 'shell', createdAt: created, updatedAt: created },
+      ],
+    });
+    await w.vm.$nextTick();
+    const names = w.findAll('.tname').map((n) => n.text());
+    expect(names).toContain('2026-11-28 AgentA');
+    expect(names).toContain('ShellB');
+    expect(names).not.toContain('2026-11-28 ShellB');
+  });
+
   it('仅当前会话：仍是平铺消息', async () => {
     const w = mount({ tab: 'messages', filter: true, messages: [{ text: 'x', ts: 1, tabName: 't' }] });
     await w.vm.$nextTick();

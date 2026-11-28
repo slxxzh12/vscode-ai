@@ -168,10 +168,15 @@ function toggleNode(key: string) {
 const treeNodes = computed<SessionNode[]>(() => {
   const q = query.value.trim().toLowerCase();
   const names = props.sessionNames || {};
+  const extras = new Map((props.sessions || []).map((s) => [s.id, s]));
   const all = buildSessionTree(props.messages, t('hist.tree.unknown'), props.sessions)
     .map((n) => {
       const custom = n.sessionId ? String(names[n.sessionId] || '').trim() : '';
-      return custom ? { ...n, label: custom } : n;
+      const base = custom || n.label;
+      const ex = n.sessionId ? extras.get(n.sessionId) : null;
+      // 新建的 agent 会话在左侧列表名前自动补日期（shell 会话不变）
+      const label = ex?.kind === 'agent' && ex.createdAt ? `${fmtDay(ex.createdAt)} ${base}` : base;
+      return { ...n, label };
     });
   if (!q) return all;
   const out: SessionNode[] = [];

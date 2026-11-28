@@ -11,6 +11,7 @@ import ToolSidebar from './components/ToolSidebar.vue';
 import { MINI_TOOLS, type ToolId } from './tools/catalog';
 import CodeStats from './components/CodeStats.vue';
 import type { ProjectInfo } from '@devflow/shared';
+import { S2C } from '@devflow/shared';
 import { useTheme } from './theme';
 import { useI18n } from './i18n';
 import { elementLocale } from './element-locale';
@@ -338,14 +339,24 @@ const { sessions: ledgerSessions, load: loadLedgerSessions } = useLedgerSessions
 // 历史面板「全部会话」的会话来源：账本（含已关闭）∪ 运行中；历史消息里的会话由 sessionTree 合并
 const sessionExtras = computed<SessionExtra[]>(() => {
   const byId = new Map<string, SessionExtra>();
-  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt });
-  for (const s of terminal.state.sessions) if (!byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name });
+  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt, kind: s.kind, createdAt: s.createdAt });
+  for (const s of terminal.state.sessions) if (!byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name, kind: s.kind, createdAt: s.createdAt });
   return [...byId.values()];
 });
 // 会话自定义页签名（由 TerminalView 改名时写入）：覆盖「全部会话」树的节点标签
 const sessionNames = computed(() => msgHistory.names.value);
 let windowRestored = false;             // 闸门：恢复完成前不写盘（避免空状态覆盖存档）
 let deepLinkOpened = false;             // ?open= 深链已打开文件：优先于存档的 activeTab
+let bootTabOrder: string[] = [];        // 存档的页签顺序，等会话/文件页签都就位后重排一次
+let sessionListLoaded = false;
+let tabOrderApplied = false;
+let unsubSessionList: (() => void) | null = null;
+function maybeApplyTabOrder() {
+  if (tabOrderApplied || !windowRestored || !sessionListLoaded) return;
+  tabOrderApplied = true;
+  // 会话页签由 TerminalView 的 sessions watcher（flush: pre）异步创建，等它跑完再重排
+  void nextTick(() => center.applyTabOrder(bootTabOrder));
+}
 // —— 刷新后只恢复最近点击的 N 个页签（会话+文件合计，默认 8，可在设置面板改）——
 // 同步读 localStorage，保证会话页签的可见集合在 TerminalView 首次收到 SESSION_LIST 前就定好。
 let recentTabs = loadRecentTabs();
@@ -415,6 +426,7 @@ function currentWindowState() {
     msgFilter: msgFilter.value,
     msgAllStyle: msgAllStyle.value,
     tabs: toSavedTabs(center.tabs.value),
+    tabOrder: center.tabs.value.map((t) => t.id),
     activeTab: center.activeId.value,
   };
 }
@@ -432,6 +444,7 @@ async function restoreWindowState(projectsReady: Promise<void>) {
   if (plan.historyTab) historyTab.value = plan.historyTab;
   if (typeof plan.msgFilter === 'boolean') msgFilter.value = plan.msgFilter;
   if (plan.msgAllStyle) msgAllStyle.value = plan.msgAllStyle;
+  bootTabOrder = plan.tabOrder ?? [];
   const pid = currentProject.value;
   const tabs = (bootAllowed ? plan.tabs.filter((t) => bootAllowed.has(`f:${t.projectId}|${t.path}`)) : plan.tabs)
     .filter((t) => !pid || t.projectId === pid);
@@ -451,6 +464,7 @@ async function restoreWindowState(projectsReady: Promise<void>) {
     center.setActive(tab?.id ?? null);
   }
   windowRestored = true;
+  maybeApplyTabOrder();
   // 深链 #tools/<id> 优先于存档的激活页签
   const tool = hashToolOf();
   if (tool === 'nginx') { rail.value = 'proxy'; requestProxyTab('nginx'); }
@@ -746,6 +760,8 @@ function onDividerUp() {
   document.removeEventListener('mousemove', onDividerMove);
   document.removeEventListener('mouseup', onDividerUp);
   try { localStorage.setItem(SIDE_KEY, String(sideW.value)); } catch { /* ignore */ }
+  // 通知终端：左右布局稳定了，重新 fit 并整屏重绘，消除拖动分隔条后的残影/错位
+  window.dispatchEvent(new Event('df-layout-settled'));
 }
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
@@ -983,6 +999,10 @@ onMounted(async () => {
   window.addEventListener('df-add-folder-direct', addFolderDirect);
   window.addEventListener('beforeunload', persistFileHistory);
   window.addEventListener('beforeunload', persistWindowState);
+  unsubSessionList = terminal.on(S2C.SESSION_LIST, () => {
+    sessionListLoaded = true;
+    maybeApplyTabOrder();
+  });
   terminal.connect();
   stopRemoteCoder = startDesktopRemoteCoder();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
@@ -999,6 +1019,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('df-add-folder-direct', addFolderDirect);
   window.removeEventListener('beforeunload', persistFileHistory);
   window.removeEventListener('beforeunload', persistWindowState);
+  unsubSessionList?.();
+  unsubSessionList = null;
 });
 </script>
 

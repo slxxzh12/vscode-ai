@@ -14,7 +14,8 @@ import { isMarkdownFile, renderMarkdown, printMarkdown, collectAssetRefs } from 
 import { enhanceMarkdown, disposeMarkdown } from '../markdown-enhance';
 import { useDocSync } from '../md-sync/useDocSync';
 import { makeReadAsset } from '../markdownAssets';
-import { splitMarkdownSlides } from '../markdownSlides';
+import { splitMarkdownDeck, maskFrontmatter, type MarkdownSlide } from '../markdownSlides';
+import { buildCoverHtml } from '@devflow/shared/markdown-cover';
 import { extractStyleBlocks, type MarkdownStyleBlock } from '@devflow/shared/markdown-css';
 import { replaceMermaidBlock } from '@devflow/shared/markdown-flowchart-model';
 import { createPptPresenter, type PptPresenter } from '@devflow/shared/markdown-ppt';
@@ -445,9 +446,10 @@ function fileDirOf(p: string) {
   const i = q.lastIndexOf('/');
   return i >= 0 ? q.slice(0, i) : '';
 }
-function docSlides(): { slides: ReturnType<typeof splitMarkdownSlides>; blocks: MarkdownStyleBlock[] } {
+function docDeck(): { meta: Record<string, string>; slides: MarkdownSlide[]; blocks: MarkdownStyleBlock[]; hasCover: boolean } {
   const { markdown, blocks } = extractStyleBlocks(raw.value);
-  return { slides: splitMarkdownSlides(markdown), blocks };
+  const { meta, slides } = splitMarkdownDeck(markdown);
+  return { meta, slides, blocks, hasCover: !!meta.title };
 }
 function downloadMarkdown(name: string, text: string) {
   try {
@@ -526,7 +528,7 @@ async function applyPreview() {
       const refs = collectAssetRefs(raw.value, fileDirOf(props.path), true);
       if (refs.length) assetMap = await props.source.resolveMarkdownAssets(refs);
     }
-    mdHtml.value = renderMarkdown(raw.value, {
+    mdHtml.value = renderMarkdown(maskFrontmatter(raw.value), {
       projectId: props.source.markdownImageBase?.projectId || '',
       fileDir: fileDirOf(props.path),
       assetMap,
@@ -557,11 +559,21 @@ function ensurePpt(): PptPresenter {
   ppt = createPptPresenter({
     showOpenButton: false,
     filename: () => props.name,
-    slideCount: () => (isMd.value ? docSlides().slides.length : 0),
-    slideTitle: (i) => docSlides().slides[i]?.title || '',
+    slideCount: () => {
+      if (!isMd.value) return 0;
+      const { slides, hasCover } = docDeck();
+      return slides.length + (hasCover ? 1 : 0);
+    },
+    slideTitle: (i) => {
+      const { slides, meta, hasCover } = docDeck();
+      if (hasCover && i === 0) return meta.title || '';
+      return slides[i - (hasCover ? 1 : 0)]?.title || '';
+    },
+    slideKind: (i) => (docDeck().hasCover && i === 0 ? 'cover' : 'content'),
     renderSlide: (i) => {
-      const { slides, blocks } = docSlides();
-      const slide = slides[i];
+      const { slides, meta, blocks, hasCover } = docDeck();
+      if (hasCover && i === 0) return renderMdContent(buildCoverHtml(meta), blocks);
+      const slide = slides[i - (hasCover ? 1 : 0)];
       return slide ? renderMdContent(slide.content, blocks) : '';
     },
     enhance: (body) => enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path) }),

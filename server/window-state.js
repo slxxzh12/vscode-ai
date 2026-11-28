@@ -32,6 +32,17 @@ export function normalizeWindowState(input) {
     }
     out.tabs = tabs;
   }
+  if (Array.isArray(src.tabOrder)) {
+    const order = [];
+    const seen = new Set();
+    for (const id of src.tabOrder) {
+      if (typeof id !== 'string' || !id || seen.has(id)) continue;
+      seen.add(id);
+      order.push(id);
+      if (order.length >= MAX_TABS) break;
+    }
+    out.tabOrder = order;
+  }
   if (typeof src.activeTab === 'string' && src.activeTab) out.activeTab = src.activeTab;
   else if (src.activeTab === null) out.activeTab = null;
   return out;

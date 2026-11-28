@@ -12,6 +12,7 @@ export interface WindowState {
   msgFilter?: boolean;
   msgAllStyle?: AllStyle;
   tabs?: SavedTab[];
+  tabOrder?: string[];        // 页签栏完整顺序（s:/f:/t: 等原生 id），刷新后据此还原前后关系
   activeTab?: string | null;
 }
 
@@ -21,10 +22,12 @@ export interface RestorePlan {
   historyTab?: HistoryTab;     // 仅当 URL hash 未指定子页
   msgFilter?: boolean;
   msgAllStyle?: AllStyle;
+  tabOrder?: string[];         // 非新窗口才返回；启动时按此顺序重排页签
   activeFileTab?: string;      // `f:<projectId>|<path>`；深链优先或指不到时 undefined
 }
 
 const SAVE_DEBOUNCE_MS = 600;
+const MAX_TAB_ORDER = 50;
 const fileTabId = (projectId: string, path: string) => `f:${projectId}|${path}`;
 
 // 中心页签 → 存档（只存文件页签：会话页签由服务端 SESSION_LIST 自动恢复）
@@ -50,6 +53,20 @@ export function fileTabsOf(state: WindowState | null): SavedTab[] {
   return out;
 }
 
+// 存档的页签顺序：过滤非字符串/空串，去重保序，上限与 tabs 一致
+export function tabOrderOf(state: WindowState | null): string[] {
+  if (!state || !Array.isArray(state.tabOrder)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of state.tabOrder) {
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MAX_TAB_ORDER) break;
+  }
+  return out;
+}
+
 // 恢复决策（纯函数，便于单测）：hash 优先级、失效页签过滤、激活页签兜底都在这里定。
 export function planRestore(state: WindowState | null, opts: {
   projectIds: string[];
@@ -67,6 +84,10 @@ export function planRestore(state: WindowState | null, opts: {
     else if (state?.historyTab) plan.historyTab = state.historyTab;
   }
   if (!state) return plan;                                   // 无存档：不覆盖任何默认值
+  if (!opts.newWindow) {
+    const order = tabOrderOf(state);
+    if (order.length) plan.tabOrder = order;
+  }
   if (!opts.hashRail && state.rail) plan.rail = state.rail;
   if (typeof state.msgFilter === 'boolean') plan.msgFilter = state.msgFilter;
   if (state.msgAllStyle === 'flat' || state.msgAllStyle === 'tree') plan.msgAllStyle = state.msgAllStyle;

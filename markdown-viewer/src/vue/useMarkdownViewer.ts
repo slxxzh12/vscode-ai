@@ -2,6 +2,7 @@ import { nextTick, onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
 import { enhanceMarkdown as enhanceShared, type MermaidLike } from '../core/markdown-client.js';
 import { loadEcharts } from '../core/charts-loader';
 import { renderMarkdown, type RenderOptions } from '../core/render';
+import { parseFrontmatter } from '../core/markdown-slides.js';
 import { resolveMessages, translate, type MarkdownLocale, type MarkdownMessages } from '../core/i18n';
 import { applyTableAttrs, createElementTableRenderer, extractTable } from './table-renderer';
 
@@ -95,7 +96,7 @@ export function useMarkdownViewer(
       assetSrc: opts.assetSrc,
       extraStyleBlocks: opts.extraStyleBlocks,
     };
-    el.value.innerHTML = opts.html || renderMarkdown(opts.content || '', renderOptions);
+    el.value.innerHTML = opts.html || renderMarkdown(parseFrontmatter(opts.content || '').body, renderOptions);
     await enhance();
   };
 

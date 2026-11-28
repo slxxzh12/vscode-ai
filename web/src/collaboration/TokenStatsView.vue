@@ -7,6 +7,8 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { t } from '../i18n';
 import { useTheme } from '../theme';
+import ReportExportDialog from '../report/ReportExportDialog.vue';
+import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -56,6 +58,7 @@ const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
 const loading = ref(false);
 const err = ref('');
 const userMsg = ref('');
+const reportOpen = ref(false);
 const newUserName = ref('');
 const metric = ref<'messages' | 'chars'>('messages');
 const chartEl = ref<HTMLElement | null>(null);
@@ -194,6 +197,18 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.d
 function onResize() { chart?.resize(); }
 watch(metric, async () => { await nextTick(); draw(); });
 watch(isDark, async () => { await nextTick(); draw(); });
+
+function buildReport(): string {
+  return buildTokenReport({
+    enabled: state.value.enabled,
+    address: state.value.address || '',
+    usageRows: usageRows.value,
+    usageTotals: usageTotals.value,
+    sessions: stats.value.sessions,
+    months: stats.value.months,
+    nameOf,
+  });
+}
 </script>
 
 <template>
@@ -202,6 +217,7 @@ watch(isDark, async () => { await nextTick(); draw(); });
       <h3>{{ $t('master.title') }}</h3>
       <span class="mvhint">{{ $t('master.subtitle') }}</span>
       <button class="mvbtn" :disabled="loading" @click="load">{{ loading ? $t('master.loading') : $t('master.refresh') }}</button>
+      <button class="mvbtn" @click="reportOpen = true">{{ $t('report.export') }}</button>
     </header>
     <div v-if="err" class="mverr">{{ err }}</div>
     <div v-if="!state.enabled" class="mverr">{{ $t('master.need_master') }}</div>
@@ -344,6 +360,14 @@ watch(isDark, async () => { await nextTick(); draw(); });
         </table>
       </div>
     </section>
+
+    <ReportExportDialog
+      :open="reportOpen"
+      :title="$t('report.token.title')"
+      :file-name="TOKEN_REPORT_NAME"
+      :build="buildReport"
+      @close="reportOpen = false"
+    />
   </div>
 </template>
 

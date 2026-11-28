@@ -5,6 +5,7 @@ export * from './markdown-css.js';
 export * from './markdown-flowchart.js';
 export * from './markdown-flowchart-graph.js';
 export * from './markdown-flowchart-model.js';
+export * from './markdown-cover.js';
 export * from './markdown-ppt.js';
 export * from './markdown-ppt-export.js';
 export * from './markdown-slides.js';

@@ -118,6 +118,12 @@ export function createPptPresenter(options) {
     if (exportBtn) exportBtn.disabled = busy || !size;
   }
 
+  // 封面页给正文容器加类，交给 CSS 取消内边距、铺满全屏。
+  function applySlideKind() {
+    const kind = typeof opts.slideKind === 'function' ? opts.slideKind(index) : '';
+    body.classList.toggle('df-ppt-body--cover', kind === 'cover');
+  }
+
   async function render() {
     if (!open) return;
     const size = total();
@@ -129,8 +135,10 @@ export function createPptPresenter(options) {
       release();
       body.innerHTML = '';
       delete body.dataset.dfPending;
+      body.classList.remove('df-ppt-body--cover');
       return;
     }
+    applySlideKind();
     release();
     let html = '';
     try {
@@ -244,6 +252,7 @@ export function createPptPresenter(options) {
     release();
     body.innerHTML = '';
     delete body.dataset.dfPending;
+    body.classList.remove('df-ppt-body--cover');
     root.hidden = true;
     doc.documentElement.style.overflow = prevOverflow;
     if (opts.onClose) opts.onClose(restore !== false);

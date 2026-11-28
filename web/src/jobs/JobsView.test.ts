@@ -33,7 +33,7 @@ describe('JobsView', () => {
     expect(w.find('.sum-queued .num').text()).toBe('1');
   });
 
-  it('运行中显示 spinner；会话可点击进入', async () => {
+  it('运行中显示动态下载图标；会话可点击进入', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {
         return ok({ jobs: [{
@@ -49,7 +49,8 @@ describe('JobsView', () => {
     const onOpenSession = vi.fn();
     const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
-    expect(w.find('.running-spinner').exists()).toBe(true);
+    expect(w.find('.running-spinner').exists()).toBe(false);
+    expect(w.findAll('.job-qicon.is-running').length).toBeGreaterThan(0);
     expect(w.text()).toContain('uk-1');
     expect(w.text()).toContain('tr-1');
     expect(w.text()).toContain('5');

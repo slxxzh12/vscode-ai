@@ -43,6 +43,16 @@ test('normalizeWindowState tabs 丢弃非法项、label 缺失用文件名、上
   assert.equal(normalizeWindowState({ tabs: many }).tabs.length, MAX_TABS);
 });
 
+test('normalizeWindowState tabOrder 过滤非法项、去重保序、上限截断', () => {
+  assert.deepEqual(
+    normalizeWindowState({ tabOrder: ['s:1', '', null, 42, 's:1', 'f:p|a.ts'] }).tabOrder,
+    ['s:1', 'f:p|a.ts'],
+  );
+  assert.deepEqual(normalizeWindowState({ tabOrder: 'nope' }), {});
+  const many = Array.from({ length: MAX_TABS + 5 }, (_, i) => `s:${i}`);
+  assert.equal(normalizeWindowState({ tabOrder: many }).tabOrder.length, MAX_TABS);
+});
+
 test('normalizeWindowState activeTab 只接受非空字符串或 null', () => {
   assert.deepEqual(normalizeWindowState({ activeTab: 'f:p1|a.ts' }), { activeTab: 'f:p1|a.ts' });
   assert.deepEqual(normalizeWindowState({ activeTab: null }), { activeTab: null });
@@ -55,10 +65,10 @@ test('createWindowState 读写往返 + 坏文件回退空 + 无 file 纯内存',
   const store = createWindowState({ file });
   assert.deepEqual(store.read(), {});
 
-  store.write({ rail: 'history', historyTab: 'messages', msgFilter: false, tabs: [{ projectId: 'p1', path: 'a.ts', label: 'a.ts' }], activeTab: 'f:p1|a.ts' });
+  store.write({ rail: 'history', historyTab: 'messages', msgFilter: false, tabs: [{ projectId: 'p1', path: 'a.ts', label: 'a.ts' }], tabOrder: ['s:1', 'f:p1|a.ts'], activeTab: 'f:p1|a.ts' });
   assert.deepEqual(createWindowState({ file }).read(), {
     rail: 'history', historyTab: 'messages', msgFilter: false,
-    tabs: [{ projectId: 'p1', path: 'a.ts', label: 'a.ts' }], activeTab: 'f:p1|a.ts',
+    tabs: [{ projectId: 'p1', path: 'a.ts', label: 'a.ts' }], tabOrder: ['s:1', 'f:p1|a.ts'], activeTab: 'f:p1|a.ts',
   });
 
   fs.writeFileSync(file, '{ bad json');

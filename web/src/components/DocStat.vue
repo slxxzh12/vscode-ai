@@ -8,6 +8,8 @@ import {
 import { toCsv, zipStamp, downloadZip } from '../csv';
 import { DOC_SLOTS } from '../docUpdate';
 import AutoCommitTasks from './AutoCommitTasks.vue';
+import ReportExportDialog from '../report/ReportExportDialog.vue';
+import { buildDocStatReport, DOC_STAT_REPORT_NAME } from '../report/docStatReport';
 
 const RANGE_KEY = 'devflow-docstat-range';
 function loadSavedRange(): { since: string; until: string } | null {
@@ -38,6 +40,7 @@ const authorMetric = ref<DocStatMetric>('entries');
 const granularity = ref<DocStatGranularity>('week');
 const exporting = ref(false);
 const subTab = ref<'stats' | 'auto'>('stats');
+const reportOpen = ref(false);
 
 interface DirItem { key: string; dir: string; kind: 'files' | 'version'; label?: string }
 const DIRS_KEY = 'devflow-docstat-dirs';
@@ -183,6 +186,18 @@ async function exportCsv() {
     exporting.value = false;
   }
 }
+
+function buildReport(): string {
+  if (!result.value || !summary.value) return '';
+  return buildDocStatReport({
+    range: result.value.range,
+    summary: summary.value,
+    rows: rows.value,
+    categories: categories.value.map((c) => ({ key: c.key })),
+    categoryLabel: catLabel,
+    trend: trend.value,
+  });
+}
 </script>
 
 <template>
@@ -197,6 +212,7 @@ async function exportCsv() {
       <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" /></label>
       <button class="go" :disabled="loading" @click="run">{{ loading ? $t('gitstat.querying') : $t('gitstat.query') }}</button>
       <button class="ghost" :disabled="exporting || !result" @click="exportCsv">{{ $t('codestat.export') }}</button>
+      <button class="ghost" :disabled="!result" @click="reportOpen = true">{{ $t('report.export') }}</button>
     </div>
 
     <div class="dirs">
@@ -328,6 +344,13 @@ async function exportCsv() {
     </div>
     </template>
     <AutoCommitTasks v-else />
+    <ReportExportDialog
+      :open="reportOpen"
+      :title="$t('report.docstat.title')"
+      :file-name="DOC_STAT_REPORT_NAME"
+      :build="buildReport"
+      @close="reportOpen = false"
+    />
   </div>
 </template>
 

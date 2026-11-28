@@ -18,6 +18,30 @@
 
 标题编号与标题文字之间用空格分隔；除文档标题、鸣谢等封面/附录外，正文不允许出现无编号的章节标题。
 
+## 2.4 封面信息（frontmatter）
+
+推荐用文档顶部的 YAML frontmatter 描述封面，PPT 会据此在第 1 页生成科技风封面：
+
+```markdown
+---
+title: 报告标题
+subtitle: 副标题
+author: 张三
+date: 2026-11-28
+company: 某某科技
+logo: ../assets/logo.png
+background: tech-blue
+version: v1.0
+department: 平台研发部
+---
+```
+
+- `title` 是封面触发条件：有 `title` 才生成封面。若正文第一个一级标题与 `title` 相同，会自动去掉这行重复标题。
+- `subtitle`、`author`、`date`、`company`、`logo` 缺省则不显示。
+- 其余任意键（如 `version`、`department`）在封面角落以 `key: value` 小字展示。
+- `background` 取 `tech-blue`（默认，六边形网格）/ `tech-blue-grid`（蓝图网格 + 三角折线）/ `tech-blue-orbit`（同心圆 / 雷达环）/ `tech-dark` / `tech-purple` / `tech-cyan` 走内置科技风背景并叠加对应几何装饰；取其它值（URL 或相对当前 md 的路径）则作为背景图（不叠加几何）。
+- frontmatter 在普通预览与 PPT 中都不显示。三个完整示例见 `demo_ppt/ppt/cool-cover-blue.md`、`cool-cover-grid.md`、`cool-cover-orbit.md`。
+
 # 3 一页一观点
 
 ## 3.1 一个一级标题表达一个观点
