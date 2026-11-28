@@ -31,4 +31,13 @@ describe('DocStat', () => {
     await flushPromises();
     expect(w.text()).toContain(t('docstat.need_config'));
   });
+
+  it('挂载即自动统计（无需点击查询）', async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => RESULT }));
+    vi.stubGlobal('fetch', f);
+    const w = mountC(DocStat);
+    await flushPromises();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(w.text()).toContain('Ann');
+  });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
 import {
   defaultDocRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
@@ -7,9 +7,25 @@ import {
 } from '../docStat';
 import { toCsv, zipStamp, downloadZip } from '../csv';
 
+const RANGE_KEY = 'devflow-docstat-range';
+function loadSavedRange(): { since: string; until: string } | null {
+  try {
+    const raw = localStorage.getItem(RANGE_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    const ok = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (ok(j?.since) && ok(j?.until) && j.since <= j.until) return { since: j.since, until: j.until };
+  } catch { /* ignore */ }
+  return null;
+}
+function saveRange() {
+  try { localStorage.setItem(RANGE_KEY, JSON.stringify({ since: since.value, until: until.value })); } catch { /* ignore */ }
+}
 const init = defaultDocRange();
-const since = ref(init.since);
-const until = ref(init.until);
+const savedRange = loadSavedRange();
+const since = ref(savedRange?.since || init.since);
+const until = ref(savedRange?.until || init.until);
+let seq = 0;
 const loading = ref(false);
 const error = ref('');
 const result = ref<DocStatsResult | null>(null);
@@ -54,16 +70,25 @@ const failedCats = computed(() => categories.value.filter((c) => !c.ok));
 
 async function run() {
   if (since.value > until.value) { error.value = t('gitstat.bad_range'); return; }
+  if (loading.value) return;
+  const my = ++seq;
   loading.value = true;
   error.value = '';
   try {
-    result.value = await fetchDocStats({ since: since.value, until: until.value });
+    const r = await fetchDocStats({ since: since.value, until: until.value });
+    if (my !== seq) return;
+    result.value = r;
+    saveRange();
   } catch (e: any) {
+    if (my !== seq) return;
     error.value = String(e?.message || e);
   } finally {
-    loading.value = false;
+    if (my === seq) loading.value = false;
   }
 }
+
+onMounted(() => { void run(); });
+onBeforeUnmount(() => { seq += 1; });
 
 async function exportCsv() {
   if (!result.value || !summary.value) return;
