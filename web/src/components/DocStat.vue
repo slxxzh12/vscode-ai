@@ -6,6 +6,7 @@ import {
   type DocStatsResult, type DocStatGranularity, type DocStatMetric,
 } from '../docStat';
 import { toCsv, zipStamp, downloadZip } from '../csv';
+import AutoCommitTasks from './AutoCommitTasks.vue';
 
 const RANGE_KEY = 'devflow-docstat-range';
 function loadSavedRange(): { since: string; until: string } | null {
@@ -35,6 +36,7 @@ const metric = ref<DocStatMetric>('entries');
 const authorMetric = ref<DocStatMetric>('entries');
 const granularity = ref<DocStatGranularity>('week');
 const exporting = ref(false);
+const subTab = ref<'stats' | 'auto'>('stats');
 
 const CAT_KEYS = ['solution', 'rules', 'knowledge', 'experience', 'workflow', 'skills'];
 const GRANS: DocStatGranularity[] = ['day', 'week', 'month'];
@@ -112,6 +114,11 @@ async function exportCsv() {
 
 <template>
   <div class="ds">
+    <div class="subnav">
+      <button :class="{ on: subTab === 'stats' }" @click="subTab = 'stats'">{{ $t('docstat.tab.stats') }}</button>
+      <button :class="{ on: subTab === 'auto' }" @click="subTab = 'auto'">{{ $t('docstat.tab.auto') }}</button>
+    </div>
+    <template v-if="subTab === 'stats'">
     <div class="form">
       <label class="fld"><span>{{ $t('gitstat.since') }}</span><input v-model="since" type="date" /></label>
       <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" /></label>
@@ -233,11 +240,16 @@ async function exportCsv() {
         </table>
       </section>
     </div>
+    </template>
+    <AutoCommitTasks v-else />
   </div>
 </template>
 
 <style scoped>
-.ds { display: flex; flex-direction: column; min-width: 0; padding: 12px; gap: 12px; }
+.ds { display: flex; flex-direction: column; min-width: 0; width: 100%; box-sizing: border-box; padding: 16px 22px; gap: 14px; }
+.subnav { display: flex; gap: 4px; border-bottom: 1px solid var(--bd); margin-bottom: 2px; }
+.subnav button { background: none; border: none; color: var(--tx3); padding: 8px 14px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subnav button.on { color: var(--ac2); border-bottom-color: var(--ac2); }
 .form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--tx3); }
 .fld input, .fld select { background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 8px; font-size: 13px; }
