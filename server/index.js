@@ -65,7 +65,7 @@ import { S2C } from '@devflow/shared';
 import { createScheduler } from './scheduler/index.js';
 import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
-import { createWorkflowStore } from './workflow-store.js';
+import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
 import { localWorkflowDir, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
@@ -116,6 +116,8 @@ const log = createLogger('[server]');
 const notice = createNotice();
 const upgradeChecker = createUpgradeChecker({ currentVersion: VERSION });
 let configFile = resolveActiveConfigFile(APP_DIR, resolvePort());
+// 包内自带的默认工作流目录（种子）：只读展示 / 恢复默认的来源，避免多处内联路径漂移
+const WORKFLOW_SEED_DIR = path.join(__dirname, '..', 'config', 'workflows');
 let BOOT_CFG = loadDevflowConfig(configFile);
 const HOST = resolveBindHost({ masterOn: isInviteActive(loadInvite(portPaths(resolvePort()).inviteFile)), envHost: process.env.DEVFLOW_HOST });
 const PORT = resolvePort();
@@ -327,6 +329,35 @@ function workflowDisplayRoot(ws, sessionId) {
   return localWorkflowRoot(ws, sessionId) || ws?.workflowStore?.dir || '';
 }
 
+// 初始化基准目录：有会话且会话存在则用其 cwd，否则回落到服务启动目录
+function workflowInitBaseDir(ws, sessionId) {
+  if (sessionId) {
+    const session = ws?.sessionManager?.get(sessionId);
+    if (session && session.cwd) return session.cwd;
+  }
+  return process.cwd();
+}
+
+// 在 <base>/.void/workflows 幂等初始化一个示例工作流（含示例提示词）。
+// 目录已存在且有工作流时不覆盖、不重复；否则创建目录并写入示例。
+function initLocalWorkflows(ws, sessionId) {
+  const base = workflowInitBaseDir(ws, sessionId);
+  const dir = localWorkflowDir(base);
+  if (!dir) throw new Error('no-base-dir');
+  const existing = readWorkflowsDir(dir, log);
+  if (existing.length) return { root: dir, workflows: existing };
+  fs.mkdirSync(dir, { recursive: true });
+  const wf = safeName(t('wfe.init_sample_workflow'), 'workflow');
+  const group = safeName(t('wfe.init_sample_group'), 'group');
+  const stage = safeName(t('wfe.init_sample_stage'), 'stage');
+  const prompt = safeName(t('wfe.init_sample_prompt'), 'prompt');
+  const stageDir = path.join(dir, `100_${wf}`, `200_${group}`, `300_${stage}`);
+  fs.mkdirSync(stageDir, { recursive: true });
+  const promptFile = path.join(stageDir, `100_${prompt}.md`);
+  if (!fs.existsSync(promptFile)) fs.writeFileSync(promptFile, t('wfe.init_sample_body'), 'utf8');
+  return { root: dir, workflows: readWorkflowsDir(dir, log) };
+}
+
 // 编辑器操作 .void/workflows：只读源仍是同一目录，写操作（删除/移动/恢复默认）落在这里；
 // seed=false 避免打开编辑器时把默认工作流灌进 .void。
 const localWorkflowStores = new Map();
@@ -338,7 +369,7 @@ function editorWorkflowStore(ws, sessionId, local) {
   if (!store) {
     store = createWorkflowStore({
       dir,
-      seedDir: path.join(__dirname, '..', 'config', 'workflows'),
+      seedDir: WORKFLOW_SEED_DIR,
       seed: false,
       logger: log,
     });
@@ -407,7 +438,7 @@ function buildWorkspace({ paths, port }) {
   const syncStore = createSyncStore({ file: usageDbFile, logger: log });
   const workflowSeedStore = createWorkflowSeedStore({ file: usageDbFile, logger: log });
   // 工作流改为每端口一个目录、单文件存一条；首次启动从包内 config/workflows 复制种子
-  const workflowStore = createWorkflowStore({ dir: paths.workflowsDir, configFile, seedDir: path.join(__dirname, '..', 'config', 'workflows'), seedStore: workflowSeedStore, logger: log });
+  const workflowStore = createWorkflowStore({ dir: paths.workflowsDir, configFile, seedDir: WORKFLOW_SEED_DIR, seedStore: workflowSeedStore, logger: log });
   workflowStore.migrateFromConfigXml();
   if (!workflowStore.readAll().length) workflowStore.writeAll(fallbackWorkflows());
   const projectsFile = process.env.DEVFLOW_PROJECTS || paths.projectsFile;
@@ -1225,8 +1256,10 @@ const server = http.createServer(async (req, res) => {
     const store = editorWorkflowStore(ws, sessionId, local);
     const tree = store?.tree(url.searchParams.get('workflowId') || '') || [];
     const root = local ? (store?.dir || '') : workflowDisplayRoot(ws, sessionId);
+    let seedDir = '';
+    try { if (fs.statSync(WORKFLOW_SEED_DIR).isDirectory()) seedDir = WORKFLOW_SEED_DIR; } catch { seedDir = ''; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ tree, root }));
+    res.end(JSON.stringify({ tree, root, seedDir }));
     return;
   }
   if (url.pathname === '/api/workflows-file' && req.method === 'GET') {
@@ -1306,6 +1339,16 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      // 打开默认（种子）工作流目录：绝对路径只由服务端常量给出，不接受前端传入的路径
+      if (body.seed === true) {
+        const abs = WORKFLOW_SEED_DIR;
+        let st = null;
+        try { st = fs.statSync(abs); } catch { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-found' })); return; }
+        if (!revealInOs(abs, st.isDirectory())) { res.writeHead(501, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'unsupported' })); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, abs }));
+        return;
+      }
       const rel = typeof body.path === 'string' ? body.path : '';
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
       const local = body.local === true;
@@ -1323,6 +1366,25 @@ const server = http.createServer(async (req, res) => {
       if (!revealInOs(abs, st.isDirectory())) { res.writeHead(501, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'unsupported' })); return; }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, abs }));
+    });
+    return;
+  }
+  if (url.pathname === '/api/workflows-init' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      try {
+        // 仅在服务端解析出的 <base>/.void/workflows 下写文件，拒绝前端传入的绝对路径
+        const result = initLocalWorkflows(ws, sessionId);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, root: result.root, workflows: result.workflows }));
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: String((e && e.message) || e) }));
+      }
     });
     return;
   }

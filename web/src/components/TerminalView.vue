@@ -1986,7 +1986,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
   </div>
-  <WorkflowEditor v-if="editorOpen" @close="editorOpen = false" @saved="loadWorkflows" />
+  <WorkflowEditor v-if="editorOpen" :session-id="terminal.state.activeSessionId || ''" @close="editorOpen = false" @saved="loadWorkflows" />
   <UpdateCheckDialog
     :open="checkOpen"
     :current="appVersion"

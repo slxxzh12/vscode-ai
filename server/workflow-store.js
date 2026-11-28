@@ -18,7 +18,7 @@ function prefixText(name) {
 function stripPrefix(name) {
   return String(name || '').replace(PREFIX_RE, '');
 }
-function safeName(value, fallback = 'item') {
+export function safeName(value, fallback = 'item') {
   const cleaned = String(value || '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .replace(/\s+/g, ' ')
