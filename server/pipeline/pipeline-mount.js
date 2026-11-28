@@ -112,6 +112,10 @@ export function createPipelineMount({
       if (url.pathname === '/api/pipeline/watch' && req.method === 'GET') {
         return sendJson(res, 200, watch.status());
       }
+      if (url.pathname === '/api/pipeline/state' && req.method === 'GET') {
+        const s = state.read();
+        return sendJson(res, 200, { solutionDir: s.solutionDir, items: s.items, baseline: s.baseline, revs: s.revs });
+      }
       if (url.pathname === '/api/pipeline/watch' && req.method === 'POST') {
         const body = await readBody(req);
         const cfg = config.read();

@@ -16,6 +16,7 @@ const result = ref<DocStatsResult | null>(null);
 const catFilter = ref('');
 const authorFilter = ref('');
 const metric = ref<DocStatMetric>('entries');
+const authorMetric = ref<DocStatMetric>('entries');
 const granularity = ref<DocStatGranularity>('week');
 const exporting = ref(false);
 
@@ -113,23 +114,40 @@ async function exportCsv() {
 
       <section class="block">
         <h3 class="sub">{{ $t('docstat.by_author') }}</h3>
-        <table class="tbl">
-          <thead><tr>
-            <th>{{ $t('docstat.col.author') }}</th>
-            <th>{{ $t('docstat.col.email') }}</th>
-            <th>{{ $t('docstat.col.entries') }}</th>
-            <th>{{ $t('docstat.col.commits') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="r in rows" :key="r.author + r.email">
-              <td>{{ r.author }}</td>
-              <td class="mono">{{ r.email }}</td>
-              <td>{{ r.entries }}</td>
-              <td>{{ r.commits }}</td>
-            </tr>
-            <tr v-if="!rows.length"><td colspan="4" class="empty">{{ $t('docstat.empty') }}</td></tr>
-          </tbody>
-        </table>
+        <div class="trendctrl">
+          <label class="fld"><span>{{ $t('docstat.trend.metric') }}</span>
+            <select v-model="authorMetric">
+              <option value="entries">{{ $t('docstat.trend.entries') }}</option>
+              <option value="commits">{{ $t('docstat.trend.commits') }}</option>
+            </select>
+          </label>
+          <span class="dimhint">{{ $t('docstat.dimension_hint') }}</span>
+        </div>
+        <div class="tblwrap">
+          <table class="tbl">
+            <thead><tr>
+              <th>{{ $t('docstat.col.author') }}</th>
+              <th>{{ $t('docstat.col.email') }}</th>
+              <th v-for="c in categories" :key="c.key" class="num">{{ catLabel(c.key) }}</th>
+              <th class="num">{{ $t('docstat.total') }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="r in rows" :key="r.author + r.email">
+                <td>{{ r.author }}</td>
+                <td class="mono">{{ r.email }}</td>
+                <td v-for="c in categories" :key="c.key" class="num">{{ (r.byCategory[c.key]?.[authorMetric]) || 0 }}</td>
+                <td class="num strong">{{ authorMetric === 'entries' ? r.entries : r.commits }}</td>
+              </tr>
+              <tr v-if="!rows.length"><td :colspan="categories.length + 3" class="empty">{{ $t('docstat.empty') }}</td></tr>
+              <tr v-if="rows.length && summary" class="totalrow">
+                <td>{{ $t('docstat.total') }}</td>
+                <td></td>
+                <td v-for="c in categories" :key="c.key" class="num">{{ (summary.byCategory[c.key]?.[authorMetric]) || 0 }}</td>
+                <td class="num strong">{{ authorMetric === 'entries' ? summary.totalEntries : summary.totalCommits }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="block">
@@ -236,4 +254,9 @@ async function exportCsv() {
 .c-skills, .lg .c-skills { background: #0891b2; }
 .filters { display: flex; gap: 8px; }
 .filters select { background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 8px; font-size: 12px; }
+.dimhint { font-size: 11px; color: var(--tx4); }
+.tblwrap { width: 100%; overflow-x: auto; }
+.tbl .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl td.strong { font-weight: 600; color: var(--tx1); }
+.tbl tr.totalrow td { border-top: 1px solid var(--bd); color: var(--tx1); font-weight: 600; background: var(--bg2); }
 </style>

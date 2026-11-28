@@ -42,7 +42,7 @@ import { useLedgerSessions } from './ledgerSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
 import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt } from './uiIntents';
-import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS } from './scheduler/schedulerIntent';
+import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen } from './scheduler/schedulerIntent';
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
 
@@ -321,6 +321,7 @@ function syncHash() {
   }
 }
 watch([rail, historyTab, statTab, () => center.activeId.value], syncHash);
+watch(pendingSchedulerOpen, (v) => { if (v) rail.value = 'scheduler'; });
 const msgHistory = useMessageHistory();
 
 // —— 窗口状态：上次页签/激活页签/左侧栏位/消息筛选 ——

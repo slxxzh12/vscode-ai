@@ -23,6 +23,36 @@ const { isDark } = useTheme();
 const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
 const stats = ref<Stats>(EMPTY);
+
+interface UsagePeer {
+  machineId: string; username?: string; employeeId?: string; host?: string; port?: number;
+  sessions?: number; messages?: number; chatMessages?: number;
+  input?: number; output?: number; cacheRead?: number; cacheWrite?: number; receivedAt?: number; at?: number;
+}
+interface TokenRow {
+  machineId: string; name: string; input: number; output: number; cacheRead: number; cacheWrite: number;
+  messages: number; chatMessages: number; at: number;
+}
+const usagePeers = ref<Record<string, UsagePeer>>({});
+const usageRows = computed<TokenRow[]>(() => Object.values(usagePeers.value).map((p) => ({
+  machineId: String(p.machineId || ''),
+  name: p.username || p.employeeId || p.machineId || '',
+  input: Number(p.input) || 0,
+  output: Number(p.output) || 0,
+  cacheRead: Number(p.cacheRead) || 0,
+  cacheWrite: Number(p.cacheWrite) || 0,
+  messages: Number(p.messages) || 0,
+  chatMessages: Number(p.chatMessages) || 0,
+  at: Number(p.receivedAt || p.at) || 0,
+})).sort((a, b) => b.messages - a.messages || b.input - a.input));
+const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
+  input: acc.input + r.input,
+  output: acc.output + r.output,
+  cacheRead: acc.cacheRead + r.cacheRead,
+  cacheWrite: acc.cacheWrite + r.cacheWrite,
+  messages: acc.messages + r.messages,
+  chatMessages: acc.chatMessages + r.chatMessages,
+}), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0, chatMessages: 0 }));
 const loading = ref(false);
 const err = ref('');
 const userMsg = ref('');
@@ -42,14 +72,16 @@ function userErr(code: string) { return USER_ERR[code] ? t(USER_ERR[code]) : cod
 async function load() {
   loading.value = true; err.value = '';
   try {
-    const [st, us, ss] = await Promise.all([
+    const [st, us, ss, up] = await Promise.all([
       fetch('/api/remote/state').then((x) => x.json()),
       fetch('/api/remote/users').then((x) => x.json()),
       fetch('/api/master/stats').then((x) => x.json()),
+      fetch('/api/usage/peers').then((x) => (x.ok ? x.json() : { peers: {} })).catch(() => ({ peers: {} })),
     ]);
     state.value = st || { enabled: false, expiresAt: null };
     users.value = Array.isArray(us.items) ? us.items : [];
     stats.value = ss.stats || EMPTY;
+    usagePeers.value = (up && up.peers) || {};
     await nextTick();
     draw();
   } catch (e) { err.value = t('master.failed', { msg: (e as Error)?.message || String(e) }); }
@@ -59,6 +91,10 @@ async function load() {
 function fmtTime(ts: number) {
   if (!ts) return '';
   try { return new Date(ts).toLocaleString(); } catch { return ''; }
+}
+function fmtNum(v: number | null | undefined) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString() : '0';
 }
 function nameOf(userId: string, fallback = '') {
   if (!userId) return fallback || t('master.host_user');
@@ -182,6 +218,52 @@ watch(isDark, async () => { await nextTick(); draw(); });
       <div class="card"><div class="clabel">{{ $t('master.sessions') }}</div><div class="cvalue">{{ stats.totals.sessions }}</div></div>
       <div class="card"><div class="clabel">{{ $t('master.messages') }}</div><div class="cvalue">{{ stats.totals.messages }}</div></div>
       <div class="card"><div class="clabel">{{ $t('master.chars') }}</div><div class="cvalue">{{ stats.totals.chars }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('usage.input') }}</div><div class="cvalue">{{ fmtNum(usageTotals.input) }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('usage.output') }}</div><div class="cvalue">{{ fmtNum(usageTotals.output) }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('usage.messages') }}</div><div class="cvalue">{{ fmtNum(usageTotals.messages) }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('usage.chat_messages') }}</div><div class="cvalue">{{ fmtNum(usageTotals.chatMessages) }}</div></div>
+    </section>
+
+    <section class="box">
+      <h4>{{ $t('master.token_title') }}</h4>
+      <div class="hint">{{ $t('master.token_hint') }}</div>
+      <div v-if="!usageRows.length" class="hint">{{ $t('master.token_empty') }}</div>
+      <div v-else class="scroll">
+        <table class="tbl">
+          <thead><tr>
+            <th>{{ $t('usage.machine') }}</th>
+            <th>{{ $t('usage.input') }}</th>
+            <th>{{ $t('usage.output') }}</th>
+            <th>{{ $t('usage.cache_read') }}</th>
+            <th>{{ $t('usage.cache_write') }}</th>
+            <th>{{ $t('usage.messages') }}</th>
+            <th>{{ $t('usage.chat_messages') }}</th>
+            <th>{{ $t('usage.last_report') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in usageRows" :key="r.machineId">
+              <td>{{ r.name }}</td>
+              <td>{{ fmtNum(r.input) }}</td>
+              <td>{{ fmtNum(r.output) }}</td>
+              <td>{{ fmtNum(r.cacheRead) }}</td>
+              <td>{{ fmtNum(r.cacheWrite) }}</td>
+              <td>{{ fmtNum(r.messages) }}</td>
+              <td>{{ fmtNum(r.chatMessages) }}</td>
+              <td>{{ fmtTime(r.at) }}</td>
+            </tr>
+            <tr class="totalrow">
+              <td>{{ $t('master.col_total') }}</td>
+              <td>{{ fmtNum(usageTotals.input) }}</td>
+              <td>{{ fmtNum(usageTotals.output) }}</td>
+              <td>{{ fmtNum(usageTotals.cacheRead) }}</td>
+              <td>{{ fmtNum(usageTotals.cacheWrite) }}</td>
+              <td>{{ fmtNum(usageTotals.messages) }}</td>
+              <td>{{ fmtNum(usageTotals.chatMessages) }}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <section class="box">
@@ -300,4 +382,5 @@ watch(isDark, async () => { await nextTick(); draw(); });
 .tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
 .cell .sub { display: block; color: var(--tx4); font-size: 10px; }
 .sub { color: var(--tx4); }
+.tbl tr.totalrow td { font-weight: 600; color: var(--tx1); border-top: 1px solid var(--bd); background: var(--bg4); }
 </style>

@@ -77,3 +77,19 @@ export function parseSchedulerEditFromSearch(search: string): SchedulerEditInten
 }
 
 export const SCHEDULER_EDIT_PARAMS = ['editTask', 'promptId', 'promptHash', 'prompt'];
+
+export interface SchedulerOpenIntent {
+  taskId?: string;
+  jobId?: string;
+}
+
+// 从其它页面跳回「定时任务 → 任务队列」并定位到某作业（如流水线自动提交的 US）。
+export const pendingSchedulerOpen = ref<SchedulerOpenIntent | null>(null);
+
+export function requestSchedulerOpen(intent: SchedulerOpenIntent) {
+  pendingSchedulerOpen.value = { ...intent };
+}
+
+export function clearSchedulerOpen() {
+  pendingSchedulerOpen.value = null;
+}

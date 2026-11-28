@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useScheduler, type TaskView, type TaskPrompt } from './useScheduler';
 import SchedulerReportView from './SchedulerReportView.vue';
 import JobsView from '../jobs/JobsView.vue';
 import NgaProcessTerminal from './NgaProcessTerminal.vue';
 import { formatNgaEvents } from './ngaProcess';
-import { pendingSchedulerPrompt, clearSchedulerPrompt, pendingSchedulerEdit, clearSchedulerEdit } from './schedulerIntent';
+import { pendingSchedulerPrompt, clearSchedulerPrompt, pendingSchedulerEdit, clearSchedulerEdit, pendingSchedulerOpen, clearSchedulerOpen } from './schedulerIntent';
 import { scheduleSummary, formatTime, runStatusLabel, recentJobsOf, typeLabel } from './format';
 import { t } from '../i18n';
 import { pickErrorText } from '../pickFolder';
@@ -29,6 +29,15 @@ const pickedPath = ref('');
 const form = ref<any>(emptyForm());
 const detailTask = ref<TaskView | null>(null);
 const mainTab = ref<'tasks' | 'jobs'>('tasks');
+const navTaskId = ref('');
+const navJobId = ref('');
+watch(pendingSchedulerOpen, (v) => {
+  if (!v) return;
+  navTaskId.value = v.taskId || '';
+  navJobId.value = v.jobId || '';
+  mainTab.value = 'jobs';
+  clearSchedulerOpen();
+}, { immediate: true });
 const taskFilter = ref<'all' | 'once' | 'recurring'>('all');
 const cleanupOpen = ref(false);
 const filteredTasks = computed(() => state.tasks.filter((t) => {
@@ -668,7 +677,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-    <JobsView v-else :terminal="props.terminal" :on-open-session="props.onOpenSession" />
+      <JobsView v-else :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" />
     </template>
 
     <SchedulerReportView

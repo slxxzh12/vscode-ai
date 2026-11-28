@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { loadPipelineConfig, retryPipelineUs } from '../pipeline';
 import { useJobs, type Job } from './useJobs';
@@ -10,10 +10,25 @@ import RunningSpinner from '../components/RunningSpinner.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
 
 const jobs = useJobs();
-const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void }>();
+const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void; initialTaskId?: string; initialJobId?: string }>();
 const resuming = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
-onMounted(() => { void jobs.refresh(); void loadWorkers(); void loadConfig(); timer = setInterval(() => { void jobs.refresh(); void loadWorkers(); }, 2000); });
+onMounted(async () => {
+  if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
+  await jobs.refresh();
+  void loadWorkers();
+  void loadConfig();
+  if (props.initialJobId) openJobById(props.initialJobId);
+  timer = setInterval(() => { void jobs.refresh(); void loadWorkers(); }, 2000);
+});
+function openJobById(jobId: string) {
+  const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
+  if (hit) openDetail(hit);
+}
+watch([() => props.initialTaskId, () => props.initialJobId], async ([tid, jid]) => {
+  if (tid) { jobs.state.taskId = tid; await jobs.refresh(); }
+  if (jid) openJobById(jid);
+});
 onUnmounted(() => { if (timer) clearInterval(timer); });
 const detail = ref<Job | null>(null);
 const cleanupOpen = ref(false);
