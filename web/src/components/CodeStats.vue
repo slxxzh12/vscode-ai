@@ -17,12 +17,13 @@ import MemberUsageTable from '../collaboration/MemberUsageTable.vue';
 import UsageTrendChart from '../collaboration/UsageTrendChart.vue';
 import GroupView from '../collaboration/GroupView.vue';
 import TokenStatsView from '../collaboration/TokenStatsView.vue';
+import DocStat from './DocStat.vue';
 import { useCollab } from '../collaboration/useCollab';
 import type { CollabUsage } from '../collaboration/types';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'group' | 'token' | 'docs';
+type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
 type CodeTab = 'git' | 'real' | 'scan' | 'usage';
 const props = defineProps<{ projectRoot?: string; tab?: StatTab; terminal?: ReturnType<typeof useTerminal> }>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
@@ -41,7 +42,7 @@ const tab = computed<StatTab>({
 });
 watch(() => props.tab, (v) => { if (v) innerTab.value = v; });
 const codeTab = ref<CodeTab>('git');
-const topTabs: StatTab[] = ['docs', 'group', 'token', 'code'];
+const topTabs: StatTab[] = ['docstats', 'docs', 'group', 'token', 'code'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
 const pickIndex = ref(-1);
@@ -558,6 +559,7 @@ function remember(p: string) {
       </div>
     </section>
     <section v-else-if="tab === 'group'" class="pane"><GroupView :collab="collab" /></section>
+    <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
     <section v-else class="pane scroll"><TokenStatsView /></section>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
