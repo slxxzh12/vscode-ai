@@ -5,6 +5,8 @@ import type { Workflow } from '../workflowModel';
 import WorkflowPreviewTab from './WorkflowPreviewTab.vue';
 import WorkflowFilesTab from './WorkflowFilesTab.vue';
 
+const props = defineProps<{ sessionId?: string }>();
+
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>();
 const model = ref<Workflow[]>([]);
 const busy = ref(false);
@@ -15,6 +17,19 @@ const promptsDir = ref('');
 const promptsPath = ref('');
 const promptsLoading = ref(false);
 const dirOpen = ref(false);
+const seedDir = ref('');
+
+const sessionId = computed(() => String(props.sessionId || ''));
+// 会话 id 只在非空时附加，空会话（服务启动目录）保持原有请求形态
+function withSession(url: string) {
+  const sid = sessionId.value;
+  if (!sid) return url;
+  return url + (url.includes('?') ? '&' : '?') + `sessionId=${encodeURIComponent(sid)}`;
+}
+// 会话 id 只在非空时并入请求体，空会话保持原有 body 形态
+function sessionParams() {
+  return sessionId.value ? { sessionId: sessionId.value } : {};
+}
 
 const currentId = ref('');
 const current = computed<Workflow | null>(() => model.value.find((w) => w.id === currentId.value) || model.value[0] || null);
@@ -24,7 +39,7 @@ watch(model, () => {
 
 async function load() {
   try {
-    const r = await fetch('/api/workflows-xml?local=1').then((x) => x.json());
+    const r = await fetch(withSession('/api/workflows-xml?local=1')).then((x) => x.json());
     const next = Array.isArray(r?.workflows) ? r.workflows : [];
     // 内容没变化就不替换 model 引用：否则 2s 轮询 / 「从文件刷新」每次都会换新数组，
     // 触发预览 watch(current) 反复把阶段重置到第一个，看起来像死循环闪动。
@@ -45,7 +60,7 @@ async function loadPromptsDir() {
   if (!currentId.value) { promptsDir.value = ''; promptsPath.value = ''; return; }
   promptsLoading.value = true;
   try {
-    const r = await fetch(`/api/workflows-tree?workflowId=${encodeURIComponent(currentId.value)}&local=1`).then((x) => x.json());
+    const r = await fetch(withSession(`/api/workflows-tree?workflowId=${encodeURIComponent(currentId.value)}&local=1`)).then((x) => x.json());
     const node = Array.isArray(r?.tree) ? r.tree[0] : null;
     promptsPath.value = String(node?.path || '');
     promptsDir.value = String(node?.abs || (r?.root && node?.path ? `${r.root}/${node.path}` : r?.root || ''));
@@ -56,6 +71,58 @@ async function loadPromptsDir() {
   }
 }
 watch([currentId, reloadToken], () => { void loadPromptsDir(); });
+watch(sessionId, () => { void refreshModel(); void loadPromptsDir(); });
+
+// 默认（种子）工作流目录：与当前工作流无关，独立加载，currentId 为空时也能展示
+async function loadSeedDir() {
+  try {
+    const r = await fetch(withSession('/api/workflows-tree?local=1')).then((x) => x.json());
+    seedDir.value = String(r?.seedDir || '');
+  } catch {
+    seedDir.value = '';
+  }
+}
+
+async function openSeedDir() {
+  msg.value = '';
+  try {
+    const res = await fetch('/api/workflows-reveal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seed: true }),
+    });
+    if (!res.ok) {
+      const j: any = await res.json().catch(() => ({}));
+      throw new Error(j?.error || `HTTP ${res.status}`);
+    }
+  } catch (e: any) {
+    msg.value = t('wfe.files.reveal_failed', { msg: String(e?.message || e) });
+  }
+}
+
+// 当前目录未初始化 .void/workflows 时，一键创建并写入示例工作流/提示词，成功后自动加载
+async function initLocal() {
+  if (busy.value) return;
+  busy.value = true;
+  msg.value = '';
+  try {
+    const res = await fetch('/api/workflows-init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ local: true, ...sessionParams() }),
+    });
+    const j: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || j.message || `HTTP ${res.status}`);
+    await refreshModel();
+    await loadPromptsDir();
+    emit('saved');
+    msg.value = t('wfe.init_done');
+  } catch (e: any) {
+    msg.value = t('wfe.failed', { msg: String(e?.message || e) });
+  } finally {
+    busy.value = false;
+  }
+}
 
 async function refreshFromFiles() {
   refreshing.value = true;
@@ -81,7 +148,7 @@ async function restoreDefault() {
     const res = await fetch('/api/workflows-restore', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflowId: currentId.value, local: true }),
+      body: JSON.stringify({ workflowId: currentId.value, local: true, ...sessionParams() }),
     });
     const j: any = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.message || j.error || `HTTP ${res.status}`);
@@ -106,7 +173,7 @@ async function forceOverwriteAll() {
     const res = await fetch('/api/workflows-restore', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ all: true, local: true }),
+      body: JSON.stringify({ all: true, local: true, ...sessionParams() }),
     });
     const j: any = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.message || j.error || `HTTP ${res.status}`);
@@ -128,7 +195,7 @@ async function openPromptsDir() {
     const res = await fetch('/api/workflows-reveal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: promptsPath.value, local: true }),
+      body: JSON.stringify({ path: promptsPath.value, local: true, ...sessionParams() }),
     });
     if (!res.ok) {
       const j: any = await res.json().catch(() => ({}));
@@ -145,6 +212,7 @@ function onDirDeleted() { void refreshFromFiles(); }
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void load();
+  void loadSeedDir();
   timer = setInterval(() => { if (!busy.value) void load(); }, 2000);
 });
 onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
@@ -174,10 +242,17 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
         <div class="wemain">
           <div v-if="dirOpen" class="wedir">
             <div class="wedirhead">
-              <span class="wedirttl">{{ $t('wfe.prompts_dir') }}</span>
-              <button v-if="promptsDir" class="wedirpath" :title="$t('wfe.open_dir_hint')" @click="openPromptsDir">{{ promptsDir }}</button>
-              <span v-else class="wedirpath empty">{{ promptsLoading ? $t('wfe.loading') : $t('wfe.prompts_dir_empty') }}</span>
-              <button class="wedirx" :title="$t('common.close')" @click="dirOpen = false">×</button>
+              <div class="wedirrow">
+                <span class="wedirttl">{{ $t('wfe.prompts_dir') }}</span>
+                <button v-if="promptsDir" class="wedirpath" :title="$t('wfe.open_dir_hint')" @click="openPromptsDir">{{ promptsDir }}</button>
+                <span v-else class="wedirpath empty">{{ promptsLoading ? $t('wfe.loading') : $t('wfe.prompts_dir_empty') }}</span>
+                <button class="wedirx" :title="$t('common.close')" @click="dirOpen = false">×</button>
+              </div>
+              <div class="wedirrow">
+                <span class="wedirttl">{{ $t('wfe.seed_dir') }}</span>
+                <button v-if="seedDir" class="wedirpath" :title="$t('wfe.seed_dir_hint')" @click="openSeedDir">{{ seedDir }}</button>
+                <span v-else class="wedirpath empty">{{ $t('wfe.seed_dir_empty') }}</span>
+              </div>
             </div>
             <WorkflowFilesTab v-if="currentId" :workflow-id="currentId" @deleted="onDirDeleted" />
           </div>
@@ -186,7 +261,14 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
               <div class="wepathlabel">{{ $t('wfe.prompts_dir') }}</div>
               <button v-if="promptsDir" class="wepath" :title="$t('wfe.open_dir_hint')" @click="openPromptsDir">{{ promptsDir }}</button>
               <span v-else class="wepath empty">{{ promptsLoading ? $t('wfe.loading') : $t('wfe.prompts_dir_empty') }}</span>
-              <div class="wepathhint">{{ $t('wfe.prompts_edit_hint') }}</div>
+              <div v-if="promptsDir" class="wepathhint">{{ $t('wfe.prompts_edit_hint') }}</div>
+              <div v-else-if="!promptsLoading" class="wepathhint weinitrow">
+                <span>{{ $t('wfe.init_local_hint') }}</span>
+                <button class="weinit" :disabled="busy" @click="initLocal">{{ $t('wfe.init_local') }}</button>
+              </div>
+              <div class="wepathlabel">{{ $t('wfe.seed_dir') }}</div>
+              <button v-if="seedDir" class="wepath" :title="$t('wfe.seed_dir_hint')" @click="openSeedDir">{{ seedDir }}</button>
+              <span v-else class="wepath empty">{{ $t('wfe.seed_dir_empty') }}</span>
             </div>
             <WorkflowPreviewTab :model="model" />
           </template>
@@ -227,12 +309,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
 .wnempty { color: var(--tx6); font-size: 12px; padding: 12px 6px; }
 .wemain { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .wedir { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.wedirhead { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
+.wedirhead { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
+.wedirrow { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .wedirttl { flex: none; font-size: 11px; text-transform: uppercase; color: var(--ac2); }
 .wedirpath { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: none; padding: 0; color: var(--ac2); font: 12px ui-monospace, Consolas, monospace; text-align: left; cursor: pointer; }
 .wedirpath:hover { text-decoration: underline; }
 .wedirpath.empty { color: var(--tx6); cursor: default; }
-.wedirx { flex: none; background: none; border: none; color: var(--tx3); font-size: 18px; line-height: 1; cursor: pointer; }
+.wedirx { flex: none; margin-left: auto; background: none; border: none; color: var(--tx3); font-size: 18px; line-height: 1; cursor: pointer; }
 .wedirx:hover { color: var(--tx1); }
 .wepathbar { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
 .wepathlabel { font-size: 11px; text-transform: uppercase; color: var(--ac2); }
@@ -240,6 +323,10 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
 .wepath:hover { text-decoration: underline; }
 .wepath.empty { color: var(--tx6); cursor: default; }
 .wepathhint { color: var(--tx4); font-size: 12px; }
+.weinitrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.weinit { background: var(--bg5); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; font-family: inherit; font-size: 12px; }
+.weinit:hover:not(:disabled) { border-color: var(--ac2); }
+.weinit:disabled { opacity: .5; cursor: default; }
 .wef { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--bd2); }
 .wemsg { flex: 1; min-width: 0; color: var(--tx3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .webtn { background: var(--bg5); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 14px; cursor: pointer; font-family: inherit; }
