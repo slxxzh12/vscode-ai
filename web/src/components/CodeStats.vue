@@ -462,7 +462,7 @@ function remember(p: string) {
       <span class="ttl">{{ $t('codestat.title') }}</span>
       <nav class="topnav">
         <button v-for="k in leftTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ $t('codestat.tab.' + k) }}</button>
-        <span class="topnav-sp" />
+        <span class="topnav-divider" />
         <button v-for="k in rightTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ $t('codestat.tab.' + k) }}</button>
       </nav>
     </header>
@@ -631,8 +631,8 @@ function remember(p: string) {
 .cs { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
 .bar { flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-bottom: 1px solid var(--bd2); }
 .ttl { color: var(--tx1); font-weight: 700; font-size: 13px; }
-.topnav { display: flex; gap: 4px; flex: 1; margin-left: 4px; }
-.topnav-sp { flex: 1; }
+.topnav { display: flex; gap: 4px; align-items: center; }
+.topnav-divider { width: 2px; align-self: stretch; min-height: 18px; background: var(--bd2, var(--bd)); margin: 0 8px; border-radius: 1px; }
 .topbtn { background: none; border: 1px solid transparent; color: var(--tx3); border-radius: 4px; padding: 3px 12px; font-size: 12px; cursor: pointer; font-family: inherit; }
 .topbtn:hover { color: var(--tx1); }
 .topbtn.on { background: var(--bg1); border-color: var(--bd); color: var(--ac2); }
