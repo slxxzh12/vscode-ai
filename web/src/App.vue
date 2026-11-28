@@ -10,7 +10,6 @@ import HistoryList from './components/HistoryList.vue';
 import ToolSidebar from './components/ToolSidebar.vue';
 import { MINI_TOOLS, type ToolId } from './tools/catalog';
 import CodeStats from './components/CodeStats.vue';
-import AiSiteView from './tools/ai-site/AiSiteView.vue';
 import type { ProjectInfo } from '@devflow/shared';
 import { useTheme } from './theme';
 import { useI18n } from './i18n';
@@ -229,7 +228,7 @@ const gitBranch = ref('');
 const gitBranches = ref<string[]>([]);
 const branchSelRef = ref<HTMLSelectElement | null>(null);
 const projMenuOpen = ref(false);
-const rail = ref<'explorer' | 'stat' | 'scheduler' | 'proxy' | 'mobile' | 'ai'>('explorer');
+const rail = ref<'explorer' | 'stat' | 'scheduler' | 'proxy' | 'mobile'>('explorer');
 // 工具页签意图：切到 explorer 并打开对应工具页签（磁贴 / 活动栏图标触发）
 watch(pendingToolTab, (id) => {
   if (!id) return;
@@ -256,7 +255,7 @@ type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('code');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
-const RAILS = ['explorer', 'stat', 'scheduler', 'proxy', 'mobile', 'ai'];
+const RAILS = ['explorer', 'stat', 'scheduler', 'proxy', 'mobile'];
 const TOOL_IDS = MINI_TOOLS.map((m) => m.id);
 const SIDE_TABS = ['messages', 'files', 'tree'];
 function parseHashSegs(): string[] {
@@ -292,6 +291,12 @@ function applyHash() {
   if (r === 'proxy') {
     rail.value = 'proxy';
     if (sub === 'nginx' || sub === 'static' || sub === 'llm') requestProxyTab(sub);
+    return;
+  }
+  // 兼容旧活动栏深链：#ai → 代理页的 AI 子页签
+  if (r === 'ai') {
+    rail.value = 'proxy';
+    requestProxyTab('ai');
     return;
   }
   // 兼容旧协作深链：#contacts/group → #stat/group，#contacts/master → #stat/token
@@ -1067,12 +1072,11 @@ onBeforeUnmount(() => {
 
     <div class="main">
       <aside class="activity">
-        <button class="a-btn" :class="{ on: rail === 'explorer' }" :title="$t('nav.explorer')" @click="rail = 'explorer'">▤</button>
+        <button class="a-btn" :class="{ on: rail === 'explorer' }" :title="$t('nav.explorer')" @click="rail = 'explorer'">🔨</button>
         <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">📊</button>
         <button class="a-btn" :class="{ on: rail === 'scheduler' }" :title="$t('nav.scheduler')" @click="rail = 'scheduler'">📅</button>
         <button class="a-btn" :class="{ on: rail === 'proxy' }" :title="$t('nav.proxy')" @click="rail = 'proxy'">🔀</button>
         <button class="a-btn" :class="{ on: rail === 'mobile' }" :title="$t('nav.mobile')" @click="rail = 'mobile'">🧰</button>
-        <button class="a-btn" :class="{ on: rail === 'ai' }" :title="$t('ai_site.title')" @click="rail = 'ai'">🤖</button>
         <button class="a-btn gearbot" :title="$t('nav.settings')" @click="openAgentSettings()">⚙</button>
       </aside>
       <template v-if="rail === 'stat'">
@@ -1093,11 +1097,6 @@ onBeforeUnmount(() => {
       <template v-else-if="rail === 'mobile'">
         <section class="center">
           <AppMarketView />
-        </section>
-      </template>
-      <template v-else-if="rail === 'ai'">
-        <section class="center">
-          <AiSiteView />
         </section>
       </template>
       <template v-else>
