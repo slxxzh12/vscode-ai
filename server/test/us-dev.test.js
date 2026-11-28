@@ -322,3 +322,89 @@ test('runAiViaTask：按 US 从上次作业 result 续接 sessionId', async () =
   assert.equal(enqueued[0].ai.sessionId, 'ses_old');
 });
 
+test('runAiViaTask：uniqueKey 用方案目录绝对路径，future timerAt 延迟入队并清标记', async () => {
+  const us = 'F0010-特性/US000012-2026-A';
+  const planDir = path.join(os.tmpdir(), 'df-sol', 'F0010-特性', 'US000012-2026-A');
+  const future = Date.now() + 60 * 1000;
+  const tasks = new Map();
+  let enqTask = null;
+  let enqOpts = null;
+  const scheduler = {
+    store: {
+      getTask: () => null,
+      ensureTask: (id, input) => { const t = { ...input, id, timerAt: future }; tasks.set(id, t); return { task: t }; },
+      updateTask: (id, patch) => { const t = { ...(tasks.get(id) || {}), ...patch, id }; tasks.set(id, t); return { task: t }; },
+      logPath: (p) => p,
+      logFileFor: (a, b) => a + '/' + b + '.log',
+    },
+    queue: {
+      partitionCount: async () => 16,
+      topic: 'scheduler.jobs',
+      listJobs: async () => [],
+      enqueueTask: async (task, opts) => { enqTask = task; enqOpts = opts; return { job: { jobId: 'j_t' } }; },
+      getJob: async () => ({ status: 1 }),
+    },
+  };
+  const r = await runAiViaTask({ scheduler, machineId: 'm', us, planDir, cwd: 'C:/c', prompt: 'p', timeoutMs: 4000, logPath: '' });
+  assert.equal(r.ok, true);
+  assert.equal(enqTask.uniqueKey, path.resolve(planDir).replace(/\\/g, '/'));
+  assert.equal(enqOpts.notBefore, future);
+  assert.equal(tasks.get(enqTask.id).timerAt, null);
+});
+
+test('runAiViaTask：同一方案已有排队作业时复用、不重复入队', async () => {
+  const us = 'US000012-2026-A';
+  let enq = 0;
+  const scheduler = {
+    store: {
+      getTask: () => null,
+      ensureTask: (id, input) => ({ task: { ...input, id } }),
+      updateTask: (id, patch) => ({ task: { id, ...patch } }),
+      logPath: (p) => p,
+      logFileFor: (a, b) => a + '/' + b + '.log',
+    },
+    queue: {
+      partitionCount: async () => 16,
+      topic: 't',
+      listJobs: async (o = {}) => {
+        const st = Array.isArray(o.status) ? o.status : [];
+        if (st.includes(0)) return [{ jobId: 'j_queued', status: 0 }];
+        return [];
+      },
+      enqueueTask: async () => { enq += 1; return { job: { jobId: 'j_x' } }; },
+      getJob: async () => ({ status: 1 }),
+    },
+  };
+  const r = await runAiViaTask({ scheduler, machineId: 'm', us, cwd: 'C:/c', prompt: 'p', timeoutMs: 4000, logPath: '' });
+  assert.equal(r.ok, true);
+  assert.equal(enq, 0);
+  assert.equal(r.jobId, 'j_queued');
+});
+
+test('us-dev：方案完成后在方案目录写 void.done（含完成时间与 merge 地址）', async () => {
+  const f = setup();
+  fs.mkdirSync(path.join(f.solution, 'US000001-2021-A'));
+  const dir = path.join(f.root, 'pipeline');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoDev: true }));
+  fs.writeFileSync(path.join(dir, 'us-state.json'), JSON.stringify({ solutionDir: f.solution, baseline: ['US000001-2021-A'], items: {} }));
+  fs.mkdirSync(path.join(f.solution, 'US000002-2022-B'));
+  const finished = Date.now();
+  const dev = createUsDev({
+    dir,
+    templateFile: path.join(f.root, 'template.md'),
+    docsState: () => ({ solution: { selected: true, path: f.solution }, code: { selected: true, path: f.code } }),
+    git: { getGitUserName: async () => 'zhangsan', syncBranchToRemote: async () => ({ ok: true }) },
+    runOne: async ({ us }) => ({ us, status: 'success', branch: 'feature/zhangsan', commit: 'abc123', finishedAt: finished }),
+    merge: async () => ({ ok: true, provider: 'gitee', url: 'https://gitee.com/o/r/pulls/9', base: 'master', merged: false }),
+  });
+  await dev({ logDir: path.join(f.root, 'run'), runId: 'jd', docResults: [] });
+  const donePath = path.join(f.solution, 'US000002-2022-B', 'void.done');
+  assert.ok(fs.existsSync(donePath));
+  const text = fs.readFileSync(donePath, 'utf8');
+  assert.match(text, /status=success/);
+  assert.match(text, /commit=abc123/);
+  assert.match(text, /prUrl=https:\/\/gitee\.com\/o\/r\/pulls\/9/);
+  assert.match(text, /lastFinishedAt=/);
+});
+

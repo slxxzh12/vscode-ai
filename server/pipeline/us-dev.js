@@ -48,6 +48,39 @@ function aiTaskBaseId(us) {
   return 'pipeline_' + crypto.createHash('sha1').update(String(us)).digest('hex').slice(0, 12);
 }
 
+// 方案目录绝对地址作为 uniqueKey：同一方案无论以相对/绝对/不同分隔符引用，都归一到同一键，避免重复入队。
+function normalizePlanKey(dir) {
+  const s = String(dir || '').trim();
+  if (!s) return '';
+  try { return path.resolve(s).replace(/\\/g, '/'); } catch { return s.replace(/\\/g, '/'); }
+}
+
+// 方案执行结束后在方案目录写 void.done（Properties 格式），记录进展：状态、提交、最后完成时间、merge 地址等。
+function writeDoneMarker(solutionDir, us, item) {
+  const iso = (ms) => (Number(ms) > 0 ? new Date(Number(ms)).toISOString() : '');
+  const done = item?.finishedAt ? iso(item.finishedAt) : iso(item?.lastRunAt);
+  const lines = [
+    '# void.done —— 方案进展标记（Properties 格式，自动生成，勿手改）',
+    `us=${us}`,
+    `status=${item?.status || ''}`,
+    `commit=${item?.commit || ''}`,
+    `branch=${item?.branch || ''}`,
+    `mergeStatus=${item?.mergeStatus || ''}`,
+    `prUrl=${item?.prUrl || ''}`,
+    `lastFinishedAt=${done}`,
+    `lastRunAt=${iso(item?.lastRunAt)}`,
+    `attempts=${item?.attempts ?? ''}`,
+    `error=${item?.error || ''}`,
+    `docAuthor=${item?.docAuthor || ''}`,
+    `updatedAt=${new Date().toISOString()}`,
+  ];
+  try {
+    const dir = path.join(solutionDir, us);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'void.done'), lines.join('\n') + '\n', 'utf8');
+  } catch { /* best-effort */ }
+}
+
 // 选一个不会和 auto_docs_update 落在同一分区的任务 id，避免同分区循环被阻塞导致相互等待。
 async function resolveAiTaskId(scheduler, us) {
   const store = scheduler.store;
@@ -71,7 +104,7 @@ function copyTaskLog(scheduler, taskId, jobId, logPath) {
   } catch { /* best-effort */ }
 }
 
-export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, timeoutMs, logPath, resumeSessionId }) {
+export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd, prompt, timeoutMs, logPath, resumeSessionId }) {
   if (!scheduler?.store || !scheduler?.queue) return { ok: false, error: 'missing-scheduler' };
   const id = await resolveAiTaskId(scheduler, us);
   const label = String(us).split(/[\\/]/).pop() || String(us);
@@ -103,8 +136,8 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
     onlyLocal: true,
     maxRunMilliSecond: clampMaxRun(timeoutMs),
     traceId: traceId || undefined,
-    // 去重：以「方案路径」作为唯一键。同一方案已入队/执行中时，队列不会再添加重复作业。
-    uniqueKey: String(us),
+    // 去重：以「方案目录绝对地址」作为唯一键。同一方案已入队/执行中时，队列不会再添加重复作业。
+    uniqueKey: normalizePlanKey(planDir) || String(us),
   };
   const saved = scheduler.store.getTask(id)
     ? scheduler.store.updateTask(id, input)
@@ -119,9 +152,17 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
     }
   } catch { jobId = ''; }
   if (!jobId) {
-    const enq = await scheduler.queue.enqueueTask(saved.task, { trigger: 'pipeline', createMachineId: machineId || null });
+    // Timer：未来时间用 notBefore 延迟入队；成功入队后清掉任务上的 timerAt，
+    // 避免调度引擎再按 timerAt 排一次（重复执行）。
+    const timerAt = Number(saved.task.timerAt) > 0 ? Number(saved.task.timerAt) : 0;
+    const notBefore = timerAt > Date.now() ? timerAt : null;
+    const enq = await scheduler.queue.enqueueTask(saved.task, {
+      trigger: 'pipeline',
+      createMachineId: machineId || null,
+      ...(notBefore ? { notBefore } : {}),
+    });
     if (enq && enq.error === 'unique-conflict') {
-      // 同 uniqueKey（方案路径）的作业已在队列/执行中：复用它，不重复添加。
+      // 同 uniqueKey（方案目录绝对地址）的作业已在队列/执行中：复用它，不重复添加。
       try {
         const active = await scheduler.queue.listJobs({ taskIds: [saved.task.id], status: [0, 3, 4], limit: 1 });
         if (Array.isArray(active) && active.length) jobId = active[0].jobId;
@@ -130,6 +171,7 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
       return { ok: false, error: `ai-enqueue-${enq?.error || 'failed'}` };
     } else {
       jobId = enq.job.jobId;
+      if (timerAt) { try { scheduler.store.updateTask(saved.task.id, { timerAt: null }); } catch { /* ignore */ } }
     }
   }
   if (!jobId) return { ok: false, error: 'ai-enqueue-no-job' };
@@ -146,12 +188,13 @@ export async function runAiViaTask({ scheduler, machineId, us, cwd, prompt, time
 }
 
 function makeRunAi(ctx) {
-  return async ({ us, cwd, prompt, logPath, timeoutMs }) => {
+  return async ({ us, solutionDir, cwd, prompt, logPath, timeoutMs }) => {
     const budget = Math.min(timeoutMs, ctx.remaining ? ctx.remaining() : timeoutMs);
     if (ctx.scheduler?.store && ctx.scheduler?.queue) {
       return runAiViaTask({
         scheduler: ctx.scheduler, machineId: ctx.machineId,
-        us, cwd, prompt, timeoutMs: budget, logPath,
+        us, planDir: solutionDir ? path.resolve(solutionDir, us) : '',
+        cwd, prompt, timeoutMs: budget, logPath,
         resumeSessionId: ctx.findSessionByUs ? ctx.findSessionByUs(us, cwd) : '',
       });
     }
@@ -356,6 +399,8 @@ export function createUsDev({
         lastJobId: ctx.runId || null, lastRunAt: now(),
       };
       stateStore.write(state);
+      // 方案目录写 void.done（Properties），记录进展（含最后完成时间、merge 地址）
+      writeDoneMarker(solutionDir, us, state.items[us]);
       items.push(state.items[us]);
     }
 

@@ -118,6 +118,25 @@
 
 每个知识/经验/版本目录保留 `README.md`（用途与命名规范）与 `.gitkeep` 占位；新增或调整目录时同步更新本节。
 
+### 方案（US）目录名的 TraceId / Timer 标记
+
+方案的**目录名**会自动成为流水线任务标题（`代码生成 · <目录名>`，见 `server/pipeline/us-dev.js`）。调度器从标题里的 `【...】` 标记解析两个字段（`server/scheduler/trace-id.js` 的 `parseTitleMarkers`，最终落到任务的 `traceId` / `timerAt`）：
+
+- `【TraceId：<标识>】` → 任务 `traceId`。同 `traceId` 会复用/续接上次成功的会话（`previousSessionForTrace`），并用于 trace 维度的串行/统计。**建议显式写**：不写时取标题里第一个 `【...】` 的内容（例如只写 Timer 时，`Timer：...` 会被当成 traceId，属旧兼容行为）。
+- `【Timer：YYYYMMDDHHmm[ss]】` → 任务 `timerAt`（**本地时间**）。未来时间会以 `createTime=timerAt` **延迟入队**，到点才被消费执行，执行后清除标记（`server/scheduler/engine.js`），用于「方案定时/延迟执行」。
+
+写法示例（目录名）：
+
+```
+docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US000012】【Timer：202611282038】/
+```
+
+约束与注意：
+
+- **Windows 文件名不允许半角冒号 `:`**，标记里必须用**全角冒号 `：`**；`parseTitleMarkers` 的正则 `[:：]` 两种都认，但半角 `:` 会让目录建不出来（实测 `Rename-Item` 报错）。Linux/macOS 可用半角。
+- US 目录名仍须以 `US`+6 位数字-`YYYYMMDD` 开头（`server/pipeline/us-detect.js` 的 `US_RE`），标记追加在名称末尾即可，不影响识别。
+- 流水线自动建任务（`runAiViaTask`）已支持：`uniqueKey` 取**方案目录绝对地址**（`path.resolve` 归一化），同一方案已有排队/运行/待审作业时复用、不重复入队；任务解析出的 `timerAt`（未来时间）作为 `notBefore` 延迟入队，并在入队后清掉任务上的 `timerAt`，避免调度引擎再排一次造成重复执行。
+
 ## 目录组织（强制）
 
 - **一个独立功能放一个独立文件夹，不要把不相关的代码平铺到同一个目录下**：新功能优先新建自己的模块文件/子目录（必要时含各自的测试文件），按职责聚合，而不是往现有大文件或根目录里堆。

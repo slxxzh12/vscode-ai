@@ -68,6 +68,8 @@ export async function changedUsSince(dir, baseCommit) {
   for (const raw of String(out || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line === '__C__') continue;
+    // void.done 是进展标记，不算方案内容变更，避免写完又被扫描重复触发
+    if (/(^|\/)void\.done$/i.test(line)) continue;
     const ref = usRefOfPath(line);
     if (!ref || seen.has(ref)) continue;
     if (!fs.existsSync(path.join(dir, ref))) continue;
