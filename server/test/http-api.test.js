@@ -1010,3 +1010,44 @@ test('/api/doc-update/init-samples 槽位被设成根目录时纠正到默认子
   assert.equal(path.resolve(saved.solution.path), path.resolve(solutionDir));
   assert.equal(path.resolve(saved.knowledge.path), path.resolve(path.join(root, 'docs', 'knowledge')));
 });
+
+test('/api/doc-stats 按流水线已配置目录统计', async (t) => {
+  const root = tmpDir();
+  git(root, ['init', '-q']);
+  git(root, ['config', 'user.name', 'tester']);
+  git(root, ['config', 'user.email', 't@t']);
+  const kb = path.join(root, 'docs', 'knowledge');
+  fs.mkdirSync(kb, { recursive: true });
+  fs.writeFileSync(path.join(kb, 'a.md'), 'a');
+  commit(root, 'add a', '2026-09-02T10:00:00');
+  const store = createDocUpdateStore({ file: path.join(root, 'doc-update.json') });
+  store.write({ knowledge: { path: kb, selected: true } });
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root }] }), { docUpdateStore: store });
+  t.after(() => server.close());
+
+  const res = await post(server, '/api/doc-stats', { since: '2026-09-01', until: '2026-09-10' });
+  assert.equal(res.status, 200);
+  const j = JSON.parse(res.body);
+  assert.equal(j.categories.length, 1);
+  assert.equal(j.categories[0].key, 'knowledge');
+  assert.ok(j.entries.some((e) => e.entry === 'a.md'));
+});
+
+test('/api/doc-stats 无配置目录返回空 categories', async (t) => {
+  const root = tmpDir();
+  const store = createDocUpdateStore({ file: path.join(root, 'doc-update.json') });
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root }] }), { docUpdateStore: store });
+  t.after(() => server.close());
+  const res = await post(server, '/api/doc-stats', { since: '2026-09-01', until: '2026-09-10' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.body).categories, []);
+});
+
+test('/api/doc-stats 坏日期 400', async (t) => {
+  const root = tmpDir();
+  const store = createDocUpdateStore({ file: path.join(root, 'doc-update.json') });
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root }] }), { docUpdateStore: store });
+  t.after(() => server.close());
+  const res = await post(server, '/api/doc-stats', { since: '2026/09/01', until: '2026-09-10' });
+  assert.equal(res.status, 400);
+});

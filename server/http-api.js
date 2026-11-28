@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { transformSync } from 'esbuild';
 import { collectGitChanges, runGitRaw } from './git-log.js';
+import { collectDocStats } from './doc-stats.js';
+import { DOC_SLOTS } from './doc-update-store.js';
 import { updateGitDirs } from './git-update.js';
 import { initDocSamples, SAMPLE_SLOTS } from './doc-samples.js';
 import { ensureDocsAgents, docsRepoRootOf } from './docs-agents.js';
@@ -590,6 +592,19 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         out.createdDirs = createdDirs;
         out.agents = ensureDocsAgents(docsRepoRootOf(state || {}));
         sendJson(res, 200, out);
+        return;
+      }
+      if (url.pathname === '/api/doc-stats' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const state = docUpdateStore ? docUpdateStore.read() : {};
+        const categories = [];
+        for (const slot of DOC_SLOTS) {
+          if (slot === 'code') continue;
+          const dir = String(state?.[slot]?.path || '').trim();
+          if (!state?.[slot]?.selected || !dir) continue;
+          categories.push({ key: slot, dir, kind: slot === 'solution' ? 'version' : 'files' });
+        }
+        sendJson(res, 200, await collectDocStats({ since: body.since, until: body.until, categories }));
         return;
       }
       if (url.pathname === '/api/composer/prefs' && req.method === 'GET') {
