@@ -36,6 +36,30 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
       const t = now();
       for (const task of store.listTasks()) {
         if (!task.enabled) continue;
+        const timerAt = Number(task.timerAt);
+        if (timerAt > 0) {
+          if (timerAt > t) {
+            // 未来时间：以 createTime=timerAt 延迟入队一次（队列到点才领取），随后清除标记
+            if (!(await hasActiveJob(task.id))) {
+              try {
+                const r = await queue.enqueueTask(task, { trigger: 'schedule', scheduledAt: timerAt, notBefore: timerAt, createMachineId });
+                if (r && !r.error) { try { store.updateTask(task.id, { timerAt: null }); } catch { /* ignore */ } }
+                else if (r && r.error && r.error !== 'unique-conflict') logger.warn?.('scheduler timer enqueue failed', r.error);
+              } catch (e) { logger.error('scheduler timer enqueue failed', e); }
+            }
+          } else {
+            // 到点：正常入队一次并清除标记
+            if (await hasActiveJob(task.id)) { try { store.updateTask(task.id, { timerAt: null }); } catch { /* ignore */ } }
+            else {
+              try {
+                const r = await queue.enqueueTask(task, { trigger: 'schedule', createMachineId });
+                if (r && !r.error) { try { store.updateTask(task.id, { timerAt: null }); } catch { /* ignore */ } }
+                else if (r && r.error && r.error !== 'unique-conflict') logger.warn?.('scheduler timer enqueue failed', r.error);
+              } catch (e) { logger.error('scheduler timer enqueue failed', e); }
+            }
+          }
+          continue;
+        }
         if (!nextAt.has(task.id)) { scheduleTask(task, t); continue; }
         if (nextAt.get(task.id) > t) continue;
         scheduleTask(task, t);

@@ -63,6 +63,7 @@ export function toManifest(task, dir, runtime = null) {
     schedule: task.schedule,
   };
   if (Number(task.completedAt) > 0) m.completedAt = Number(task.completedAt);
+  if (Number(task.timerAt) > 0) m.timerAt = Number(task.timerAt);
   if (task.runCwd) m.runCwd = toRel(task.runCwd, dir);
   if (task.partitionId !== null && task.partitionId !== undefined) m.partitionId = Number(task.partitionId);
   if (Number.isFinite(Number(task.weight))) m.weight = Number(task.weight);
@@ -90,6 +91,7 @@ export function fromManifest(obj, dir) {
     cwd: dir,
   };
   if (Number(obj.completedAt) > 0) task.completedAt = Number(obj.completedAt);
+  if (Number(obj.timerAt) > 0) task.timerAt = Number(obj.timerAt);
   if (obj.runCwd) task.runCwd = toAbs(obj.runCwd, dir);
   if (obj.partitionId !== null && obj.partitionId !== undefined) task.partitionId = Number(obj.partitionId);
   if (Number.isFinite(Number(obj.weight))) task.weight = Number(obj.weight);
