@@ -237,6 +237,66 @@ test('us-dev：未开自动合并时成功后只发起 PR（不合并）', async
 
 import { runAiViaTask } from '../pipeline/us-dev.js';
 
+test('us-dev：处理完把 offset 写入并提交到文档仓', async () => {
+  const f = setup();
+  const dir = path.join(f.root, 'pipeline');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoDev: true }));
+  fs.writeFileSync(path.join(dir, 'us-state.json'), JSON.stringify({
+    solutionDir: f.solution, baseline: [], revs: {}, items: {},
+  }));
+  const offsets = [];
+  const commits = [];
+  const dev = createUsDev({
+    dir,
+    templateFile: path.join(f.root, 'template.md'),
+    docsState: () => ({ solution: { selected: true, path: f.solution }, code: { selected: true, path: f.code } }),
+    git: { getGitUserName: async () => 'localuser' },
+    docHeadOf: async () => 'head2',
+    readOffset: () => 'base1',
+    changedUsSince: async () => ['US000002-2022-B'],
+    writeOffset: (_d, c) => { offsets.push(c); return c; },
+    commitOffset: async (_d, o) => { commits.push(o); return { ok: true }; },
+    writeMonitor: async () => {},
+    docAuthorOf: async () => ({ name: 'zhangsan', email: 'z@x' }),
+    runOne: async ({ us }) => ({ us, status: 'success', branch: 'feature/zhangsan', commit: 'c' }),
+  });
+  const r = await dev({ logDir: path.join(f.root, 'run'), runId: 'j10', docResults: [] });
+  assert.equal(r.failed, 0);
+  assert.deepEqual(offsets, ['head2']);
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].message, 'chore(monitor): offset head2');
+});
+
+test('us-dev：无待处理方案时不写/不提交 offset，避免自我引用提交', async () => {
+  const f = setup();
+  const dir = path.join(f.root, 'pipeline');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoDev: true }));
+  fs.writeFileSync(path.join(dir, 'us-state.json'), JSON.stringify({
+    solutionDir: f.solution, baseline: [], revs: {}, items: {},
+  }));
+  const offsets = [];
+  let commits = 0;
+  const dev = createUsDev({
+    dir,
+    templateFile: path.join(f.root, 'template.md'),
+    docsState: () => ({ solution: { selected: true, path: f.solution }, code: { selected: true, path: f.code } }),
+    git: { getGitUserName: async () => 'localuser' },
+    docHeadOf: async () => 'headX',
+    readOffset: () => 'headX',
+    changedUsSince: async () => [],
+    writeOffset: (_d, c) => { offsets.push(c); return c; },
+    commitOffset: async () => { commits += 1; return { ok: true }; },
+    writeMonitor: async () => {},
+    runOne: async () => { throw new Error('should not run'); },
+  });
+  await dev({ logDir: path.join(f.root, 'run'), runId: 'j11', docResults: [] });
+  assert.deepEqual(offsets, []);
+  assert.equal(commits, 0);
+});
+
+
 test('runAiViaTask：按 US 从上次作业 result 续接 sessionId', async () => {
   const us = 'US000001-2021-A';
   const tasks = new Map();

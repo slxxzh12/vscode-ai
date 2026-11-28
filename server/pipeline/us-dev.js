@@ -20,6 +20,7 @@ import { docRevOf as defaultDocRevOf, docAuthorOf as defaultDocAuthorOf } from '
 import {
   docHeadOf as defaultDocHeadOf, readMonitorState as defaultReadMonitor,
   writeMonitorState as defaultWriteMonitor, changedUsSince as defaultChangedUsSince,
+  readOffset as defaultReadOffset, writeOffset as defaultWriteOffset, commitOffset as defaultCommitOffset,
 } from './us-monitor-state.js';
 
 // 代码生成改为「在定时任务列表里新增一条 AI 任务并运行」：
@@ -182,6 +183,7 @@ export function createUsDev({
   docRevOf = defaultDocRevOf, docAuthorOf = defaultDocAuthorOf,
   docHeadOf = defaultDocHeadOf, readMonitor = defaultReadMonitor,
   writeMonitor = defaultWriteMonitor, changedUsSince = defaultChangedUsSince,
+  readOffset = defaultReadOffset, writeOffset = defaultWriteOffset, commitOffset = defaultCommitOffset,
 }) {
   const configStore = createUsConfigStore({ file: path.join(dir, 'config.json'), logger });
   const stateStore = createUsStateStore({ file: path.join(dir, 'us-state.json'), logger });
@@ -202,10 +204,21 @@ export function createUsDev({
     const codeDir = ds.code?.selected ? String(ds.code.path || '').trim() : '';
     if (!solutionDir || !isDir(solutionDir)) return { skipped: 'no-solution', items: [], failed: 0 };
 
+    // 本轮扫描到的稳定 HEAD（pull 之后的方案 tip）；offset 记录它，而不是处理过程中新增的提交
+    const head = await docHeadOf(solutionDir);
+    let offsetToPersist = '';
     const finish = async (result) => {
       try {
-        const head = await docHeadOf(solutionDir);
-        if (head) await writeMonitor(solutionDir, { commit: head });
+        if (head) {
+          // 只有本轮确实处理了方案（或首次接管基线）才把 offset 入库，
+          // 避免每轮都提交 `chore(monitor): offset <上一个 offset 提交>` 造成自我引用的提交膨胀。
+          if (offsetToPersist) {
+            writeOffset(solutionDir, offsetToPersist);
+            await commitOffset(solutionDir, { message: `chore(monitor): offset ${offsetToPersist.slice(0, 7)}` });
+          }
+          // 本机旧监控文件继续写，作为迁移期/离线兜底（不入库，不产生提交）
+          await writeMonitor(solutionDir, { commit: offsetToPersist || head });
+        }
       } catch { /* best-effort */ }
       return result;
     };
@@ -217,20 +230,20 @@ export function createUsDev({
     let state = stateStore.read();
     if (!state.solutionDir || state.solutionDir !== solutionDir) {
       stateStore.write(resetBaseline(solutionDir, current));
+      offsetToPersist = head;
       return finish({ skipped: 'baseline', items: [], failed: 0 });
     }
 
-    // 以方案目录里的 .devflow-monitor.json 记录的提交为基准：处理之后变更的方案，
-    // 按提交先后顺序（旧→新）执行；取不到 git 信息时回退到目录/修订扫描。
+    // 以文档仓里 git 跟踪的 .devflow-offset 为基准（旧版本回落到本机 .devflow-monitor.json）：
+    // 处理该提交之后变更的方案，按提交先后顺序（旧→新）执行；取不到 git 信息时回退到目录/修订扫描。
     let revs = {};
     let pending = null;
-    const head = await docHeadOf(solutionDir);
     if (head) {
-      const mon = readMonitor(solutionDir);
-      const base = String(mon?.lastCommit || '').trim();
+      const base = String(readOffset(solutionDir) || readMonitor(solutionDir)?.lastCommit || '').trim();
       if (!base) {
-        // 首次接管：当前 HEAD 作为基线，已有方案不补跑（finish 会写入时间戳与 HEAD）
+        // 首次接管：当前 HEAD 作为基线，已有方案不补跑（finish 会把该 HEAD 写入 offset）
         stateStore.write(state);
+        offsetToPersist = head;
         return finish({ skipped: 'baseline', items: [], failed: 0 });
       }
       let changed = null;
@@ -263,6 +276,9 @@ export function createUsDev({
       stateStore.write(state);
       return finish({ items: [], failed: 0 });
     }
+
+    // 本轮有待处理方案：处理完把扫描到的 HEAD 记为 offset（无论成功/失败，避免自动重跑同一批）
+    offsetToPersist = head;
 
     if (!codeDir || !isDir(codeDir)) {
       failAll(state, pending, 'code-dir-missing');
