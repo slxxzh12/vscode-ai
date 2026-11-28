@@ -119,7 +119,8 @@ export async function pushToUserBranch(cwd, fromBranch, user) {
   if (!target) return { error: 'missing-user-name' };
   const src = String(fromBranch || '').trim();
   if (!src) return { error: 'bad-args' };
-  const pushed = await run(cwd, ['push', 'origin', `${src}:${target}`]);
+  // 用户分支是目标分支的镜像，允许强更（覆盖旧的分叉/残留），但仍用 lease 防止误删他人新提交。
+  const pushed = await run(cwd, ['push', '--force-with-lease', 'origin', `${src}:${target}`]);
   if (pushed.code !== 0) return { error: 'push-rejected', message: pushed.stderr.trim() };
   return { ok: true, target };
 }
