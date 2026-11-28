@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRemoteUrl, mergeUsBranch } from '../pipeline/us-merge.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseRemoteUrl, mergeUsBranch, readGiteeReleaseIni } from '../pipeline/us-merge.js';
 
 test('us-merge：解析 HTTPS 与 SSH 远端', () => {
   assert.deepEqual(
@@ -45,6 +48,7 @@ test('us-merge：Gitee 用 git 凭据调 API 创建并合并', async () => {
     return { code: 1, stdout: '', stderr: 'unexpected' };
   };
   const credential = async () => ({ username: 'wglj', password: 'tok' });
+  const readEnvToken = () => ({ token: '' });
   const fetchFn = async (url, init = {}) => {
     requests.push({ url, method: init.method || 'GET', body: init.body });
     if (String(url).includes('/pulls?') && !init.method) return { ok: true, json: async () => [] };
@@ -58,7 +62,7 @@ test('us-merge：Gitee 用 git 凭据调 API 创建并合并', async () => {
   };
   const r = await mergeUsBranch({
     codeDir: '/repo', branch: 'feature/zhangsan', us: 'US000001-2021-A',
-    title: 'feat(US000001): A', body: 'body', base: 'master', run, credential, fetchFn,
+    title: 'feat(US000001): A', body: 'body', base: 'master', run, credential, readEnvToken, fetchFn,
   });
   assert.equal(r.ok, true);
   assert.equal(r.provider, 'gitee');
@@ -84,6 +88,7 @@ test('us-merge：autoMerge=false 只发起 PR，不调用合并接口', async ()
     return { code: 1, stdout: '', stderr: '' };
   };
   const credential = async () => ({ username: 'wglj', password: 'tok' });
+  const readEnvToken = () => ({ token: '' });
   const fetchFn = async (url, init = {}) => {
     requests.push({ url, method: init.method || 'GET' });
     if (String(url).includes('/pulls?') && !init.method) return { ok: true, json: async () => [] };
@@ -94,10 +99,48 @@ test('us-merge：autoMerge=false 只发起 PR，不调用合并接口', async ()
   };
   const r = await mergeUsBranch({
     codeDir: '/repo', branch: 'feature/zhangsan', us: 'US000001-2021-A',
-    title: 'feat(US000001): A', body: 'body', base: 'master', run, credential, fetchFn, autoMerge: false,
+    title: 'feat(US000001): A', body: 'body', base: 'master', run, credential, readEnvToken, fetchFn, autoMerge: false,
   });
   assert.equal(r.ok, true);
   assert.equal(r.merged, false);
   assert.equal(r.url, 'https://gitee.com/wglj/devflow/pulls/9');
   assert.ok(!requests.some((x) => x.method === 'PUT'));
+});
+
+test('us-merge：优先用 env 的 Gitee 令牌（不再用 git 凭据口令）', async () => {
+  const requests = [];
+  let credentialCalled = false;
+  const run = async (_cwd, bin, args) => {
+    if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://gitee.com/wglj/devflow.git\n', stderr: '' };
+    return { code: 1, stdout: '', stderr: '' };
+  };
+  const credential = async () => { credentialCalled = true; return { username: 'wglj', password: 'gitpw' }; };
+  const readEnvToken = () => ({ token: 'envtok', owner: 'wglj', repo: 'devflow' });
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url, method: init.method || 'GET', body: init.body });
+    if (String(url).includes('/pulls?') && !init.method) return { ok: true, json: async () => [] };
+    if (String(url).endsWith('/pulls') && init.method === 'POST') {
+      return { ok: true, json: async () => ({ number: 3, html_url: 'https://gitee.com/wglj/devflow/pulls/3' }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const r = await mergeUsBranch({
+    codeDir: '/repo', branch: 'feature/z', us: 'US000011-2026-A', base: 'master',
+    run, credential, readEnvToken, fetchFn, autoMerge: false,
+  });
+  assert.equal(r.ok, true);
+  assert.ok(requests.some((x) => x.method === 'GET' && x.url.includes('access_token=envtok')));
+  assert.ok(requests.some((x) => x.method === 'POST' && String(x.body || '').includes('envtok')));
+  assert.equal(JSON.stringify(requests).includes('gitpw'), false);
+  assert.equal(credentialCalled, false);
+  assert.equal(JSON.stringify(r).includes('envtok'), false);
+});
+
+test('us-merge：读取 env/gitee-release.ini 的令牌（缺文件返回空）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-gitee-env-'));
+  fs.mkdirSync(path.join(dir, 'env'));
+  fs.writeFileSync(path.join(dir, 'env', 'gitee-release.ini'), '[gitee]\ntoken = abc123\nowner = o\nrepo = r\n');
+  assert.deepEqual(readGiteeReleaseIni({ roots: [dir] }), { token: 'abc123', owner: 'o', repo: 'r' });
+  assert.deepEqual(readGiteeReleaseIni({ roots: [path.join(dir, 'nope')] }), { token: '', owner: '', repo: '' });
+  fs.rmSync(dir, { recursive: true, force: true });
 });

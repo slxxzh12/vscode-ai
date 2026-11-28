@@ -1,5 +1,58 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { detectRemoteDefault } from './us-git.js';
+
+function parseIni(text) {
+  const out = {};
+  let sec = '';
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const s = line.match(/^\s*\[(.+?)\]\s*$/);
+    if (s) { sec = s[1].trim(); continue; }
+    const kv = line.match(/^\s*([^=;#\s][^=]*)=(.*)$/);
+    if (kv) out[`${sec}.${kv[1].trim()}`] = kv[2].trim();
+  }
+  return out;
+}
+
+function defaultEnvRoots() {
+  const roots = [];
+  try { const cwd = process.cwd(); if (cwd) roots.push(cwd); } catch { /* ignore */ }
+  try { roots.push(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')); } catch { /* ignore */ }
+  return [...new Set(roots)];
+}
+
+// 读取 `env/gitee-release.ini` 的 `[gitee] token`，供 Gitee API 的 access_token 使用。
+// 与 git 推送口令分开：Gitee API v5 只认个人访问令牌，不认账号登录口令。
+export function readGiteeReleaseIni({ roots } = {}) {
+  const list = Array.isArray(roots) && roots.length ? roots : defaultEnvRoots();
+  for (const root of list) {
+    try {
+      const ini = parseIni(fs.readFileSync(path.join(root, 'env', 'gitee-release.ini'), 'utf8'));
+      const token = String(ini['gitee.token'] || '').trim();
+      if (token) {
+        return {
+          token,
+          owner: String(ini['gitee.owner'] || '').trim(),
+          repo: String(ini['gitee.repo'] || '').trim(),
+        };
+      }
+    } catch { /* try next root */ }
+  }
+  return { token: '', owner: '', repo: '' };
+}
+
+async function errText(res, secret) {
+  try {
+    const raw = typeof res.text === 'function' ? await res.text() : '';
+    let s = String(raw || '').slice(0, 300);
+    if (secret) s = s.split(secret).join('***');
+    return s;
+  } catch {
+    return '';
+  }
+}
 
 function runProcess(cwd, bin, args, { input, timeoutMs = 120000 } = {}) {
   return new Promise((resolve) => {
@@ -108,17 +161,29 @@ async function mergeGitlab({ codeDir, branch, base, title, body, run, doMerge = 
   return { ok: true, provider: 'gitlab', url, base, merged: true };
 }
 
-async function mergeGitee({ codeDir, info, branch, base, title, body, run, credential, fetchFn, doMerge = true }) {
-  const cred = await credential(codeDir, info.host, `${info.owner}/${info.repo}.git`);
-  if (!cred || !cred.password) return { ok: false, provider: 'gitee', error: 'gitee-credentials-missing' };
-  const token = cred.password;
+async function mergeGitee({ codeDir, info, branch, base, title, body, run, credential, fetchFn, doMerge = true, token = '' }) {
+  // 优先用 env 里的 Gitee 个人访问令牌；没有才回落到 git 凭据口令（旧行为）。
+  let accessToken = String(token || '').trim();
+  if (!accessToken) {
+    const cred = await credential(codeDir, info.host, `${info.owner}/${info.repo}.git`);
+    accessToken = String(cred?.password || '').trim();
+  }
+  if (!accessToken) return { ok: false, provider: 'gitee', error: 'gitee-credentials-missing' };
   const api = `https://${info.host}/api/v5/repos/${info.owner}/${info.repo}`;
   let number = null;
   let url = '';
 
-  const listUrl = `${api}/pulls?state=open&head=${encodeURIComponent(`${info.owner}:${branch}`)}&access_token=${encodeURIComponent(token)}`;
+  const listUrl = `${api}/pulls?state=open&head=${encodeURIComponent(`${info.owner}:${branch}`)}&access_token=${encodeURIComponent(accessToken)}`;
   const list = await fetchFn(listUrl, { headers: { 'Content-Type': 'application/json' } });
-  if (!list.ok) return { ok: false, provider: 'gitee', error: 'gitee-list-failed' };
+  if (!list.ok) {
+    return {
+      ok: false,
+      provider: 'gitee',
+      error: 'gitee-list-failed',
+      status: list.status ?? null,
+      message: await errText(list, accessToken),
+    };
+  }
   const rows = await list.json();
   if (Array.isArray(rows) && rows.length) {
     number = rows[0].number ?? null;
@@ -129,9 +194,17 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
     const created = await fetchFn(`${api}/pulls`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ access_token: token, title, head: `${info.owner}:${branch}`, base, body }),
+      body: JSON.stringify({ access_token: accessToken, title, head: `${info.owner}:${branch}`, base, body }),
     });
-    if (!created.ok) return { ok: false, provider: 'gitee', error: 'gitee-create-failed' };
+    if (!created.ok) {
+      return {
+        ok: false,
+        provider: 'gitee',
+        error: 'gitee-create-failed',
+        status: created.status ?? null,
+        message: await errText(created, accessToken),
+      };
+    }
     const data = await created.json();
     number = data.number ?? null;
     url = String(data.html_url || data.url || '');
@@ -143,9 +216,18 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
   const merged = await fetchFn(`${api}/pulls/${number}/merge`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ access_token: token, merge_method: 'merge' }),
+    body: JSON.stringify({ access_token: accessToken, merge_method: 'merge' }),
   });
-  if (!merged.ok) return { ok: false, provider: 'gitee', url, error: 'gitee-merge-failed' };
+  if (!merged.ok) {
+    return {
+      ok: false,
+      provider: 'gitee',
+      url,
+      error: 'gitee-merge-failed',
+      status: merged.status ?? null,
+      message: await errText(merged, accessToken),
+    };
+  }
   const data = await merged.json();
   if (data && data.merged === false) return { ok: false, provider: 'gitee', url, error: 'gitee-merge-failed' };
   return { ok: true, provider: 'gitee', url, base };
@@ -154,6 +236,7 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
 export async function mergeUsBranch({
   codeDir, branch, us, title, body, base, autoMerge = true,
   run = runProcess, credential = null, fetchFn = fetch, logger = console,
+  giteeToken = '', readEnvToken = readGiteeReleaseIni,
 }) {
   const remote = await run(codeDir, 'git', ['remote', 'get-url', 'origin']);
   if (remote.code !== 0) return { ok: false, error: 'no-remote' };
@@ -169,7 +252,11 @@ export async function mergeUsBranch({
     if (info.provider === 'github') return await mergeGithub({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
     if (info.provider === 'gitlab') return await mergeGitlab({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
     const credFn = credential || ((cwd, host, p) => defaultCredential(cwd, host, p, { run }));
-    return await mergeGitee({ codeDir, info, branch, base: target, title: subject, body: text, run, credential: credFn, fetchFn, doMerge: autoMerge });
+    let token = String(giteeToken || '').trim();
+    if (!token && typeof readEnvToken === 'function') {
+      try { token = String(readEnvToken()?.token || '').trim(); } catch { token = ''; }
+    }
+    return await mergeGitee({ codeDir, info, branch, base: target, title: subject, body: text, run, credential: credFn, fetchFn, doMerge: autoMerge, token });
   } catch (e) {
     logger?.warn?.('us merge failed', (e && e.name) || 'error');
     return { ok: false, provider: info.provider, error: 'merge-failed' };
