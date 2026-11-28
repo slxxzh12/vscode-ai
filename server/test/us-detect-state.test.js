@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { US_RE, listUsDirs } from '../pipeline/us-detect.js';
+import { US_RE, listUsDirs, usRefOfPath } from '../pipeline/us-detect.js';
 import {
   createUsStateStore, resetBaseline, selectPending, markInterrupted, emptyUsState,
 } from '../pipeline/us-state.js';
@@ -37,6 +37,14 @@ test('us-detect：支持一层特性文件夹（F0001-.../US...）', () => {
     'US000001-2021-A',
   ]);
   assert.deepEqual(listUsDirs(path.join(root, 'missing')), []);
+});
+
+test('usRefOfPath：一层/两层 US 路径解析为方案引用', () => {
+  assert.equal(usRefOfPath('US000001-2021-A/README.md'), 'US000001-2021-A');
+  assert.equal(usRefOfPath('F0001-用户管理/US000003-2023-C/01.md'), 'F0001-用户管理/US000003-2023-C');
+  assert.equal(usRefOfPath('F0001-用户管理/README.md'), '');
+  assert.equal(usRefOfPath('docs/version/US000001-x/a.md'), '');
+  assert.equal(usRefOfPath(''), '');
 });
 
 test('us-state：基线 US 首次记录修订不触发，修订变化后重跑', () => {

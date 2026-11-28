@@ -26,3 +26,12 @@ export function listUsDirs(dir) {
   }
   return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));
 }
+
+// 从相对路径解析方案引用：`US.../` 或 `F0001-特性/US.../`；非方案路径返回空串。
+export function usRefOfPath(rel) {
+  const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!segs.length) return '';
+  if (US_RE.test(segs[0])) return segs[0];
+  if (FEATURE_RE.test(segs[0]) && segs[1] && US_RE.test(segs[1])) return `${segs[0]}/${segs[1]}`;
+  return '';
+}
