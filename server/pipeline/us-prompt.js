@@ -2,14 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const MAX_US_DOC_BYTES = 200 * 1024;
-const EXTS = new Set(['.md', '.json', '.txt']);
+const EXTS = new Set(['.md', '.json', '.txt', '.yaml', '.yml', '.sql']);
+const SKIP_FILES = new Set(['pregate.json', 'verify-report.json', 'verify-report.md']);
 
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.isSymbolicLink()) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) walk(full, out);
-    else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase())) out.push(full);
+    else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase()) && !SKIP_FILES.has(e.name)) out.push(full);
   }
 }
 

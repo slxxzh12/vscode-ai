@@ -13,7 +13,7 @@ failed=0
 # planHash = sha256 over README.md + 01~05 (raw bytes, CR removed), fixed order.
 plan_hash() {
   (
-    for f in 方案设计.md 验收清单.md api.yaml db.sql 安全设计.md UI设计.md; do
+    for f in 方案设计.md 验收清单.md api.yaml db.sql 安全设计.md UI设计.md pipeline.json; do
       [ -f "$1/$f" ] && cat "$1/$f"
     done
   ) | tr -d '\r' | sha256sum | awk '{print $1}'

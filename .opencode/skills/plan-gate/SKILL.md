@@ -83,7 +83,7 @@ node scripts/plan-gate-hash.js <US目录> --write
 }
 ```
 
-- `planHash` = `方案设计.md` + `验收清单.md` + 存在的 `api.yaml`/`db.sql`/`安全设计.md`/`UI设计.md`（固定顺序、去掉 CR）的 sha256；文档一旦改动就对不上 → 标记失效，必须重跑后重新 `--write`。
+- `planHash` = `方案设计.md` + `验收清单.md` + 存在的 `api.yaml`/`db.sql`/`安全设计.md`/`UI设计.md`/`pipeline.json`（固定顺序、去掉 CR）的 sha256；文档一旦改动就对不上 → 标记失效，必须重跑后重新 `--write`。
 - 标记随方案提交，不含任何敏感信息。
 
 ## 红线（出现即停止，不得 push）

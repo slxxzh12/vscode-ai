@@ -11,6 +11,7 @@ const FILES = [
   "db.sql",
   "安全设计.md",
   "UI设计.md",
+  "pipeline.json",
 ];
 
 function stripCR(buf) {

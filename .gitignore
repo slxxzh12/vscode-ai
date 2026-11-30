@@ -29,3 +29,5 @@ data/
 config/runtime-port.txt
 # 默认 skills 首次检测记录（本机运行状态）
 .void/skills-checked.json
+# 流水线方案进度标记（运行时生成）
+void.done

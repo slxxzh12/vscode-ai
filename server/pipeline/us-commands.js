@@ -1,4 +1,5 @@
 const FIELDS = ['test', 'build', 'package'];
+const PLAN_DOC = '\u65b9\u6848\u8bbe\u8ba1.md';
 const REQUIREMENT_DOC = '01-\u9700\u6c42\u5206\u6790.md';
 const BUILD_DOC = '05-\u6784\u5efa\u53d1\u5e03.md';
 
@@ -63,9 +64,26 @@ function fromBuildDoc(text) {
   };
 }
 
+// 方案设计.md 里允许用一个 ```json 代码块直接给流水线命令，例如：
+// ```json
+// { "test": "npm.cmd test", "build": "npm.cmd run build:web" }
+// ```
+// 取第一个“带 build 字段”的 json 代码块，避免误把其它示例 JSON 当命令。
+function fromFencedJson(text) {
+  const re = /```json\s*\r?\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const out = fromJson(m[1]);
+    if (out.build) return out;
+  }
+  return {};
+}
+
 export function extractUsCommands(files = {}) {
   const sources = [
     fromJson(files['pipeline.json'] || ''),
+    fromFencedJson(files[PLAN_DOC] || ''),
+    fromBuildDoc(files[PLAN_DOC] || ''),
     fromFrontmatter(files[REQUIREMENT_DOC] || ''),
     fromBuildDoc(files[BUILD_DOC] || ''),
   ];

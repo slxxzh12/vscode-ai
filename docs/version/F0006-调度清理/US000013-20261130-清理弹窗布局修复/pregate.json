@@ -1,6 +1,6 @@
 {
   "status": "pass",
-  "reviewedAt": "2026-11-30T18:16:46",
+  "reviewedAt": "2026-11-30T20:21:27",
   "stages": {
     "需求设计": "pass",
     "需求Review": "pass"
@@ -11,6 +11,6 @@
     "plan-eng-review"
   ],
   "openIssues": 0,
-  "planHash": "e18e9081bdd14a66a4712873571723b16aed8442c7e0a968c3c4248273fb1629",
+  "planHash": "c71b85deb27dbd07eb35c416de0936c68aaaaf88d4bab78ab995322bec4b0581",
   "planDir": "docs/version/F0006-调度清理/US000013-20261130-清理弹窗布局修复"
 }
