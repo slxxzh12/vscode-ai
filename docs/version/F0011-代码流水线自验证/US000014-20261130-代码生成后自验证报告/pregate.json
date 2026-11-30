@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-11-30T18:27:32",
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "skills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "openIssues": 0,
+  "planHash": "5d18da13fd1a7caec5c2ad32ea6374e3b556e0d72796319919ffd8fd61a6938e",
+  "planDir": "docs/version/F0011-代码流水线自验证/US000014-20261130-代码生成后自验证报告"
+}

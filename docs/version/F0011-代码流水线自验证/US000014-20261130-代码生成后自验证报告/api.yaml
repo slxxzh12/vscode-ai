@@ -1,0 +1,94 @@
+openapi: 3.0.3
+info:
+  title: 代码流水线自验证报告 API
+  version: 1.0.0
+  description: 读取某次 auto_docs_update 任务生成的自验证报告（JSON / Markdown）。仅本机可调用。
+paths:
+  /api/scheduler/jobs/{jobId}/verify-report:
+    get:
+      summary: 获取自验证报告 JSON
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 报告存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyReport'
+        '404':
+          description: 报告不存在
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, example: not-found }
+  /api/scheduler/jobs/{jobId}/verify-report.md:
+    get:
+      summary: 获取自验证报告 Markdown
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 报告存在
+          content:
+            text/markdown:
+              schema: { type: string }
+        '404':
+          description: 报告不存在
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, example: not-found }
+components:
+  schemas:
+    CommandResult:
+      type: object
+      properties:
+        command: { type: string }
+        exitCode: { type: integer, nullable: true }
+        timedOut: { type: boolean }
+        ok: { type: boolean }
+    AcceptanceItem:
+      type: object
+      properties:
+        id: { type: string, example: A1 }
+        text: { type: string }
+        status:
+          type: string
+          enum: [pass, fail, 'n/a', unknown]
+        note: { type: string }
+    VerifyReport:
+      type: object
+      required: [us, base, generatedAt, changedFiles, commands, acceptance, result]
+      properties:
+        us: { type: string }
+        branch: { type: string, nullable: true }
+        commit: { type: string, nullable: true }
+        base: { type: string, example: master }
+        generatedAt: { type: string, format: date-time }
+        changedFiles:
+          type: array
+          items: { type: string }
+        commands:
+          type: object
+          properties:
+            test: { $ref: '#/components/schemas/CommandResult' }
+            build: { $ref: '#/components/schemas/CommandResult' }
+            package: { $ref: '#/components/schemas/CommandResult' }
+        acceptance:
+          type: array
+          items: { $ref: '#/components/schemas/AcceptanceItem' }
+        result:
+          type: string
+          enum: [pass, fail]
+        error: { type: string, nullable: true }

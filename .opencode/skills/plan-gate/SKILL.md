@@ -55,7 +55,7 @@ description: Use when about to git push a 方案/plan under docs/version (US*), 
 | 1 需求设计 | `brainstorming` | 通读目标 US 的 `方案设计.md`（含需求背景/范围）与 `验收清单.md`，核对问题、目标用户、范围（含不做）、约束、备选方案与取舍、验收标准；缺漏补写回 `方案设计.md` | 无未决需求/设计问题；范围与备选决策有记录 |
 | 2 需求Review | `plan-ceo-review` + `plan-eng-review`（有 UI 加 `plan-design-review`；面向开发者加 `plan-devex-review`） | 通读 `方案设计.md` + `验收清单.md` + 存在的分层文件，从价值/范围与工程可行性/边界/测试/发布反查漏洞；发现分类回填对应文件 | 0 个 blocking / must-fix；所有发现回填文档 |
 | 3 复评 | 受影响阶段重跑 | 修改后再评 | 无新增问题 |
-| 4 记录 | — | 写 `.plan-gate.json` | `status=pass`、`openIssues=0` |
+| 4 记录 | — | 写 `pregate.json` | `status=pass`、`openIssues=0` |
 
 - 想一条命令跑「需求Review」：用 `autoplan`（仍以「问题清零」为唯一通过标准）。
 - 团队若把「需求设计/需求Review」换成别的 skill，只改上表对应行；规则不变。
@@ -69,7 +69,7 @@ description: Use when about to git push a 方案/plan under docs/version (US*), 
 node scripts/plan-gate-hash.js <US目录> --write
 ```
 
-生成的 `.plan-gate.json`：
+生成的 `pregate.json`：
 
 ```json
 {
@@ -89,7 +89,7 @@ node scripts/plan-gate-hash.js <US目录> --write
 ## 红线（出现即停止，不得 push）
 
 - 有任一 blocking / must-fix 未解决。
-- 只写 `.plan-gate.json` 而没实际执行工作流。
+- 只写 `pregate.json` 而没实际执行工作流。
 - 以「时间紧 / 改动小 / 下次补」跳过。
 - N/A 未写明理由。
 
@@ -101,4 +101,4 @@ node scripts/plan-gate-hash.js <US目录> --write
 
 ## 结果汇报
 
-执行完向用户汇报：各阶段通过/不通过、仍存在的开放问题清单、是否写入 `.plan-gate.json`。**未 PASS 时明确说「不得 push」**。
+执行完向用户汇报：各阶段通过/不通过、仍存在的开放问题清单、是否写入 `pregate.json`。**未 PASS 时明确说「不得 push」**。

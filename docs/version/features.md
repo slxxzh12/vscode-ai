@@ -14,6 +14,8 @@
 | F0009 | F0009-PPT封面页/US000010-20261128-PPT封面页 | PPT 封面页 | Markdown PPT 第一页按 YAML frontmatter 生成封面（title/subtitle/author/date/company/logo/任意额外键值）；默认蓝色科技风 `tech-blue`（六边形网格），另 `tech-blue-grid`（蓝图网格+三角折线）、`tech-blue-orbit`（同心圆/雷达环）等，几何用内联 SVG（导出可见），`background` 可自定义图；有 title 才生成、普通预览隐藏 frontmatter、封面参与导出；Web 与 markdown-viewer/静态站共用；`demo_ppt/ppt` 提供 3 个英文命名样例 |
 | F0010 | F0010-活动栏图标调整/US000011-20261128-活动栏图标调整,F0010-活动栏图标调整/US000012-20261128-目录图标回退与小工具改锤子【Timer：202611282041】 | 活动栏图标调整 | 去掉活动栏「AI 工具网站」🤖 独立入口（保留「代理 → AI」子页签，旧 `#ai` 深链回落代理 AI）；「目录」图标保持 `▤`（US000012 回退了误改的 `🔨`）；把「应用市场/小工具」`🧰` 改为锤子 `🔨`；`rail` 联合类型与前端 `RAILS` 白名单同步去掉 `'ai'`，历史存档由服务端/前端兜底 |
 
+| F0011 | F0011-代码流水线自验证/US000014-20261130-代码生成后自验证报告 | 代码流水线自验证 | 代码生成后产出自验证报告（`verify-report.md` + `verify-report.json`）：汇总改动、test/build/package 结果、按 `验收清单.md` 逐项自检；`pregate.json` 作为方案预推送门禁结果置于 US 目录；流水线适配 `方案设计.md` 的命令提取 |
+
 ## 规则
 
 - 特性编号：`F` + 4 位数字，唯一且不复用。

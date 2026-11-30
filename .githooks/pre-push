@@ -1,6 +1,6 @@
 #!/bin/sh
 # devflow plan-gate pre-push hook.
-# Purpose: block pushing docs/version/**/US*/ 方案 unless a valid .plan-gate.json
+# Purpose: block pushing docs/version/**/US*/ 方案 unless a valid pregate.json
 # (status=pass, openIssues=0 and not older than the plan docs) exists.
 # It does NOT run AI skills; the plan-gate skill produces the marker.
 # Enable once per clone: git config core.hooksPath .githooks
@@ -21,25 +21,25 @@ plan_hash() {
 
 check_dir() {
   dir=$1
-  marker=$dir/.plan-gate.json
+  marker=$dir/pregate.json
   if [ ! -f "$marker" ]; then
-    echo "[plan-gate] BLOCK: $dir has no .plan-gate.json (run the plan-gate skill first)"
+    echo "[plan-gate] BLOCK: $dir has no pregate.json (run the plan-gate skill first)"
     failed=1
     return
   fi
   if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"pass"' "$marker"; then
-    echo "[plan-gate] BLOCK: $dir/.plan-gate.json status is not pass"
+    echo "[plan-gate] BLOCK: $dir/pregate.json status is not pass"
     failed=1
     return
   fi
   if ! grep -Eq '"openIssues"[[:space:]]*:[[:space:]]*0([^0-9]|$)' "$marker"; then
-    echo "[plan-gate] BLOCK: $dir/.plan-gate.json openIssues is not 0"
+    echo "[plan-gate] BLOCK: $dir/pregate.json openIssues is not 0"
     failed=1
     return
   fi
   stored=$(grep -o '"planHash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]\{64\}"' "$marker" | grep -o '[0-9a-fA-F]\{64\}' | head -n 1)
   if [ -z "$stored" ]; then
-    echo "[plan-gate] BLOCK: $dir/.plan-gate.json has no planHash (regenerate via scripts/plan-gate-hash.js)"
+    echo "[plan-gate] BLOCK: $dir/pregate.json has no planHash (regenerate via scripts/plan-gate-hash.js)"
     failed=1
     return
   fi
@@ -73,7 +73,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 
 if [ "$failed" -ne 0 ]; then
-  echo "[plan-gate] push blocked. Run the plan-gate skill to write a valid .plan-gate.json, then push again."
+  echo "[plan-gate] push blocked. Run the plan-gate skill to write a valid pregate.json, then push again."
   exit 1
 fi
 exit 0

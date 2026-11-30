@@ -196,8 +196,8 @@ docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US
 
 - 推送任何方案（`docs/version/**/US*/`）前，**必须先执行 `plan-gate` skill 的「需求设计 → 需求Review」工作流**；工作流列出的 blocking / must-fix 问题**全部解决**才可 push，否则一律不得 push。
 - 规范正文见 `docs/learn/方案提交评审工作流.md`（唯一事实源，改流程只改它）；`plan-gate` skill 是其自动化入口。
-- 通过后在对应 US 目录写入 `.plan-gate.json`（`status:"pass"`、`openIssues:0`）；方案在评审后又被修改则标记失效，须重跑。
-- 已启用本地 `pre-push` 硬拦截：`.githooks/pre-push` + `core.hooksPath=.githooks`；它只校验 `.plan-gate.json`（pass、openIssues=0、`planHash` 与正文一致），不跑 AI。标记用 `node scripts/plan-gate-hash.js <US目录> --write` 生成。新克隆需执行一次 `git config core.hooksPath .githooks`。
+- 通过后在对应 US 目录写入 `pregate.json`（`status:"pass"`、`openIssues:0`）；方案在评审后又被修改则标记失效，须重跑。
+- 已启用本地 `pre-push` 硬拦截：`.githooks/pre-push` + `core.hooksPath=.githooks`；它只校验 `pregate.json`（pass、openIssues=0、`planHash` 与正文一致），不跑 AI。标记用 `node scripts/plan-gate-hash.js <US目录> --write` 生成。新克隆需执行一次 `git config core.hooksPath .githooks`。
 - 纯代码提交 / 运行时数据不受本节约束，仍按下方「提交/推送」检查清单执行。
 
 ## 提交/推送

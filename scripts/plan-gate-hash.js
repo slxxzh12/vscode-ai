@@ -58,7 +58,7 @@ function writeMarker(dir, hash) {
     planDir,
   };
   fs.writeFileSync(
-    path.join(dir, ".plan-gate.json"),
+    path.join(dir, "pregate.json"),
     JSON.stringify(marker, null, 2) + "\n",
     "utf8"
   );
