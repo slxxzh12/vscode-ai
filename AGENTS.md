@@ -112,10 +112,10 @@
 - `docs/learn/`：流程与操作规范（提交/发布/环境等），相关规范的唯一事实源。
 - `docs/knowledge/`：模块知识，按模块平铺，文件名「模块名.md」。
 - `docs/memory/`：经验教训，平铺，文件名「YYYY-MM-DD-主题.md」。
-- `docs/version/`：版本文档，采用「特性 → 方案」两级目录：`<特性编号-特性名>/<US编号-日期-名称>/`（特性编号 `F`+4 位数字，方案 `US`+6 位数字-`YYYYMMDD`-名称，如 `F0003-工作流编辑器/US000003-20261126-编辑工作流展示工作流路径/`）。每个方案文件夹含 `README.md` 与 `01-需求分析`/`02-方案设计`/`03-任务拆分`/`04-验收清单`/`05-构建发布` 六个文件；特性→方案映射登记在 `docs/version/features.md`。流水线按此自动识别（见 `server/pipeline/us-detect.js`）。
+- `docs/version/`：版本文档，采用「特性 → 方案」两级目录：`<特性编号-特性名>/<US编号-日期-名称>/`（特性编号 `F`+4 位数字，方案 `US`+6 位数字-`YYYYMMDD`-名称，如 `F0003-工作流编辑器/US000003-20261126-编辑工作流展示工作流路径/`）。每个方案文件夹固定两个基础文件：`方案设计.md`（需求背景/范围、总体设计、任务拆分、构建发布、变更历史）与 `验收清单.md`；涉及接口/数据库/安全/UI 时按需加 `api.yaml`（接口设计，OpenAPI 3）/`db.sql`（DDL/迁移）/`安全设计.md`/`UI设计.md`，不涉及不建，`方案设计.md` 只做引用；特性→方案映射登记在 `docs/version/features.md`。流水线按此自动识别（见 `server/pipeline/us-detect.js`）。
 - `docs/superpowers/`：计划与设计草稿（specs/plans）。
 
-**初始化/新增文档强制**：写方案必须先到 `docs/version/features.md` 登记特性编号（新增特性先登记再写方案），再在对应 `<特性编号-特性名>/` 下按 `README.md + 01~05` 定稿；不要把方案正文散落到代码仓、仓库根或 `docs/superpowers/`。
+**初始化/新增文档强制**：写方案必须先到 `docs/version/features.md` 登记特性编号（新增特性先登记再写方案），再在对应 `<特性编号-特性名>/` 下按 `方案设计.md` + `验收清单.md`（涉及接口/DB/安全/UI 再加对应分层文件）定稿；不要把方案正文散落到代码仓、仓库根或 `docs/superpowers/`。
 
 每个知识/经验/版本目录保留 `README.md`（用途与命名规范）与 `.gitkeep` 占位；新增或调整目录时同步更新本节。
 
@@ -191,6 +191,14 @@ docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US
 - **禁止使用 TUI 上下选择的交互式提问组件**；问题一律以纯文本列出编号选项（1、2、3、4…），由用户在聊天里手动回复所选编号。
 - **方案/选项默认用「1、2、3、4、5」阿拉伯数字编号，禁止用「A、B、C、D」字母编号**；用户输入的方案选择也默认按数字理解（用户回 A/B/C/D 时才按字母处理）。
 - 能自行判断且风险可控的，不要问；有歧义或影响方向时，问，但一次只问一个。
+
+## 方案推送前门禁（强制）
+
+- 推送任何方案（`docs/version/**/US*/`）前，**必须先执行 `plan-gate` skill 的「需求设计 → 需求Review」工作流**；工作流列出的 blocking / must-fix 问题**全部解决**才可 push，否则一律不得 push。
+- 规范正文见 `docs/learn/方案提交评审工作流.md`（唯一事实源，改流程只改它）；`plan-gate` skill 是其自动化入口。
+- 通过后在对应 US 目录写入 `.plan-gate.json`（`status:"pass"`、`openIssues:0`）；方案在评审后又被修改则标记失效，须重跑。
+- 已启用本地 `pre-push` 硬拦截：`.githooks/pre-push` + `core.hooksPath=.githooks`；它只校验 `.plan-gate.json`（pass、openIssues=0、`planHash` 与正文一致），不跑 AI。标记用 `node scripts/plan-gate-hash.js <US目录> --write` 生成。新克隆需执行一次 `git config core.hooksPath .githooks`。
+- 纯代码提交 / 运行时数据不受本节约束，仍按下方「提交/推送」检查清单执行。
 
 ## 提交/推送
 

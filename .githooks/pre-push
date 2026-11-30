@@ -1,0 +1,79 @@
+#!/bin/sh
+# devflow plan-gate pre-push hook.
+# Purpose: block pushing docs/version/**/US*/ 方案 unless a valid .plan-gate.json
+# (status=pass, openIssues=0 and not older than the plan docs) exists.
+# It does NOT run AI skills; the plan-gate skill produces the marker.
+# Enable once per clone: git config core.hooksPath .githooks
+set -u
+
+ZERO=0000000000000000000000000000000000000000
+EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+failed=0
+
+# planHash = sha256 over README.md + 01~05 (raw bytes, CR removed), fixed order.
+plan_hash() {
+  (
+    for f in 方案设计.md 验收清单.md api.yaml db.sql 安全设计.md UI设计.md; do
+      [ -f "$1/$f" ] && cat "$1/$f"
+    done
+  ) | tr -d '\r' | sha256sum | awk '{print $1}'
+}
+
+check_dir() {
+  dir=$1
+  marker=$dir/.plan-gate.json
+  if [ ! -f "$marker" ]; then
+    echo "[plan-gate] BLOCK: $dir has no .plan-gate.json (run the plan-gate skill first)"
+    failed=1
+    return
+  fi
+  if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"pass"' "$marker"; then
+    echo "[plan-gate] BLOCK: $dir/.plan-gate.json status is not pass"
+    failed=1
+    return
+  fi
+  if ! grep -Eq '"openIssues"[[:space:]]*:[[:space:]]*0([^0-9]|$)' "$marker"; then
+    echo "[plan-gate] BLOCK: $dir/.plan-gate.json openIssues is not 0"
+    failed=1
+    return
+  fi
+  stored=$(grep -o '"planHash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]\{64\}"' "$marker" | grep -o '[0-9a-fA-F]\{64\}' | head -n 1)
+  if [ -z "$stored" ]; then
+    echo "[plan-gate] BLOCK: $dir/.plan-gate.json has no planHash (regenerate via scripts/plan-gate-hash.js)"
+    failed=1
+    return
+  fi
+  computed=$(plan_hash "$dir")
+  if [ "$stored" != "$computed" ]; then
+    echo "[plan-gate] BLOCK: $dir plan content changed after review (planHash mismatch); re-run the plan-gate skill"
+    failed=1
+    return
+  fi
+  echo "[plan-gate] OK: $dir"
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue
+  case "$local_ref" in
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+  if [ "$remote_sha" = "$ZERO" ]; then
+    base=$EMPTY_TREE
+  else
+    base=$remote_sha
+  fi
+  changed=$(git diff --name-only --no-renames "$base" "$local_sha" -- 2>/dev/null) || true
+  dirs=$(printf '%s\n' "$changed" | awk -F/ '/^docs\/version\/[^\/]+\/US[0-9]+-/ {print $1"/"$2"/"$3"/"$4}' | sort -u)
+  [ -z "$dirs" ] && continue
+  for d in $dirs; do
+    [ -d "$d" ] || continue
+    check_dir "$d"
+  done
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "[plan-gate] push blocked. Run the plan-gate skill to write a valid .plan-gate.json, then push again."
+  exit 1
+fi
+exit 0
