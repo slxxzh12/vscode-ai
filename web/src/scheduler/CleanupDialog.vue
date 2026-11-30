@@ -106,7 +106,7 @@ async function cleanupRecord() {
 </script>
 
 <template>
-  <div v-if="open" class="modal" @click.self="emit('close')">
+  <div v-if="open" class="cleanup-modal" @click.self="emit('close')">
     <div class="panel">
       <h3>{{ $t('sched.cleanup.title') }}</h3>
       <div v-if="loading" class="dim">…</div>
@@ -146,7 +146,7 @@ async function cleanupRecord() {
 </template>
 
 <style scoped>
-.modal { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
+.cleanup-modal { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }
 .panel { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, .4); padding: 14px 16px; color: var(--tx); }
 .panel h3 { margin: 0 0 10px; font-size: 14px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 12px; }
