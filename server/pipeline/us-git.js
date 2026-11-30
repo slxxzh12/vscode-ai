@@ -125,6 +125,29 @@ export async function pushToUserBranch(cwd, fromBranch, user) {
   return { ok: true, target };
 }
 
+// 相对 base 的改动文件：受控文件（diff）+ 未跟踪文件（ls-files --others），用于自验证报告。
+export async function changedFilesSince(cwd, base) {
+  const set = new Set();
+  const b = String(base || '').trim();
+  if (b) {
+    const diff = await run(cwd, ['diff', '--name-only', b]);
+    if (diff.code === 0) {
+      for (const line of diff.stdout.split(/\r?\n/)) {
+        const p = line.trim();
+        if (p) set.add(p);
+      }
+    }
+  }
+  const others = await run(cwd, ['ls-files', '--others', '--exclude-standard']);
+  if (others.code === 0) {
+    for (const line of others.stdout.split(/\r?\n/)) {
+      const p = line.trim();
+      if (p) set.add(p);
+    }
+  }
+  return [...set].sort((a, b2) => a.localeCompare(b2));
+}
+
 export async function commitAll(cwd, message) {
   const status = await run(cwd, ['status', '--porcelain']);
   if (!status.stdout.trim()) return { commit: null };

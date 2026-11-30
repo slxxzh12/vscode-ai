@@ -5,6 +5,7 @@ import type { TaskView, TaskPrompt } from './useScheduler';
 import { formatTime, runStatusLabel, jobStatusClass } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
+import VerifyReportPanel from './VerifyReportPanel.vue';
 
 const props = defineProps<{
   task: TaskView;
@@ -34,6 +35,10 @@ const report = computed(() => {
 const reportHtml = computed(() => (report.value ? renderRemoteMarkdown(report.value) : ''));
 const reportBody = ref<HTMLElement | null>(null);
 useMarkdownEnhance(reportHtml, reportBody);
+const verifyItems = computed(() => {
+  const items = activeResult.value?.usDev?.items;
+  return Array.isArray(items) ? items.filter((x: any) => x?.verify) : [];
+});
 const fallbackPrompt = computed(() => {
   const ai = props.task.ai;
   if (props.task.type !== 'ai' || !ai) return '';
@@ -126,6 +131,9 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
           <div v-if="activePrompt?.hash" class="prompt-hash" :title="activePrompt.hash">#{{ activePrompt.id }} · sha256: {{ activePrompt.hash }}</div>
         </div>
         <div v-if="activeJob?.workIP" class="rv-meta rv-worker">workIP: {{ activeJob.workIP }}</div>
+        <div v-if="activeJob && verifyItems.length" class="rv-verify">
+          <VerifyReportPanel v-for="it in verifyItems" :key="it.us" :job-id="activeJob.jobId" :us="it.us" />
+        </div>
         <div v-if="activeResult.reportId" class="rv-meta rv-report-meta">{{ $t('sched.report.id') }}: {{ activeResult.reportId }}</div>
         <div v-if="activeResult.reportArchivePath" class="rv-meta rv-report-meta" :title="activeResult.reportArchivePath">{{ $t('sched.report.archive') }}: {{ activeResult.reportArchivePath }}</div>
         <div v-if="report" ref="reportBody" class="md-body" v-html="reportHtml" />
@@ -142,6 +150,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .rv-title { font-weight: 700; color: var(--tx1); }
 .rv-meta { color: var(--tx5); font-size: 12px; }
 .rv-worker { padding: 6px 12px; border-bottom: 1px solid var(--bd); }
+.rv-verify { padding: 0 12px; flex: none; max-height: 50vh; overflow: auto; }
 .rv-report-meta { padding: 4px 12px; border-bottom: 1px solid var(--bd); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-body { flex: 1; display: flex; min-height: 0; }
 .rv-list { width: 300px; flex: none; border-right: 1px solid var(--bd); overflow: auto; padding: 8px; }

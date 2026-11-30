@@ -24,6 +24,18 @@ function normalizeItem(v) {
     mergeProvider: typeof it.mergeProvider === 'string' ? it.mergeProvider : null,
     docRev: typeof it.docRev === 'string' ? it.docRev : null,
     docAuthor: typeof it.docAuthor === 'string' ? it.docAuthor : null,
+    verify: normalizeVerify(it.verify),
+  };
+}
+
+function normalizeVerify(v) {
+  if (!v || typeof v !== 'object') return null;
+  return {
+    result: v.result === 'pass' || v.result === 'fail' ? v.result : null,
+    jsonPath: typeof v.jsonPath === 'string' ? v.jsonPath : null,
+    mdPath: typeof v.mdPath === 'string' ? v.mdPath : null,
+    archived: v.archived === true,
+    failed: Array.isArray(v.failed) ? v.failed.filter((x) => typeof x === 'string') : [],
   };
 }
 

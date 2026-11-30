@@ -8,6 +8,7 @@ import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import JobQueueIcon from './JobQueueIcon.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
+import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
 
 const jobs = useJobs();
 const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void; initialTaskId?: string; initialJobId?: string }>();
@@ -183,6 +184,7 @@ interface UsDevItem {
   us: string; status: string; branch?: string | null; commit?: string | null;
   error?: string | null; logFiles?: string[]; commands?: Record<string, { exitCode?: number | null }>;
   prUrl?: string | null; mergeStatus?: string | null; mergeProvider?: string | null;
+  verify?: { result?: string | null } | null;
 }
 const pipelineAutoDev = ref(false);
 async function loadPipelineAutoDev() {
@@ -402,6 +404,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <div v-if="it.logFiles?.length" class="uslogs">
             <a v-for="f in it.logFiles" :key="f" :href="usLogUrl(it, f)" target="_blank" rel="noopener">{{ f }}</a>
           </div>
+          <VerifyReportPanel v-if="it.verify" :job-id="detail.jobId" :us="it.us" />
           <button v-if="it.status === 'failed' && pipelineAutoDev" @click="retryUs(it.us)">{{ $t('pipeline.usdev.retry') }}</button>
         </div>
       </div>

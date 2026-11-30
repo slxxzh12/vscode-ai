@@ -37,3 +37,25 @@ test('us-commands：缺少 build 返回错误', () => {
   const r = extractUsCommands({ 'pipeline.json': '{"test":"npm test"}' });
   assert.equal(r.error, 'missing_build');
 });
+
+test('us-commands：新结构（方案设计.md 的 json 代码块）能提取 build', () => {
+  const plan = [
+    '# 方案设计',
+    '',
+    '## 8. 流水线命令',
+    '',
+    '```json',
+    '{ "test": "npm.cmd test", "build": "npm.cmd run build:web", "package": "" }',
+    '```',
+  ].join('\n');
+  const r = extractUsCommands({ '方案设计.md': plan, '验收清单.md': '| A1 | x | 待实施 |' });
+  assert.equal(r.error, undefined);
+  assert.equal(r.build, 'npm.cmd run build:web');
+  assert.equal(r.test, 'npm.cmd test');
+});
+
+test('us-commands：方案设计.md 的「构建」小节也能提取', () => {
+  const plan = ['# 方案设计', '', '## 构建', '```powershell', 'npm.cmd run build:web', '```'].join('\n');
+  const r = extractUsCommands({ '方案设计.md': plan });
+  assert.equal(r.build, 'npm.cmd run build:web');
+});
