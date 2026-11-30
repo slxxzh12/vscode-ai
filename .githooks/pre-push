@@ -63,7 +63,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   else
     base=$remote_sha
   fi
-  changed=$(git diff --name-only --no-renames "$base" "$local_sha" -- 2>/dev/null) || true
+  changed=$(git -c core.quotepath=false diff --name-only --no-renames "$base" "$local_sha" -- 2>/dev/null) || true
   dirs=$(printf '%s\n' "$changed" | awk -F/ '/^docs\/version\/[^\/]+\/US[0-9]+-/ {print $1"/"$2"/"$3"/"$4}' | sort -u)
   [ -z "$dirs" ] && continue
   for d in $dirs; do
