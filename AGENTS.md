@@ -60,8 +60,9 @@
 
 ## 打包顺序（先构建前端，再打绿色包）
 
-- **默认「几个版本一起打」**：`node scripts/build-all.js`（等价 `npm.cmd run build:portable:all`，支持 `--no-zip`）。它先跑 `build:web`，再按平台出全套——Windows 出「内置 opencode 包 + 标准包」，macOS 一次出 arm64 + x64；只有明确只要某个变体时才用下面的分项脚本。
-- Windows 下 build-all 先打标准包，再用 `build-opencode.js --base <标准包目录>` 复制一份打内置 opencode 包（只组装一次，不再重建/改名）。缺 `soft/opencode-windows-x64.zip` 时只告警跳过 opencode 变体，标准包照出。
+- **默认「几个版本一起打」**：`node scripts/build-all.js`（等价 `npm.cmd run build:portable:all`，支持 `--no-zip`、`--force-web`）。它会先检查 `web/dist` 是否最新（比 `web/src`、`shared`、`markdown-viewer/src`、相关配置/package 文件新），已最新则跳过 `build:web`，否则先跑 `build:web`，再按平台出全套——Windows 出「内置 opencode 包 + 标准包」，macOS 一次出 arm64 + x64；只有明确只要某个变体时才用下面的分项脚本。`--force-web` 可强制重跑前端构建。
+- Windows 下 build-all 先组装标准包（`build.js --no-zip`），随即后台压标准包，同时用 `build-opencode.js --base <标准包目录> --no-zip` 组装内置 opencode 包，组装完再压它；两个 zip 由 `scripts/zip-dir.js` 并行执行。缺 `soft/opencode-windows-x64.zip` 时只告警跳过 opencode 变体，标准包照出。
+- macOS 的 `build-mac.js` 默认把 arm64 / x64 两个包放到两个子进程并行构建（`--arch` 为内部单架构入口）；两者写不同产物目录、各自准备架构相关的 Node/esbuild。
 - 单独打绿色包前必须先 `npm.cmd run build:web`（产物 `web/dist`）。
 - `build:mdv` 走 `scripts/build-mdv.js`：按 `markdown-viewer/src` 与构建配置的 mtime 跳过未变化的重建；默认不生成 `.d.ts`（`npm.cmd run typecheck` 会带 `--dts` 生成）。`DEVFLOW_FORCE_BUILD_MDV=1` 强制重建。
 - zip 默认用 .NET `CompressionLevel::Fastest`（可用 `DEVFLOW_ZIP_LEVEL=Optimal|NoCompression` 覆盖）；`--no-zip` 仍可只出目录。

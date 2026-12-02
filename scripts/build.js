@@ -17,6 +17,8 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
+const { webInputMtime } = require("./web-build-fresh");
+const { zipDir } = require("./zip-dir");
 
 const ROOT = path.resolve(__dirname, "..");
 const ENV_NODE = path.join(ROOT, "env", "node.exe");
@@ -37,9 +39,6 @@ const ZIP_LEVEL = ["Fastest", "Optimal", "NoCompression"].includes(
   ? String(process.env.DEVFLOW_ZIP_LEVEL)
   : "Fastest";
 
-function psQuote(s) {
-  return "'" + String(s).replace(/'/g, "''") + "'";
-}
 const CFG_PORT = (() => {
   try {
     const xml = fs.readFileSync(
@@ -111,21 +110,8 @@ check(
 );
 // 前端产物必须比 web/src 与 shared（含 i18n）都新：否则会把旧 bundle 配新词条，
 // 界面出现 gitstat.title 这类「找不到词条、直接显示 key」的问题（已踩过）。
-function newestMtime(dir) {
-  let newest = 0;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    const m = e.isDirectory() ? newestMtime(p) : fs.statSync(p).mtimeMs;
-    if (m > newest) newest = m;
-  }
-  return newest;
-}
 const distMtime = fs.statSync(path.join(ROOT, "web", "dist", "index.html")).mtimeMs;
-const srcMtime = Math.max(
-  newestMtime(path.join(ROOT, "web", "src")),
-  newestMtime(path.join(ROOT, "shared")),
-  newestMtime(path.join(ROOT, "markdown-viewer", "src")),
-);
+const srcMtime = webInputMtime(ROOT);
 check(
   distMtime >= srcMtime,
   "web/dist is stale (web/src or shared changed after the last build) — run `npm run build:web` again",
@@ -428,25 +414,10 @@ console.log("[build]   ok runtime deps (" + serverDeps.join(", ") + ")");
 
 if (!noZip) {
   console.log("[build] 5/5 zip (" + ZIP_LEVEL + ")");
-  rm(ZIP);
-  const ps = [
-    "$ErrorActionPreference = 'Stop'",
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-    "[System.IO.Compression.ZipFile]::CreateFromDirectory(" +
-      psQuote(APP) +
-      ", " +
-      psQuote(ZIP) +
-      ", [System.IO.Compression.CompressionLevel]::" +
-      ZIP_LEVEL +
-      ", $true)",
-  ].join("; ");
-  const r = spawnSync(
-    "powershell",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-    { encoding: "utf8" },
-  );
-  if (r.status !== 0) {
-    console.error(r.stderr || r.stdout);
+  try {
+    zipDir(APP, ZIP, ZIP_LEVEL);
+  } catch (e) {
+    console.error(e && e.message ? e.message : e);
     process.exit(1);
   }
 }

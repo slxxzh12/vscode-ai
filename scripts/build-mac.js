@@ -16,7 +16,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
 
@@ -32,9 +32,15 @@ const { makeLaunchSh, makeStartCommand } = require("./launcher.js");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
 const ENV = path.join(ROOT, "env");
 const noZip = process.argv.includes("--no-zip");
+const archArgIdx = process.argv.indexOf("--arch");
+const ONLY_ARCH = archArgIdx > -1 ? String(process.argv[archArgIdx + 1] || "") : "";
+if (ONLY_ARCH && ONLY_ARCH !== "arm64" && ONLY_ARCH !== "x64") {
+  console.error("[build-mac] invalid --arch: " + ONLY_ARCH);
+  process.exit(1);
+}
 const HOST_ARCH = process.arch; // arm64 | x64
 const NODE_VERSION = process.version; // 例如 v24.18.0
-const TARGETS = ["arm64", "x64"];
+const TARGETS = ONLY_ARCH ? [ONLY_ARCH] : ["arm64", "x64"];
 const CFG_PORT = (() => {
   try {
     const xml = fs.readFileSync(path.join(ROOT, "config", "devflow.xml"), "utf8");
@@ -396,13 +402,44 @@ console.log(
     "  version=" + VERSION + "  targets=" + TARGETS.join(", "),
 );
 
-console.log("[build-mac] 2/3 prepare node binaries");
-const nodeBins = {};
-for (const arch of TARGETS) nodeBins[arch] = ensureNodeForArch(arch);
+if (!ONLY_ARCH) {
+  console.log("[build-mac] 2/3 build arm64 + x64 in parallel");
+  let pending = TARGETS.length;
+  let failed = false;
+  const finish = () => {
+    if (failed) {
+      process.exitCode = 1;
+      return;
+    }
+    console.log("");
+    console.log("[build-mac] all done -> " + OUT_ROOT);
+  };
+  for (const arch of TARGETS) {
+    const child = spawn(
+      process.execPath,
+      [__filename, "--arch", arch, ...(noZip ? ["--no-zip"] : [])],
+      { stdio: "inherit", env: { ...process.env, DEVFLOW_VERSION: VERSION } },
+    );
+    child.on("error", (e) => {
+      console.error("[build-mac] spawn " + arch + " failed: " + (e && e.message ? e.message : e));
+      failed = true;
+      pending -= 1;
+      if (pending === 0) finish();
+    });
+    child.on("exit", (code) => {
+      if (code) failed = true;
+      pending -= 1;
+      if (pending === 0) finish();
+    });
+  }
+} else {
+  console.log("[build-mac] 2/3 prepare node binary (" + ONLY_ARCH + ")");
+  const nodeBin = ensureNodeForArch(ONLY_ARCH);
 
-console.log("[build-mac] 3/3 build packages");
-fs.mkdirSync(OUT_ROOT, { recursive: true });
-for (const arch of TARGETS) buildArch(arch, nodeBins[arch]);
+  console.log("[build-mac] 3/3 build package (" + ONLY_ARCH + ")");
+  fs.mkdirSync(OUT_ROOT, { recursive: true });
+  buildArch(ONLY_ARCH, nodeBin);
 
-console.log("");
-console.log("[build-mac] all done -> " + OUT_ROOT);
+  console.log("");
+  console.log("[build-mac] all done -> " + OUT_ROOT);
+}

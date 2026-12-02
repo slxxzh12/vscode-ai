@@ -19,6 +19,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { todayVersion } = require("../shared/version.cjs");
 const { makeLaunchPs1 } = require("./launcher.js");
+const { zipDir } = require("./zip-dir");
 
 const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
@@ -207,25 +208,10 @@ opencodeVersion(finalExe);
 
 if (!noZip) {
   console.log("[build-opencode] zip (" + ZIP_LEVEL + ")");
-  rm(ZIP);
-  const ps = [
-    "$ErrorActionPreference = 'Stop'",
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-    "[System.IO.Compression.ZipFile]::CreateFromDirectory(" +
-      psQuote(FINAL) +
-      ", " +
-      psQuote(ZIP) +
-      ", [System.IO.Compression.CompressionLevel]::" +
-      ZIP_LEVEL +
-      ", $true)",
-  ].join("; ");
-  const r = spawnSync(
-    "powershell",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-    { encoding: "utf8" },
-  );
-  if (r.status !== 0) {
-    console.error(r.stderr || r.stdout);
+  try {
+    zipDir(FINAL, ZIP, ZIP_LEVEL);
+  } catch (e) {
+    console.error(e && e.message ? e.message : e);
     process.exit(1);
   }
 }
