@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref, watch, computed, nextTick } from 'vue'
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { C2S, S2C } from '@devflow/shared';
 import { promptStepId } from '@devflow/shared/workflow-group';
 import type { useTerminal, SessionSummary } from '../useTerminal';
@@ -40,7 +41,7 @@ import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
 import { captureToPngDataUrl } from '../snapshot';
-import { withDatePrefix } from '../sessionName';
+import { moveDateToEnd, withDateSuffix } from '../sessionName';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
@@ -72,9 +73,11 @@ const { theme, isDark } = useTheme();
 const hostRef = ref<HTMLDivElement | null>(null);
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
+let webgl: WebglAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let repaintTimer: ReturnType<typeof setTimeout> | null = null;
 let repaintRaf = 0;
+let outputRepaintTimer: ReturnType<typeof setTimeout> | null = null;
 let dataSub: { dispose(): void } | null = null;
 let selSub: { dispose(): void } | null = null;
 let unsubList: (() => void) | null = null;
@@ -201,8 +204,8 @@ function persistTabNames() { try { localStorage.setItem(tabNamesKey, JSON.string
 // 页签显示名：自定义名优先，否则回退到默认（Agent 会话 / 服务端会话名）
 function tabLabel(id: string) {
   const custom = (tabNames.value[id] || '').trim();
-  if (custom) return custom;
-  return id === agentSid.value ? `◈ ${currentAgent.value.name}` : sessionLabel(id);
+  if (custom) return moveDateToEnd(custom);
+  return id === agentSid.value ? `? ${currentAgent.value.name}` : sessionLabel(id);
 }
 // —— 页签双击弹框：页签名 + 详细描述（描述仅提示展示，随会话持久化）——
 const tabDescs = ref<Record<string, string>>({});
@@ -662,7 +665,7 @@ async function createNew(id: string) {
     return;
   }
   // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
-  const finalName = newAgentOnly.value ? withDatePrefix(name) : name;
+  const finalName = newAgentOnly.value ? withDateSuffix(name) : name;
   newOpen.value = false;
   newName.value = '';
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
@@ -1358,6 +1361,18 @@ function init() {
   term.loadAddon(fit);
   term.open(hostRef.value);
   fit.fit();
+  // 优先 WebGL 渲染器（DOM 渲染器在大块重画/改尺寸后会残留旧行）；不可用或上下文丢失时退回 DOM。
+  try {
+    webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      webgl?.dispose();
+      webgl = null;
+      scheduleRepaint(0);
+    });
+    term.loadAddon(webgl);
+  } catch {
+    webgl = null;
+  }
   resizeObserver = new ResizeObserver(() => {
     requestAnimationFrame(() => onResize());
   });
@@ -1365,7 +1380,7 @@ function init() {
   dataSub = term.onData((d: string) => { props.terminal.input(d); });
   selSub = term.onSelectionChange(() => { hasSelection.value = !!term?.hasSelection(); });
   props.terminal.bindIO({
-    output: (d) => term?.write(d),
+    output: (d) => { term?.write(d, () => scheduleOutputRepaint()); },
     replay: (d) => { term?.clear(); term?.write(d); requestAnimationFrame(() => { onResize(); scheduleRepaint(60); }); },
   });
   watch(() => props.terminal.state.status, (s) => {
@@ -1471,10 +1486,24 @@ watch(isSessionView, (v) => { if (v) requestAnimationFrame(() => onResize()); })
 
 function onResize() {
   if (!term || !fit) return;
+  const host = hostRef.value;
+  // 页签切到文件/工具时宿主 display:none（v-show），此时 fit 会量出 0 尺寸；
+  // 跳过 resize/repaint，避免 PTY 被压成极小尺寸后重排，切回时再按真实尺寸重排。
+  if (host && (host.clientWidth === 0 || host.clientHeight === 0)) return;
   fit.fit();
   const d = fit.proposeDimensions();
   if (d) props.terminal.resize(d.cols, d.rows);
   scheduleRepaint();
+}
+// 输出后的兜底重绘：DOM 渲染器连续输出时会留旧行，按 ~150ms 节流整屏 refresh；
+// 终端不在前台（文件/工具页签）时不刷，切回由 isSessionView watcher 触发。
+function scheduleOutputRepaint() {
+  if (outputRepaintTimer) return;
+  outputRepaintTimer = setTimeout(() => {
+    outputRepaintTimer = null;
+    if (!term || !isSessionView.value) return;
+    term.refresh(0, term.rows - 1);
+  }, 150);
 }
 // xterm 的 DOM 渲染器在大块重画/改尺寸后会残留旧行；而 fit 在行列数不变时不会触发重绘。
 // 这里在尺寸变化（含拖动左右分隔条）、切换会话回放后，layout 稳定（双 rAF）后强制整屏 refresh 一次，消除残影。
@@ -1614,12 +1643,15 @@ onBeforeUnmount(() => {
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
   if (repaintTimer) { clearTimeout(repaintTimer); repaintTimer = null; }
   if (repaintRaf) { cancelAnimationFrame(repaintRaf); repaintRaf = 0; }
+  if (outputRepaintTimer) { clearTimeout(outputRepaintTimer); outputRepaintTimer = null; }
   for (const u of wfUnsubs) u();
   unsubList?.();
   unsubCfg?.();
   selSub?.dispose();
   selSub = null;
   dataSub?.dispose();
+  webgl?.dispose();
+  webgl = null;
   term?.dispose();
   term = null;
 });

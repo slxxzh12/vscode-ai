@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compactDate, withDatePrefix } from './sessionName';
+import { compactDate, withDateSuffix, splitLeadingDate, moveDateToEnd } from './sessionName';
 
 describe('sessionName', () => {
   it('compactDate 输出本地 YYYYMMDD', () => {
@@ -7,12 +7,21 @@ describe('sessionName', () => {
     expect(compactDate(new Date(2026, 0, 3))).toBe('20260103');
   });
 
-  it('withDatePrefix 用下划线在最前面拼日期', () => {
-    expect(withDatePrefix('我的对话', new Date(2026, 10, 27))).toBe('20261127_我的对话');
+  it('withDateSuffix 用下划线在末尾拼日期', () => {
+    expect(withDateSuffix('我的对话', new Date(2026, 10, 27))).toBe('我的对话_20261127');
   });
 
-  it('withDatePrefix 会去掉名字首尾空白；空名字返回空串', () => {
-    expect(withDatePrefix('  修bug  ', new Date(2026, 10, 27))).toBe('20261127_修bug');
-    expect(withDatePrefix('   ', new Date(2026, 10, 27))).toBe('');
+  it('withDateSuffix 会去掉名字首尾空白；空名字返回空串', () => {
+    expect(withDateSuffix('  修bug  ', new Date(2026, 10, 27))).toBe('修bug_20261127');
+    expect(withDateSuffix('   ', new Date(2026, 10, 27))).toBe('');
+  });
+
+  it('splitLeadingDate 拆出开头日期，moveDateToEnd 把日期挪到末尾', () => {
+    expect(splitLeadingDate('20261127_修bug')).toEqual({ name: '修bug', date: '20261127' });
+    expect(splitLeadingDate('修bug')).toEqual({ name: '修bug', date: null });
+    expect(moveDateToEnd('20261127_修bug')).toBe('修bug_20261127');
+    expect(moveDateToEnd('修bug_20261127')).toBe('修bug_20261127');
+    expect(moveDateToEnd('修bug')).toBe('修bug');
+    expect(moveDateToEnd('  ')).toBe('');
   });
 });
