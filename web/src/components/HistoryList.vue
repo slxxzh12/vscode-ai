@@ -183,7 +183,7 @@ const treeNodes = computed<SessionNode[]>(() => {
       const compactDate = trailing ? `${trailing[1].slice(0, 4)}-${trailing[1].slice(4, 6)}-${trailing[1].slice(6, 8)}` : null;
       const tailDate = ex?.kind === 'agent' && ex.createdAt ? fmtDay(ex.createdAt) : compactDate;
       const label = tailDate ? `${nameText} ${tailDate}` : nameText;
-      return { ...n, label };
+      return { ...n, label, cwd: ex?.cwd || null };
     });
   if (!q) return all;
   const out: SessionNode[] = [];
@@ -209,6 +209,16 @@ const treeShown = computed<SessionNode[]>(() => {
 function nodeRows(n: SessionNode) { return withDaySeps(n.messages, (m) => m.ts); }
 function openNode(n: SessionNode) { if (n.sessionId) emit('open-session', n.sessionId, n.label); }
 function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sessionId, n.label); }
+function cwdBase(p: string): string {
+  const s = String(p || '').replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+function cwdParent(p: string): string {
+  const s = String(p || '').replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return i > 0 ? s.slice(0, i + 1) : '';
+}
 </script>
 
 <template>
@@ -264,7 +274,12 @@ function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sess
               <button class="tnode" @click="toggleNode(n.key)">
                 <span class="tcaret">{{ n.messages.length ? (expanded.has(n.key) ? '▾' : '▸') : '' }}</span>
                 <span class="tdot" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" />
-                <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
+                <span class="tinfo">
+                  <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
+                  <span v-if="n.cwd" class="tcwd" :title="n.cwd">
+                    <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
+                  </span>
+                </span>
                 <span v-if="n.messages.length" class="tcount">{{ $t('hist.tree.count', { n: n.messages.length }) }}</span>
                 <span v-if="n.sessionId" class="topen" :title="$t('hist.tree.open_title')" @click.stop="openNode(n)">{{ $t('hist.tree.open') }}</span>
                 <span v-if="n.sessionId" class="tedit" :title="$t('hist.tree.edit_title')" @click.stop="editNode(n)">{{ $t('hist.tree.edit') }}</span>
@@ -378,7 +393,11 @@ function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sess
 .tcaret { color: var(--tx5); font-size: 10px; width: 10px; flex: none; }
 .tdot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx6); flex: none; }
 .tdot.live { background: var(--ac2); }
-.tname { flex: 1; min-width: 0; color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
+.tinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tname { min-width: 0; color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
+.tcwd { display: flex; min-width: 0; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.tcwd-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; unicode-bidi: plaintext; }
+.tcwd-last { flex: none; color: var(--tx4); }
 .tcount { color: var(--tx6); font-size: 10px; flex: none; }
 .topen, .tedit { flex: none; color: var(--tx5); border: 1px solid var(--bd); border-radius: 4px; padding: 0 8px; font-size: 11px; line-height: 16px; }
 .topen:hover, .tedit:hover { color: var(--ac2); border-color: var(--ac2); }

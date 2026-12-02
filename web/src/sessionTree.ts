@@ -1,9 +1,10 @@
 import type { HistoryMessage } from './useMessageHistory';
 
-export interface SessionExtra { id: string; name?: string; updatedAt?: number; kind?: string; createdAt?: number; }
+export interface SessionExtra { id: string; name?: string; updatedAt?: number; kind?: string; createdAt?: number; cwd?: string; }
 export interface SessionNode {
   key: string;
   label: string;
+  cwd?: string | null;
   sessionId: string | null;
   messages: HistoryMessage[];
   sortTs: number;

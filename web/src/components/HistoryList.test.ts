@@ -210,6 +210,21 @@ describe('HistoryList', () => {
     expect(names).not.toContain('2026-11-28 ShellB');
   });
 
+  it('全部会话：会话名下方展示工作路径，末尾文件夹名始终可见', async () => {
+    const created = new Date(2026, 10, 28, 9, 0, 0).getTime();
+    const cwd = 'D:\\work\\repo\\alpha';
+    const w = mount({
+      tab: 'messages', filter: false, allStyle: 'tree', messages: [],
+      sessions: [{ id: 'sa', name: 'AgentA', kind: 'agent', createdAt: created, updatedAt: created, cwd }],
+    });
+    await w.vm.$nextTick();
+    const cwdEl = w.find('.tcwd');
+    expect(cwdEl.exists()).toBe(true);
+    expect(cwdEl.attributes('title')).toBe(cwd);
+    expect(w.find('.tcwd-last').text()).toBe('alpha');
+    expect(cwdEl.text()).toContain('D:\\work\\repo\\');
+  });
+
   it('仅当前会话：仍是平铺消息', async () => {
     const w = mount({ tab: 'messages', filter: true, messages: [{ text: 'x', ts: 1, tabName: 't' }] });
     await w.vm.$nextTick();

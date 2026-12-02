@@ -339,8 +339,8 @@ const { sessions: ledgerSessions, load: loadLedgerSessions } = useLedgerSessions
 // 历史面板「全部会话」的会话来源：账本（含已关闭）∪ 运行中；历史消息里的会话由 sessionTree 合并
 const sessionExtras = computed<SessionExtra[]>(() => {
   const byId = new Map<string, SessionExtra>();
-  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt, kind: s.kind, createdAt: s.createdAt });
-  for (const s of terminal.state.sessions) if (!byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name, kind: s.kind, createdAt: s.createdAt });
+  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt, kind: s.kind, createdAt: s.createdAt, cwd: s.cwd });
+  for (const s of terminal.state.sessions) if (!byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name, kind: s.kind, createdAt: s.createdAt, cwd: s.cwd });
   return [...byId.values()];
 });
 // 会话自定义页签名（由 TerminalView 改名时写入）：覆盖「全部会话」树的节点标签
