@@ -225,6 +225,32 @@ describe('HistoryList', () => {
     expect(cwdEl.text()).toContain('D:\\work\\repo\\');
   });
 
+  it('全部会话（平铺）：消息下方也展示所属会话目录', async () => {
+    const cwd = 'D:\\work\\repo\\beta';
+    const w = mount({
+      tab: 'messages', filter: false,
+      messages: [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }],
+      sessions: [{ id: 's1', name: 'A', cwd }],
+    });
+    await w.vm.$nextTick();
+    const cwdEl = w.find('.mcwd');
+    expect(cwdEl.exists()).toBe(true);
+    expect(cwdEl.attributes('title')).toBe(cwd);
+    expect(w.find('.mcwd .tcwd-last').text()).toBe('beta');
+  });
+
+  it('仅当前会话（平铺）：消息下方也展示目录', async () => {
+    const cwd = 'D:\\work\\repo\\gamma';
+    const w = mount({
+      tab: 'messages', filter: true,
+      messages: [{ text: 'x', ts: 1, sessionId: 's2', tabName: 't' }],
+      sessions: [{ id: 's2', name: 't', cwd }],
+    });
+    await w.vm.$nextTick();
+    expect(w.find('.mcwd').exists()).toBe(true);
+    expect(w.find('.mcwd .tcwd-last').text()).toBe('gamma');
+  });
+
   it('仅当前会话：仍是平铺消息', async () => {
     const w = mount({ tab: 'messages', filter: true, messages: [{ text: 'x', ts: 1, tabName: 't' }] });
     await w.vm.$nextTick();

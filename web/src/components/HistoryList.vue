@@ -134,6 +134,15 @@ function sessionClass(key: string) {
 }
 function msgSessionClass(m: HistoryMessage) { return sessionClass(m.sessionId || m.tabName || ''); }
 function nodeSessionClass(n: SessionNode) { return sessionClass(n.sessionId || n.label || ''); }
+// 平铺消息（当前会话 / 全部会话）也展示所属会话的工作目录（与「分会话」一致）
+const cwdById = computed(() => {
+  const map = new Map<string, string>();
+  for (const s of (props.sessions || [])) if (s && s.id && s.cwd) map.set(s.id, s.cwd);
+  return map;
+});
+function cwdOfMessage(m: HistoryMessage): string {
+  return (m.sessionId && cwdById.value.get(m.sessionId)) || '';
+}
 // 平铺视图点会话名：复用会话树的「打开」能力（已打开则激活页签，否则恢复会话）
 function openMsgSession(m: HistoryMessage) { if (m.sessionId) emit('open-session', m.sessionId, m.tabName || m.sessionId); }
 // 点消息行：带上所属会话，父组件据此在会话未打开时询问是否恢复；旧数据无 sessionId 时保持只传文本
@@ -314,6 +323,9 @@ function cwdParent(p: string): string {
                   <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">{{ moveDateToEnd(row.item.tabName) }}</span>
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
+                <span v-if="cwdOfMessage(row.item)" class="mcwd" :title="cwdOfMessage(row.item)">
+                  <span class="tcwd-parent">{{ cwdParent(cwdOfMessage(row.item)) }}</span><span class="tcwd-last">{{ cwdBase(cwdOfMessage(row.item)) }}</span>
+                </span>
               </span>
               <PromptCollectAddon class="mpc" :text="row.item.text" />
               <span class="x" :title="$t('hist.remove_message')" @click.stop="emit('remove-message', row.item)">×</span>
@@ -368,6 +380,7 @@ function cwdParent(p: string): string {
 .mbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mtext { color: var(--tx1); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .mmeta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcwd { display: flex; min-width: 0; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .mtab { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
 .mtab.clickable { cursor: pointer; }
 .mtab.clickable:hover { text-decoration: underline; }
