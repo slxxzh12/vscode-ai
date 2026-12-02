@@ -188,19 +188,25 @@ describe('HistoryList', () => {
     expect(names).toEqual(['自定义A', '自定义B']);
   });
 
-  it('全部会话：agent 会话节点名自动补日期，shell 不变', async () => {
+  it('全部会话：agent 会话节点名日期放末尾，shell 不变', async () => {
     const created = new Date(2026, 10, 28, 9, 0, 0).getTime();
     const w = mount({
       tab: 'messages', filter: false, allStyle: 'tree', messages: [],
       sessions: [
         { id: 'sa', name: 'AgentA', kind: 'agent', createdAt: created, updatedAt: created },
+        { id: 'sb', name: '20261128_带日期', kind: 'agent', createdAt: created, updatedAt: created },
+        { id: 'sc', name: '带日期2_20261128', kind: 'agent', createdAt: created, updatedAt: created },
         { id: 'ss', name: 'ShellB', kind: 'shell', createdAt: created, updatedAt: created },
       ],
     });
     await w.vm.$nextTick();
     const names = w.findAll('.tname').map((n) => n.text());
-    expect(names).toContain('2026-11-28 AgentA');
+    expect(names).toContain('AgentA 2026-11-28');
+    expect(names).toContain('带日期 2026-11-28');
+    expect(names).toContain('带日期2 2026-11-28');
     expect(names).toContain('ShellB');
+    expect(names).not.toContain('2026-11-28 AgentA');
+    expect(names).not.toContain('20261128_带日期');
     expect(names).not.toContain('2026-11-28 ShellB');
   });
 
@@ -221,6 +227,13 @@ describe('HistoryList', () => {
     expect(w.findAll('.tnode')).toHaveLength(0);
     expect(w.findAll('.mrow')).toHaveLength(2);
     expect(w.findAll('.mtab').map((x) => x.text())).toEqual(['A', 'B']);
+  });
+
+  it('全部会话：平铺会话名开头的日期挪到末尾', async () => {
+    const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: '20261128_修bug' }];
+    const w = mount({ tab: 'messages', filter: false, messages });
+    await w.vm.$nextTick();
+    expect(w.find('.mtab').text()).toBe('修bug_20261128');
   });
 
   it('全部会话：平铺点会话名 emit open-session 恢复会话，不触发 open-message', async () => {
@@ -267,6 +280,18 @@ describe('HistoryList', () => {
     await w.vm.$nextTick();
     expect(w.findAll('.tnode')).toHaveLength(1);
     expect(w.findAll('.mrow')).toHaveLength(0);
+  });
+
+  it('全部会话：列出全部历史会话，搜索能命中超过默认节点上限的旧会话', async () => {
+    const messages = Array.from({ length: 40 }, (_, i) => ({
+      text: `m${i}`, ts: i + 1, sessionId: `s${i}`, tabName: `会话${i}`,
+    }));
+    const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
+    await w.vm.$nextTick();
+    expect(w.findAll('.tnode')).toHaveLength(40);
+    await w.find('.searchinput').setValue('会话0');
+    expect(w.findAll('.tnode')).toHaveLength(1);
+    expect(w.find('.tname').text()).toBe('会话0');
   });
 
   it('全部会话：不同 session 的页签名带不同背景色类', async () => {

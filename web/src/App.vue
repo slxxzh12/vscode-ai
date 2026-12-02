@@ -372,9 +372,13 @@ const liveProjectBySession = computed(() => {
   return out;
 });
 const liveSessionIds = computed(() => terminal.state.sessions.filter((s) => s.state === 'running').map((s) => s.id));
-// 左侧「全部会话」树只展示当前目录的会话（含已关闭的账本会话）
-const scopedSessionExtras = computed(() => filterSessionsByProject(
-  sessionExtras.value, currentProject.value, liveProjectBySession.value, sessionProjectMap.value,
+// 会话来源（含已关闭的账本会话）：「全部会话」跨所有目录展示全部；仅「仅当前会话」时才按当前目录过滤
+// （此时左树不渲染会话列表，仅保持语义一致）。
+const historySessionExtras = computed(() => filterSessionsByProject(
+  sessionExtras.value,
+  msgFilter.value ? currentProject.value : null,
+  liveProjectBySession.value,
+  sessionProjectMap.value,
 ));
 async function openHistorySession(sid: string, name?: string): Promise<{ id: string } | null> {
   // 会话已作为中心页签打开：只选中该页签，不再向服务端 RESTORE（避免重复重建/回放终端）。
@@ -1126,7 +1130,7 @@ onBeforeUnmount(() => {
           <ToolSidebar v-if="activeTool" :tool="activeTool" />
           <LocalSidebar v-else-if="activeLocalRoot" />
           <HistoryList v-else :items="historyItems" :tab="historyTab" :messages="visibleMessages" :filter="msgFilter" :all-style="msgAllStyle"
-            :live-session-ids="liveSessionIds" :sessions="scopedSessionExtras" :session-names="sessionNames" :project-id="currentProject" :active-path="activeFilePath"
+            :live-session-ids="liveSessionIds" :sessions="historySessionExtras" :session-names="sessionNames" :project-id="currentProject" :active-path="activeFilePath"
             @update:tab="historyTab = $event" @open="openFromHistory" @remove="(pid, p) => removeFileHistory(pid, p)"
             @clear="clearFileHistory" @open-message="onOpenMessage" @remove-message="(m) => msgHistory.remove(m)"
             @update:filter="msgFilter = $event" @update:all-style="msgAllStyle = $event" @open-session="openHistorySession" @edit-session="editHistorySession"

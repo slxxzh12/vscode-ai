@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { buildSessionTree, type SessionNode, type SessionExtra } from '../sessionTree';
 import TreeView from './TreeView.vue';
 import { projectTreeSource } from '../tree/projectTreeSource';
+import { moveDateToEnd } from '../sessionName';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 
 export interface HistoryEntry { projectId: string; path: string; name: string; projName: string; ts: number; }
@@ -169,13 +170,19 @@ const treeNodes = computed<SessionNode[]>(() => {
   const q = query.value.trim().toLowerCase();
   const names = props.sessionNames || {};
   const extras = new Map((props.sessions || []).map((s) => [s.id, s]));
-  const all = buildSessionTree(props.messages, t('hist.tree.unknown'), props.sessions)
+  // 全部会话跨所有目录，列出全部历史会话（不再受默认 30 个节点上限约束，搜索也能命中旧会话）。
+  const all = buildSessionTree(props.messages, t('hist.tree.unknown'), props.sessions, Number.POSITIVE_INFINITY)
     .map((n) => {
       const custom = n.sessionId ? String(names[n.sessionId] || '').trim() : '';
       const base = custom || n.label;
       const ex = n.sessionId ? extras.get(n.sessionId) : null;
-      // 新建的 agent 会话在左侧列表名前自动补日期（shell 会话不变）
-      const label = ex?.kind === 'agent' && ex.createdAt ? `${fmtDay(ex.createdAt)} ${base}` : base;
+      // 会话名开头的紧凑日期（YYYYMMDD_）统一挪到末尾；agent 会话再补上创建日期（也放末尾，避免重复）。
+      const normalized = moveDateToEnd(base);
+      const trailing = /_(\d{8})$/.exec(normalized);
+      const nameText = trailing ? normalized.slice(0, -(trailing[1].length + 1)) : normalized;
+      const compactDate = trailing ? `${trailing[1].slice(0, 4)}-${trailing[1].slice(4, 6)}-${trailing[1].slice(6, 8)}` : null;
+      const tailDate = ex?.kind === 'agent' && ex.createdAt ? fmtDay(ex.createdAt) : compactDate;
+      const label = tailDate ? `${nameText} ${tailDate}` : nameText;
       return { ...n, label };
     });
   if (!q) return all;
@@ -289,7 +296,7 @@ function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sess
               <span class="mbody">
                 <span class="mtext">{{ row.item.text }}</span>
                 <span class="mmeta">
-                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">{{ row.item.tabName }}</span>
+                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">{{ moveDateToEnd(row.item.tabName) }}</span>
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
               </span>

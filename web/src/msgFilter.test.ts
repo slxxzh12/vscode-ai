@@ -53,7 +53,7 @@ describe('filterMessages', () => {
     expect(out.map((m) => m.text)).toEqual(['p1']);
   });
 
-  it('全部会话：只在当前目录内展示全部会话，不再跨项目', () => {
+  it('全部会话：跨所有目录展示全部会话，不再按当前目录过滤', () => {
     const messages = [
       msg({ text: 'p1', sessionId: 's_1' }),
       msg({ text: 'p1b', sessionId: 's_3' }),
@@ -65,7 +65,7 @@ describe('filterMessages', () => {
       ...base, messages, filterOn: false, projectId: 'p1',
       liveProjectBySession: {}, map: { s_1: 'p1', s_2: 'p2', s_3: 'p1' },
     });
-    expect(out.map((m) => m.text)).toEqual(['p1', 'p1b']);
+    expect(out.map((m) => m.text)).toEqual(['p1', 'p1b', 'p2', 'unknown', 'no-sid']);
   });
 
   it('活跃会话属于其它目录时退回当前目录全部消息', () => {

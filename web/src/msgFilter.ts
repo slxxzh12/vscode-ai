@@ -5,7 +5,7 @@ import type { SessionProjectMap } from './sessionProjects';
 // 左侧「消息」页的筛选：仅当前会话 / 全部会话，二者互斥。
 // 「仅当前会话」按 sessionId 匹配；没有活跃会话时退化为当前项目（项目归属优先查活跃会话，
 // 服务端重启后查 session-projects.json 映射，查不到的老消息照常显示）。
-// 「全部会话」不过滤，显示所有消息。
+// 「全部会话」跨所有目录，显示全部历史消息，不按当前目录过滤。
 export interface FilterInput {
   messages: HistoryMessage[];
   filterOn: boolean;
@@ -56,11 +56,12 @@ export function filterSessionsByProject<T extends { id: string }>(
 
 export function filterMessages(input: FilterInput): HistoryMessage[] {
   const { messages, filterOn, sessionId, tabName, projectId, liveProjectBySession, map } = input;
-  // 选中目录后，与该目录无关（含无法归属）的消息默认全部隐藏。
+  // 全部会话：跨所有目录，原样返回全部历史消息。
+  if (!filterOn) return messages;
+  // 仅当前会话：选中目录后，与该目录无关（含无法归属）的消息隐藏。
   const scoped = projectId
     ? messages.filter((m) => resolveProject(m, liveProjectBySession, map) === projectId)
     : messages;
-  if (!filterOn) return scoped;   // 全部会话：显示该目录下的全部会话
   if (!sessionId) return scoped;
   // 仅当前会话：只有当前会话确实属于该目录时才按会话过滤，否则退回该目录全部消息。
   if (projectId && resolveSessionProject(sessionId, liveProjectBySession, map) !== projectId) return scoped;
