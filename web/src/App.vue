@@ -253,7 +253,7 @@ const NEW_WINDOW = (() => {
 })();
 const historyTab = ref<HistoryTab>(NEW_WINDOW ? 'messages' : 'tree');
 type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
-const statTab = ref<StatTab>('code');
+const statTab = ref<StatTab>('docs');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
 const RAILS = ['explorer', 'stat', 'scheduler', 'proxy', 'mobile'];
@@ -310,7 +310,7 @@ function applyHash() {
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
   // 代码统计内部子页（git/real/usage）统一落到顶层「代码统计」；群组/Token 是平级页签
-  if (r === 'stat') statTab.value = sub === 'group' || sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'code';
+  if (r === 'stat') statTab.value = sub === 'group' || sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'docs';
 }
 function currentHash() {
   if (rail.value === 'explorer') {

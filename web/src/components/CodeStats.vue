@@ -675,10 +675,10 @@ function remember(p: string) {
 .ghost { background: none; color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 16px; cursor: pointer; }
 .ghost:hover { color: var(--tx1); }
 .ok { background: var(--ac); color: var(--onac); border: none; border-radius: 4px; padding: 6px 20px; font-weight: 600; cursor: pointer; }
-.docgrid { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.docgrid { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 520px); gap: 16px; align-items: start; }
 .docmain { min-width: 0; }
 .docaside { position: sticky; top: 12px; max-height: calc(100vh - 180px); overflow: auto; min-width: 0; margin: 12px 12px 12px 0; padding: 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
-@media (max-width: 1100px) {
+@media (max-width: 1180px) {
   .docgrid { grid-template-columns: minmax(0, 1fr); }
   .docaside { position: static; max-height: none; overflow: visible; margin: 0 12px 12px; }
 }
