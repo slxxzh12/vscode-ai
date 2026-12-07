@@ -806,7 +806,7 @@ export const messages = {
   'codestat.docs.auto_tasks_hint': 'US auto-committed by the code/docs pipeline; click "View task" to jump to Scheduler / Jobs and focus the job',
   'codestat.docs.auto_tasks_empty': 'No auto-committed tasks yet',
   'codestat.docs.view_task': 'View task',
-  'pipeline.auto_merge_hint': 'After a successful US build, the branch is pushed and a PR/MR is opened to the target branch (not auto-merged by default; a human reviews and merges). Enable this to also auto-merge it.',
+  'pipeline.auto_merge_hint': 'After a successful US build, the branch is pushed and a PR/MR is opened to the target branch; it is auto-merged (merge commit) by default. Turn this off to only open the PR/MR and wait for human review.',
   'codestat.docs.apply_defaults': 'Use docs repo defaults',
   'codestat.docs.defaults_hint': 'Fills and creates docs/knowledge, docs/memory, docs/version, docs/learn, skills and docs/rules; missing directories are created automatically.',
   'codestat.docs.defaults_need_root': 'Select a code or solution directory first',

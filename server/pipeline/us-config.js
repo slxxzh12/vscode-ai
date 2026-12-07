@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const DEFAULT_US_CONFIG = { autoDev: false, autoMerge: false, watch: false, baseBranch: 'master' };
+export const DEFAULT_US_CONFIG = { autoDev: false, autoMerge: true, watch: false, baseBranch: 'master' };
 
 export function normalizeUsConfig(raw) {
   const autoDev = raw?.autoDev === true;

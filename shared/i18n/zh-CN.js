@@ -806,7 +806,7 @@ export const messages = {
   'codestat.docs.auto_tasks_hint': '来自代码·文档流水线自动提交的 US；点击「查看任务」回到「定时任务 / 任务队列」并定位该作业',
   'codestat.docs.auto_tasks_empty': '暂无自动提交的任务',
   'codestat.docs.view_task': '查看任务',
-  'pipeline.auto_merge_hint': 'US 构建成功后会推送分支并发起 PR/MR 到目标分支（默认不自动合并，需人工审核后合入）；勾选此项则额外自动合并（Merge commit）。',
+  'pipeline.auto_merge_hint': 'US 构建成功后会推送分支并发起 PR/MR 到目标分支；默认自动合并（Merge commit）。关闭此项则只发起 PR/MR，等待人工审核后合入。',
   'codestat.docs.apply_defaults': '套用文档仓默认结构',
   'codestat.docs.defaults_hint': '自动填入并创建 docs/knowledge、docs/memory、docs/version、docs/learn、skills、docs/rules；目录不存在时自动新建。',
   'codestat.docs.defaults_need_root': '请先选择代码仓或方案仓目录',
