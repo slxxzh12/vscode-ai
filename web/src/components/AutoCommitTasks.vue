@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { loadPipelineState, type PipelineState } from '../pipeline';
 import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
+const props = defineProps<{ compact?: boolean }>();
+
 const state = ref<PipelineState | null>(null);
 const loading = ref(false);
 const error = ref('');
@@ -50,7 +52,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 </script>
 
 <template>
-  <div class="act">
+  <div class="act" :class="{ compact: props.compact }">
     <div class="act-head">
       <span class="act-title">{{ $t('codestat.docs.auto_tasks') }}</span>
       <span v-if="tasks.length" class="act-count">{{ $t('codestat.docs.auto_tasks_count', { n: tasks.length }) }}</span>
@@ -59,7 +61,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
     <div class="act-hint">{{ $t('codestat.docs.auto_tasks_hint') }}</div>
     <div v-if="error" class="act-err">{{ error }}</div>
     <div v-else-if="!tasks.length" class="act-empty">{{ $t('codestat.docs.auto_tasks_empty') }}</div>
-    <div v-else class="act-list">
+    <div v-else class="act-list" data-testid="auto-task-list">
       <button v-for="it in tasks" :key="it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
         <span class="at-us" :title="it.us">{{ it.us }}</span>
         <span class="at-commit" :title="it.commit">{{ it.commit.slice(0, 8) }}</span>
@@ -90,4 +92,21 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .at-branch { color: var(--tx3); min-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-time { color: var(--tx4); }
 .at-go { margin-left: auto; color: var(--ac2); font-size: 12px; }
+
+/* compact：窄侧栏两行布局（US + 短哈希 / 分支 + 时间 + 查看），避免横向溢出 */
+.act.compact .act-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "us us commit"
+    "branch time go";
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.act.compact .at-us { grid-area: us; min-width: 0; }
+.act.compact .at-commit { grid-area: commit; justify-self: end; }
+.act.compact .at-branch { grid-area: branch; min-width: 0; }
+.act.compact .at-time { grid-area: time; justify-self: end; }
+.act.compact .at-go { grid-area: go; justify-self: end; margin-left: 0; }
 </style>

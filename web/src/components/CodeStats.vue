@@ -6,8 +6,7 @@ import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
-import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt, loadPipelineState, type PipelineState } from '../pipeline';
-import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
+import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt } from '../pipeline';
 import { detectDocDefaults } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import GitStat from './GitStat.vue';
@@ -19,6 +18,7 @@ import UsageTrendChart from '../collaboration/UsageTrendChart.vue';
 import GroupView from '../collaboration/GroupView.vue';
 import TokenStatsView from '../collaboration/TokenStatsView.vue';
 import DocStat from './DocStat.vue';
+import AutoCommitTasks from './AutoCommitTasks.vue';
 import { useCollab } from '../collaboration/useCollab';
 import type { CollabUsage } from '../collaboration/types';
 import type { useTerminal } from '../useTerminal';
@@ -58,30 +58,6 @@ let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
 // 「更新文档」页签：4 个目录（代码仓/知识库/方案仓/工作流）+ 勾选，记住上次选择。
 const docState = ref<DocState>(createDocState(''));
-const pipeState = ref<PipelineState | null>(null);
-const autoTasks = computed(() => {
-  const items = pipeState.value?.items || {};
-  return Object.entries(items)
-    .filter(([, it]) => !!it.commit)
-    .map(([us, it]) => {
-      const at = Number(it.lastRunAt) || 0;
-      return {
-        us,
-        commit: String(it.commit || ''),
-        branch: String(it.branch || ''),
-        at,
-        atText: at ? new Date(at).toLocaleString() : '',
-        jobId: String(it.lastJobId || ''),
-      };
-    })
-    .sort((a, b) => b.at - a.at);
-});
-async function loadPipeState() {
-  try { pipeState.value = await loadPipelineState(); } catch { /* ignore */ }
-}
-function openAutoTask(jobId: string) {
-  requestSchedulerOpen({ taskId: 'auto_docs_update', jobId });
-}
 let docKey = 'devflow-codestat-doc-dirs';
 let docSaveTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPromptedRoot = '';
@@ -291,8 +267,7 @@ async function applyDocDefaults() {
 onMounted(() => {
   void loadAutoDev();
   void loadWatch();
-  void loadPipeState();
-  watchTimer = setInterval(() => { void loadWatch(); void loadPipeState(); }, 5000);
+  watchTimer = setInterval(() => { void loadWatch(); }, 5000);
 });
 async function runInitSamples() {
   const hasPath = DOC_SLOTS.some((s) => docState.value[s].path.trim());
@@ -393,7 +368,6 @@ watch(codeTab, (v) => { if (v === 'usage') void loadUsage(); });
 watch(tab, (v) => {
   if (v === 'code' && codeTab.value === 'usage') void loadUsage();
   if (v === 'group') void collab.refresh().catch(() => {});
-  if (v === 'docs') void loadPipeState();
 });
 
 function persistDirs() {
@@ -521,6 +495,8 @@ function remember(p: string) {
     </div>
 
     <section v-else-if="tab === 'docs'" class="pane scroll">
+      <div class="docgrid">
+      <div class="docmain">
       <div class="docwrap">
         <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
         <label class="docchk autodev">
@@ -586,22 +562,11 @@ function remember(p: string) {
             <span class="docmsg">{{ r.message || r.code || '' }}</span>
           </div>
         </div>
-        <div class="autotasks">
-          <div class="autotasks-head">
-            <span class="autotasks-title">{{ $t('codestat.docs.auto_tasks') }}</span>
-            <span class="dochint">{{ $t('codestat.docs.auto_tasks_hint') }}</span>
-          </div>
-          <div v-if="!autoTasks.length" class="dochint">{{ $t('codestat.docs.auto_tasks_empty') }}</div>
-          <div v-else class="autotask-list">
-            <div v-for="task in autoTasks" :key="task.us" class="autotask">
-              <span class="at-us" :title="task.us">{{ task.us }}</span>
-              <span class="at-commit" :title="task.commit">{{ task.commit.slice(0, 8) }}</span>
-              <span class="at-branch" :title="task.branch">{{ task.branch }}</span>
-              <span class="at-time">{{ task.atText }}</span>
-              <button class="pick" :disabled="!task.jobId" @click="openAutoTask(task.jobId)">{{ $t('codestat.docs.view_task') }}</button>
-            </div>
-          </div>
-        </div>
+      </div>
+      </div>
+      <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
+        <AutoCommitTasks compact />
+      </aside>
       </div>
     </section>
     <section v-else-if="tab === 'group'" class="pane"><GroupView :collab="collab" /></section>
@@ -710,13 +675,11 @@ function remember(p: string) {
 .ghost { background: none; color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 16px; cursor: pointer; }
 .ghost:hover { color: var(--tx1); }
 .ok { background: var(--ac); color: var(--onac); border: none; border-radius: 4px; padding: 6px 20px; font-weight: 600; cursor: pointer; }
-.autotasks { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
-.autotasks-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.autotasks-title { font-size: 13px; font-weight: 600; color: var(--tx1); }
-.autotask-list { display: flex; flex-direction: column; gap: 4px; }
-.autotask { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); font-size: 12px; }
-.autotask .at-us { color: var(--tx1); font-weight: 600; min-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.autotask .at-commit { font-family: ui-monospace, Consolas, monospace; color: var(--ac2); }
-.autotask .at-branch { color: var(--tx3); min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.autotask .at-time { color: var(--tx4); margin-left: auto; }
+.docgrid { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.docmain { min-width: 0; }
+.docaside { position: sticky; top: 12px; max-height: calc(100vh - 180px); overflow: auto; min-width: 0; margin: 12px 12px 12px 0; padding: 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
+@media (max-width: 1100px) {
+  .docgrid { grid-template-columns: minmax(0, 1fr); }
+  .docaside { position: static; max-height: none; overflow: visible; margin: 0 12px 12px; }
+}
 </style>
