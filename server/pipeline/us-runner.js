@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { collectUsDocs, renderUsPrompt } from './us-prompt.js';
 import { extractUsCommands } from './us-commands.js';
+import {
+  ACCEPT_DOC, parseAcceptance, buildVerifyReport, writeVerifyReport,
+} from './us-verify.js';
 import * as defaultGit from './us-git.js';
 import { runCommand as defaultExec } from './us-exec.js';
 
@@ -41,6 +44,7 @@ export async function runOneUs({
 
   const collected = collectUsDocs(path.join(solutionDir, us));
   const files = Object.fromEntries(collected.docs.map((d) => [d.rel, d.text]));
+  const acceptance = parseAcceptance(files[ACCEPT_DOC] || '');
   const commands = extractUsCommands(files);
   if (commands.error) {
     item.error = commands.error;
@@ -81,7 +85,35 @@ export async function runOneUs({
     }
   }
 
-  const ok = aiOk && commandsOk;
+  // 代码生成后自验证：命令结果 + 验收清单逐项（默认 unknown）+ 改动文件 → verify-report.json/.md。
+  let verifyOk = true;
+  let verifyReport = null;
+  if (aiOk) {
+    let changedFiles = [];
+    try {
+      if (typeof git.changedFilesSince === 'function') changedFiles = await git.changedFilesSince(codeDir, baseBranch);
+    } catch { changedFiles = []; }
+    const built = buildVerifyReport({
+      us, branch: workBranch, commit: null, base: baseBranch,
+      changedFiles, commands: item.commands, acceptance,
+    });
+    verifyReport = built.report;
+    verifyOk = verifyReport.result === 'pass';
+    let written = { jsonPath: '', mdPath: '', archived: false };
+    try {
+      written = writeVerifyReport({ report: verifyReport, logDir, solutionDir, us });
+    } catch { /* 报告落盘失败不阻断主流程 */ }
+    item.verify = {
+      result: verifyReport.result,
+      jsonPath: written.jsonPath || null,
+      mdPath: written.mdPath || null,
+      archived: !!written.archived,
+      failed: built.failed,
+    };
+    if (!verifyOk) item.error = 'verify-failed';
+  }
+
+  const ok = aiOk && commandsOk && verifyOk;
   const { code, title } = commitSubject(us);
   const message = ok ? `feat(${code}): ${title}` : `wip(${code}): ${title} [failed]`;
   const committed = await git.commitAll(codeDir, message);
@@ -89,6 +121,18 @@ export async function runOneUs({
     item.error = committed.error;
   } else {
     item.commit = committed.commit || null;
+    // 提交后回填 commit sha 并重写报告（运行目录 + 方案目录），便于归档追溯。
+    if (verifyReport && item.commit) {
+      try {
+        verifyReport.commit = item.commit;
+        const rewritten = writeVerifyReport({ report: verifyReport, logDir, solutionDir, us });
+        if (item.verify) {
+          item.verify.jsonPath = rewritten.jsonPath || item.verify.jsonPath;
+          item.verify.mdPath = rewritten.mdPath || item.verify.mdPath;
+          item.verify.archived = !!rewritten.archived;
+        }
+      } catch { /* best-effort */ }
+    }
     if (item.commit && (git.pushToUserBranch || git.pushBranch)) {
       const pushed = git.pushToUserBranch
         ? await git.pushToUserBranch(codeDir, workBranch, user)

@@ -163,6 +163,41 @@ test('PUT /queue/cleanup-config：job 需 master，once/record 任意角色', as
   assert.equal((await call(slave.mount, 'PUT', '/api/scheduler/queue/cleanup-config', { onceRetentionDays: 999 })).status, 400);
 });
 
+test('GET /jobs/:id/verify-report 返回自验证 JSON/Markdown，缺失 404，非法 jobId 400', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-report-'));
+  try {
+    const runDir = path.join(dir, 'tasks', 'auto_docs_update', 'j_abc123');
+    const usDir = path.join(runDir, 'us', 'US000001-x');
+    fs.mkdirSync(usDir, { recursive: true });
+    fs.writeFileSync(path.join(usDir, 'verify-report.json'), JSON.stringify({ us: 'US000001-x', result: 'pass' }), 'utf8');
+    fs.writeFileSync(path.join(usDir, 'verify-report.md'), '# Self-verification report\n', 'utf8');
+    const store = { runDirFor: (taskId, runId) => path.join(dir, 'tasks', taskId, runId) };
+    const mount = createJobsMount({ queue: setup().q, role: 'master', logger: console, store });
+
+    let r = await call(mount, 'GET', '/api/scheduler/jobs/j_abc123/verify-report?us=US000001-x');
+    assert.equal(r.status, 200);
+    assert.equal(JSON.parse(r.body).result, 'pass');
+
+    r = await call(mount, 'GET', '/api/scheduler/jobs/j_abc123/verify-report.md');
+    assert.equal(r.status, 200);
+    assert.match(r.body, /Self-verification/);
+
+    r = await call(mount, 'GET', '/api/scheduler/jobs/j_abc123/verify-report?us=../secret');
+    assert.equal(r.status, 404);
+
+    r = await call(mount, 'GET', '/api/scheduler/jobs/j_missing/verify-report');
+    assert.equal(r.status, 404);
+
+    r = await call(mount, 'GET', '/api/scheduler/jobs/bad!id/verify-report');
+    assert.equal(r.status, 400);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('POST /records/cleanup 按记录保留天数清理本机', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');

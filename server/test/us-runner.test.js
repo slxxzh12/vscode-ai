@@ -67,6 +67,10 @@ test('us-runner：成功时提交 feat 并推送', async () => {
   assert.deepEqual(item.commands.build.exitCode, 0);
   assert.match(calls[0], /^feat\(US000001\):/);
   assert.ok(fs.existsSync(path.join(f.logDir, 'ai.log')));
+  assert.equal(item.verify?.result, 'pass');
+  const report = JSON.parse(fs.readFileSync(path.join(f.logDir, 'verify-report.json'), 'utf8'));
+  assert.equal(report.result, 'pass');
+  assert.ok(fs.existsSync(path.join(f.logDir, 'verify-report.md')));
 });
 
 test('us-runner：构建失败提交 wip 并标记 failed', async () => {
@@ -85,7 +89,11 @@ test('us-runner：构建失败提交 wip 并标记 failed', async () => {
   });
   assert.equal(item.status, 'failed');
   assert.match(message, /^wip\(US000001\):.*\[failed\]$/);
-  assert.equal(item.error, 'build-failed');
+  assert.equal(item.error, 'verify-failed');
+  assert.equal(item.verify?.result, 'fail');
+  const report = JSON.parse(fs.readFileSync(path.join(f.logDir, 'verify-report.json'), 'utf8'));
+  assert.equal(report.result, 'fail');
+  assert.equal(report.commands.build.ok, false);
 });
 
 test('us-runner：在 master 上编码并把提交推到用户分支（不切用户分支）', async () => {

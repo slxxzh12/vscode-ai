@@ -60,7 +60,7 @@ function writeDoneMarker(solutionDir, us, item) {
   const iso = (ms) => (Number(ms) > 0 ? new Date(Number(ms)).toISOString() : '');
   const done = item?.finishedAt ? iso(item.finishedAt) : iso(item?.lastRunAt);
   const lines = [
-    '# void.done —— 方案进展标记（Properties 格式，自动生成，勿手改）',
+    '# void.done - plan progress marker (Properties format, auto-generated, do not edit)',
     `us=${us}`,
     `status=${item?.status || ''}`,
     `commit=${item?.commit || ''}`,

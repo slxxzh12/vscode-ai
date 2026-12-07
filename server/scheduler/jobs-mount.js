@@ -1,6 +1,10 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { readLogTail } from './report.js';
 import { cleanupRecords } from './cleanup.js';
+import { locateVerifyReport } from '../pipeline/us-verify.js';
+
+const JOB_ID_RE = /^j_[A-Za-z0-9]+$/;
 const sendJson = (res, status, obj) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -52,6 +56,28 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
         const updated = await queue.reclassify();
         return sendJson(res, 200, { ok: true, updated });
+      }
+      // 代码生成后的自验证报告：只读 auto_docs_update 运行目录下的 verify-report.*，拒绝穿越。
+      const vr = p.match(/^\/api\/scheduler\/jobs\/([^/]+)\/verify-report(\.md)?$/);
+      if (vr && req.method === 'GET') {
+        const id = decodeURIComponent(vr[1]);
+        const wantMd = !!vr[2];
+        if (!JOB_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad-job-id' });
+        if (!store || typeof store.runDirFor !== 'function') return sendJson(res, 404, { error: 'not-found' });
+        const runDir = path.resolve(store.runDirFor('auto_docs_update', id));
+        const us = String(url.searchParams.get('us') || '').trim();
+        const found = locateVerifyReport(runDir, us);
+        if (!found) return sendJson(res, 404, { error: 'not-found' });
+        const target = wantMd ? found.mdPath : found.jsonPath;
+        if (!target) return sendJson(res, 404, { error: 'not-found' });
+        const file = path.resolve(target);
+        const rel = path.relative(runDir, file);
+        if (!file || rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(file)) {
+          return sendJson(res, 404, { error: 'not-found' });
+        }
+        const type = wantMd ? 'text/markdown; charset=utf-8' : 'application/json; charset=utf-8';
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+        return res.end(fs.readFileSync(file, 'utf8'));
       }
       const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority))?$/);
       if (m) {
