@@ -19,6 +19,7 @@ const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
 const { webInputMtime } = require("./web-build-fresh");
 const { zipDir } = require("./zip-dir");
+const { removeSourceMaps } = require("./remove-source-maps");
 
 const ROOT = path.resolve(__dirname, "..");
 const ENV_NODE = path.join(ROOT, "env", "node.exe");
@@ -411,6 +412,14 @@ if (smoke.status !== 0) {
   check(false, "runtime dependency self-check failed");
 }
 console.log("[build]   ok runtime deps (" + serverDeps.join(", ") + ")");
+
+// 产物组装、校验完成后，压缩前删除所有 SourceMap（对最终用户无用，只增体积）。
+try {
+  removeSourceMaps(APP);
+} catch (e) {
+  console.error(e && e.message ? e.message : e);
+  process.exit(1);
+}
 
 if (!noZip) {
   console.log("[build] 5/5 zip (" + ZIP_LEVEL + ")");

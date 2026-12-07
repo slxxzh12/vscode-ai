@@ -20,6 +20,7 @@ const { spawnSync } = require("child_process");
 const { todayVersion } = require("../shared/version.cjs");
 const { makeLaunchPs1 } = require("./launcher.js");
 const { zipDir } = require("./zip-dir");
+const { removeSourceMaps } = require("./remove-source-maps");
 
 const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
@@ -205,6 +206,14 @@ check(fs.existsSync(finalExe), "missing opencode/" + ZIP_ENTRY);
 const ps1 = fs.readFileSync(path.join(FINAL, "script", "launch.ps1"), "utf8");
 check(ps1.includes("$env:PATH") && ps1.includes("opencode"), "launch.ps1 missing PATH injection");
 opencodeVersion(finalExe);
+
+// 校验完成后、压缩前删除所有 SourceMap；--base 复用的标准包若已清理则幂等。
+try {
+  removeSourceMaps(FINAL);
+} catch (e) {
+  console.error(e && e.message ? e.message : e);
+  process.exit(1);
+}
 
 if (!noZip) {
   console.log("[build-opencode] zip (" + ZIP_LEVEL + ")");

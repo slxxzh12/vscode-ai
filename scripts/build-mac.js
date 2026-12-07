@@ -19,6 +19,7 @@ const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
+const { removeSourceMaps } = require("./remove-source-maps");
 
 if (process.platform !== "darwin") {
   console.error("[build-mac] this script must run on macOS (darwin).");
@@ -369,6 +370,14 @@ function buildArch(arch, nodeBin) {
     console.log("[build-mac]   ok runtime deps (" + serverDeps.join(", ") + ")");
   } else {
     console.log("[build-mac]   skip runtime self-check (cross-arch " + arch + ")");
+  }
+
+  // 校验完成后、ditto 压缩前删除所有 SourceMap。
+  try {
+    removeSourceMaps(APP);
+  } catch (e) {
+    console.error(e && e.message ? e.message : e);
+    process.exit(1);
   }
 
   if (!noZip) {
