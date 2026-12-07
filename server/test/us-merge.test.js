@@ -144,3 +144,33 @@ test('us-merge：读取 env/gitee-release.ini 的令牌（缺文件返回空）'
   assert.deepEqual(readGiteeReleaseIni({ roots: [path.join(dir, 'nope')] }), { token: '', owner: '', repo: '' });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('us-merge：DEVFLOW_ENV_DIR 优先作为 env 根目录', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-gitee-envdir-'));
+  fs.mkdirSync(path.join(dir, 'env'));
+  fs.writeFileSync(path.join(dir, 'env', 'gitee-release.ini'), '[gitee]\ntoken = envdir-token\n');
+  const prev = process.env.DEVFLOW_ENV_DIR;
+  process.env.DEVFLOW_ENV_DIR = dir;
+  try {
+    assert.equal(readGiteeReleaseIni().token, 'envdir-token');
+  } finally {
+    if (prev === undefined) delete process.env.DEVFLOW_ENV_DIR;
+    else process.env.DEVFLOW_ENV_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('us-merge：Gitee 令牌无效返回 gitee-token-invalid', async () => {
+  const run = async (_cwd, bin, args) => {
+    if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://gitee.com/wglj/devflow.git\n', stderr: '' };
+    return { code: 1, stdout: '', stderr: '' };
+  };
+  const fetchFn = async () => ({ ok: false, status: 401, text: async () => '{"message":"Bad credentials"}' });
+  const r = await mergeUsBranch({
+    codeDir: '/repo', branch: 'feature/z', us: 'US000015-2026-A', base: 'master',
+    run, readEnvToken: () => ({ token: 'bad-token' }), fetchFn, autoMerge: false,
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'gitee-token-invalid');
+  assert.equal(r.status, 401);
+});

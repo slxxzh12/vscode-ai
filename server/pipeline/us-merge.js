@@ -18,6 +18,7 @@ function parseIni(text) {
 
 function defaultEnvRoots() {
   const roots = [];
+  try { const explicit = String(process.env.DEVFLOW_ENV_DIR || '').trim(); if (explicit) roots.push(explicit); } catch { /* ignore */ }
   try { const cwd = process.cwd(); if (cwd) roots.push(cwd); } catch { /* ignore */ }
   try { roots.push(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')); } catch { /* ignore */ }
   return [...new Set(roots)];
@@ -176,11 +177,12 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
   const listUrl = `${api}/pulls?state=open&head=${encodeURIComponent(`${info.owner}:${branch}`)}&access_token=${encodeURIComponent(accessToken)}`;
   const list = await fetchFn(listUrl, { headers: { 'Content-Type': 'application/json' } });
   if (!list.ok) {
+    const status = list.status ?? null;
     return {
       ok: false,
       provider: 'gitee',
-      error: 'gitee-list-failed',
-      status: list.status ?? null,
+      error: status === 401 || status === 403 ? 'gitee-token-invalid' : 'gitee-list-failed',
+      status,
       message: await errText(list, accessToken),
     };
   }
