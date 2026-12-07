@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-07T20:18:12",
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "skills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "openIssues": 0,
+  "planHash": "36184b07d2761b5a2bec20e3888edfe23a2b9bd288bc2c389b45dc0ff6ba7b4d",
+  "planDir": "docs/version/F0013-打包清理SourceMap/US000017-20261207-打包产物删除map文件"
+}
