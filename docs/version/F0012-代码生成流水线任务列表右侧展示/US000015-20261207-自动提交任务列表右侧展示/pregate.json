@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-07T11:59:55",
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "skills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "openIssues": 0,
+  "planHash": "bdd229ef4a5befb9b096672c12518fdd1bdb87b4ffdd45bb06d025a94278452a",
+  "planDir": "docs/version/F0012-代码生成流水线任务列表右侧展示/US000015-20261207-自动提交任务列表右侧展示"
+}
