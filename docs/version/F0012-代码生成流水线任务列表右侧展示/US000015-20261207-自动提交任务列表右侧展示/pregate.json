@@ -1,6 +1,6 @@
 {
   "status": "pass",
-  "reviewedAt": "2026-12-07T13:51:22",
+  "reviewedAt": "2026-12-07T19:42:51",
   "stages": {
     "需求设计": "pass",
     "需求Review": "pass"
@@ -11,6 +11,6 @@
     "plan-eng-review"
   ],
   "openIssues": 0,
-  "planHash": "784c1b391d0ef73e9b2b37739c879ed6242da323fdcd1de961e6ab743be66fc9",
+  "planHash": "352743ea9787ca2c6a8b002d628b8b3bdadd297b81ab97ae4f3583d30e8deff5",
   "planDir": "docs/version/F0012-代码生成流水线任务列表右侧展示/US000015-20261207-自动提交任务列表右侧展示"
 }
