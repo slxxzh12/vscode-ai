@@ -138,7 +138,7 @@ docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US
 
 - **Windows 文件名不允许半角冒号 `:`**，标记里必须用**全角冒号 `：`**；`parseTitleMarkers` 的正则 `[:：]` 两种都认，但半角 `:` 会让目录建不出来（实测 `Rename-Item` 报错）。Linux/macOS 可用半角。
 - US 目录名仍须以 `US`+6 位数字-`YYYYMMDD` 开头（`server/pipeline/us-detect.js` 的 `US_RE`），标记追加在名称末尾即可，不影响识别。
-- 流水线自动建任务（`runAiViaTask`）已支持：`uniqueKey` 取**方案目录绝对地址**（`path.resolve` 归一化），同一方案已有排队/运行/待审作业时复用、不重复入队；任务解析出的 `timerAt`（未来时间）作为 `notBefore` 延迟入队，并在入队后清掉任务上的 `timerAt`，避免调度引擎再排一次造成重复执行。
+- 流水线自动建任务（`runAiViaTask`）已支持：`uniqueKey` 取**方案目录绝对地址**（`path.resolve` 归一化），同一方案已有排队/运行/待审作业时复用、不重复入队；任务解析出的 `timerAt`（未来时间）作为 `notBefore` 延迟入队，并在入队后清掉任务上的 `timerAt`，避免调度引擎再排一次造成重复执行。**代码生成流水线默认 `autoMerge=true`（`autoDev` 开启后生效）**：US 测试/构建通过后自动合并到目标分支；需要人工审核时在页面关闭「自动合并」，此时只发起 PR/MR。
 
 ## 目录组织（强制）
 
