@@ -159,12 +159,12 @@ function dropPrompt(wi: number, si: number, pi: number) {
       <div v-if="errAt.get(wfPath(row.wi))" class="ln err">{{ issueText(errAt.get(wfPath(row.wi))) }}</div>
       <div v-else-if="warnAt.get(wfPath(row.wi))" class="ln warn">{{ issueText(warnAt.get(wfPath(row.wi))) }}</div>
 
-      <div v-for="(band, bi) in groupBands(row.w.stages)" :key="bi" class="band"
+      <div v-for="(band, bi) in groupBands(row.w.stages)" :key="bi" class="band" :class="{ flat: !band.name }"
         @dragover.prevent @drop="dropOnBand(row.wi, band)">
-        <div class="bhead">
-          <span class="bname" :class="{ unnamed: !band.name }" :title="$t('wfe.group_rename_tip')"
+        <div v-if="band.name" class="bhead">
+          <span class="bname" :title="$t('wfe.group_rename_tip')"
             @dblclick="promptBandRename(row.wi, band)">
-            {{ band.name || $t('wfe.group_unnamed') }}
+            {{ band.name }}
           </span>
           <button class="mini add" @click="addStage(row.wi, band.name)">{{ $t('wfe.add_prompt') }}</button>
         </div>
@@ -197,6 +197,7 @@ function dropPrompt(wi: number, si: number, pi: number) {
 .wrow { display: flex; gap: 8px; align-items: center; }
 .handle { cursor: grab; color: var(--tx3); user-select: none; }
 .band { border: 1px dashed var(--bd); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg3); }
+.band.flat { border: 0; border-radius: 0; padding: 0; background: none; gap: 6px; }
 .bhead { display: flex; align-items: center; gap: 8px; }
 .bname { font-size: 12px; color: var(--tx2); cursor: text; }
 .bname.unnamed { color: var(--tx6); }
