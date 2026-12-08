@@ -257,6 +257,10 @@ function buildArch(arch, nodeBin) {
       (r) => r !== "skills-checked.json" && r !== "workflows",
     );
   }
+  // .opencode/agent 随包发布（document / developer 等自定义 agent）
+  if (fs.existsSync(path.join(ROOT, ".opencode", "agent"))) {
+    cpDir(path.join(ROOT, ".opencode", "agent"), path.join(APP, ".opencode", "agent"));
+  }
 
   // 运行时依赖（真实拷贝）：node-pty 只保留目标架构的预编译，ws 与 shared 全量
   fs.mkdirSync(path.join(APP, "node_modules", "@devflow"), { recursive: true });

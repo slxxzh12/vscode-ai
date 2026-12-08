@@ -188,6 +188,10 @@ if (fs.existsSync(path.join(ROOT, ".void"))) {
     (e) => e.name !== "skills-checked.json" && e.name !== "workflows",
   );
 }
+// .opencode/agent 随包发布（document / developer 等自定义 agent）
+if (fs.existsSync(path.join(ROOT, ".opencode", "agent"))) {
+  cpDir(path.join(ROOT, ".opencode", "agent"), path.join(APP, ".opencode", "agent"));
+}
 
 // 运行时依赖（真实拷贝，含 node-pty 原生 .node）
 fs.mkdirSync(path.join(APP, "node_modules", "@devflow"), { recursive: true });
