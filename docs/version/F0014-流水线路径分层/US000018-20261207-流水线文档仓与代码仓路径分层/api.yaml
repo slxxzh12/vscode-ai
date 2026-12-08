@@ -60,6 +60,17 @@ paths:
                     type: string
                     nullable: true
                     enum: [has-code, no-readme, no-url]
+                  rules:
+                    type: object
+                    description: 初始化时 AGENTS.md 引用文件同步结果
+                    properties:
+                      copied:
+                        type: integer
+                        description: 复制到 .opencode/rules 的文件数
+                      skipped:
+                        type: string
+                        nullable: true
+                        description: no-agents | none
                   message:
                     type: string
                     nullable: true

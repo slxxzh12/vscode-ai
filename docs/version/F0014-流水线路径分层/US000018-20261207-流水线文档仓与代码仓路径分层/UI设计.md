@@ -35,6 +35,7 @@
   - 默认 `auto`：优先匹配已有 git origin；当前目录没有代码时（二者都无匹配仓库）初始化 clone 到 `<根>/code`。
 - 初始化流程：选中文档仓 → 检查外层目录是否已有代码 → 有则 pull 复用、不 clone；没有则读取 `<根>/docs/readme.md`，只有识别到代码仓地址才 clone 到 `<根>/code`；README 未描述代码仓则跳过 clone。
 - 代码仓行显示「代码仓位置」选择（auto / code 子目录 / 根目录）与「从 README 获取」状态（cloned/pulled/exists/skipped 及原因）。
+- 初始化完成后显示规则同步结果：`已同步 N 个 AGENTS.md 引用文件到 .opencode/rules`，或跳过原因（无 AGENTS.md）。
 - 若目标目录已存在但不是 git 仓库、origin 不一致，或根目录非空且不是 git 仓库，显示错误提示，不覆盖目录。
 - 「套用文档仓默认结构」以 base 为根，创建缺失目录并回填。
 - 勾选仅作用于 7 个实际目录（知识库、code、skills、rules），base 仅用于推导。
