@@ -5,6 +5,7 @@ export const DOC_SLOTS = ['code', 'knowledge', 'solution', 'workflow', 'experien
 
 export function emptyDocState() {
   return {
+    base: { path: '', selected: false },
     code: { path: '', selected: false },
     knowledge: { path: '', selected: false },
     solution: { path: '', selected: false },
@@ -25,6 +26,14 @@ export function normalizeDocState(raw) {
       if (typeof v.path === 'string') out[slot].path = v.path;
       if (typeof v.selected === 'boolean') out[slot].selected = v.selected;
     }
+  }
+  // 文档仓根目录 base：新数据直接读取；旧数据无 base 时以旧 code 路径回填，code 保持旧值。
+  if (src.base && typeof src.base === 'object') {
+    if (typeof src.base.path === 'string') out.base.path = src.base.path;
+    if (typeof src.base.selected === 'boolean') out.base.selected = src.base.selected;
+  } else if (out.code.path) {
+    out.base.path = out.code.path;
+    out.base.selected = out.code.selected;
   }
   return out;
 }

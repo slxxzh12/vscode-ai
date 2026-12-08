@@ -53,3 +53,29 @@ export interface PipelineState {
 export function loadPipelineState(): Promise<PipelineState> {
   return api('GET', '/api/pipeline/state');
 }
+
+export interface CodeRepoFetchResult {
+  ok?: boolean;
+  url?: string | null;
+  source?: 'readme' | 'manual' | 'none';
+  path?: string;
+  layout?: 'subdir' | 'root';
+  action?: 'cloned' | 'pulled' | 'exists' | 'skipped';
+  reason?: 'has-code' | 'no-readme' | 'no-url' | 'bad-url' | null;
+  message?: string | null;
+  error?: string;
+}
+
+// 读取文档仓 README 识别代码仓地址，并 clone/pull 到 <base>/code（或根目录布局）。
+// 失败时后端返回错误码，这里保留错误体而不抛出，便于 UI 展示可读原因。
+export async function fetchCodeRepo(
+  base: string,
+  opts: { url?: string; layout?: 'auto' | 'subdir' | 'root' } = {},
+): Promise<CodeRepoFetchResult> {
+  const res = await fetch('/api/pipeline/code-repo/fetch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base, url: opts.url, layout: opts.layout || 'auto' }),
+  });
+  return res.json().catch(() => ({}));
+}

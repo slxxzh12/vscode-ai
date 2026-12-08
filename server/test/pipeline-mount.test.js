@@ -145,9 +145,12 @@ test('pipeline-mount：create=1 时创建缺失的默认目录', async () => {
   await mount(fakeReq('GET', '/api/pipeline/defaults?root=' + encodeURIComponent(root) + '&create=1'), res);
   assert.equal(res.out.status, 200);
   const body = JSON.parse(res.out.body);
-  assert.equal(body.created.length, 6);
+  assert.equal(body.created.length, 7);
   assert.ok(fs.statSync(path.join(root, 'docs/knowledge')).isDirectory());
   assert.ok(fs.statSync(path.join(root, 'docs/learn')).isDirectory());
+  assert.ok(fs.statSync(path.join(root, 'code')).isDirectory());
+  assert.equal(body.paths.code, path.join(root, 'code'));
+  assert.equal(body.paths.base, root);
   assert.equal(body.agents?.ok, true);
   assert.match(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /方案编号>-<日期>-<方案名称/);
 });
