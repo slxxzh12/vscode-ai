@@ -38,3 +38,13 @@ mode: primary
 请用 plan-eng-review 从架构、数据流、边界、测试角度评审该需求。
 
 输出：架构问题、边界与异常、测试缺口、修改建议。
+
+## 方案提交门禁
+
+提交/推送任何 `docs/version/**/US*/` 方案前，必须调用 `plan-gate` skill 执行门禁检查：
+
+1) 通读 `方案设计.md` + `验收清单.md`，以及存在的 `api.yaml` / `db.sql` / `安全设计.md` / `UI设计.md`。
+2) 核对验收清单与需求/设计一一对应，blocking / must-fix 必须清零；N/A 项写明理由。
+3) 通过后用 `node scripts/plan-gate-hash.js <US目录> --write` 写入 `pregate.json`（`status:"pass"`、`openIssues:0`）。
+4) 未通过门禁的不得 commit / push；方案改动后需重新执行并更新 `pregate.json`。
+
