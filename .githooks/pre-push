@@ -1,55 +1,25 @@
 #!/bin/sh
 # devflow plan-gate pre-push hook.
 # Purpose: block pushing docs/version/**/US*/ 方案 unless a valid pregate.json
-# (status=pass, openIssues=0 and not older than the plan docs) exists.
-# It does NOT run AI skills; the plan-gate skill produces the marker.
+# (status=pass, openIssues=0, planHash matches current docs, and required skills applied) exists.
+# The actual hash/validation lives in server/pipeline/plan-gate.js via scripts/plan-gate-hash.js.
+# The plan-gate skill produces the marker; this hook only verifies it.
 # Enable once per clone: git config core.hooksPath .githooks
 set -u
 
 ZERO=0000000000000000000000000000000000000000
 EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 failed=0
-
-# planHash = sha256 over README.md + 01~05 (raw bytes, CR removed), fixed order.
-plan_hash() {
-  (
-    for f in 方案设计.md 验收清单.md api.yaml db.sql 安全设计.md UI设计.md pipeline.json; do
-      [ -f "$1/$f" ] && cat "$1/$f"
-    done
-  ) | tr -d '\r' | sha256sum | awk '{print $1}'
-}
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 
 check_dir() {
   dir=$1
-  marker=$dir/pregate.json
-  if [ ! -f "$marker" ]; then
-    echo "[plan-gate] BLOCK: $dir has no pregate.json (run the plan-gate skill first)"
+  if node "$ROOT/scripts/plan-gate-hash.js" "$dir" --check; then
+    echo "[plan-gate] OK: $dir"
+  else
+    echo "[plan-gate] BLOCK: $dir (see reason above; re-run the plan-gate skill)"
     failed=1
-    return
   fi
-  if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"pass"' "$marker"; then
-    echo "[plan-gate] BLOCK: $dir/pregate.json status is not pass"
-    failed=1
-    return
-  fi
-  if ! grep -Eq '"openIssues"[[:space:]]*:[[:space:]]*0([^0-9]|$)' "$marker"; then
-    echo "[plan-gate] BLOCK: $dir/pregate.json openIssues is not 0"
-    failed=1
-    return
-  fi
-  stored=$(grep -o '"planHash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]\{64\}"' "$marker" | grep -o '[0-9a-fA-F]\{64\}' | head -n 1)
-  if [ -z "$stored" ]; then
-    echo "[plan-gate] BLOCK: $dir/pregate.json has no planHash (regenerate via scripts/plan-gate-hash.js)"
-    failed=1
-    return
-  fi
-  computed=$(plan_hash "$dir")
-  if [ "$stored" != "$computed" ]; then
-    echo "[plan-gate] BLOCK: $dir plan content changed after review (planHash mismatch); re-run the plan-gate skill"
-    failed=1
-    return
-  fi
-  echo "[plan-gate] OK: $dir"
 }
 
 while read -r local_ref local_sha remote_ref remote_sha; do

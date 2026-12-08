@@ -55,7 +55,7 @@ description: Use when about to git push a 方案/plan under docs/version (US*), 
 | 1 需求设计 | `brainstorming` | 通读目标 US 的 `方案设计.md`（含需求背景/范围）与 `验收清单.md`，核对问题、目标用户、范围（含不做）、约束、备选方案与取舍、验收标准；缺漏补写回 `方案设计.md` | 无未决需求/设计问题；范围与备选决策有记录 |
 | 2 需求Review | `plan-ceo-review` + `plan-eng-review`（有 UI 加 `plan-design-review`；面向开发者加 `plan-devex-review`） | 通读 `方案设计.md` + `验收清单.md` + 存在的分层文件，从价值/范围与工程可行性/边界/测试/发布反查漏洞；发现分类回填对应文件 | 0 个 blocking / must-fix；所有发现回填文档 |
 | 3 复评 | 受影响阶段重跑 | 修改后再评 | 无新增问题 |
-| 4 记录 | — | 写 `pregate.json` | `status=pass`、`openIssues=0` |
+| 4 记录 | — | 写 `pregate.input.json`（含 `requiredSkills`/`appliedSkills`）并 `--write` 生成 `pregate.json` | `status=pass`、`openIssues=0`、必需 skill 全部 applied |
 
 - 想一条命令跑「需求Review」：用 `autoplan`（仍以「问题清零」为唯一通过标准）。
 - 团队若把「需求设计/需求Review」换成别的 skill，只改上表对应行；规则不变。
@@ -63,11 +63,15 @@ description: Use when about to git push a 方案/plan under docs/version (US*), 
 
 ## 通过标记
 
-确认 PASS 后，用仓库脚本自动计算哈希并写入**被评审的 US 目录**（不要手写）：
+1. 每跑完一个阶段/skill，记录一条应用记录：`{ skill, status, at, evidence, note|reason }`。`status` 取 `pass` 或 `N/A`（`N/A` 必须带非空 `reason`）；`evidence` 用该 skill 结论摘要（如「0 blocking/must-fix」）的 sha256，避免写死照抄。
+2. 把 `requiredSkills`（默认 `["brainstorming","plan-ceo-review","plan-eng-review"]`，有 UI 追加 `plan-design-review`、面向开发者追加 `plan-devex-review`）与 `appliedSkills` 写入 `<US目录>/pregate.input.json`。
+3. 执行（**不要手写 pregate.json**）：
 
 ```
 node scripts/plan-gate-hash.js <US目录> --write
 ```
+
+脚本读取 `pregate.input.json`、计算 `planHash`、写 `pregate.json`。**缺必需 skill 时 `status=incomplete` 且退出码非 0**，必须补做对应 skill 后重跑。
 
 生成的 `pregate.json`：
 
@@ -75,8 +79,13 @@ node scripts/plan-gate-hash.js <US目录> --write
 {
   "status": "pass",
   "reviewedAt": "YYYY-MM-DDTHH:mm:ss",
+  "requiredSkills": ["brainstorming", "plan-ceo-review", "plan-eng-review"],
+  "appliedSkills": [
+    { "skill": "brainstorming", "status": "pass", "at": "YYYY-MM-DDTHH:mm:ss", "evidence": "<sha256>" },
+    { "skill": "plan-ceo-review", "status": "pass", "at": "YYYY-MM-DDTHH:mm:ss", "evidence": "<sha256>" },
+    { "skill": "plan-eng-review", "status": "pass", "at": "YYYY-MM-DDTHH:mm:ss", "evidence": "<sha256>" }
+  ],
   "stages": { "需求设计": "pass", "需求Review": "pass" },
-  "skills": ["brainstorming", "plan-ceo-review", "plan-eng-review"],
   "openIssues": 0,
   "planHash": "<sha256>",
   "planDir": "docs/version/<特性>/<US>"
@@ -84,6 +93,7 @@ node scripts/plan-gate-hash.js <US目录> --write
 ```
 
 - `planHash` = `方案设计.md` + `验收清单.md` + 存在的 `api.yaml`/`db.sql`/`安全设计.md`/`UI设计.md`/`pipeline.json`（固定顺序、去掉 CR）的 sha256；文档一旦改动就对不上 → 标记失效，必须重跑后重新 `--write`。
+- 校验（pre-push 与代码生成流水线共用）：`node scripts/plan-gate-hash.js <US目录> --check`，要求标记有效 + `openIssues=0` + planHash 匹配 + 必需 skill 已应用。代码生成流水线在**执行前**拦截不合格方案，并在方案目录提交 `plan-gate-failed.json`。
 - 标记随方案提交，不含任何敏感信息。
 
 ## 红线（出现即停止，不得 push）

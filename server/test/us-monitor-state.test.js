@@ -57,3 +57,20 @@ test('us-monitor-state：按提交先后列出变更的方案目录', async () =
   commit(repo, 'c3');
   assert.deepEqual(await changedUsSince(repo, base), [nested, flat]);
 });
+
+test('us-monitor-state：plan-gate-failed.json 不算方案内容变更（防回环）', async () => {
+  const repo = makeRepo();
+  const flat = 'US000001-2021-A';
+  fs.mkdirSync(path.join(repo, flat));
+  fs.writeFileSync(path.join(repo, flat, '方案设计.md'), '1');
+  commit(repo, 'c0');
+  const base = git(repo, ['rev-parse', 'HEAD']).trim();
+
+  fs.writeFileSync(path.join(repo, flat, 'plan-gate-failed.json'), '{}');
+  commit(repo, 'c1');
+  assert.deepEqual(await changedUsSince(repo, base), []);
+
+  fs.writeFileSync(path.join(repo, flat, '方案设计.md'), '2');
+  commit(repo, 'c2');
+  assert.deepEqual(await changedUsSince(repo, base), [flat]);
+});

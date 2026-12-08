@@ -10,6 +10,7 @@ import { t } from '../i18n.js';
 import { createUsConfigStore } from './us-config.js';
 import { listUsDirs } from './us-detect.js';
 import { readEffectiveTemplate } from './us-prompt.js';
+import { DEFAULT_REQUIRED_SKILLS, validatePregate as defaultValidatePregate } from './plan-gate.js';
 import {
   createUsStateStore, resetBaseline, selectPending, markInterrupted,
 } from './us-state.js';
@@ -21,6 +22,7 @@ import {
   docHeadOf as defaultDocHeadOf, readMonitorState as defaultReadMonitor,
   writeMonitorState as defaultWriteMonitor, changedUsSince as defaultChangedUsSince,
   readOffset as defaultReadOffset, writeOffset as defaultWriteOffset, commitOffset as defaultCommitOffset,
+  commitGateReport as defaultCommitGateReport,
 } from './us-monitor-state.js';
 
 // 代码生成改为「在定时任务列表里新增一条 AI 任务并运行」：
@@ -79,6 +81,46 @@ function writeDoneMarker(solutionDir, us, item) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'void.done'), lines.join('\n') + '\n', 'utf8');
   } catch { /* best-effort */ }
+}
+
+// 门禁失败报告：记录原因与 skill 应用情况，便于监控与人工定位。
+function buildGateFailureReport(us, gate, ts) {
+  const marker = gate?.marker || {};
+  const details = gate?.details || {};
+  const required = Array.isArray(details.requiredSkills) && details.requiredSkills.length
+    ? details.requiredSkills
+    : (Array.isArray(marker.requiredSkills) && marker.requiredSkills.length
+      ? marker.requiredSkills
+      : [...DEFAULT_REQUIRED_SKILLS]);
+  return {
+    us,
+    status: 'failed',
+    reason: String(gate?.reason || 'gate_failed'),
+    checkedAt: new Date(Number(ts) || Date.now()).toISOString(),
+    requiredSkills: required,
+    appliedSkills: Array.isArray(marker.appliedSkills) ? marker.appliedSkills : [],
+    planHashExpected: details.planHashExpected ?? marker.planHash ?? null,
+    planHashComputed: details.planHashComputed ?? null,
+    message: 'required skill not applied; plan not executed',
+  };
+}
+
+// 写失败报告；内容（除 checkedAt）不变时不重写，避免重复提交。
+function writeGateFailureReport(usDir, report) {
+  const file = path.join(usDir, 'plan-gate-failed.json');
+  try {
+    if (fs.existsSync(file)) {
+      const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const same = prev && prev.reason === report.reason
+        && prev.planHashExpected === report.planHashExpected
+        && prev.planHashComputed === report.planHashComputed
+        && JSON.stringify(prev.appliedSkills || []) === JSON.stringify(report.appliedSkills || []);
+      if (same) return { written: false, path: file };
+    }
+  } catch { /* 读取失败按需重写 */ }
+  fs.mkdirSync(usDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  return { written: true, path: file };
 }
 
 // 选一个不会和 auto_docs_update 落在同一分区的任务 id，避免同分区循环被阻塞导致相互等待。
@@ -227,6 +269,8 @@ export function createUsDev({
   docHeadOf = defaultDocHeadOf, readMonitor = defaultReadMonitor,
   writeMonitor = defaultWriteMonitor, changedUsSince = defaultChangedUsSince,
   readOffset = defaultReadOffset, writeOffset = defaultWriteOffset, commitOffset = defaultCommitOffset,
+  requireGate = false, validatePregate = defaultValidatePregate,
+  commitGateReport = defaultCommitGateReport, writeGateReport = writeGateFailureReport,
 }) {
   const configStore = createUsConfigStore({ file: path.join(dir, 'config.json'), logger });
   const stateStore = createUsStateStore({ file: path.join(dir, 'us-state.json'), logger });
@@ -337,6 +381,33 @@ export function createUsDev({
     for (const us of pending) {
       const rev = Object.prototype.hasOwnProperty.call(revs, us) ? (revs[us] || '') : '';
       if (rev) state.revs[us] = rev;
+      // 方案执行前门禁：检查 pregate.json（标记有效 + 必需 skill 已应用）；不合格则不执行并提交失败报告。
+      if (requireGate) {
+        const usDir = path.join(solutionDir, us);
+        const gate = await validatePregate(usDir);
+        if (!gate.ok) {
+          const ts = now();
+          const report = buildGateFailureReport(us, gate, ts);
+          let wrote = false;
+          try { wrote = writeGateReport(usDir, report).written === true; } catch { wrote = false; }
+          if (wrote) {
+            try {
+              await commitGateReport(solutionDir, us, {
+                message: `chore(plan-gate): ${us} generation failed (${gate.reason})`,
+              });
+            } catch { /* best-effort */ }
+          }
+          state.items[us] = {
+            ...(state.items[us] || {}),
+            status: 'failed', error: `plan-gate:${gate.reason}`,
+            gateBlocked: true, lastRunAt: ts, finishedAt: ts,
+          };
+          stateStore.write(state);
+          writeDoneMarker(solutionDir, us, state.items[us]);
+          items.push(state.items[us]);
+          continue;
+        }
+      }
       const author = await docAuthorOf(solutionDir, us);
       const branchUser = (ctx.resolveBranchUser ? ctx.resolveBranchUser(author.name, author.email) : '')
         || author.name || localUser;

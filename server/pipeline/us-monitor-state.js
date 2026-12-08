@@ -68,8 +68,8 @@ export async function changedUsSince(dir, baseCommit) {
   for (const raw of String(out || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line === '__C__') continue;
-    // void.done 是进展标记，不算方案内容变更，避免写完又被扫描重复触发
-    if (/(^|\/)void\.done$/i.test(line)) continue;
+    // void.done 是进展标记、plan-gate-failed.json 是门禁失败报告，都不算方案内容变更，避免写完又被扫描重复触发
+    if (/(^|\/)(void\.done|plan-gate-failed\.json)$/i.test(line)) continue;
     const ref = usRefOfPath(line);
     if (!ref || seen.has(ref)) continue;
     if (!fs.existsSync(path.join(dir, ref))) continue;
@@ -122,4 +122,26 @@ export async function commitOffset(dir, { message = '' } = {}) {
   } catch (e) {
     return { ok: false, error: String((e && (e.code || e.message)) || e) };
   }
+}
+
+// 只 add/commit 指定单文件（best-effort，不推送）；内容无变化时不产生提交。
+export async function commitFile(dir, { rel, message = '' } = {}) {
+  if (!dir || !rel) return { ok: false, error: 'no-arg' };
+  try {
+    const status = await runGitRaw(['-C', dir, 'status', '--porcelain', '--', rel], { timeout: 15000 });
+    if (!String(status || '').trim()) return { ok: true, commit: '' };
+    await runGitRaw(['-C', dir, 'add', '--', rel], { timeout: 15000 });
+    const msg = String(message || '').trim() || `chore: update ${rel}`;
+    await runGitRaw(['-C', dir, 'commit', '-m', msg, '--', rel], { timeout: 30000 });
+    const head = await runGitRaw(['-C', dir, 'rev-parse', 'HEAD'], { timeout: 15000 });
+    return { ok: true, commit: String(head || '').trim() };
+  } catch (e) {
+    return { ok: false, error: String((e && (e.code || e.message)) || e) };
+  }
+}
+
+// 提交门禁失败报告（方案仓 US 目录下的 plan-gate-failed.json），best-effort、不直推 master。
+export async function commitGateReport(dir, us, { message = '' } = {}) {
+  const rel = `${String(us).replace(/\\/g, '/')}/plan-gate-failed.json`;
+  return commitFile(dir, { rel, message: message || `chore(plan-gate): ${us} generation failed` });
 }

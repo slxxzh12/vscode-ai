@@ -16,6 +16,7 @@ function normalizeItem(v) {
     branch: typeof it.branch === 'string' ? it.branch : null,
     commit: typeof it.commit === 'string' ? it.commit : null,
     error: typeof it.error === 'string' ? it.error : null,
+    gateBlocked: it.gateBlocked === true,
     lastRunAt: Number.isFinite(it.lastRunAt) ? it.lastRunAt : null,
     logFiles: Array.isArray(it.logFiles) ? it.logFiles.filter((x) => typeof x === 'string') : [],
     commands: it.commands && typeof it.commands === 'object' ? it.commands : {},

@@ -3,7 +3,7 @@ import path from 'node:path';
 
 export const MAX_US_DOC_BYTES = 200 * 1024;
 const EXTS = new Set(['.md', '.json', '.txt', '.yaml', '.yml', '.sql']);
-const SKIP_FILES = new Set(['pregate.json', 'verify-report.json', 'verify-report.md']);
+const SKIP_FILES = new Set(['pregate.json', 'plan-gate-failed.json', 'verify-report.json', 'verify-report.md']);
 
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
