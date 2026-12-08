@@ -120,7 +120,13 @@ function addPrompt(wi: number, si: number) {
   setStage(wi, si, { prompts: [...props.model[wi].stages[si].prompts, ''] });
 }
 function removePrompt(wi: number, si: number, pi: number) {
-  setStage(wi, si, { prompts: props.model[wi].stages[si].prompts.filter((_, i) => i !== pi) });
+  const stage = props.model[wi].stages[si];
+  if (!stage) return;
+  if ((stage.prompts || []).length <= 1) {
+    updateStages(wi, props.model[wi].stages.filter((_, i) => i !== si));
+    return;
+  }
+  setStage(wi, si, { prompts: stage.prompts.filter((_, i) => i !== pi) });
 }
 function dropPrompt(wi: number, si: number, pi: number) {
   if (drag.value?.kind !== 'prompt' || drag.value.wfIndex !== wi || drag.value.stageIndex !== si) { drag.value = null; return; }
@@ -155,23 +161,14 @@ function dropPrompt(wi: number, si: number, pi: number) {
 
       <div v-for="(band, bi) in groupBands(row.w.stages)" :key="bi" class="band"
         @dragover.prevent @drop="dropOnBand(row.wi, band)">
-        <div v-if="!(band.stages.length === 1 && band.name === band.stages[0].label)" class="bhead">
+        <div class="bhead">
           <span class="bname" :class="{ unnamed: !band.name }" :title="$t('wfe.group_rename_tip')"
             @dblclick="promptBandRename(row.wi, band)">
             {{ band.name || $t('wfe.group_unnamed') }}
           </span>
-          <button class="mini add" @click="addStage(row.wi, band.name)">{{ $t('wfe.add_stage') }}</button>
+          <button class="mini add" @click="addStage(row.wi, band.name)">{{ $t('wfe.add_prompt') }}</button>
         </div>
-        <div v-for="(s, sInBand) in band.stages" :key="s.id" class="scard"
-          :class="{ dragging: drag?.kind === 'stage' && drag.wfIndex === row.wi && drag.index === band.startIndex + sInBand }"
-          @dragover.prevent @drop.stop="dropOnStage(row.wi, band.startIndex + sInBand)">
-          <div class="srow">
-            <span class="handle" draggable="true" :title="$t('wfe.drag_hint')"
-              @dragstart="onDragStart($event, { kind: 'stage', wfIndex: row.wi, index: band.startIndex + sInBand })" @dragend="onDragEnd">⋮⋮</span>
-            <input class="in" :value="s.label" :placeholder="$t('wfe.stage_label')" @input="setStage(row.wi, band.startIndex + sInBand, { label: val($event) })" />
-            <button class="mini" @click="copyStage(row.wi, band.startIndex + sInBand)">{{ $t('wfe.duplicate') }}</button>
-            <button class="mini danger" @click="removeStage(row.wi, band.startIndex + sInBand)">{{ $t('wfe.del') }}</button>
-          </div>
+        <template v-for="(s, sInBand) in band.stages" :key="s.id">
           <div v-if="errAt.get(stPath(row.wi, band.startIndex + sInBand))" class="ln err">{{ issueText(errAt.get(stPath(row.wi, band.startIndex + sInBand))) }}</div>
           <div v-else-if="warnAt.get(stPath(row.wi, band.startIndex + sInBand))" class="ln warn">{{ issueText(warnAt.get(stPath(row.wi, band.startIndex + sInBand))) }}</div>
           <div v-for="(p, pi) in s.prompts" :key="pi" class="prow"
@@ -182,10 +179,9 @@ function dropPrompt(wi: number, si: number, pi: number) {
             <CodeEditor class="ta" :model-value="p" :placeholder="$t('wfe.prompt')" @change="setPrompt(row.wi, band.startIndex + sInBand, pi, $event)" />
             <button class="mini danger" @click="removePrompt(row.wi, band.startIndex + sInBand, pi)">×</button>
           </div>
-          <button class="mini add" @click="addPrompt(row.wi, band.startIndex + sInBand)">{{ $t('wfe.add_prompt') }}</button>
-        </div>
+        </template>
       </div>
-      <button class="mini add big" @click="addStage(row.wi)">{{ $t('wfe.add_stage') }}</button>
+      <button class="mini add big" @click="addStage(row.wi)">{{ $t('wfe.add_prompt') }}</button>
     </div>
     <button v-if="!activeId" class="mini add big" @click="addWorkflow">{{ $t('wfe.add_workflow') }}</button>
   </div>
