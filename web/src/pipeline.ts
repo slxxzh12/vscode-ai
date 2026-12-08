@@ -57,9 +57,11 @@ export function loadPipelineState(): Promise<PipelineState> {
 export interface CodeRepoFetchResult {
   ok?: boolean;
   url?: string | null;
+  source?: 'readme' | 'manual' | 'none';
   path?: string;
   layout?: 'subdir' | 'root';
-  action?: 'cloned' | 'pulled' | 'exists';
+  action?: 'cloned' | 'pulled' | 'exists' | 'skipped';
+  reason?: 'has-code' | 'no-readme' | 'no-url' | 'bad-url' | null;
   message?: string | null;
   error?: string;
 }

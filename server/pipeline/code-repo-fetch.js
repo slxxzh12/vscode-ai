@@ -2,13 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-const README_NAMES = ['README.md', 'README.zh-CN.md', 'readme.md'];
+// 代码仓地址写在文档仓的 docs/readme.md（兼容 docs/README.md / docs/README.zh-CN.md）。
+const README_DIR = 'docs';
+const README_NAMES = ['readme.md', 'README.md', 'README.zh-CN.md'];
 const DEFAULT_TIMEOUT = 5 * 60 * 1000;
 
 // 只接受 http(s):// 与 git@host:owner/repo 形式的远端；拒绝本地路径、file://、ssh://、参数注入与 shell 字符。
 const HTTP_RE = /^https?:\/\/[^\s]+$/i;
 const SSH_RE = /^git@[A-Za-z0-9._-]+:[A-Za-z0-9._\/-]+(?:\.git)?$/i;
 const BAD_CHARS_RE = /[\s;|&`$<>"']/;
+// 用于判断 README 里“像地址但都不合法”的情形（→ skipped bad-url）。
+const URL_CANDIDATE_RE = /[a-z][a-z0-9+.-]*:\/\/[^\s)>\]"'`]+|git@[A-Za-z0-9._-]+:[^\s)>\]"'`]+/i;
 
 export function validateRemoteUrl(raw) {
   const url = String(raw == null ? '' : raw).trim();
@@ -55,12 +59,14 @@ function pickFirstUrl(text) {
   return '';
 }
 
-// 读取 <base>/README.md、README.zh-CN.md、readme.md，返回 { file, url }。
+// 读取 <base>/docs/readme.md → docs/README.md → docs/README.zh-CN.md。
+// 返回 { file, url, hasCandidate }：url 为第一个合法地址；hasCandidate 表示文中存在地址样式片段。
 export function detectReadmeRepoUrl(base) {
   const root = String(base || '').trim();
   if (!root) return null;
+  const docsDir = path.join(root, README_DIR);
   for (const name of README_NAMES) {
-    const file = path.join(root, name);
+    const file = path.join(docsDir, name);
     let text;
     try {
       if (!fs.statSync(file).isFile()) continue;
@@ -68,7 +74,8 @@ export function detectReadmeRepoUrl(base) {
     } catch {
       continue;
     }
-    return { file, url: pickFirstUrl(text) };
+    const url = pickFirstUrl(text);
+    return { file, url, hasCandidate: !url && URL_CANDIDATE_RE.test(text) };
   }
   return null;
 }
@@ -126,8 +133,6 @@ async function gitOrigin(dir, git = runGit) {
 
 const BAD_MESSAGES = {
   'bad-base': 'base directory does not exist',
-  'no-readme': 'README not found',
-  'no-url': 'no code repo url found in README',
   'bad-url': 'invalid code repo url',
   'not-a-repo': 'target directory is not a git repo',
   'remote-mismatch': 'target git origin does not match code repo url',
@@ -139,7 +144,22 @@ function fail(error, extra = {}) {
   return { ok: false, error, message: extra.message || BAD_MESSAGES[error] || error, ...extra };
 }
 
-// 解析 README 识别代码仓地址并 clone/pull 到目标目录。
+async function pullOrExists(dir, result, { logger, timeoutMs, git }) {
+  const pulled = await git(['pull', '--ff-only'], { cwd: dir, timeoutMs });
+  if (pulled.code !== 0) {
+    const msg = sanitize(pulled.stderr).toLowerCase();
+    // 无远端分支/离线等场景下不改动已有目录，标记为已存在而非报错。
+    if (/no tracking|couldn't find remote ref|not currently on a branch|no such remote/.test(msg)) {
+      return result('exists');
+    }
+    return fail('pull-failed', { path: dir, message: sanitize(pulled.stderr) });
+  }
+  logger?.info?.(`code repo pulled: ${dir}`);
+  return result('pulled');
+}
+
+// 解析 docs/readme.md 识别代码仓地址并 clone/pull 到目标目录。
+// 初始化时先看外层目录是否已有代码：已有则复用（不 clone），没有才按 README 地址 clone 到 <base>/code。
 // layout: auto | subdir | root。git 可注入以便测试（默认 spawn('git', args)）。
 export async function fetchCodeRepo(baseInput, { url, layout = 'auto', logger, timeoutMs = DEFAULT_TIMEOUT, git = runGit } = {}) {
   const raw = String(baseInput == null ? '' : baseInput).trim();
@@ -149,18 +169,18 @@ export async function fetchCodeRepo(baseInput, { url, layout = 'auto', logger, t
 
   const layoutInput = ['auto', 'subdir', 'root'].includes(layout) ? layout : 'auto';
 
+  // 1. 解析期望的代码仓地址：显式 url 优先，否则读 docs/readme.md。
   let repoUrl = '';
-  let source = '';
+  let source = 'none';
+  let readme = null;
   if (url != null && String(url).trim()) {
     repoUrl = validateRemoteUrl(url);
     if (!repoUrl) return fail('bad-url');
     source = 'manual';
   } else {
-    const readme = detectReadmeRepoUrl(base);
-    if (!readme) return fail('no-readme');
-    if (!readme.url) return fail('no-url', { file: readme.file });
-    repoUrl = readme.url;
-    source = 'readme';
+    readme = detectReadmeRepoUrl(base);
+    if (readme && readme.url) { repoUrl = readme.url; source = 'readme'; }
+    else source = readme ? 'readme' : 'none';
   }
 
   const codeDir = path.join(base, 'code');
@@ -169,58 +189,57 @@ export async function fetchCodeRepo(baseInput, { url, layout = 'auto', logger, t
   const codeOrigin = codeIsRepo ? await gitOrigin(codeDir, git) : '';
   const rootOrigin = rootIsRepo ? await gitOrigin(base, git) : '';
 
-  let targetLayout = layoutInput;
-  if (layoutInput === 'auto') {
-    if (codeIsRepo && isSameRemote(codeOrigin, repoUrl)) targetLayout = 'subdir';
-    else if (rootIsRepo && isSameRemote(rootOrigin, repoUrl)) targetLayout = 'root';
-    else targetLayout = 'subdir';
-  }
-
-  const target = targetLayout === 'root' ? base : codeDir;
   const result = (action, extra = {}) => ({
     ok: true,
-    url: repoUrl,
+    url: repoUrl || null,
     source,
-    path: target,
-    layout: targetLayout,
+    path: codeDir,
+    layout: 'subdir',
     action,
+    reason: null,
     message: null,
     ...extra,
   });
+  const skipped = (reason, extra = {}) => result('skipped', { reason, ...extra });
 
-  if (targetLayout === 'root') {
-    if (rootIsRepo) {
-      if (!isSameRemote(rootOrigin, repoUrl)) return fail('remote-mismatch', { path: base, origin: rootOrigin });
-      return pullOrExists(base, repoUrl, result, { logger, timeoutMs, git });
+  // 2. 外层已有代码（<base>/code 或 <base> 本身是 git 仓库）→ 不 clone，按 origin 复用。
+  if (codeIsRepo || rootIsRepo) {
+    let reuseLayout;
+    if (layoutInput === 'subdir' && codeIsRepo) reuseLayout = 'subdir';
+    else if (layoutInput === 'root' && rootIsRepo) reuseLayout = 'root';
+    else if (layoutInput === 'auto') {
+      if (codeIsRepo && isSameRemote(codeOrigin, repoUrl)) reuseLayout = 'subdir';
+      else if (rootIsRepo && isSameRemote(rootOrigin, repoUrl)) reuseLayout = 'root';
+      else reuseLayout = codeIsRepo ? 'subdir' : 'root';
+    } else reuseLayout = codeIsRepo ? 'subdir' : 'root';
+
+    const target = reuseLayout === 'root' ? base : codeDir;
+    const targetOrigin = reuseLayout === 'root' ? rootOrigin : codeOrigin;
+    // 有期望地址时校验 origin；不一致不 pull、不覆盖。
+    if (repoUrl && !isSameRemote(targetOrigin, repoUrl)) {
+      return fail('remote-mismatch', { path: target, layout: reuseLayout, origin: targetOrigin });
     }
-    // 根目录布局、但 <base> 不是 git 仓库：仅允许空目录 clone，避免把代码混进已有文档根。
-    if (!isEmptyDir(base)) return fail('not-a-repo', { path: base });
-    const cloned = await git(['clone', '--', repoUrl, base], { timeoutMs });
-    if (cloned.code !== 0) return fail('clone-failed', { path: base, message: sanitize(cloned.stderr) });
-    return result('cloned');
+    // 没有 README 地址时无法确认是否同一仓库，保守跳过，不覆盖。
+    if (!repoUrl) return skipped('has-code', { path: target, layout: reuseLayout });
+    return pullOrExists(target, (action) => result(action, { path: target, layout: reuseLayout }), { logger, timeoutMs, git });
   }
 
-  // 子目录布局：<base>/code
-  if (codeIsRepo) {
-    if (!isSameRemote(codeOrigin, repoUrl)) return fail('remote-mismatch', { path: codeDir, origin: codeOrigin });
-    return pullOrExists(codeDir, repoUrl, result, { logger, timeoutMs, git });
+  // 3. 外层没有代码：需要 README 提供地址才 clone。
+  if (!repoUrl) {
+    if (!readme && source === 'none') return skipped('no-readme');
+    if (readme && readme.hasCandidate) return skipped('bad-url');
+    return skipped('no-url');
   }
-  if (isDir(codeDir) && !isEmptyDir(codeDir)) return fail('not-a-repo', { path: codeDir });
+
+  // 4. clone：根目录布局要求 <base> 为空；子目录布局 <base>/code 需不存在或为空。
+  if (layoutInput === 'root') {
+    if (!isEmptyDir(base)) return fail('not-a-repo', { path: base, layout: 'root' });
+    const cloned = await git(['clone', '--', repoUrl, base], { timeoutMs });
+    if (cloned.code !== 0) return fail('clone-failed', { path: base, layout: 'root', message: sanitize(cloned.stderr) });
+    return result('cloned', { path: base, layout: 'root' });
+  }
+  if (isDir(codeDir) && !isEmptyDir(codeDir)) return fail('not-a-repo', { path: codeDir, layout: 'subdir' });
   const cloned = await git(['clone', '--', repoUrl, codeDir], { timeoutMs });
   if (cloned.code !== 0) return fail('clone-failed', { path: codeDir, message: sanitize(cloned.stderr) });
   return result('cloned');
-}
-
-async function pullOrExists(dir, repoUrl, result, { logger, timeoutMs, git }) {
-  const pulled = await git(['pull', '--ff-only'], { cwd: dir, timeoutMs });
-  if (pulled.code !== 0) {
-    const msg = sanitize(pulled.stderr).toLowerCase();
-    // 无远端分支/离线等场景下不改动已有目录，标记为已存在而非报错。
-    if (/no tracking|couldn't find remote ref|not currently on a branch|no such remote/.test(msg)) {
-      return result('exists', { url: repoUrl });
-    }
-    return fail('pull-failed', { path: dir, message: sanitize(pulled.stderr) });
-  }
-  logger?.info?.(`code repo pulled: ${dir}`);
-  return result('pulled');
 }

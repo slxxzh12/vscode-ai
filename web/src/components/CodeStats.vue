@@ -122,7 +122,7 @@ function codeErrText(r: { error?: string; message?: string | null }): string {
   return label === key ? (r.message || code) : label;
 }
 
-// 读取 <base>/README 识别代码仓地址并 clone/pull 到 <base>/code（或根目录布局）。
+// 读取 <base>/docs/readme.md 识别代码仓地址：外层已有代码则复用/不 clone，没有才 clone 到 <base>/code。
 async function fetchCodeFromReadme(baseInput: string) {
   const root = String(baseInput || '').trim();
   if (!root) { codeFetchError.value = t('codestat.docs.defaults_need_root'); return; }
@@ -139,6 +139,12 @@ async function fetchCodeFromReadme(baseInput: string) {
     if (r.path) {
       docState.value.code.path = r.path;
       docState.value.code.selected = true;
+    }
+    if (r.action === 'skipped') {
+      codeFetchHint.value = t('codestat.docs.code_fetch_skipped', {
+        reason: t('codestat.docs.code_reason.' + (r.reason || 'no-url')),
+      });
+      return;
     }
     codeFetchHint.value = t('codestat.docs.code_fetch_done', {
       url: r.url || '',

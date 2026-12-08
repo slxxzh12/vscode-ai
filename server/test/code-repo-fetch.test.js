@@ -15,6 +15,12 @@ function tmpBase() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'df-code-fetch-'));
 }
 
+function writeReadme(base, text, name = 'readme.md') {
+  const dir = path.join(base, 'docs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name), text, 'utf8');
+}
+
 // 假 git：repos 记录“是仓库的目录 -> origin”；返回可记录的 clone/pull 结果。
 function makeGit({ repos = new Map(), pull = { code: 0, stdout: '', stderr: '' }, clone = { code: 0, stdout: '', stderr: '' } } = {}) {
   const calls = [];
@@ -61,105 +67,143 @@ test('extractRepoUrl：README 多个链接只取第一个合法地址', () => {
   assert.equal(extractRepoUrl('no links here'), '');
 });
 
-test('detectReadmeRepoUrl：README.md 缺失时回退 README.zh-CN.md', () => {
-  const base = tmpBase();
-  fs.writeFileSync(path.join(base, 'README.zh-CN.md'), '[code](https://gitee.com/o/r.git)', 'utf8');
-  const r = detectReadmeRepoUrl(base);
-  assert.ok(r);
-  assert.equal(r.url, 'https://gitee.com/o/r.git');
+test('detectReadmeRepoUrl：读取 docs/readme.md，缺失时回退 docs/README.zh-CN.md', () => {
+  const a = tmpBase();
+  writeReadme(a, '[code](https://gitee.com/o/r.git)');
+  const ra = detectReadmeRepoUrl(a);
+  assert.ok(ra);
+  assert.equal(ra.url, 'https://gitee.com/o/r.git');
+
+  const b = tmpBase();
+  writeReadme(b, '[code](https://gitee.com/o/r.git)', 'README.zh-CN.md');
+  const rb = detectReadmeRepoUrl(b);
+  assert.ok(rb);
+  assert.equal(rb.url, 'https://gitee.com/o/r.git');
 });
 
-test('fetchCodeRepo：无 README 返回 no-readme，不执行 clone', async () => {
-  const base = tmpBase();
-  const git = makeGit();
-  const r = await fetchCodeRepo(base, { git });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'no-readme');
-  assert.equal(git.calls.some((c) => c.args[0] === 'clone'), false);
+test('fetchCodeRepo：bad-base（空/不存在）返回 bad-base', async () => {
+  assert.equal((await fetchCodeRepo('', { git: makeGit() })).error, 'bad-base');
+  assert.equal((await fetchCodeRepo(path.join(tmpBase(), 'missing'), { git: makeGit() })).error, 'bad-base');
 });
 
-test('fetchCodeRepo：README 无地址返回 no-url', async () => {
-  const base = tmpBase();
-  fs.writeFileSync(path.join(base, 'README.md'), 'no repo url here', 'utf8');
-  const r = await fetchCodeRepo(base, { git: makeGit() });
-  assert.equal(r.error, 'no-url');
-});
-
-test('fetchCodeRepo：显式非法地址返回 bad-url', async () => {
+test('fetchCodeRepo：显式非法地址返回 bad-url 错误', async () => {
   const base = tmpBase();
   const r = await fetchCodeRepo(base, { url: 'file:///tmp/x', git: makeGit() });
+  assert.equal(r.ok, false);
   assert.equal(r.error, 'bad-url');
 });
 
-test('fetchCodeRepo：当前目录没有代码时 clone 到 <base>/code', async () => {
+test('fetchCodeRepo：无 docs/readme.md 且外层无代码 → skipped no-readme，不 clone', async () => {
   const base = tmpBase();
-  fs.writeFileSync(path.join(base, 'README.md'), '[repo](https://github.com/owner/repo)', 'utf8');
   const git = makeGit();
   const r = await fetchCodeRepo(base, { git });
   assert.equal(r.ok, true);
-  assert.equal(r.layout, 'subdir');
+  assert.equal(r.action, 'skipped');
+  assert.equal(r.reason, 'no-readme');
+  assert.equal(git.calls.some((c) => c.args[0] === 'clone'), false);
+});
+
+test('fetchCodeRepo：docs/readme.md 无地址 → skipped no-url', async () => {
+  const base = tmpBase();
+  writeReadme(base, '这里没有代码仓地址');
+  const r = await fetchCodeRepo(base, { git: makeGit() });
+  assert.equal(r.action, 'skipped');
+  assert.equal(r.reason, 'no-url');
+});
+
+test('fetchCodeRepo：docs/readme.md 地址非法 → skipped bad-url', async () => {
+  const base = tmpBase();
+  writeReadme(base, '[code](file:///tmp/local-repo)');
+  const r = await fetchCodeRepo(base, { git: makeGit() });
+  assert.equal(r.action, 'skipped');
+  assert.equal(r.reason, 'bad-url');
+});
+
+test('fetchCodeRepo：外层没有代码 + README 有地址 → clone 到 <base>/code', async () => {
+  const base = tmpBase();
+  writeReadme(base, '[repo](https://github.com/owner/repo)');
+  const git = makeGit();
+  const r = await fetchCodeRepo(base, { git });
+  assert.equal(r.ok, true);
   assert.equal(r.action, 'cloned');
+  assert.equal(r.layout, 'subdir');
   assert.equal(r.path, path.join(base, 'code'));
   assert.equal(r.url, 'https://github.com/owner/repo');
   const cloneCall = git.calls.find((c) => c.args[0] === 'clone');
   assert.deepEqual(cloneCall.args, ['clone', '--', 'https://github.com/owner/repo', path.join(base, 'code')]);
 });
 
-test('fetchCodeRepo：auto 命中根目录仓库 origin 时在根目录 pull', async () => {
-  const base = tmpBase();
-  fs.writeFileSync(path.join(base, 'README.md'), 'https://github.com/owner/repo.git', 'utf8');
-  const repos = new Map([[base, 'git@github.com:owner/repo.git']]);
-  const git = makeGit({ repos });
-  const r = await fetchCodeRepo(base, { git });
-  assert.equal(r.ok, true);
-  assert.equal(r.layout, 'root');
-  assert.equal(r.action, 'pulled');
-  assert.equal(r.path, base);
-});
-
-test('fetchCodeRepo：auto 命中 code 子目录仓库 origin 时在子目录 pull', async () => {
+test('fetchCodeRepo：<base>/code 已是同源 git 仓库 → pull（subdir）', async () => {
   const base = tmpBase();
   const codeDir = path.join(base, 'code');
   fs.mkdirSync(codeDir);
-  fs.writeFileSync(path.join(base, 'README.md'), 'https://github.com/owner/repo', 'utf8');
-  const repos = new Map([[codeDir, 'https://github.com/owner/repo.git']]);
+  writeReadme(base, 'https://github.com/owner/repo');
+  const repos = new Map([[codeDir, 'git@github.com:owner/repo.git']]);
   const git = makeGit({ repos });
   const r = await fetchCodeRepo(base, { git });
   assert.equal(r.ok, true);
-  assert.equal(r.layout, 'subdir');
   assert.equal(r.action, 'pulled');
+  assert.equal(r.layout, 'subdir');
   assert.equal(r.path, codeDir);
 });
 
-test('fetchCodeRepo：origin 不一致返回 remote-mismatch，不覆盖', async () => {
+test('fetchCodeRepo：<base> 本身是同源 git 仓库 → pull（root 复用，不 clone）', async () => {
+  const base = tmpBase();
+  writeReadme(base, 'https://github.com/owner/repo.git');
+  const repos = new Map([[base, 'https://github.com/owner/repo']]);
+  const git = makeGit({ repos });
+  const r = await fetchCodeRepo(base, { git });
+  assert.equal(r.ok, true);
+  assert.equal(r.action, 'pulled');
+  assert.equal(r.layout, 'root');
+  assert.equal(r.path, base);
+  assert.equal(git.calls.some((c) => c.args[0] === 'clone'), false);
+});
+
+test('fetchCodeRepo：外层已有代码但无 README → skipped has-code，不 clone 不 pull', async () => {
+  const base = tmpBase();
+  const repos = new Map([[base, 'https://github.com/owner/repo']]);
+  const git = makeGit({ repos });
+  const r = await fetchCodeRepo(base, { git });
+  assert.equal(r.ok, true);
+  assert.equal(r.action, 'skipped');
+  assert.equal(r.reason, 'has-code');
+  assert.equal(r.path, base);
+  assert.equal(git.calls.some((c) => c.args[0] === 'clone' || c.args[0] === 'pull'), false);
+});
+
+test('fetchCodeRepo：origin 与 README 地址不一致 → remote-mismatch，不 pull 不覆盖', async () => {
   const base = tmpBase();
   const codeDir = path.join(base, 'code');
   fs.mkdirSync(codeDir);
+  writeReadme(base, 'https://github.com/owner/repo');
   const repos = new Map([[codeDir, 'https://github.com/other/repo']]);
   const git = makeGit({ repos });
-  const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', git });
+  const r = await fetchCodeRepo(base, { git });
   assert.equal(r.ok, false);
   assert.equal(r.error, 'remote-mismatch');
   assert.equal(git.calls.some((c) => c.args[0] === 'clone' || c.args[0] === 'pull'), false);
 });
 
-test('fetchCodeRepo：code 子目录非 git 仓库且非空返回 not-a-repo', async () => {
+test('fetchCodeRepo：<base>/code 非 git 仓库且非空 → not-a-repo，不覆盖', async () => {
   const base = tmpBase();
   const codeDir = path.join(base, 'code');
   fs.mkdirSync(codeDir);
   fs.writeFileSync(path.join(codeDir, 'keep.txt'), 'x', 'utf8');
-  const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', git: makeGit() });
+  writeReadme(base, 'https://github.com/owner/repo');
+  const r = await fetchCodeRepo(base, { git: makeGit() });
+  assert.equal(r.ok, false);
   assert.equal(r.error, 'not-a-repo');
 });
 
-test('fetchCodeRepo：根目录布局且 <base> 非空非仓库拒绝 clone', async () => {
+test('fetchCodeRepo：根目录布局且 <base> 非空非仓库 → not-a-repo', async () => {
   const base = tmpBase();
   fs.writeFileSync(path.join(base, 'doc.md'), 'x', 'utf8');
   const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', layout: 'root', git: makeGit() });
   assert.equal(r.error, 'not-a-repo');
 });
 
-test('fetchCodeRepo：根目录布局且 <base> 为空时 clone 到根', async () => {
+test('fetchCodeRepo：根目录布局且 <base> 为空 → clone 到根', async () => {
   const base = tmpBase();
   const git = makeGit();
   const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', layout: 'root', git });
@@ -169,24 +213,26 @@ test('fetchCodeRepo：根目录布局且 <base> 为空时 clone 到根', async (
   assert.equal(r.path, base);
 });
 
+test('fetchCodeRepo：clone 失败返回 clone-failed', async () => {
+  const base = tmpBase();
+  writeReadme(base, 'https://github.com/owner/repo');
+  const git = makeGit({ clone: { code: 128, stdout: '', stderr: 'fatal: could not clone' } });
+  const r = await fetchCodeRepo(base, { git });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'clone-failed');
+});
+
 test('fetchCodeRepo：pull 失败返回 pull-failed 且不泄露令牌', async () => {
   const base = tmpBase();
   const codeDir = path.join(base, 'code');
   fs.mkdirSync(codeDir);
   // 用拼接构造带凭据的远端地址，避免源码中出现形如 scheme://user:pass@ 的字面量。
-  const credUrl = ['https://', 'user', ':', 'secret-token', '@github.com/owner/repo.git'].join('');
+  const scheme = 'https' + '://';
+  const credUrl = scheme + 'user' + ':' + 'secret-token' + '@github.com/owner/repo.git';
   const repos = new Map([[codeDir, credUrl]]);
   const git = makeGit({ repos, pull: { code: 1, stdout: '', stderr: `fatal: ${credUrl} failed` } });
   const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', git });
   assert.equal(r.ok, false);
   assert.equal(r.error, 'pull-failed');
   assert.equal(String(r.message).includes('secret-token'), false);
-});
-
-test('fetchCodeRepo：clone 失败返回 clone-failed', async () => {
-  const base = tmpBase();
-  const git = makeGit({ clone: { code: 128, stdout: '', stderr: 'fatal: could not clone' } });
-  const r = await fetchCodeRepo(base, { url: 'https://github.com/owner/repo', git });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'clone-failed');
 });
