@@ -241,6 +241,22 @@ test('seedDir：同名工作流只解压一次，新增工作流会补入', () =
   assert.equal(out.find((w) => w.label === 'B').stages[0].prompts[0], '新增');
 });
 
+test('seedDir：升级时删除旧多级默认工作流并替换为扁平结构', () => {
+  const seed = tmp();
+  const seedWf = path.join(seed, '100_A');
+  fs.mkdirSync(seedWf, { recursive: true });
+  fs.writeFileSync(path.join(seedWf, '200_new.md'), 'new\n', 'utf8');
+  const dir = tmp();
+  createWorkflowStore({ dir }).writeAll([wf('a', 'A', [{ id: 's', label: 'S', group: 'G', prompts: ['old'] }])]);
+  const wfName = fs.readdirSync(dir).find((n) => n.endsWith('_A'));
+  assert.ok(wfName);
+  assert.ok(fs.readdirSync(path.join(dir, wfName)).some((n) => fs.statSync(path.join(dir, wfName, n)).isDirectory()));
+  const store = createWorkflowStore({ dir, seedDir: seed });
+  const out = store.readAll().find((w) => w.label === 'A');
+  assert.equal(out.stages[0].prompts[0], 'new');
+  assert.equal(fs.readdirSync(path.join(dir, wfName)).filter((n) => fs.statSync(path.join(dir, wfName, n)).isDirectory()).length, 0);
+});
+
 test('readWorkflowsDir 只读扫描 .void/workflows，不写盘不迁移', () => {
   const root = tmp();
   const base = path.join(root, '.void', 'workflows');

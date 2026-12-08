@@ -173,22 +173,44 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
 
   // 从包内 config/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
+  // 升级兼容：同名默认工作流若是旧的多级目录结构，先删除再复制新的 2 级结构。
   function seedFromDir() {
     if (!seedDir || !fs.existsSync(seedDir)) return false;
-    const existing = new Set(listDirs(dir).map(stripPrefix));
+    const layoutFile = path.join(dir, '.layout');
+    let layout = '';
+    try { layout = fs.readFileSync(layoutFile, 'utf8').trim(); } catch { /* first run */ }
+    const upgrade = layout !== '2';
+    const existing = new Map(listDirs(dir).map((name) => [stripPrefix(name), name]));
     let copied = false;
     for (const name of listDirs(seedDir)) {
       const label = stripPrefix(name);
-      if (existing.has(label)) continue;
+      const localName = existing.get(label);
+      if (localName) {
+        // 只在升级时删除旧的多级默认工作流；之后保留用户编辑，不再覆盖。
+        if (!upgrade) continue;
+        const localDir = path.join(dir, localName);
+        if (listDirs(localDir).length === 0) continue;
+        try {
+          fs.rmSync(localDir, { recursive: true, force: true });
+          copyTree(path.join(seedDir, name), localDir);
+          copied = true;
+        } catch (e) {
+          logger?.warn?.('workflow upgrade reseed failed', localName, (e && e.message) || e);
+        }
+        continue;
+      }
       const to = path.join(dir, name);
       if (fs.existsSync(to)) continue;
       try {
         copyTree(path.join(seedDir, name), to);
-        existing.add(label);
+        existing.set(label, name);
         copied = true;
       } catch (e) {
         logger?.warn?.('workflow seed copy failed', name, (e && e.message) || e);
       }
+    }
+    if (upgrade) {
+      try { fs.writeFileSync(layoutFile, '2\n', 'utf8'); } catch { /* best-effort */ }
     }
     return copied;
   }
