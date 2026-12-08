@@ -1,0 +1,74 @@
+openapi: 3.0.3
+info:
+  title: Pipeline code repo fetch
+  version: 1.0.0
+  description: 根据文档仓 README 识别代码仓地址，并 clone/pull 到 <base>/code。
+paths:
+  /api/pipeline/code-repo/fetch:
+    post:
+      summary: 解析 README 并拉取代码仓
+      description: |
+        读取 `<base>/README.md`（或 README.zh-CN.md）识别代码仓地址；
+        未提供 url 时自动识别。代码仓目标支持两种布局：
+        `subdir` = `<base>/code`（不存在则 clone；已是同 origin 仓库则 pull --ff-only）；
+        `root` = `<base>`（必须是同 origin 的 git 仓库）；
+        非 git 仓库、origin 不一致或根目录非空时返回错误。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base]
+              properties:
+                base:
+                  type: string
+                  description: 文档仓根目录绝对路径
+                url:
+                  type: string
+                  description: 可选；显式指定代码仓地址，跳过 README 识别
+                layout:
+                  type: string
+                  enum: [auto, subdir, root]
+                  default: auto
+                  description: 代码仓位置；auto 按既有 git origin 匹配，匹配不到默认 subdir
+      responses:
+        '200':
+          description: 成功（clone/pull/已存在）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, path, action]
+                properties:
+                  ok:
+                    type: boolean
+                  url:
+                    type: string
+                    nullable: true
+                  path:
+                    type: string
+                    description: 实际代码仓目录（<base>/code 或 <base>）
+                  layout:
+                    type: string
+                    enum: [subdir, root]
+                  action:
+                    type: string
+                    enum: [cloned, pulled, exists]
+                  message:
+                    type: string
+                    nullable: true
+        '400':
+          description: 参数或 README 地址不合法
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [bad-base, no-readme, no-url, bad-url, not-a-repo, remote-mismatch, clone-failed, pull-failed]
+                  message:
+                    type: string
+        '404':
+          description: 文档仓目录不存在
