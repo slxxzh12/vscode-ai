@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import { measureDir, listEntries } from './fs-walk.js';
+import { Worker } from 'node:worker_threads';
 import { isExcluded } from './validate.js';
+
+const WORKER_URL = new URL('./scan-worker.js', import.meta.url);
 
 function filteredTargets(targets, exclusions) {
   return targets.filter((t) => {
@@ -18,19 +19,45 @@ function filteredTargets(targets, exclusions) {
   });
 }
 
+// 只保留 Worker 可克隆的普通字段；重活（递归遍历）在 Worker 内做。
+function cloneableTargets(targets) {
+  return targets.map((t) => ({
+    mode: t.mode,
+    path: t.path,
+    patterns: Array.isArray(t.patterns) ? t.patterns : undefined,
+    minAgeDays: t.minAgeDays || 0,
+  }));
+}
+
 export function createDiskCleanScanner({
   listCategories,
   resolveTargets,
   readSettings,
   ttlMs = 10 * 60 * 1000,
   now = () => Date.now(),
-}) {
+  createWorker = (workerData) => {
+    const w = new Worker(WORKER_URL, { workerData });
+    w.unref?.();
+    return w;
+  },
+} = {}) {
   const tasks = new Map();
+  const workers = new Map();
+
+  function stopWorker(scanId) {
+    const w = workers.get(scanId);
+    if (!w) return;
+    workers.delete(scanId);
+    try { void w.terminate(); } catch { /* ignore */ }
+  }
 
   function purge() {
     const t = now();
     for (const [id, task] of tasks) {
-      if (t - task.startedAt > ttlMs) tasks.delete(id);
+      if (t - task.startedAt > ttlMs) {
+        tasks.delete(id);
+        stopWorker(id);
+      }
     }
   }
 
@@ -44,46 +71,64 @@ export function createDiskCleanScanner({
     const scanId = crypto.randomUUID();
     const task = { id: scanId, startedAt: now(), customDirs: dirs, exclusions: settings.exclusions, categories: cats };
     tasks.set(scanId, task);
-    void run(task);
+    void begin(scanId, task);
     return { scanId };
   }
 
-  async function run(task) {
+  async function begin(scanId, task) {
+    const categories = [];
     for (const cat of task.categories) {
-      cat.status = 'scanning';
+      let targets = [];
       try {
-        const targets = filteredTargets(resolveTargets(cat.id, { customDirs: task.customDirs }), task.exclusions);
-        const skip = (full) => isExcluded(full, task.exclusions);
-        for (const t of targets) {
-          if (t.mode === 'contents') {
-            const r = measureDir(t.path, { minAgeDays: t.minAgeDays || 0, skip });
-            cat.bytes += r.bytes;
-            cat.files += r.files;
-            cat.truncated = cat.truncated || r.truncated;
-          } else if (t.mode === 'entry') {
-            const r = listEntries(t.path, { patterns: t.patterns || [], minAgeDays: t.minAgeDays || 0, skip });
-            cat.bytes += r.entries.reduce((s, e) => s + e.size, 0);
-            cat.files += r.entries.length;
-            cat.truncated = cat.truncated || r.truncated;
-          } else if (t.mode === 'file') {
-            try {
-              const st = fs.statSync(t.path);
-              if (st.isFile()) { cat.files += 1; cat.bytes += st.size; }
-            } catch { /* ignore */ }
-          } else if (t.mode === 'recycle-bin') {
-            const r = measureDir(`${t.path}\\$Recycle.Bin`, {});
-            cat.bytes += r.bytes;
-            cat.files += r.files;
-            cat.truncated = cat.truncated || r.truncated;
-          }
-        }
-        cat.status = 'done';
-      } catch (e) {
-        cat.status = 'error';
-        cat.error = String(e?.message || e);
+        targets = filteredTargets(resolveTargets(cat.id, { customDirs: task.customDirs }), task.exclusions);
+      } catch {
+        targets = [];
       }
-      await new Promise((r) => setImmediate(r));
+      categories.push({ id: cat.id, targets: cloneableTargets(targets) });
     }
+    let worker;
+    try {
+      worker = createWorker({ categories, exclusions: task.exclusions });
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      for (const cat of task.categories) { cat.status = 'error'; cat.error = msg; }
+      return;
+    }
+    workers.set(scanId, worker);
+
+    worker.on?.('message', (msg) => {
+      const cur = tasks.get(scanId);
+      if (!cur || !msg || typeof msg !== 'object') return;
+      if (msg.type === 'done') { stopWorker(scanId); return; }
+      const cat = cur.categories.find((c) => c.id === msg.id);
+      if (!cat) return;
+      if (msg.type === 'category-start') {
+        cat.status = 'scanning';
+      } else if (msg.type === 'category-done') {
+        cat.bytes = Number(msg.bytes) || 0;
+        cat.files = Number(msg.files) || 0;
+        cat.truncated = Boolean(msg.truncated);
+        if (msg.error) { cat.status = 'error'; cat.error = String(msg.error); }
+        else cat.status = 'done';
+      }
+    });
+    worker.on?.('error', (e) => {
+      const cur = tasks.get(scanId);
+      const msg = String((e && e.message) || e);
+      if (cur) {
+        for (const cat of cur.categories) {
+          if (cat.status === 'pending' || cat.status === 'scanning') { cat.status = 'error'; cat.error = msg; }
+        }
+      }
+      stopWorker(scanId);
+    });
+    worker.on?.('exit', () => {
+      const cur = tasks.get(scanId);
+      if (!cur) return;
+      for (const cat of cur.categories) {
+        if (cat.status === 'pending' || cat.status === 'scanning') { cat.status = 'error'; cat.error = cat.error || 'worker_exit'; }
+      }
+    });
   }
 
   function get(scanId) {

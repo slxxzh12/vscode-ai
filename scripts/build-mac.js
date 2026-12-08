@@ -249,12 +249,12 @@ function buildArch(arch, nodeBin) {
   if (fs.existsSync(path.join(ROOT, "demo_plugins"))) {
     cpDir(path.join(ROOT, "demo_plugins"), path.join(APP, "demo_plugins"));
   }
-  // 项目级技能与工作流（.void）随包发布；排除本机检测状态
+  // 项目级技能随包发布；.void/workflows 是团队本地工作流（常用/发布等），不打进包
   if (fs.existsSync(path.join(ROOT, ".void"))) {
     cpDir(
       path.join(ROOT, ".void"),
       path.join(APP, ".void"),
-      (e) => e.name !== "skills-checked.json",
+      (r) => r !== "skills-checked.json" && r !== "workflows",
     );
   }
 
