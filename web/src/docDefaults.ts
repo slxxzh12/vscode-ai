@@ -2,8 +2,8 @@ import type { DocSlot } from './docUpdate';
 
 export interface DocDefaultsResult {
   root?: string;
-  paths: Record<DocSlot, string>;
-  detected?: Partial<Record<DocSlot, string>>;
+  paths: Record<DocSlot, string> & { base?: string };
+  detected?: Partial<Record<DocSlot | 'code' | 'base', string>>;
   created?: string[];
   failed?: Array<{ slot: DocSlot; path: string; error: string }>;
   error?: string;
@@ -17,13 +17,13 @@ export function joinRoot(root: string, rel: string): string {
 
 export function defaultDocPaths(root: string): Record<DocSlot, string> {
   return {
-    code: String(root || '').replace(/[\\/]+$/, ''),
+    code: joinRoot(root, 'code'),
     knowledge: joinRoot(root, 'docs/knowledge'),
     solution: joinRoot(root, 'docs/version'),
     workflow: joinRoot(root, 'docs/learn'),
     experience: joinRoot(root, 'docs/memory'),
-    skills: joinRoot(root, 'skills'),
-    rules: joinRoot(root, 'docs/rules'),
+    skills: joinRoot(root, '.opencode/skills'),
+    rules: joinRoot(root, '.opencode/rules'),
   };
 }
 

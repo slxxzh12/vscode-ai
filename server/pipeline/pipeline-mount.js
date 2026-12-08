@@ -5,6 +5,7 @@ import { readEffectiveTemplate, writeCustomTemplate, resetCustomTemplate } from 
 import { createUsStateStore, resetBaseline } from './us-state.js';
 import { US_RE, listUsDirs } from './us-detect.js';
 import { detectDocDefaults } from './doc-defaults.js';
+import { fetchCodeRepo } from './code-repo-fetch.js';
 import { createSolutionWatch } from './solution-watch.js';
 import { docHeadOf, writeMonitorState } from './us-monitor-state.js';
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
@@ -82,6 +83,20 @@ export function createPipelineMount({
         const r = detectDocDefaults(root, { create });
         if (create && !r.error) r.agents = ensureDocsAgents(docsRepoRootOf(root));
         return sendJson(res, r.error ? 400 : 200, r);
+      }
+      if (url.pathname === '/api/pipeline/code-repo/fetch' && req.method === 'POST') {
+        const body = await readBody(req);
+        const base = String(body?.base || '').trim();
+        if (!base) return sendJson(res, 400, { error: 'bad-base', message: 'base is required' });
+        if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) {
+          return sendJson(res, 404, { error: 'not-found', message: 'base directory not found' });
+        }
+        const r = await fetchCodeRepo(base, {
+          url: body?.url,
+          layout: body?.layout,
+          logger,
+        });
+        return sendJson(res, r.ok ? 200 : 400, r);
       }
       if (url.pathname === '/api/pipeline/config' && req.method === 'GET') {
         return sendJson(res, 200, config.read());

@@ -6,7 +6,7 @@ import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
-import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt, fetchCodeRepo } from '../pipeline';
 import { detectDocDefaults } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import GitStat from './GitStat.vue';
@@ -22,7 +22,7 @@ import AutoCommitTasks from './AutoCommitTasks.vue';
 import { useCollab } from '../collaboration/useCollab';
 import type { CollabUsage } from '../collaboration/types';
 import type { useTerminal } from '../useTerminal';
-import { DOC_SLOTS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
+import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
 type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
 type CodeTab = 'git' | 'real' | 'scan' | 'usage';
@@ -56,8 +56,14 @@ let recentKey = 'devflow-codestat-recent';
 let dirsKey = 'devflow-codestat-dirs';
 let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
-// 「更新文档」页签：4 个目录（代码仓/知识库/方案仓/工作流）+ 勾选，记住上次选择。
+// 「更新文档」页签：文档仓根目录 + 7 个实际目录（代码仓/知识库/方案仓/工作流/经验/技能/规则）+ 勾选，记住上次选择。
 const docState = ref<DocState>(createDocState(''));
+const docsGroupSlots = DOC_GROUPS[0].slots;
+const opencodeGroupSlots = DOC_GROUPS[2].slots;
+const codeLayout = ref<'auto' | 'subdir' | 'root'>('auto');
+const codeFetching = ref(false);
+const codeFetchHint = ref('');
+const codeFetchError = ref('');
 let docKey = 'devflow-codestat-doc-dirs';
 let docSaveTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPromptedRoot = '';
@@ -92,8 +98,8 @@ async function persistDocState() {
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
-// 选中代码仓后：若代码仓下已存在对应文档目录，直接自动填入并勾选（不再弹确认）。
-async function autoFillFromCode(root: string) {
+// 选中/修改文档仓根目录后：先回填已存在的知识库等子目录，再从 README 识别并拉取代码仓。
+async function autoFillFromBase(root: string) {
   if (!root || root === lastPromptedRoot) return;
   let r;
   try { r = await detectDocDefaults(root, { create: false }); } catch { return; }
@@ -108,10 +114,52 @@ async function autoFillFromCode(root: string) {
   }
   if (filled) docHint.value = t('codestat.docs.autofill_done', { n: filled });
 }
-function onDocPathChange(s: DocSlot) {
-  if (s === 'code') void autoFillFromCode(docState.value.code.path.trim());
+
+function codeErrText(r: { error?: string; message?: string | null }): string {
+  const code = r.error || '';
+  const key = 'codestat.docs.code_err.' + code;
+  const label = t(key);
+  return label === key ? (r.message || code) : label;
 }
-async function pickDocDir(slot: DocSlot) {
+
+// 读取 <base>/README 识别代码仓地址并 clone/pull 到 <base>/code（或根目录布局）。
+async function fetchCodeFromReadme(baseInput: string) {
+  const root = String(baseInput || '').trim();
+  if (!root) { codeFetchError.value = t('codestat.docs.defaults_need_root'); return; }
+  codeFetching.value = true;
+  codeFetchError.value = '';
+  codeFetchHint.value = '';
+  try {
+    const r = await fetchCodeRepo(root, { layout: codeLayout.value });
+    if (r.error) {
+      codeFetchError.value = t('codestat.docs.code_fetch_failed', { msg: codeErrText(r) });
+      return;
+    }
+    if (r.layout) codeLayout.value = r.layout;
+    if (r.path) {
+      docState.value.code.path = r.path;
+      docState.value.code.selected = true;
+    }
+    codeFetchHint.value = t('codestat.docs.code_fetch_done', {
+      url: r.url || '',
+      action: t('codestat.docs.code_action.' + (r.action || 'exists')),
+    });
+  } catch (e: any) {
+    codeFetchError.value = t('codestat.docs.code_fetch_failed', { msg: e?.message || String(e) });
+  } finally {
+    codeFetching.value = false;
+  }
+}
+
+async function onBaseChange() {
+  const root = docState.value.base.path.trim();
+  if (!root) return;
+  await persistDocState();
+  await autoFillFromBase(root);
+  await fetchCodeFromReadme(root);
+}
+
+async function pickDocDir(slot: DocSlot | 'base') {
   docError.value = '';
   try {
     const r = await projectsApi.pickFolder();
@@ -121,7 +169,7 @@ async function pickDocDir(slot: DocSlot) {
     }
     if (r.path) {
       docState.value[slot].path = r.path;
-      if (slot === 'code') void autoFillFromCode(r.path);
+      if (slot === 'base') void onBaseChange();
     }
   } catch (e: any) {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
@@ -247,11 +295,13 @@ function agentsHint(r: any): string {
   return a.action === 'created' || a.action === 'prepended' || a.action === 'appended' ? ' · ' + t('codestat.docs.init_agents') : '';
 }
 async function applyDocDefaults() {
-  const root = docState.value.code.path.trim() || docState.value.solution.path.trim();
+  const root = docState.value.base.path.trim() || docState.value.code.path.trim() || docState.value.solution.path.trim();
   if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
   try {
     const r = await detectDocDefaults(root, { create: true });
     const paths = r.paths;
+    if (paths.base) docState.value.base.path = paths.base;
+    docState.value.base.selected = true;
     for (const s of DOC_SLOTS) {
       docState.value[s].path = paths[s];
       docState.value[s].selected = true;
@@ -259,7 +309,10 @@ async function applyDocDefaults() {
     docError.value = r.failed?.length ? t('codestat.docs.defaults_failed', { failed: r.failed.length }) : '';
     docInitHint.value = '';
     docHint.value = t('codestat.docs.defaults_done_created', { created: r.created?.length || 0 }) + agentsHint(r);
+    lastPromptedRoot = docState.value.base.path.trim();
     await persistDocState();
+    // 初始化当前目录没有代码时，按 README 地址 clone 到 <根>/code。
+    await fetchCodeFromReadme(docState.value.base.path);
   } catch (e: any) {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
   }
@@ -270,7 +323,7 @@ onMounted(() => {
   watchTimer = setInterval(() => { void loadWatch(); }, 5000);
 });
 async function runInitSamples() {
-  const hasPath = DOC_SLOTS.some((s) => docState.value[s].path.trim());
+  const hasPath = !!docState.value.base.path.trim() || DOC_SLOTS.some((s) => docState.value[s].path.trim());
   if (!hasPath) { docError.value = t('codestat.docs.init_need'); return; }
   docInitRunning.value = true;
   docError.value = '';
@@ -327,7 +380,7 @@ onMounted(async () => {
   let serverHas = false;
   try {
     const r = await fetch('/api/doc-update').then((x) => (x.ok ? x.json() : null));
-    serverHas = !!(r && DOC_SLOTS.some((s) => r[s] && typeof r[s].path === 'string' && r[s].path.trim()));
+    serverHas = !!(r && (DOC_SLOTS.some((s) => r[s] && typeof r[s].path === 'string' && r[s].path.trim()) || (r.base && typeof r.base.path === 'string' && r.base.path.trim())));
     docState.value = normalizeDocState(serverHas ? r : localRaw, props.projectRoot || '');
   } catch { docState.value = normalizeDocState(localRaw, props.projectRoot || ''); }
   if (!serverHas && localRaw) void persistDocState();   // 老的本机选择迁移到服务端，供定时任务使用
@@ -518,13 +571,58 @@ function remember(p: string) {
           <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
         </div>
-        <div v-for="s in DOC_SLOTS" :key="s" class="docrow">
-          <label class="docchk">
-            <input type="checkbox" v-model="docState[s].selected" />
-            <span>{{ $t('codestat.docs.' + s) }}</span>
-          </label>
-          <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" @change="onDocPathChange(s)" />
-          <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('codestat.docs.group_docs') }}</div>
+          <div class="docrow baserow">
+            <label class="docchk"><span>{{ $t('codestat.docs.base') }}</span></label>
+            <input class="docinput" v-model="docState.base.path" :placeholder="$t('codestat.docs.placeholder')" @change="onBaseChange" />
+            <button class="pick" @click="pickDocDir('base')">{{ $t('top.choose') }}</button>
+          </div>
+          <div class="dochint">{{ $t('codestat.docs.base_hint') }}</div>
+          <div v-for="s in docsGroupSlots" :key="s" class="docrow">
+            <label class="docchk">
+              <input type="checkbox" v-model="docState[s].selected" />
+              <span>{{ $t('codestat.docs.' + s) }}</span>
+            </label>
+            <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
+            <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
+          </div>
+        </div>
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('codestat.docs.group_code') }}</div>
+          <div class="docrow">
+            <label class="docchk">
+              <input type="checkbox" v-model="docState.code.selected" />
+              <span>{{ $t('codestat.docs.code') }}</span>
+            </label>
+            <input class="docinput" v-model="docState.code.path" :placeholder="$t('codestat.docs.code_placeholder')" />
+            <button class="pick" @click="pickDocDir('code')">{{ $t('top.choose') }}</button>
+          </div>
+          <div class="docrow coderow">
+            <label class="docchk"><span>{{ $t('codestat.docs.code_layout') }}</span></label>
+            <select class="docinput docselect" v-model="codeLayout" :disabled="codeFetching">
+              <option value="auto">{{ $t('codestat.docs.layout_auto') }}</option>
+              <option value="subdir">{{ $t('codestat.docs.layout_subdir') }}</option>
+              <option value="root">{{ $t('codestat.docs.layout_root') }}</option>
+            </select>
+            <button class="pick" :disabled="codeFetching || !docState.base.path.trim()" @click="fetchCodeFromReadme(docState.base.path)">
+              {{ codeFetching ? $t('codestat.docs.code_fetching') : $t('codestat.docs.code_fetch') }}
+            </button>
+          </div>
+          <div class="dochint">{{ $t('codestat.docs.code_hint') }}</div>
+          <div v-if="codeFetchError" class="docerr">{{ codeFetchError }}</div>
+          <div v-if="codeFetchHint" class="docdone">{{ codeFetchHint }}</div>
+        </div>
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('codestat.docs.group_opencode') }}</div>
+          <div v-for="s in opencodeGroupSlots" :key="s" class="docrow">
+            <label class="docchk">
+              <input type="checkbox" v-model="docState[s].selected" />
+              <span>{{ $t('codestat.docs.' + s) }}</span>
+            </label>
+            <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
+            <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
+          </div>
         </div>
         <div class="docbigbtns">
           <button class="bigbtn" :disabled="docInitRunning || docRunning" @click="runInitSamples">
@@ -634,6 +732,10 @@ function remember(p: string) {
 .docwrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
 .dochint { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .docrow { display: flex; align-items: center; gap: 10px; }
+.docgroup { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
+.docgroup-title { font-size: 12px; font-weight: 700; color: var(--tx1); }
+.docselect { flex: 0 0 auto; min-width: 140px; }
+.coderow .docchk { min-width: 90px; }
 .docchk { display: inline-flex; align-items: center; gap: 6px; min-width: 118px; color: var(--tx2); font-size: 12px; cursor: pointer; }
 .autodev { min-width: 0; font-size: 13px; }
 .autodev.dim { opacity: .55; }

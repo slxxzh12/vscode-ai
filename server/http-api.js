@@ -597,7 +597,7 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         let state = docUpdateStore ? docUpdateStore.read() : null;
         let createdDirs = 0;
         if (state && docUpdateStore) {
-          const root = String(state.code?.path || state.solution?.path || docsRepoRootOf(state) || '').trim();
+          const root = String(state.base?.path || state.code?.path || state.solution?.path || docsRepoRootOf(state) || '').trim();
           if (root) {
             const d = detectDocDefaults(root, { create: true });
             if (!d.error) {

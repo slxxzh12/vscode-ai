@@ -11,19 +11,22 @@ describe('docDefaults', () => {
   it('Windows 根目录套用文档仓默认结构', () => {
     expect(joinRoot('D:\\root\\devflow\\devflow', 'docs/knowledge')).toBe('D:\\root\\devflow\\devflow\\docs\\knowledge');
     const p = defaultDocPaths('D:\\root\\devflow\\devflow');
+    expect(p.code).toBe('D:\\root\\devflow\\devflow\\code');
     expect(p.knowledge).toBe('D:\\root\\devflow\\devflow\\docs\\knowledge');
     expect(p.solution).toBe('D:\\root\\devflow\\devflow\\docs\\version');
     expect(p.workflow).toBe('D:\\root\\devflow\\devflow\\docs\\learn');
     expect(p.experience).toBe('D:\\root\\devflow\\devflow\\docs\\memory');
-    expect(p.skills).toBe('D:\\root\\devflow\\devflow\\skills');
-    expect(p.rules).toBe('D:\\root\\devflow\\devflow\\docs\\rules');
+    expect(p.skills).toBe('D:\\root\\devflow\\devflow\\.opencode\\skills');
+    expect(p.rules).toBe('D:\\root\\devflow\\devflow\\.opencode\\rules');
   });
 
   it('POSIX 根目录套用文档仓默认结构', () => {
     const p = defaultDocPaths('/work/devflow/');
+    expect(p.code).toBe('/work/devflow/code');
     expect(p.knowledge).toBe('/work/devflow/docs/knowledge');
     expect(p.solution).toBe('/work/devflow/docs/version');
-    expect(p.skills).toBe('/work/devflow/skills');
+    expect(p.skills).toBe('/work/devflow/.opencode/skills');
+    expect(p.rules).toBe('/work/devflow/.opencode/rules');
   });
 
   it('调用后端识别仓库里的配置目录', async () => {
