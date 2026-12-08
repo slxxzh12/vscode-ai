@@ -18,6 +18,11 @@ function prefixText(name) {
 function stripPrefix(name) {
   return String(name || '').replace(PREFIX_RE, '');
 }
+
+// 扁平结构（2 级：工作流目录/提示词.md）允许文件名带多段数字前缀（如 100_200_100_名称.md）
+function stripAllPrefixes(name) {
+  return String(name || '').replace(/^(?:\d+_)+/, '');
+}
 export function safeName(value, fallback = 'item') {
   const cleaned = String(value || '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
@@ -95,6 +100,22 @@ export function readWorkflowsDir(dir, logger = null) {
   for (const wfName of listDirs(dir)) {
     const wfDir = path.join(dir, wfName);
     const stages = [];
+    // 2 级扁平结构：工作流目录下直接放 .md，每个文件视为一个阶段（group 为空）
+    for (const fileName of listMd(wfDir)) {
+      try {
+        const text = fs.readFileSync(path.join(wfDir, fileName), 'utf8').replace(/\s+$/, '');
+        if (!text.trim()) continue;
+        stages.push({
+          id: fileName,
+          label: stripAllPrefixes(fileName.replace(/\.md$/i, '')),
+          group: '',
+          prompts: [text],
+        });
+      } catch (e) {
+        logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
+      }
+    }
+    // 兼容旧的四级结构：工作流/小组/阶段/技能.md
     for (const groupName of listDirs(wfDir)) {
       const groupDir = path.join(wfDir, groupName);
       for (const stageName of listDirs(groupDir)) {
@@ -330,30 +351,40 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   function tree(workflowId = '') {
     const all = listDirs(dir);
     const names = workflowId ? all.filter((n) => n === workflowId) : all;
-    return names.map((wfName) => ({
-      name: wfName,
-      type: 'dir',
-      path: wfName,
-      abs: absPath(wfName),
-      children: listDirs(path.join(dir, wfName)).map((groupName) => ({
+    return names.map((wfName) => {
+      const wfDir = path.join(dir, wfName);
+      const flatFiles = listMd(wfDir).map((fileName) => ({
+        name: fileName,
+        type: 'file',
+        path: `${wfName}/${fileName}`,
+        abs: absPath(`${wfName}/${fileName}`),
+      }));
+      const groupDirs = listDirs(wfDir).map((groupName) => ({
         name: groupName,
         type: 'dir',
         path: `${wfName}/${groupName}`,
         abs: absPath(`${wfName}/${groupName}`),
-        children: listDirs(path.join(dir, wfName, groupName)).map((stageName) => ({
+        children: listDirs(path.join(wfDir, groupName)).map((stageName) => ({
           name: stageName,
           type: 'dir',
           path: `${wfName}/${groupName}/${stageName}`,
           abs: absPath(`${wfName}/${groupName}/${stageName}`),
-          children: listMd(path.join(dir, wfName, groupName, stageName)).map((fileName) => ({
+          children: listMd(path.join(wfDir, groupName, stageName)).map((fileName) => ({
             name: fileName,
             type: 'file',
             path: `${wfName}/${groupName}/${stageName}/${fileName}`,
             abs: absPath(`${wfName}/${groupName}/${stageName}/${fileName}`),
           })),
         })),
-      })),
-    }));
+      }));
+      return {
+        name: wfName,
+        type: 'dir',
+        path: wfName,
+        abs: absPath(wfName),
+        children: [...flatFiles, ...groupDirs],
+      };
+    });
   }
 
   function readFile(rel) {

@@ -254,6 +254,20 @@ test('readWorkflowsDir 只读扫描 .void/workflows，不写盘不迁移', () =>
   assert.equal(fs.readdirSync(root).sort().join(','), before);
 });
 
+test('readWorkflowsDir：2 级扁平结构（工作流目录下直接放 md）也支持', () => {
+  const base = tmp();
+  const wfDir = path.join(base, '200_测试工作流');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_200_100_测试范围.md'), 'first prompt\n', 'utf8');
+  fs.writeFileSync(path.join(wfDir, '100_300_100_执行验证.md'), 'second prompt\n', 'utf8');
+  const list = readWorkflowsDir(base);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].label, '测试工作流');
+  assert.deepEqual(list[0].stages.map((s) => s.label), ['测试范围', '执行验证']);
+  assert.deepEqual(list[0].stages.map((s) => s.group), ['', '']);
+  assert.deepEqual(list[0].stages.map((s) => s.prompts), [['first prompt'], ['second prompt']]);
+});
+
 test('seed:false 不把默认工作流复制进目标目录（编辑器操作 .void 时用）', () => {
   const seed = tmp();
   createWorkflowStore({ dir: seed }).writeAll([wf('a', 'A')]);
