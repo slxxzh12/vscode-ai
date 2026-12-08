@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
 import {
   defaultDocRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
@@ -43,37 +43,10 @@ const subTab = ref<'stats' | 'auto'>('stats');
 const reportOpen = ref(false);
 
 interface DirItem { key: string; dir: string; kind: 'files' | 'version'; label?: string }
-const DIRS_KEY = 'devflow-docstat-dirs';
 const dirs = ref<DirItem[]>([]);
-let dirsLoaded = false;
 function baseName(p: string): string {
   const s = String(p || '').split(/[\\/]/);
   return s[s.length - 1] || String(p || '');
-}
-function nextCustomKey(): string {
-  let n = 1;
-  while (dirs.value.some((d) => d.key === `custom:${n}`)) n += 1;
-  return `custom:${n}`;
-}
-function normalizeDirItem(raw: any): DirItem | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const dir = String(raw.dir || '').trim();
-  if (!dir) return null;
-  const kind = raw.kind === 'version' ? 'version' : 'files';
-  const key = String(raw.key || '').trim() || `custom:${Math.random().toString(36).slice(2, 8)}`;
-  const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined;
-  return { key, dir, kind, ...(label ? { label } : {}) };
-}
-function loadSavedDirs(): DirItem[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DIRS_KEY) || 'null');
-    if (!Array.isArray(raw)) return [];
-    return raw.map(normalizeDirItem).filter(Boolean) as DirItem[];
-  } catch { return []; }
-}
-function saveDirs() {
-  if (!dirsLoaded) return;
-  try { localStorage.setItem(DIRS_KEY, JSON.stringify(dirs.value)); } catch { /* ignore */ }
 }
 async function prefillFromPipeline(): Promise<DirItem[]> {
   try {
@@ -91,20 +64,12 @@ async function prefillFromPipeline(): Promise<DirItem[]> {
   } catch { return []; }
 }
 async function loadDirs() {
-  const saved = loadSavedDirs();
-  dirs.value = saved.length ? saved : await prefillFromPipeline();
-  dirsLoaded = true;
+  dirs.value = await prefillFromPipeline();
 }
-function addDir() {
-  dirs.value.push({ key: nextCustomKey(), dir: '', kind: 'files' });
+async function reloadDirs() {
+  await loadDirs();
+  void run();
 }
-function removeDir(i: number) { dirs.value.splice(i, 1); }
-async function importFromPipeline() {
-  const list = await prefillFromPipeline();
-  if (list.length) dirs.value = list;
-  saveDirs();
-}
-watch(dirs, saveDirs, { deep: true });
 
 const CAT_KEYS = ['solution', 'rules', 'knowledge', 'experience', 'workflow', 'skills'];
 const GRANS: DocStatGranularity[] = ['day', 'week', 'month'];
@@ -218,14 +183,13 @@ function buildReport(): string {
     <div class="dirs">
       <div class="dirs-head">
         <span class="dirs-title">{{ $t('docstat.dirs.title') }}</span>
-        <button class="ghost sm" @click="importFromPipeline">{{ $t('docstat.dirs.from_pipeline') }}</button>
-        <button class="ghost sm" @click="addDir">{{ $t('docstat.dirs.add') }}</button>
+        <button class="ghost sm" @click="reloadDirs">{{ $t('docstat.dirs.from_pipeline') }}</button>
       </div>
-      <div v-for="(d, i) in dirs" :key="d.key" class="dirrow">
-        <input v-model="d.dir" :placeholder="$t('docstat.dirs.placeholder')" spellcheck="false" />
-        <button class="rm" :title="$t('docstat.dirs.remove')" @click="removeDir(i)">×</button>
+      <div v-for="d in dirs" :key="d.key" class="dirrow">
+        <span class="dirpath" :title="d.dir">{{ d.dir }}</span>
       </div>
       <div v-if="!dirs.length" class="hint">{{ $t('docstat.dirs.empty') }}</div>
+      <div v-else class="hint">{{ $t('docstat.dirs.synced_hint') }}</div>
     </div>
 
     <div v-if="error" class="err">{{ error }}</div>
@@ -370,9 +334,7 @@ function buildReport(): string {
 .dirs-title { font-size: 12px; color: var(--tx3); }
 .ghost.sm { padding: 4px 10px; font-size: 12px; }
 .dirrow { display: flex; gap: 6px; align-items: center; }
-.dirrow input { flex: 1; background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
-.rm { background: transparent; border: 0; color: var(--tx3); cursor: pointer; font-size: 16px; padding: 0 6px; }
-.rm:hover { color: var(--err); }
+.dirpath { flex: 1; min-width: 0; background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err { padding: 6px 10px; border-radius: 4px; background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); font-size: 12px; }
 .warn { padding: 6px 10px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); font-size: 12px; word-break: break-all; }
 .hint { padding: 10px; color: var(--tx3); font-size: 13px; }

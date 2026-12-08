@@ -61,14 +61,15 @@ describe('DocStat', () => {
     expect(w.text()).toContain('Ann');
   });
 
-  it('默认从流水线已勾选目录填充，并在统计请求里带上 categories', async () => {
+  it('默认从流水线已勾选目录填充（只读），并在统计请求里带上 categories', async () => {
     const calls = mockFetch(RESULT);
     const w = mountC(DocStat);
     await flushPromises();
-    const inputs = w.findAll('.dirrow input');
-    expect(inputs.length).toBe(2);
-    expect((inputs[0].element as HTMLInputElement).value).toBe('D:/kb');
-    expect((inputs[1].element as HTMLInputElement).value).toBe('D:/sol');
+    const paths = w.findAll('.dirpath');
+    expect(paths.length).toBe(2);
+    expect(paths[0].text()).toBe('D:/kb');
+    expect(paths[1].text()).toBe('D:/sol');
+    expect(w.findAll('.dirrow input').length).toBe(0);
     const statsCall = calls.find((c) => c.url === '/api/doc-stats')!;
     const body = JSON.parse(String(statsCall.init.body));
     expect(body.categories).toEqual([
