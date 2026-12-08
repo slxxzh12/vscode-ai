@@ -1,0 +1,39 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-08T17:53:38",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "e45641472a4a97f1dd4b0b97fc57e7102bc32e8beef78132ee281c2f53802f44",
+      "note": "records skill application; failure report+loop guard; no open requirements"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "384a48bf34cfb8ed81d5c7bb4362f7ae5af0b51b436d0fe4f75f1a7cd3fa20c8",
+      "note": "value: confirm required skills applied; scope controlled; 0 blocking/must-fix"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "2f505628110e8d1885ea79ed23f009fbce9ee812033ae34b7470d77a9404017a",
+      "note": "unified validation; pre-exec gate; report commit; loop guard; legacy handling"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0,
+  "planHash": "8eb8c01f9ee386977b1e15cb5da87a5a93e8633c4aca7d72ad1d01d06ebe6f3f",
+  "planDir": "docs/version/F0016-方案评审门禁与执行校验/US000020-20261208-方案检查JSON记录Skill应用与执行前校验"
+}

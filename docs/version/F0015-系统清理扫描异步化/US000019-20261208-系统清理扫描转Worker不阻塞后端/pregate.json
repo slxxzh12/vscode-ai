@@ -1,0 +1,39 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-08T17:53:38",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "39e7790468fe614457e44e3a89f8bc6187bf23f2c2eb32f7e93935de4cdfd04d",
+      "note": "background/goals/scope clear; no open requirements"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "22bacfee7e65c55f89a809f149885dce8733cb35329cc50bfaec81a9266cc0c9",
+      "note": "value: remove backend freeze; scope focused; 0 blocking/must-fix"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-08T12:00:00",
+      "evidence": "faebc848da857ef998aec298a78998e5ef863871cd4f72fed16fb9e2cc503888",
+      "note": "API/cleaner contract unchanged; worker lifecycle+TTL; tests planned"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0,
+  "planHash": "0f15b6c398231575948673942061cad9d7f74cac7afb7ca649a406571c4062d1",
+  "planDir": "docs/version/F0015-系统清理扫描异步化/US000019-20261208-系统清理扫描转Worker不阻塞后端"
+}
