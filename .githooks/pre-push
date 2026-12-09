@@ -1,9 +1,9 @@
 #!/bin/sh
-# devflow plan-gate pre-push hook.
+# devflow doc-gate pre-push hook.
 # Purpose: block pushing docs/version/**/US*/ 方案 unless a valid pregate.json
 # (status=pass, openIssues=0, planHash matches current docs, and required skills applied) exists.
-# The actual hash/validation lives in server/pipeline/plan-gate.js via scripts/plan-gate-hash.js.
-# The plan-gate skill produces the marker; this hook only verifies it.
+# The actual hash/validation lives in server/pipeline/doc-gate.js via scripts/doc-gate-hash.js.
+# The doc-gate skill produces the marker; this hook only verifies it.
 # Enable once per clone: git config core.hooksPath .githooks
 set -u
 
@@ -14,10 +14,10 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 
 check_dir() {
   dir=$1
-  if node "$ROOT/scripts/plan-gate-hash.js" "$dir" --check; then
-    echo "[plan-gate] OK: $dir"
+  if node "$ROOT/scripts/doc-gate-hash.js" "$dir" --check; then
+    echo "[doc-gate] OK: $dir"
   else
-    echo "[plan-gate] BLOCK: $dir (see reason above; re-run the plan-gate skill)"
+    echo "[doc-gate] BLOCK: $dir (see reason above; re-run the doc-gate skill)"
     failed=1
   fi
 }
@@ -43,7 +43,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 
 if [ "$failed" -ne 0 ]; then
-  echo "[plan-gate] push blocked. Run the plan-gate skill to write a valid pregate.json, then push again."
+  echo "[doc-gate] push blocked. Run the doc-gate skill to write a valid pregate.json, then push again."
   exit 1
 fi
 exit 0

@@ -104,7 +104,7 @@ function copyTree(from, to) {
 //   <workflows>/100_工作流/200_提示词.md
 // 工作流文件夹名（含数字前缀）就是 id，显示名称去掉前缀；同一层按数字前缀升序。
 // 只读扫描，不做 seed / 迁移 / 写盘；同时兼容尚未迁移的旧多级目录。
-// 用于当前项目目录下的 `.void/workflows/` 等外部只读来源。
+// 用于当前项目目录下的 `.opencode/workflows/` 等外部只读来源。
 export function readWorkflowsDir(dir, logger = null) {
   const out = [];
   for (const wfName of listDirs(dir)) {
@@ -155,7 +155,7 @@ export function readWorkflowsDir(dir, logger = null) {
 export function createWorkflowStore({ dir, configFile = null, seedDir = null, seedStore = null, logger = console, seed = true } = {}) {
   fs.mkdirSync(dir, { recursive: true });
 
-  // 从包内 config/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
+  // 从包内 .opencode/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
   // 升级兼容：同名默认工作流若是旧的多级目录结构，先删除再复制新的 2 级结构。
   function seedFromDir() {

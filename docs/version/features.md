@@ -19,7 +19,7 @@
 | F0013 | F0013-打包清理SourceMap/US000017-20261207-打包产物删除map文件 | 打包清理 SourceMap | 打包产物组装完成、压缩前递归删除所有以 `.map` 结尾的文件（大小写不敏感）；Windows 标准包、内置 opencode 包与 macOS arm64/x64 统一接入，输出删除数量与字节数，失败使打包失败 |
 | F0014 | F0014-流水线路径分层/US000018-20261207-流水线文档仓与代码仓路径分层 | 流水线路径分层 | 文档仓根目录置顶并新增 `base`；知识库、代码仓、`.opencode` 三组展示；代码仓支持 `<根>/code` 与根目录两种布局；初始化读 `<根>/docs/readme.md`，仅在外层无代码且 README 描述代码仓时 clone 到 `<根>/code`，否则跳过；并把代码仓 AGENTS.md 引用文件同步到 `<根>/.opencode/rules`；skills/rules 默认 `<根>/.opencode/*` |
 | F0015 | F0015-系统清理扫描异步化/US000019-20261208-系统清理扫描转Worker不阻塞后端 | 系统清理扫描异步化 | 「系统清理」分析扫描由主线程同步递归遍历（`fs.readdirSync`/`lstatSync`）改为 `worker_threads` Worker 执行，避免扫描期间占满事件循环导致后端假死；对外接口、任务结构、cleaner 契约与前端均不变，扫描结果/排除规则/TTL 回收语义保持 |
-| F0016 | F0016-方案评审门禁与执行校验/US000020-20261208-方案检查JSON记录Skill应用与执行前校验 | 方案评审门禁与执行校验 | 检查 JSON（`pregate.json`）新增 `requiredSkills`/`appliedSkills`（逐项记录 skill 应用与证据，取消写死数组）；生产者缺必需 skill 拒绝写 pass；代码生成流水线执行前用统一校验（`server/pipeline/plan-gate.js`）拦截不合格并报 `plan-gate:<reason>`；门禁失败（尤其未按要求 skill 检查）在方案仓 US 目录生成并提交 `plan-gate-failed.json`（去重、防回环，不直推 master）；pre-push 复用同一校验 |
+| F0016 | F0016-方案评审门禁与执行校验/US000020-20261208-方案检查JSON记录Skill应用与执行前校验 | 方案评审门禁与执行校验 | 检查 JSON（`pregate.json`）新增 `requiredSkills`/`appliedSkills`（逐项记录 skill 应用与证据，取消写死数组）；生产者缺必需 skill 拒绝写 pass；代码生成流水线执行前用统一校验（`server/pipeline/doc-gate.js`）拦截不合格并报 `doc-gate:<reason>`；门禁失败（尤其未按要求 skill 检查）在方案仓 US 目录生成并提交 `doc-gate-failed.json`（去重、防回环，不直推 master）；pre-push 复用同一校验 |
 
 ## 规则
 

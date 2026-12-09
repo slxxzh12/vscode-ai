@@ -145,3 +145,17 @@ test('buildSpawnSpec：AI 任务带 sessionId 时追加 --session 续接会话',
   assert.equal(spec.args[0], 'run');
   assert.deepEqual(spec.args.slice(1, 3), ['--session', 'ses_x']);
 });
+
+test('buildSpawnSpec：AI 任务带 agent 时追加 --agent（代码生成用 developer）', () => {
+  const spec = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt', agent: 'developer', sessionId: 'ses_x' } },
+    { cwd: 'C:/p', aiBin: 'opencode', aiPrompt: 'hi', promptFilePath: 'C:/d/p.md' },
+  );
+  assert.equal(spec.args[0], 'run');
+  assert.deepEqual(spec.args.slice(1, 5), ['--agent', 'developer', '--session', 'ses_x']);
+  const cmd = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'command', commandName: 'c.md', agent: 'developer' } },
+    { cwd: 'C:/p', aiBin: 'opencode' },
+  );
+  assert.ok(cmd.args.includes('--agent') && cmd.args.includes('developer'));
+});

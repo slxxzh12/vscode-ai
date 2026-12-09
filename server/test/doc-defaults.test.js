@@ -31,12 +31,12 @@ test('doc-defaults：识别 .void 配置目录与 Claude 目录', () => {
   assert.equal(r.paths.rules, path.join(root, '.claude/rules'));
 });
 
-test('doc-defaults：没识别到配置目录时回退到默认结构', () => {
+test('doc-defaults：没识别到配置目录时回退到默认结构（.opencode）', () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'docs/knowledge'), { recursive: true });
   const r = detectDocDefaults(root);
-  assert.equal(r.paths.skills, path.join(root, 'skills'));
-  assert.equal(r.paths.rules, path.join(root, 'docs/rules'));
+  assert.equal(r.paths.skills, path.join(root, '.opencode', 'skills'));
+  assert.equal(r.paths.rules, path.join(root, '.opencode', 'rules'));
   assert.equal(r.detected.skills, '');
 });
 
@@ -44,10 +44,10 @@ test('doc-defaults：create 时创建缺失的默认目录', () => {
   const root = tmpRoot();
   const r = detectDocDefaults(root, { create: true });
   assert.equal(r.failed.length, 0);
-  for (const rel of ['docs/knowledge', 'docs/version', 'docs/learn', 'docs/memory', 'skills', 'docs/rules']) {
+  for (const rel of ['docs/knowledge', 'docs/version', 'docs/learn', 'docs/memory', '.opencode/skills', '.opencode/rules', 'code']) {
     assert.ok(fs.statSync(path.join(root, rel)).isDirectory());
   }
-  assert.equal(r.created.length, 6);
+  assert.equal(r.created.length, 7);
 });
 
 test('doc-defaults：create 不重复创建已存在的目录', () => {

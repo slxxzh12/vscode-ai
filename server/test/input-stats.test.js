@@ -70,3 +70,39 @@ test('localDayKey 按本地时区输出', () => {
   assert.equal(localDayKey(tsOf(2026, 10, 19)), '2026-10-19');
   assert.equal(localDayKey(0), '');
 });
+
+test('record 记录天×会话明细；sessionId 优先、缺失回落 tabName', () => {
+  const store = createInputStats({ file: tmpFile() });
+  const ts = tsOf(2026, 10, 19);
+  store.record({ userId: 'u1', userName: 'alice', ts, chars: 3, sessionId: 's1', tabName: 'tabA', projectId: 'p1' });
+  store.record({ userId: 'u1', userName: 'alice', ts, chars: 2, sessionId: 's1', tabName: 'tabA', projectId: 'p1' });
+  store.record({ userId: 'u1', userName: 'alice', ts: tsOf(2026, 10, 20), chars: 4, tabName: 'tabB' });
+  const s = store.summary();
+  assert.equal(s.sessionDays.length, 2);
+  const a = s.sessionDays.find((x) => x.sessionId === 's1');
+  assert.deepEqual(
+    { day: a.day, tabName: a.tabName, projectId: a.projectId, messages: a.messages, chars: a.chars },
+    { day: '2026-10-19', tabName: 'tabA', projectId: 'p1', messages: 2, chars: 5 },
+  );
+  const b = s.sessionDays.find((x) => x.tabName === 'tabB');
+  assert.equal(b.sessionId, '');
+  assert.equal(b.messages, 1);
+  assert.equal(b.chars, 4);
+});
+
+test('seed 历史只累加天总计，不产生会话维度', () => {
+  const store = createInputStats({ file: tmpFile() });
+  store.seed([{ userId: '', userName: 'host', day: '2026-10-19', messages: 4, chars: 8 }]);
+  const s = store.summary();
+  assert.equal(s.days.length, 1);
+  assert.equal(s.sessionDays.length, 0);
+});
+
+test('recordMany 的 projectId 作为事件缺省', () => {
+  const store = createInputStats({ file: tmpFile() });
+  const ts = tsOf(2026, 10, 19);
+  store.recordMany({ userId: '', userName: 'host', projectId: 'px', events: [{ ts, chars: 1, sessionId: 's1' }] });
+  const r = store.summary().sessionDays[0];
+  assert.equal(r.projectId, 'px');
+  assert.equal(r.sessionId, 's1');
+});

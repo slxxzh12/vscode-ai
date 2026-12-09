@@ -100,7 +100,7 @@ async function openSeedDir() {
   }
 }
 
-// 当前目录未初始化 .void/workflows 时，一键创建并写入示例工作流/提示词，成功后自动加载
+// 当前目录未初始化 .opencode/workflows 时，一键创建并写入示例工作流/提示词，成功后自动加载
 async function initLocal() {
   if (busy.value) return;
   busy.value = true;

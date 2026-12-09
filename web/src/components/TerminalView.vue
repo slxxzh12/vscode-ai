@@ -1170,7 +1170,7 @@ function stageIcon(st: string): string { return st === 'running' ? '▶' : st ==
 watch(() => props.terminal.state.activeSessionId, () => {
   wfRun.value = null;
   wfAnchor.value = '';
-  void loadWorkflows();   // 切会话后按新会话 cwd 重新加载（含 .void/workflows）
+  void loadWorkflows();   // 切会话后按新会话 cwd 重新加载（含 .opencode/workflows）
 });
 
 // 替换型 chip 整段填入输入框；追加型 chip（编号）点击即直接发送

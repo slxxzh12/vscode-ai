@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  parseInviteLink, nextSlot, loadReportConfig, saveReportConfig, createUsageReporter,
+  parseInviteLink, nextSlot, loadReportConfig, saveReportConfig, createUsageReporter, pickVoidSessionDays,
 } from '../usage-report.js';
 
 function tmpFile() {
@@ -210,6 +210,43 @@ test('reportImage：图片识别用量上报带 source=image（本地 + 上报�
   assert.equal(wireBody.usage.sessions, 21);
   assert.equal(local[0].source, 'image');
   assert.equal(local[0].sessions, 21);
+});
+
+test('pickVoidSessionDays：按窗口过滤、按天/消息排序、字段规整', () => {
+  const nowTs = new Date(2026, 9, 19, 10, 0, 0).getTime();
+  const rows = [
+    { day: '2026-10-19', sessionId: 's1', tabName: 'a', userId: 'u', messages: 2, chars: 5, extra: 'x' },
+    { day: '2026-10-18', sessionId: 's1', tabName: 'a', messages: 5, chars: 9 },
+    { day: '2026-01-01', sessionId: 'old', messages: 9, chars: 9 },
+    { day: 'bad', messages: 1 },
+    { day: '2026-10-19', sessionId: 'zero', messages: 0, chars: 0 },
+  ];
+  const out = pickVoidSessionDays(rows, { days: 30, nowTs });
+  assert.deepEqual(out.map((r) => r.day), ['2026-10-19', '2026-10-18']);
+  assert.deepEqual(Object.keys(out[0]).sort(), ['chars', 'day', 'messages', 'projectId', 'sessionId', 'tabName', 'userId', 'userName']);
+  assert.equal(out[0].sessionId, 's1');
+  assert.equal(out[0].messages, 2);
+});
+
+test('reportNow：getVoidSessionDays 随上报体发送 voidSessionDays', async () => {
+  const file = tmpFile();
+  saveReportConfig(file, { masterUrl: 'http://h:22222', token: 'tk', days: 30 });
+  const nowTs = new Date(2026, 9, 19, 10, 0, 0).getTime();
+  let body = null;
+  const r = createUsageReporter({
+    file, identity: () => ({ machineId: 'm1' }),
+    collect: async () => ({ sessions: 1 }),
+    getVoidSessionDays: () => [
+      { day: '2026-10-19', sessionId: 's1', tabName: 'a', messages: 2, chars: 5 },
+      { day: '2026-01-01', sessionId: 'old', messages: 9 },
+    ],
+    now: () => nowTs,
+    fetchFn: async (_u, opts) => { body = JSON.parse(opts.body); return { ok: true, json: async () => ({ ok: true }) }; },
+  });
+  await r.reportNow();
+  assert.equal(body.voidSessionDays.length, 1);
+  assert.equal(body.voidSessionDays[0].sessionId, 's1');
+  assert.equal(body.voidSessionDays[0].messages, 2);
 });
 
 test('setConfig：保存配置并回读', () => {

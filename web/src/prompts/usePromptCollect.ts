@@ -82,7 +82,7 @@ export function usePromptCollect(): {
       return true;
     } catch { return false; }
   }
-  // 提示词增改落盘：服务端按会话优先写项目本地 .void/workflows，回落默认工作流目录；
+  // 提示词增改落盘：服务端按会话优先写项目本地 .opencode/workflows，回落默认工作流目录；
   // 只提交单个目标，避免全量覆盖把本地/默认工作流互相复制。
   async function remotePrompt(path: string, body: Record<string, unknown>): Promise<{ status: CollectStatus; list?: Workflow[] }> {
     try {

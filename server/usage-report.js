@@ -11,6 +11,42 @@ const DEFAULT_CONFIG = { masterUrl: '', token: '', days: 60, masterPublicKey: ''
 // 上报随附的会话清单条数上限（按最近活跃排序后截断，避免上报体过大）。
 export const MAX_SESSION_ROWS = 100;
 
+// 「黑洞」每日×会话输入明细：按最近天数窗口 + 条数上限截断。
+export const MAX_VOID_SESSION_ROWS = 500;
+
+function numOr0(v) {
+  return Math.max(0, Math.round(Number(v) || 0));
+}
+
+// 把本机「天×会话」输入明细规整成上报用最小字段集，并按窗口/上限截断。
+export function pickVoidSessionDays(rows, { days = 60, nowTs = Date.now(), maxRows = MAX_VOID_SESSION_ROWS } = {}) {
+  if (!Array.isArray(rows)) return [];
+  const win = Math.max(1, Number(days) || 60);
+  const cutoff = localDayKey(nowTs - win * DAY_MS);
+  const out = [];
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const day = String(r.day || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    if (cutoff && day < cutoff) continue;
+    const messages = numOr0(r.messages);
+    const chars = numOr0(r.chars);
+    if (!messages && !chars) continue;
+    out.push({
+      day,
+      sessionId: String(r.sessionId || ''),
+      tabName: String(r.tabName || ''),
+      projectId: String(r.projectId || ''),
+      userId: String(r.userId || ''),
+      userName: String(r.userName || ''),
+      messages,
+      chars,
+    });
+  }
+  out.sort((a, b) => b.day.localeCompare(a.day) || b.messages - a.messages || b.chars - a.chars);
+  return out.slice(0, Math.max(0, Number(maxRows) || MAX_VOID_SESSION_ROWS));
+}
+
 // 把本机会话行规整成上报用的最小字段集（只留会话名/sessionId 等展示需要的信息）。
 export function pickSessionRows(rows) {
   if (!Array.isArray(rows)) return [];
@@ -122,6 +158,7 @@ export function createUsageReporter({
   getChatDaily = null,  // () => { 'YYYY-MM-DD': 当天用户聊天消息数 }（上报前一天），与 agent stats 一起上报
   getSessions = null,   // () => 本机会话行数组（含 sessionId/tabName 等），随用量一起上报给 master
   getVoidTotals = null, // () => { messages, chars } 本应用（黑洞）自身记录的用户消息总数/字符数
+  getVoidSessionDays = null, // () => 每日×会话输入明细（黑洞口径）
   readStats = readStatsFile,     // 读采集结果文件（消费）
   refresh = refreshStatsOutput,  // 后台刷新采集文件（生产）
   fetchFn = fetch, logger = console,
@@ -148,6 +185,9 @@ export function createUsageReporter({
     const chatDaily = typeof getChatDaily === 'function' ? (getChatDaily() || {}) : {};
     const sessionRows = typeof getSessions === 'function' ? pickSessionRows(getSessions()) : null;
     const vtot = typeof getVoidTotals === 'function' ? (getVoidTotals() || {}) : null;
+    const voidSessionDays = typeof getVoidSessionDays === 'function'
+      ? pickVoidSessionDays(getVoidSessionDays(), { days: cfg.days, nowTs: now() })
+      : null;
     const voidFields = vtot && Number.isFinite(Number(vtot.messages)) && Number.isFinite(Number(vtot.chars))
       ? { voidMessages: Math.max(0, Math.round(Number(vtot.messages))), voidChars: Math.max(0, Math.round(Number(vtot.chars))) }
       : {};
@@ -187,6 +227,7 @@ export function createUsageReporter({
       host: self.host, port: self.port, usage: clean,
       ...voidFields,
       ...(sessionRows ? { sessionRows } : {}),
+      ...(voidSessionDays && voidSessionDays.length ? { voidSessionDays } : {}),
       ...(Object.keys(chatDaily).length ? { chatDaily } : {}),
     };
     try {

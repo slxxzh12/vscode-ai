@@ -4,7 +4,7 @@ import path from 'node:path';
 const CANDIDATES = {
   knowledge: ['docs/knowledge'],
   solution: ['docs/version'],
-  workflow: ['docs/learn', 'docs/workflows', '.void/workflows', 'workflow'],
+  workflow: ['docs/learn', 'docs/workflows', '.opencode/workflows', '.void/workflows', 'workflow'],
   experience: ['docs/memory'],
   skills: ['.opencode/skills', '.opencode/skill', '.claude/skills', '.void/skills', 'skills'],
   rules: ['.opencode/rules', '.opencode/rule', '.claude/rules', '.void/rules', 'docs/rules'],

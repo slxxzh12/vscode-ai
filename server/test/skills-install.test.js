@@ -166,10 +166,10 @@ test('readVoidSkills 多来源目录按 id 去重，先出现者优先', () => {
   assert.ok(fs.readFileSync(path.join(out[0].dir, 'SKILL.md'), 'utf8').includes('from-a'));
 });
 
-test('检测状态记录：写在 <baseDir>/.void/skills-checked.json，可重复读取', () => {
+test('检测状态记录：写在 <baseDir>/.opencode/skills-checked.json，可重复读取', () => {
   const base = tmp();
   assert.equal(readSkillsChecked(base), null, '初始未检测');
-  assert.equal(skillsStateFile(base), path.join(base, '.void', 'skills-checked.json'));
+  assert.equal(skillsStateFile(base), path.join(base, '.opencode', 'skills-checked.json'));
   const data = markSkillsChecked(base, { missing: 3, targets: [{ id: 'opencode', missing: 3 }] });
   assert.equal(data.missing, 3);
   const back = readSkillsChecked(base);

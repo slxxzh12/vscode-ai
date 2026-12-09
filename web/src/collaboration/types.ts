@@ -14,6 +14,16 @@ export interface CollabSessionRow {
   chars?: number;
   lastTs?: number;
 }
+export interface CollabVoidSessionDay {
+  day: string;
+  sessionId?: string;
+  tabName?: string;
+  projectId?: string;
+  userId?: string;
+  userName?: string;
+  messages?: number;
+  chars?: number;
+}
 export interface CollabUsage {
   agent: string; days: number;
   sessions?: number; messages?: number; totalCost?: number;
@@ -24,6 +34,7 @@ export interface CollabUsage {
   voidMessages?: number;
   voidChars?: number;
   sessionRows?: CollabSessionRow[];
+  voidSessionDays?: CollabVoidSessionDay[];
 }
 export interface CollabSnapshot {
   identity: CollabProfile;

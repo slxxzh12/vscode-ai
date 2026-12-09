@@ -3,6 +3,7 @@ import { parseInviteLink } from './usage-report.js';
 const MAX_BODY = 1024 * 1024;   // 上报体只放用量数字，1MB 足够
 const MAX_IMAGE_BODY = 10 * 1024 * 1024;   // 统计截图（多模态识别）上限
 const MAX_SESSION_ROWS = 100;
+const MAX_VOID_SESSION_ROWS = 500;
 
 // 上报随附的会话清单：只留展示所需字段并限条数，防过大/脏数据。
 function sanitizeSessionRows(v) {
@@ -22,6 +23,29 @@ function sanitizeSessionRows(v) {
       lastTs: Number(r && r.lastTs) || 0,
     });
     if (out.length >= MAX_SESSION_ROWS) break;
+  }
+  return out;
+}
+
+// 上报随附的「每日×会话」输入明细：字段规整 + 条数上限。
+function sanitizeVoidSessionDays(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const r of v) {
+    if (!r || typeof r !== 'object') continue;
+    const day = String((r && r.day) || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    out.push({
+      day,
+      sessionId: String((r && r.sessionId) || ''),
+      tabName: String((r && r.tabName) || ''),
+      projectId: String((r && r.projectId) || ''),
+      userId: String((r && r.userId) || ''),
+      userName: String((r && r.userName) || ''),
+      messages: Number(r && r.messages) || 0,
+      chars: Number(r && r.chars) || 0,
+    });
+    if (out.length >= MAX_VOID_SESSION_ROWS) break;
   }
   return out;
 }
@@ -84,6 +108,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         ...(Number.isFinite(Number(body.voidMessages)) ? { voidMessages: Math.max(0, Math.round(Number(body.voidMessages))) } : {}),
         ...(Number.isFinite(Number(body.voidChars)) ? { voidChars: Math.max(0, Math.round(Number(body.voidChars))) } : {}),
         ...(Array.isArray(body.sessionRows) ? { sessionRows: sanitizeSessionRows(body.sessionRows) } : {}),
+        ...(Array.isArray(body.voidSessionDays) ? { voidSessionDays: sanitizeVoidSessionDays(body.voidSessionDays) } : {}),
       });
       if (body.chatDaily && typeof body.chatDaily === 'object' && !Array.isArray(body.chatDaily)) {
         for (const [day, n] of Object.entries(body.chatDaily)) {

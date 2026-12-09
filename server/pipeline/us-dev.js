@@ -10,7 +10,7 @@ import { t } from '../i18n.js';
 import { createUsConfigStore } from './us-config.js';
 import { listUsDirs } from './us-detect.js';
 import { readEffectiveTemplate } from './us-prompt.js';
-import { DEFAULT_REQUIRED_SKILLS, validatePregate as defaultValidatePregate } from './plan-gate.js';
+import { DEFAULT_REQUIRED_SKILLS, validatePregate as defaultValidatePregate } from './doc-gate.js';
 import {
   createUsStateStore, resetBaseline, selectPending, markInterrupted,
 } from './us-state.js';
@@ -107,7 +107,7 @@ function buildGateFailureReport(us, gate, ts) {
 
 // 写失败报告；内容（除 checkedAt）不变时不重写，避免重复提交。
 function writeGateFailureReport(usDir, report) {
-  const file = path.join(usDir, 'plan-gate-failed.json');
+  const file = path.join(usDir, 'doc-gate-failed.json');
   try {
     if (fs.existsSync(file)) {
       const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -146,7 +146,7 @@ function copyTaskLog(scheduler, taskId, jobId, logPath) {
   } catch { /* best-effort */ }
 }
 
-export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd, prompt, timeoutMs, logPath, resumeSessionId }) {
+export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd, prompt, timeoutMs, logPath, resumeSessionId, agent = '' }) {
   if (!scheduler?.store || !scheduler?.queue) return { ok: false, error: 'missing-scheduler' };
   const id = await resolveAiTaskId(scheduler, us);
   const label = String(us).split(/[\\/]/).pop() || String(us);
@@ -173,7 +173,7 @@ export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd
     type: 'ai',
     // 只把代码仓作为「运行目录」，cwd 保持空：避免把 void_manifest.json 写进代码仓、也避免同目录任务冲突。
     runCwd: cwd,
-    ai: { source: 'prompt', prompt, ...(sid ? { sessionId: sid } : {}) },
+    ai: { source: 'prompt', prompt, ...(agent ? { agent } : {}), ...(sid ? { sessionId: sid } : {}) },
     schedule: AI_TASK_SCHEDULE,
     onlyLocal: true,
     maxRunMilliSecond: clampMaxRun(timeoutMs),
@@ -238,6 +238,7 @@ function makeRunAi(ctx) {
         us, planDir: solutionDir ? path.resolve(solutionDir, us) : '',
         cwd, prompt, timeoutMs: budget, logPath,
         resumeSessionId: ctx.findSessionByUs ? ctx.findSessionByUs(us, cwd) : '',
+        agent: ctx.codegenAgent || '',
       });
     }
     // 没有调度器（单测/独立调用）时回退为直接运行，避免功能不可用。
@@ -246,7 +247,7 @@ function makeRunAi(ctx) {
     fs.writeFileSync(promptFile, prompt, 'utf8');
     const r = await ctx.runner.run({
       runId: ctx.runId,
-      spec: buildSpawnSpec({ type: 'ai', ai: { source: 'prompt' } }, {
+      spec: buildSpawnSpec({ type: 'ai', ai: { source: 'prompt', ...(ctx.codegenAgent ? { agent: ctx.codegenAgent } : {}) } }, {
         cwd, aiPrompt: prompt, aiBin: ctx.aiBin, opencodeDataDir: ctx.opencodeDataDir,
         promptFilePath: promptFile, jsonFormat: true,
       }),
@@ -376,7 +377,7 @@ export function createUsDev({
     const localUser = await git.getGitUserName(codeDir);
 
     const template = readEffectiveTemplate({ dir, templateFile }).template;
-    const runAi = makeRunAi(ctx);
+    const runAi = makeRunAi({ ...ctx, codegenAgent: cfg.agent });
     const items = [];
     for (const us of pending) {
       const rev = Object.prototype.hasOwnProperty.call(revs, us) ? (revs[us] || '') : '';
@@ -393,13 +394,13 @@ export function createUsDev({
           if (wrote) {
             try {
               await commitGateReport(solutionDir, us, {
-                message: `chore(plan-gate): ${us} generation failed (${gate.reason})`,
+                message: `chore(doc-gate): ${us} generation failed (${gate.reason})`,
               });
             } catch { /* best-effort */ }
           }
           state.items[us] = {
             ...(state.items[us] || {}),
-            status: 'failed', error: `plan-gate:${gate.reason}`,
+            status: 'failed', error: `doc-gate:${gate.reason}`,
             gateBlocked: true, lastRunAt: ts, finishedAt: ts,
           };
           stateStore.write(state);

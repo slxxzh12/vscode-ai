@@ -58,10 +58,10 @@ test('us-dev 门禁：不合格不执行，写失败报告并提交', async () =
   assert.equal(r.failed, 1);
   const state = JSON.parse(fs.readFileSync(path.join(f.dir, 'us-state.json'), 'utf8'));
   assert.equal(state.items[us].status, 'failed');
-  assert.equal(state.items[us].error, 'plan-gate:gate_skills_missing:plan-eng-review');
+  assert.equal(state.items[us].error, 'doc-gate:gate_skills_missing:plan-eng-review');
   assert.equal(state.items[us].gateBlocked, true);
 
-  const reportPath = path.join(f.solution, us, 'plan-gate-failed.json');
+  const reportPath = path.join(f.solution, us, 'doc-gate-failed.json');
   assert.ok(fs.existsSync(reportPath));
   const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
   assert.equal(report.reason, 'gate_skills_missing:plan-eng-review');

@@ -3,7 +3,7 @@ name: doc_write_plan
 description: >-
   Use when turning a requirement or idea into a 方案/US plan under docs/version —
   e.g. 用户说「写需求 / 出方案 / 写方案 / 登记特性 / 建方案目录 / 把需求变成方案」时。
-  只覆盖创作与自查；方案推送前仍需 plan-gate 评审门禁。
+  只覆盖创作与自查；方案推送前仍需 doc-gate 评审门禁。
 ---
 
 # Plan Author（需求 → 方案创作）
@@ -11,7 +11,7 @@ description: >-
 ## 核心原则
 
 - **创作才用本 skill**：从一条需求产出 `docs/version/<特性>/US*/` 下的方案文档初稿并自查。
-- **推送前门禁另有其人**：写完不算通过，push 前必须走 `plan-gate`（需求设计→需求Review→`pregate.json`）。
+- **推送前门禁另有其人**：写完不算通过，push 前必须走 `doc-gate`（需求设计→需求Review→`pregate.json`）。
 - **规则事实源不搬家**：结构/评审规范以 `docs/learn/方案提交评审工作流.md` 与 `AGENTS.md` 为准；本 skill 是创作流程的自动化入口与清单，两者冲突时以 docs/AGENTS 为准。
 - **先登记特性，再建目录，再写文档**；验收清单必须与设计一一对应。
 
@@ -19,7 +19,7 @@ description: >-
 
 - 用户要把需求/想法写成方案、问「出一份方案」「写需求」。
 - 需要新建 `docs/version/<F####-特性>/<US######-YYYYMMDD-名称>/` 并落文档。
-- 不用于：纯代码修复、运行时数据、已在评审阶段的方案（那时直接 `plan-gate`）。
+- 不用于：纯代码修复、运行时数据、已在评审阶段的方案（那时直接 `doc-gate`）。
 
 ## 创作步骤（按顺序）
 
@@ -49,7 +49,7 @@ description: >-
    - 界面/交互 → `UI设计.md`（布局/组件/状态/交互/响应式/可访问性）
    - 注：`db.sql`/`api.yaml`/`安全设计.md`/`UI设计.md` 是被门禁 planHash 覆盖的分层文件；流程图放 `方案设计.md` 内（Mermaid），不另建文件。
 
-6. **自查**（见下），完成后交接 `plan-gate`。
+6. **自查**（见下），完成后交接 `doc-gate`。
 
 ## 自查清单
 
@@ -68,11 +68,11 @@ description: >-
 
 ## 生成校验 json（收尾，必做）
 
-文档写完不算完成。必须通过 `plan-gate` 跑完「需求设计 → 需求Review（问题清零）」，**再由脚本生成校验标记 `pregate.json`（禁止手写）**：
+文档写完不算完成。必须通过 `doc-gate` 跑完「需求设计 → 需求Review（问题清零）」，**再由脚本生成校验标记 `pregate.json`（禁止手写）**：
 
 ```
-node scripts/plan-gate-hash.js <US目录> --write
-node scripts/plan-gate-hash.js <US目录> --check   # 必须输出 OK
+node scripts/doc-gate-hash.js <US目录> --write
+node scripts/doc-gate-hash.js <US目录> --check   # 必须输出 OK
 ```
 
 - **写入「用标准 skill 生成」的凭据**：在同目录的 `pregate.input.json` 里，除评审 skills 外，把创作 skill 也记上，再 `--write`：
@@ -85,7 +85,7 @@ node scripts/plan-gate-hash.js <US目录> --check   # 必须输出 OK
 
 ## 交接
 
-> 文档已就绪并通过校验（`pregate.json`）。提交/push 时 `.githooks/pre-push` 会再 `--check` 校验；要 push 就说「推送方案」，走 `plan-gate` 的推送门禁。
+> 文档已就绪并通过校验（`pregate.json`）。提交/push 时 `.githooks/pre-push` 会再 `--check` 校验；要 push 就说「推送方案」，走 `doc-gate` 的推送门禁。
 
 ## 常见错误（Red Flags，出现即返工）
 
@@ -96,5 +96,5 @@ node scripts/plan-gate-hash.js <US目录> --check   # 必须输出 OK
 - 接口细节写进 `方案设计.md` 而不是 `api.yaml`；DB 写进 md 而不是 `db.sql`。
 - 只有文档、没生成 `pregate.json`（或手写/`--check` 不过）→ 方案未完成。
 - `pregate.json` 里没有 `doc_write_plan` 记录 → 无法证明是用标准 skill 生成。
-- 写完就直接 push，跳过 `plan-gate`。
+- 写完就直接 push，跳过 `doc-gate`。
 - 把真实令牌/绝对路径写进文档。

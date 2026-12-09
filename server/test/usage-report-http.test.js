@@ -48,6 +48,27 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   assert.ok(A.peers.get('slave1').receivedAt > 0);
 });
 
+test('POST /api/usage/report：voidSessionDays 规整后随快照落库', async (t) => {
+  const A = await start();
+  t.after(() => A.server.close());
+  await call(A.port, 'POST', '/api/usage/report', {
+    headers: { 'X-DF-Token': 'good' },
+    body: {
+      machineId: 'slave1',
+      usage: { sessions: 1 },
+      voidSessionDays: [
+        { day: '2026-10-19', sessionId: 's1', tabName: 'a', messages: 2, chars: 5, extra: 'drop' },
+        { day: 'bad-day', sessionId: 's2', messages: 1 },
+        'nope',
+      ],
+    },
+  });
+  const rec = A.peers.get('slave1');
+  assert.deepEqual(rec.voidSessionDays, [
+    { day: '2026-10-19', sessionId: 's1', tabName: 'a', projectId: '', userId: '', userName: '', messages: 2, chars: 5 },
+  ]);
+});
+
 test('POST /api/usage/report：错误令牌 → 403 bad-token，不落库', async (t) => {
   const A = await start();
   t.after(() => A.server.close());

@@ -1,4 +1,4 @@
-// 默认 skills 安装：把项目 <目录>/.void/skills 下的技能装到各 agent 的默认 skills 目录。
+// 默认 skills 安装：把项目 <目录>/.opencode/skills 下的技能装到各 agent 的默认 skills 目录。
 // 规则：只补缺失（目标缺少 <group>/<skill> 目录），已存在一律不覆盖；保留分组目录结构。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -143,9 +143,9 @@ export function missingSkills(targetDir, skills = []) {
   return skills.filter((s) => !isDir(path.join(targetDir, s.id)));
 }
 
-// 检测状态记录：<baseDir>/.void/skills-checked.json（本机运行状态，不入库）
+// 检测状态记录：<baseDir>/.opencode/skills-checked.json（本机运行状态，不入库）
 export function skillsStateFile(baseDir) {
-  return baseDir ? path.join(baseDir, '.void', 'skills-checked.json') : '';
+  return baseDir ? path.join(baseDir, '.opencode', 'skills-checked.json') : '';
 }
 
 export function readSkillsChecked(baseDir) {

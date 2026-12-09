@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createWorkflowStore } from '../workflow-store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SEED = path.join(ROOT, 'config', 'workflows');
+const SEED = path.join(ROOT, '.opencode', 'workflows');
 
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));
@@ -15,9 +15,9 @@ function seedWorkflows() {
   return store.readAll();
 }
 
-test('seed 配置：工作流默认顺序 需求 > 开发 > 测试 > 文档', () => {
+test('seed 配置：工作流默认顺序 需求 > 常用 > 开发 > 测试 > 文档', () => {
   const workflows = seedWorkflows();
-  assert.deepEqual(workflows.map((w) => w.label), ['需求工作流', '开发工作流', '测试工作流', '文档工作流']);
+  assert.deepEqual(workflows.map((w) => w.label), ['需求工作流', '常用工作流', '开发工作流', '测试工作流', '文档工作流']);
 });
 
 test('seed 配置：需求工作流首阶段为「需求与方案」', () => {

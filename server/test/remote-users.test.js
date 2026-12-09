@@ -55,18 +55,30 @@ test('remote users：登录校验、停用、忽略自定义令牌、删除', ()
   assert.equal(s.remove(a.id), false);
 });
 
-test('remote users：授权默认 1 天有效，过期后不能登录；可指定天数', () => {
+test('remote users：授权默认 1 小时有效，可指定小时，最长 24 小时', () => {
   const s = createRemoteUsers({ file: tmpFile() });
   const a = s.create({ username: 'alice' });
-  const day = 24 * 3600 * 1000;
+  const hour = 3600 * 1000;
   assert.ok(a.expiresAt > Date.now());
-  assert.ok(a.expiresAt <= Date.now() + day + 5000);
+  assert.ok(a.expiresAt <= Date.now() + hour + 5000);
   assert.equal(s.findByLogin('alice', a.token).id, a.id);
 
-  const week = s.create({ username: 'bob', days: 7 });
-  assert.ok(week.expiresAt > Date.now() + 6 * day);
+  const six = s.create({ username: 'bob', hours: 6 });
+  assert.ok(six.expiresAt > Date.now() + 5 * hour);
+  assert.ok(six.expiresAt <= Date.now() + 6 * hour + 5000);
 
-  // 手动改到过去 → 过期后登录/令牌校验都失效
+  const capped = s.create({ username: 'carol', hours: 999 });
+  assert.ok(capped.expiresAt <= Date.now() + 24 * hour + 5000);
+
+  // 兼容旧的 days 入参，同样收敛到最多 24 小时
+  const legacy = s.create({ username: 'dave', days: 7 });
+  assert.ok(legacy.expiresAt <= Date.now() + 24 * hour + 5000);
+
+  const updated = s.update(a.id, { hours: 2 });
+  assert.ok(updated.expiresAt > Date.now() + hour);
+  assert.ok(updated.expiresAt <= Date.now() + 2 * hour + 5000);
+
+  // 手动改到过去 → 过期后登录/令牌校验都失败
   s.update(a.id, { expiresAt: Date.now() - 1000 });
   assert.equal(s.findByLogin('alice', a.token), null);
   assert.equal(s.findByToken(a.token), null);

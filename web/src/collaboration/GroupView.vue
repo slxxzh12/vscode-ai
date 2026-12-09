@@ -94,7 +94,7 @@ async function copy(v: string) {
 interface RemoteUser { id: string; username: string; token: string; enabled: boolean; expiresAt: number; createdAt: number; updatedAt: number; lastLoginAt: number }
 const users = ref<RemoteUser[]>([]);
 const newUserName = ref('');
-const newUserDays = ref(1);
+const newUserHours = ref(1);
 const userMsg = ref('');
 function fmtExpiry(expiresAt: number): string {
   if (!expiresAt) return t('master.forever');
@@ -114,7 +114,8 @@ async function loadUsers() {
 async function addUser() {
   userMsg.value = '';
   try {
-    const r = await fetch('/api/remote/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUserName.value, days: Number(newUserDays.value) || 1 }) }).then((x) => x.json());
+    const hours = Math.min(24, Math.max(1, Math.round(Number(newUserHours.value) || 1)));
+    const r = await fetch('/api/remote/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUserName.value, hours }) }).then((x) => x.json());
     if (r.error) { userMsg.value = userErr(r.error); return; }
     newUserName.value = '';
     await loadUsers();
@@ -254,19 +255,28 @@ onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTim
           <div class="cfghint">{{ $t('remote.users_hint') }}</div>
           <div v-if="!users.length" class="empty">{{ $t('master.users_empty') }}</div>
           <div v-for="u in users" :key="u.id" class="urow">
-            <span class="uname">{{ u.username }}</span>
-            <span class="ustat" :class="{ off: !u.enabled }">{{ u.enabled ? $t('remote.user_enabled') : $t('remote.user_disabled') }}</span>
-            <span class="uexp" :class="{ off: userExpired(u) }">{{ userExpired(u) ? $t('remote.user_expired') : $t('remote.user_expires', { time: fmtExpiry(u.expiresAt) }) }}</span>
-            <input class="utoken" :value="u.token" readonly @focus="($event.target as HTMLInputElement).select()" />
-            <button class="mini" @click="copy(u.token)">{{ $t('remote.copy') }}</button>
-            <button class="mini" @click="toggleUser(u)">{{ u.enabled ? $t('remote.user_disable') : $t('remote.user_enable') }}</button>
-            <button class="mini del" @click="delUser(u)">×</button>
+            <div class="uline">
+              <span class="uname">{{ u.username }}</span>
+              <span class="ustat" :class="{ off: !u.enabled }">{{ u.enabled ? $t('remote.user_enabled') : $t('remote.user_disabled') }}</span>
+              <span class="uexp" :class="{ off: userExpired(u) }">{{ userExpired(u) ? $t('remote.user_expired') : $t('remote.user_expires', { time: fmtExpiry(u.expiresAt) }) }}</span>
+              <button class="mini del" @click="delUser(u)">×</button>
+            </div>
+            <div class="uline">
+              <span class="ulabel">{{ $t('remote.user_login_password') }}</span>
+              <input class="utoken" :value="u.token" readonly @focus="($event.target as HTMLInputElement).select()" />
+              <button class="mini" @click="copy(u.token)">{{ $t('remote.copy') }}</button>
+              <button class="mini" @click="toggleUser(u)">{{ u.enabled ? $t('remote.user_disable') : $t('remote.user_enable') }}</button>
+            </div>
           </div>
           <div class="addrow">
             <input v-model="newUserName" :placeholder="$t('remote.username')" @keyup.enter="addUser" />
-            <input v-model.number="newUserDays" type="number" min="1" class="udays" :title="$t('remote.users_days')" />
+            <label class="uhourslbl">
+              <span>{{ $t('remote.users_hours') }}</span>
+              <input v-model.number="newUserHours" type="number" min="1" max="24" class="uhours" />
+            </label>
             <button class="mini" @click="addUser">{{ $t('remote.add_user') }}</button>
           </div>
+          <div class="cfghint">{{ $t('remote.users_hours_hint') }}</div>
           <div v-if="userMsg" class="cfghint">{{ userMsg }}</div>
         </div>
 
@@ -380,14 +390,17 @@ input, select { background: var(--bg4); border: 1px solid var(--bd); color: var(
 .linkrow input { flex: 1; min-width: 0; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 4px 6px; font-size: 11px; box-sizing: border-box; }
 .linkrow button { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 11px; }
 .invitecard { border: 1px solid var(--ac); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: color-mix(in srgb, var(--ac) 8%, var(--bg2)); }
-.urow { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--bd2); flex-wrap: wrap; font-size: 12px; }
+.urow { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--bd2); font-size: 12px; }
+.uline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ulabel { flex: none; color: var(--tx5); font-size: 11px; }
 .uname { color: var(--tx1); font-weight: 600; }
 .ustat { font-size: 11px; color: var(--ac2); }
 .ustat.off { color: var(--tx6); }
 .uexp { font-size: 11px; color: var(--tx5); }
 .uexp.off { color: var(--err); }
 .utoken { flex: 1; min-width: 0; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx3); border-radius: 4px; padding: 3px 6px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; box-sizing: border-box; }
-.udays { width: 64px; flex: none; }
+.uhourslbl { display: flex; align-items: center; gap: 4px; flex: none; font-size: 11px; color: var(--tx5); }
+.uhours { width: 58px; flex: none; }
 .linkrow.big { gap: 8px; margin: 6px 0; }
 .linkrow.big input { padding: 9px 12px; font-size: 14px; border-color: var(--ac2); }
 .linkrow.big button.copybtn { background: var(--ac); color: var(--onac); border: none; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-weight: 700; min-width: 116px; cursor: pointer; }

@@ -12,7 +12,7 @@ const messages = ref<HistoryMessage[]>([]);
 const names = ref<Record<string, string>>({});
 let loadPromise: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingEvents: { ts: number; chars: number }[] = [];
+let pendingEvents: { ts: number; chars: number; sessionId?: string; tabName?: string }[] = [];
 
 function norm(x: unknown): HistoryMessage | null {
   if (typeof x === 'string') return { text: x, ts: 0 };
@@ -67,7 +67,10 @@ export function useMessageHistory() {
   async function push(text: string, opts: { sessionId?: string; tabName?: string } = {}) {
     const t = text.trim();
     if (!t) return;
-    pendingEvents.push({ ts: Date.now(), chars: t.length });
+    const ev: { ts: number; chars: number; sessionId?: string; tabName?: string } = { ts: Date.now(), chars: t.length };
+    if (opts.sessionId) ev.sessionId = opts.sessionId;
+    if (opts.tabName) ev.tabName = opts.tabName;
+    pendingEvents.push(ev);
     scheduleFlush();
     await load();
     if (messages.value[0]?.text === t) return;           // 连续重复不记录

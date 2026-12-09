@@ -5,9 +5,18 @@ import crypto from 'node:crypto';
 const MAX_USERNAME = 64;
 const MIN_TOKEN = 6;
 const MAX_TOKEN = 256;
-const DAY_MS = 24 * 60 * 60 * 1000;
-// 授权用户默认有效期：1 天（可用 create 的 days 覆盖）
-export const DEFAULT_USER_DAYS = 1;
+const HOUR_MS = 60 * 60 * 1000;
+// 授权用户默认有效期：1 小时；最长 24 小时。
+export const DEFAULT_USER_HOURS = 1;
+export const MAX_USER_HOURS = 24;
+
+function resolveHours(input = {}, fallback = DEFAULT_USER_HOURS) {
+  const hours = Number(input.hours);
+  if (Number.isFinite(hours) && hours > 0) return Math.min(MAX_USER_HOURS, Math.max(1, Math.round(hours)));
+  const days = Number(input.days);
+  if (Number.isFinite(days) && days > 0) return Math.min(MAX_USER_HOURS, Math.max(1, Math.round(days * 24)));
+  return fallback;
+}
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 function now() { return Date.now(); }
@@ -98,11 +107,10 @@ export function createRemoteUsers({ file, logger = console } = {}) {
       const token = genUserToken();
       ensureUnique(list, username, token, null);
       const ts = now();
-      const requested = Number(input.days);
-      const days = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_USER_DAYS;
+      const hours = resolveHours(input);
       const u = {
         id: crypto.randomUUID(), username, token, enabled: input.enabled !== false,
-        expiresAt: ts + days * DAY_MS, createdAt: ts, updatedAt: ts, lastLoginAt: 0,
+        expiresAt: ts + hours * HOUR_MS, createdAt: ts, updatedAt: ts, lastLoginAt: 0,
       };
       list.push(u);
       persist();
@@ -117,9 +125,10 @@ export function createRemoteUsers({ file, logger = console } = {}) {
       const token = u.token;
       ensureUnique(list, username, token, u.id);
       const ts = now();
-      const requested = Number(patch.days);
-      const expiresAt = Number.isFinite(requested) && requested > 0
-        ? ts + requested * DAY_MS
+      const hasHours = patch.hours !== undefined && Number.isFinite(Number(patch.hours)) && Number(patch.hours) > 0;
+      const hasDays = patch.days !== undefined && Number.isFinite(Number(patch.days)) && Number(patch.days) > 0;
+      const expiresAt = hasHours || hasDays
+        ? ts + resolveHours(patch) * HOUR_MS
         : (patch.expiresAt === undefined ? (u.expiresAt || 0) : (Number(patch.expiresAt) || 0));
       list[i] = {
         ...u, username, token, expiresAt,

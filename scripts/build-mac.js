@@ -249,17 +249,14 @@ function buildArch(arch, nodeBin) {
   if (fs.existsSync(path.join(ROOT, "demo_plugins"))) {
     cpDir(path.join(ROOT, "demo_plugins"), path.join(APP, "demo_plugins"));
   }
-  // 项目级技能随包发布；.void/workflows 是团队本地工作流（常用/发布等），不打进包
-  if (fs.existsSync(path.join(ROOT, ".void"))) {
-    cpDir(
-      path.join(ROOT, ".void"),
-      path.join(APP, ".void"),
-      (r) => r !== "skills-checked.json" && r !== "workflows",
-    );
+  // 项目级技能与工作流随包发布（.opencode/skills、.opencode/workflows）；skills-checked.json 是本机运行态，不打包
+  for (const sub of ["skills", "workflows"]) {
+    const from = path.join(ROOT, ".opencode", sub);
+    if (fs.existsSync(from)) cpDir(from, path.join(APP, ".opencode", sub), (r) => r !== "skills-checked.json");
   }
   // .opencode/agent 随包发布（document / developer 等自定义 agent）
-  if (fs.existsSync(path.join(ROOT, ".opencode", "agent"))) {
-    cpDir(path.join(ROOT, ".opencode", "agent"), path.join(APP, ".opencode", "agent"));
+  if (fs.existsSync(path.join(ROOT, ".opencode", "agents"))) {
+    cpDir(path.join(ROOT, ".opencode", "agents"), path.join(APP, ".opencode", "agents"));
   }
 
   // 运行时依赖（真实拷贝）：node-pty 只保留目标架构的预编译，ws 与 shared 全量
@@ -325,10 +322,12 @@ function buildArch(arch, nodeBin) {
     check(fs.existsSync(p), "missing " + rel);
     console.log("[build-mac]   ok " + label + "  (" + rel + ")");
   }
-  // 项目级技能：源仓有 .void/skills 时必须打进包，否则首次启动检测不到
-  if (fs.existsSync(path.join(ROOT, ".void", "skills"))) {
-    check(fs.existsSync(path.join(APP, ".void", "skills")), "missing .void/skills");
-    console.log("[build-mac]   ok skills  (.void/skills)");
+  // 项目级技能/工作流：源仓有 .opencode/{skills,workflows} 时必须打进包，否则首次启动检测不到
+  for (const [sub, label] of [["skills", "skills"], ["workflows", "workflows"], ["agents", "agents"]]) {
+    if (fs.existsSync(path.join(ROOT, ".opencode", sub))) {
+      check(fs.existsSync(path.join(APP, ".opencode", sub)), "missing .opencode/" + sub);
+      console.log("[build-mac]   ok " + label + "  (.opencode/" + sub + ")");
+    }
   }
   if (fs.existsSync(path.join(ROOT, "demo_ppt"))) {
     check(fs.existsSync(path.join(APP, "demo_ppt")), "missing demo_ppt/");

@@ -9,7 +9,6 @@ import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
-import UsageTrendChart from './UsageTrendChart.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
 
@@ -23,9 +22,10 @@ interface StatUser { userId: string; userName: string; messages: number; chars: 
 interface StatSession { userId: string; userName: string; projectId: string; sessionId: string; tabName: string; messages: number; chars: number; firstTs: number; lastTs: number }
 interface StatMonth { userId: string; userName: string; month: string; messages: number; chars: number }
 interface StatDay { userId: string; userName: string; day: string; messages: number; chars: number }
-interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[] }
+interface StatVoidSessionDay { userId: string; userName: string; day: string; sessionId: string; tabName: string; projectId: string; messages: number; chars: number }
+interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[] }
 
-const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [] };
+const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [] };
 const { isDark } = useTheme();
 const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
@@ -181,6 +181,43 @@ const allSessions = computed<SessionView[]>(() => {
 // 会话汇总按时间范围过滤（按最后活跃时间）
 const filteredSessions = computed(() => allSessions.value.filter((s) => (Number(s.lastTs) || 0) >= startTs.value));
 
+// 每日×会话输入明细（黑洞口径）：本机 stats + 各成员 peer 合并，跟随时间范围筛选。
+interface VoidSessionRow {
+  key: string; day: string; machineId: string; machine: string;
+  userId: string; userName: string; sessionId: string; tabName: string; projectId: string;
+  messages: number; chars: number;
+}
+const voidSessionRows = computed<VoidSessionRow[]>(() => {
+  const own = ownMachineId.value;
+  const rows: VoidSessionRow[] = [];
+  const push = (r: Partial<StatVoidSessionDay>, machineId: string, machine: string) => {
+    if (!r || !r.day) return;
+    const day = r.day;
+    const sessionId = String(r.sessionId || '');
+    const tabName = String(r.tabName || '');
+    const userId = String(r.userId || '');
+    const messages = Number(r.messages) || 0;
+    const chars = Number(r.chars) || 0;
+    if (!messages && !chars) return;
+    rows.push({
+      key: `${machineId}|${userId}|${sessionId}|${tabName}|${day}`,
+      day, machineId, machine,
+      userId, userName: String(r.userName || ''),
+      sessionId, tabName, projectId: String(r.projectId || ''),
+      messages, chars,
+    });
+  };
+  for (const r of stats.value.voidSessionDays || []) push(r, own, t('master.this_machine'));
+  for (const [mid, peer] of Object.entries(usagePeers.value)) {
+    if (!mid || mid === own) continue;
+    const label = peer.username || peer.employeeId || mid;
+    for (const r of peer.voidSessionDays || []) push(r, mid, label);
+  }
+  return rows
+    .filter((r) => r.day >= startDayStr.value)
+    .sort((a, b) => b.day.localeCompare(a.day) || b.messages - a.messages || a.machine.localeCompare(b.machine));
+});
+
 const monthList = computed(() => {
   const set = new Set(stats.value.months.filter((m) => m.month && m.month >= startMonthStr.value).map((m) => m.month));
   return [...set].sort().reverse().slice(0, 12);
@@ -305,11 +342,6 @@ function buildReport(): string {
     </section>
 
     <section class="box">
-      <h4>{{ $t('master.machine_trend_title') }}</h4>
-      <UsageTrendChart :collab="collab" :peers="usagePeers" :days="rangeDays" />
-    </section>
-
-    <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>
       <div class="hint">{{ $t('master.monthly_hint') }}</div>
       <div v-if="!monthList.length" class="hint">{{ $t('master.no_months') }}</div>
@@ -363,6 +395,34 @@ function buildReport(): string {
               <td>{{ s.messages }}</td>
               <td>{{ s.chars }}</td>
               <td>{{ fmtTime(s.lastTs) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="box">
+      <h4>{{ $t('master.input_sessions_title') }}</h4>
+      <div class="hint">{{ $t('master.input_sessions_hint') }}</div>
+      <div v-if="!voidSessionRows.length" class="hint">{{ $t('master.no_void_sessions') }}</div>
+      <div v-else class="scroll">
+        <table class="tbl">
+          <thead><tr>
+            <th>{{ $t('master.col_day') }}</th>
+            <th>{{ $t('usage.machine') }}</th>
+            <th>{{ $t('master.col_user') }}</th>
+            <th>{{ $t('master.col_session') }}</th>
+            <th>{{ $t('master.col_messages') }}</th>
+            <th>{{ $t('master.col_chars') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in voidSessionRows" :key="r.key">
+              <td>{{ r.day }}</td>
+              <td>{{ r.machine }}</td>
+              <td>{{ nameOf(r.userId, r.userName) }}</td>
+              <td :title="r.projectId || ''">{{ r.tabName || r.sessionId || $t('master.unbound_session') }}</td>
+              <td>{{ r.messages }}</td>
+              <td>{{ r.chars }}</td>
             </tr>
           </tbody>
         </table>

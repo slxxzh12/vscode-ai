@@ -68,8 +68,8 @@ export async function changedUsSince(dir, baseCommit) {
   for (const raw of String(out || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line === '__C__') continue;
-    // void.done 是进展标记、plan-gate-failed.json 是门禁失败报告，都不算方案内容变更，避免写完又被扫描重复触发
-    if (/(^|\/)(void\.done|plan-gate-failed\.json)$/i.test(line)) continue;
+    // void.done 是进展标记、doc-gate-failed.json 是门禁失败报告，都不算方案内容变更，避免写完又被扫描重复触发
+    if (/(^|\/)(void\.done|doc-gate-failed\.json)$/i.test(line)) continue;
     const ref = usRefOfPath(line);
     if (!ref || seen.has(ref)) continue;
     if (!fs.existsSync(path.join(dir, ref))) continue;
@@ -140,8 +140,8 @@ export async function commitFile(dir, { rel, message = '' } = {}) {
   }
 }
 
-// 提交门禁失败报告（方案仓 US 目录下的 plan-gate-failed.json），best-effort、不直推 master。
+// 提交门禁失败报告（方案仓 US 目录下的 doc-gate-failed.json），best-effort、不直推 master。
 export async function commitGateReport(dir, us, { message = '' } = {}) {
-  const rel = `${String(us).replace(/\\/g, '/')}/plan-gate-failed.json`;
-  return commitFile(dir, { rel, message: message || `chore(plan-gate): ${us} generation failed` });
+  const rel = `${String(us).replace(/\\/g, '/')}/doc-gate-failed.json`;
+  return commitFile(dir, { rel, message: message || `chore(doc-gate): ${us} generation failed` });
 }

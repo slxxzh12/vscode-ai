@@ -65,7 +65,7 @@ import { createScheduler } from './scheduler/index.js';
 import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
-import { localWorkflowDir, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
@@ -75,6 +75,7 @@ import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
 import { createInputStats } from './input-stats.js';
+import { installAgentAssetsAtStartup } from './agent-assets-install.js';
 import { dataHome, instanceName, instanceSeedDir, instanceFpRoot } from './data-home.js';
 import { APP_DIR, resolvePort, validPort, writePortFile, writeRuntimePort, readPortFile } from './port-file.js';
 import { seedPlugins } from './relay-plugins.js';
@@ -117,7 +118,7 @@ const notice = createNotice();
 const upgradeChecker = createUpgradeChecker({ currentVersion: VERSION });
 let configFile = resolveActiveConfigFile(APP_DIR, resolvePort());
 // 包内自带的默认工作流目录（种子）：只读展示 / 恢复默认的来源，避免多处内联路径漂移
-const WORKFLOW_SEED_DIR = path.join(__dirname, '..', 'config', 'workflows');
+const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
 let BOOT_CFG = loadDevflowConfig(configFile);
 const HOST = resolveBindHost({ masterOn: isInviteActive(loadInvite(portPaths(resolvePort()).inviteFile)), envHost: process.env.DEVFLOW_HOST });
 const PORT = resolvePort();
@@ -314,20 +315,20 @@ const broadcastNginx = (ev) => {
 };
 
 // ---- 由档案路径构建所有数据模块（不监听端口、不建 gateway）----
-// 当前会话目录（<cwd>/.void/workflows）与服务启动目录（process.cwd()/.void/workflows）
-// 的项目级工作流，合并进系统默认（同名以本地为准），本地优先排在最前；只读、不写盘。
+// 项目级工作流：会话目录与服务启动目录下，同时读取 .opencode/workflows 与 .void/workflows
+// （.opencode 优先、打包只带它），合并进系统默认（同名以本地为准），本地优先排在最前；只读、不写盘。
 function workflowsForSession(ws, sessionId, logger = console) {
   const base = ws?.workflowStore?.readAll() || [];
   const dirs = [];
   if (sessionId) {
     const session = ws?.sessionManager?.get(sessionId);
-    if (session && session.cwd) dirs.push(localWorkflowDir(session.cwd));
+    if (session && session.cwd) dirs.push(...localWorkflowDirs(session.cwd));
   }
-  dirs.push(localWorkflowDir(process.cwd()));
+  dirs.push(...localWorkflowDirs(process.cwd()));
   return mergeLocalWorkflows(base, dirs, logger);
 }
 
-// 工作流目录展示：优先用户项目内的 .void/workflows（打包后即包内工作目录），没有再回落到数据目录
+// 工作流目录展示：优先用户项目内的 .opencode/workflows（打包后即包内工作目录），没有再回落到数据目录
 function localWorkflowRoot(ws, sessionId) {
   const dirs = [];
   if (sessionId) {
@@ -355,7 +356,7 @@ function workflowInitBaseDir(ws, sessionId) {
   return process.cwd();
 }
 
-// 在 <base>/.void/workflows 幂等初始化一个示例工作流（含示例提示词）。
+// 在 <base>/.opencode/workflows 幂等初始化一个示例工作流（含示例提示词）。
 // 目录已存在且有工作流时不覆盖、不重复；否则创建目录并写入示例。
 function initLocalWorkflows(ws, sessionId) {
   const base = workflowInitBaseDir(ws, sessionId);
@@ -375,7 +376,7 @@ function initLocalWorkflows(ws, sessionId) {
   return { root: dir, workflows: readWorkflowsDir(dir, log) };
 }
 
-// 编辑器操作 .void/workflows：只读源仍是同一目录，写操作（删除/移动/恢复默认）落在这里；
+// 编辑器操作 .opencode/workflows：只读源仍是同一目录，写操作（删除/移动/恢复默认）落在这里；
 // seed=false 避免打开编辑器时把默认工作流灌进 .void。
 const localWorkflowStores = new Map();
 function editorWorkflowStore(ws, sessionId, local) {
@@ -395,7 +396,7 @@ function editorWorkflowStore(ws, sessionId, local) {
   return store;
 }
 
-// 提示词增改落点：优先当前项目本地 .void/workflows（前端展示的本地工作流优先于默认工作流），
+// 提示词增改落点：优先当前项目本地 .opencode/workflows（前端展示的本地工作流优先于默认工作流），
 // 本地找不到该工作流/阶段时回落到数据目录里的默认工作流。同名本地工作流会覆盖默认内容，
 // 而合并列表保留默认 id，所以除 id 外还要按 label 匹配一次。
 function promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId }) {
@@ -409,14 +410,14 @@ function promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId }
   return store ? { store, workflowId: hit.workflowId } : null;
 }
 
-// 项目级 skills 来源：会话 cwd 与服务启动目录下的 .void/skills
+// 项目级 skills 来源：会话 cwd 与服务启动目录下的 .opencode/skills
 function skillsSourceDirs(ws, sessionId) {
   const dirs = [];
   if (sessionId) {
     const session = ws?.sessionManager?.get(sessionId);
-    if (session && session.cwd) dirs.push(path.join(session.cwd, '.void', 'skills'));
+    if (session && session.cwd) dirs.push(path.join(session.cwd, '.opencode', 'skills'));
   }
-  dirs.push(path.join(process.cwd(), '.void', 'skills'));
+  dirs.push(path.join(process.cwd(), '.opencode', 'skills'));
   return dirs;
 }
 
@@ -425,9 +426,9 @@ function configuredSkillTargets() {
   return skillTargets(loadDevflowConfig(configFile).agents.list || []);
 }
 
-// 启动时自动补缺失：不依赖浏览器打开，服务一起来就按启动目录的 .void/skills 补齐
+// 启动时自动补缺失：不依赖浏览器打开，服务一起来就按启动目录的 .opencode/skills 补齐
 function autoInstallSkillsAtStartup() {
-  const sourceDirs = [path.join(process.cwd(), '.void', 'skills')];
+  const sourceDirs = [path.join(process.cwd(), '.opencode', 'skills')];
   const targets = configuredSkillTargets();
   try {
     const r = autoInstallMissingSkills({ sourceDirs, targets, logger: log });
@@ -435,6 +436,13 @@ function autoInstallSkillsAtStartup() {
     if (r.status.missing) log.warn(`skills still missing after auto-install: ${r.status.missing}`);
   } catch (e) {
     log.warn('skills auto-install failed', (e && e.message) || e);
+  }
+  // 把 skills/workflows/agents 装进已存在的 opencode / Claude Code 目录，保证 agent 启动即加载
+  try {
+    const r = installAgentAssetsAtStartup({ sourceRoot: process.cwd(), logger: log });
+    if (r && r.installed) log.info(`agent assets installed: ${r.installed}`);
+  } catch (e) {
+    log.warn('agent assets install failed', (e && e.message) || e);
   }
 }
 
@@ -454,7 +462,7 @@ function buildWorkspace({ paths, port }) {
   const downloadStore = createDownloadStore({ file: usageDbFile, logger: log });
   const syncStore = createSyncStore({ file: usageDbFile, logger: log });
   const workflowSeedStore = createWorkflowSeedStore({ file: usageDbFile, logger: log });
-  // 工作流改为每端口一个目录、单文件存一条；首次启动从包内 config/workflows 复制种子
+  // 工作流改为每端口一个目录、单文件存一条；首次启动从包内 .opencode/workflows 复制种子
   const workflowStore = createWorkflowStore({ dir: paths.workflowsDir, configFile, seedDir: WORKFLOW_SEED_DIR, seedStore: workflowSeedStore, logger: log });
   workflowStore.migrateFromConfigXml();
   if (!workflowStore.readAll().length) workflowStore.writeAll(fallbackWorkflows());
@@ -652,6 +660,7 @@ function buildWorkspace({ paths, port }) {
       sessions: base.sessions,
       months: hasExact ? exact.months : base.months,
       days: hasExact ? exact.days : base.days,
+      voidSessionDays: exact.sessionDays || [],
     };
   }
   function chatDailyCounts() {
@@ -812,6 +821,7 @@ function buildWorkspace({ paths, port }) {
     getChatDaily: () => chatDailyCounts(),
     getSessions: () => historyStats().sessions,
     getVoidTotals: () => { const tt = historyStats().totals; return { messages: tt.messages, chars: tt.chars }; },
+    getVoidSessionDays: () => historyStats().voidSessionDays,
     onCollected: (u) => saveProbe(paths.usageProbeFile, toProbeRecord(u)),
   });
   const usageMount = createUsageMount({
@@ -1237,7 +1247,7 @@ const server = http.createServer(async (req, res) => {
     const targets = configuredSkillTargets();
     const startup = url.searchParams.get('startup') === '1';
     // 启动检测后自动补齐缺失技能（含 opencode、claudecode、codeagent 等已配置 agent）；
-    // 只补缺失、不覆盖已有，安装结果记录到 <当前目录>/.void/skills-checked.json。
+    // 只补缺失、不覆盖已有，安装结果记录到 <当前目录>/.opencode/skills-checked.json。
     let status = startup
       ? autoInstallMissingSkills({ sourceDirs, targets, logger: log }).status
       : skillsStatus({ sourceDirs, targets });
@@ -1396,7 +1406,7 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
       try {
-        // 仅在服务端解析出的 <base>/.void/workflows 下写文件，拒绝前端传入的绝对路径
+        // 仅在服务端解析出的 <base>/.opencode/workflows 下写文件，拒绝前端传入的绝对路径
         const result = initLocalWorkflows(ws, sessionId);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, root: result.root, workflows: result.workflows }));
@@ -1602,7 +1612,7 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       try {
-        const item = remoteUsers.create({ username: body.username, days: body.days });
+        const item = remoteUsers.create({ username: body.username, hours: body.hours, days: body.days });
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ item }));
       } catch (e) {
@@ -1850,7 +1860,7 @@ const server = http.createServer(async (req, res) => {
       const ru = remoteUserOf(req);
       const uid = ru?.id || '';
       if (Array.isArray(body.events)) {
-        ws.inputStats?.recordMany({ userId: uid, userName: ru?.username || '', events: body.events });
+        ws.inputStats?.recordMany({ userId: uid, userName: ru?.username || '', projectId, events: body.events });
       }
       let messages;
       if (typeof body.append === 'string') messages = appendHistory(ws.historyFileFor(projectId, uid), body.append);

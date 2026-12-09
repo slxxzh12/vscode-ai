@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkflowStore } from '../workflow-store.js';
-import { localWorkflowDir, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from '../workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from '../workflow-local.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'df-wflocal-')); }
 
@@ -13,9 +13,32 @@ function makeWorkflow(dir, id, label, prompts = ['p']) {
   store.writeAll([{ id, label, stages: [{ id: 's', label: 'S', group: 'G', prompts }] }]);
 }
 
-test('localWorkflowDir 拼接 <目录>/.void/workflows', () => {
-  assert.equal(localWorkflowDir(path.join('a', 'b')), path.join('a', 'b', '.void', 'workflows'));
+test('localWorkflowDir 拼接 <目录>/.opencode/workflows', () => {
+  assert.equal(localWorkflowDir(path.join('a', 'b')), path.join('a', 'b', '.opencode', 'workflows'));
   assert.equal(localWorkflowDir(''), '');
+});
+
+test('localWorkflowDirs 覆盖 .opencode 与 .void 两处，.opencode 在前', () => {
+  const base = path.join('a', 'b');
+  assert.deepEqual(localWorkflowDirs(base), [
+    path.join(base, '.opencode', 'workflows'),
+    path.join(base, '.void', 'workflows'),
+  ]);
+  assert.deepEqual(localWorkflowDirs(''), []);
+});
+
+test('readLocalWorkflows 同时读 .opencode/.void，同名时 .opencode 优先', () => {
+  const base = tmp();
+  const oc = path.join(base, '.opencode', 'workflows');
+  const vd = path.join(base, '.void', 'workflows');
+  makeWorkflow(oc, '100_A', 'A', ['from-opencode']);
+  createWorkflowStore({ dir: vd }).writeAll([
+    { id: '200_B', label: 'B', stages: [{ id: 's', label: 'S', group: 'G', prompts: ['from-void'] }] },
+    { id: '300_A', label: 'A', stages: [{ id: 's', label: 'S', group: 'G', prompts: ['from-void-old'] }] },
+  ]);
+  const out = readLocalWorkflows(localWorkflowDirs(base));
+  assert.deepEqual(out.map((w) => w.label).sort(), ['A', 'B']);
+  assert.deepEqual(out.find((w) => w.label === 'A').stages[0].prompts, ['from-opencode']);
 });
 
 test('readLocalWorkflows 按目录顺序读取并按 label 去重', () => {
