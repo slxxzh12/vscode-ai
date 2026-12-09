@@ -5,11 +5,34 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 $job = Get-Content -LiteralPath $Job -Raw -Encoding UTF8 | ConvertFrom-Json
 $jobDir = Split-Path -Parent $Job
 $resultFile = Join-Path $jobDir 'result.json'
+$progressFile = Join-Path $jobDir 'progress.json'
 
 $script:removed = 0
 $script:bytes = [long]0
 $script:skipped = 0
 $script:failed = New-Object System.Collections.ArrayList
+$script:total = [int]$job.totalFiles
+$script:totalBytes = [long]$job.totalBytes
+$script:current = ''
+$script:lastProgress = [DateTime]::MinValue
+
+function Write-ProgressSnapshot() {
+  $data = @{
+    removed = $script:removed; bytes = $script:bytes; skipped = $script:skipped;
+    total = $script:total; totalBytes = $script:totalBytes; current = $script:current;
+    updatedAt = (Get-Date).ToString('o')
+  }
+  try {
+    [IO.File]::WriteAllText($progressFile, ($data | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
+}
+
+function Maybe-Progress() {
+  if ($script:lastProgress -eq [DateTime]::MinValue -or ((Get-Date) - $script:lastProgress).TotalSeconds -ge 5) {
+    $script:lastProgress = Get-Date
+    Write-ProgressSnapshot
+  }
+}
 
 function Get-Reason($err) {
   if ($err -is [System.UnauthorizedAccessException]) { return 'denied' }
@@ -57,6 +80,8 @@ function Measure-Path([string]$p) {
 }
 
 function Remove-One([string]$p, [bool]$isDir, $target) {
+  $script:current = $p
+  Maybe-Progress
   if (Test-Excluded $p) { $script:skipped += 1; return }
   if (-not (Test-Allowed $p $target)) { $script:skipped += 1; return }
   $size = Measure-Path $p
@@ -70,6 +95,7 @@ function Remove-One([string]$p, [bool]$isDir, $target) {
     }
     $script:removed += 1
     $script:bytes += $size
+    Maybe-Progress
   } catch {
     [void]$script:failed.Add(@{ path = $p; reason = (Get-Reason $_.Exception) })
   }
@@ -94,7 +120,10 @@ function Remove-Tree([string]$dir, $target) {
 }
 
 try {
+  Write-ProgressSnapshot
   foreach ($cat in $job.categories) {
+    $script:current = [string]$cat.id
+    Maybe-Progress
     $minAge = 0
     if ($null -ne $cat.minAgeDays) { $minAge = [double]$cat.minAgeDays }
     $cutoff = (Get-Date).AddDays(-$minAge)
@@ -150,11 +179,13 @@ try {
   $result = @{
     status = 'done'; removed = $script:removed; bytes = $script:bytes; skipped = $script:skipped;
     failed = @($script:failed); mode = $job.mode; elevated = [bool]$job.elevated;
+    total = $script:total; totalBytes = $script:totalBytes
   }
 } catch {
   $result = @{
     status = 'error'; removed = $script:removed; bytes = $script:bytes; skipped = $script:skipped;
-    failed = @($script:failed); mode = $job.mode; elevated = [bool]$job.elevated; error = [string]$_.Exception.Message
+    failed = @($script:failed); mode = $job.mode; elevated = [bool]$job.elevated; error = [string]$_.Exception.Message;
+    total = $script:total; totalBytes = $script:totalBytes
   }
 }
 

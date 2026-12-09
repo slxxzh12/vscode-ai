@@ -1599,6 +1599,8 @@ export const messages = {
   'diskclean.status.error': '失败',
   'diskclean.truncated': '已截断',
   'diskclean.progress': '{done}/{total} 类',
+  'diskclean.cleaning_progress': '正在清理：已删除 {removed} 项 · 释放 {size}',
+  'diskclean.cleaning_total': '扫描结果共 {files} 个文件（{size}）',
   'diskclean.need_select': '请至少勾选一个类别',
   'diskclean.confirm_title': '确认清理',
   'diskclean.confirm_body': '将清理 {count} 类，预计释放 {size}，删除方式：{mode}。',

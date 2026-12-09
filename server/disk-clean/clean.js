@@ -48,6 +48,8 @@ export function createDiskCleanCleaner({
       mode: permanent ? 'permanent' : 'recycle',
       elevated: cats.some((c) => c.needsAdmin),
       exclusions: scan.exclusions || { dirs: [], patterns: [] },
+      totalFiles: cats.reduce((s, c) => s + (Number(c.files) || 0), 0),
+      totalBytes: cats.reduce((s, c) => s + (Number(c.bytes) || 0), 0),
       categories: cats.map((c) => ({
         id: c.id,
         minAgeDays: c.minAgeDays || 0,
@@ -97,6 +99,11 @@ export function createDiskCleanCleaner({
         return { ...result, jobId };
       }
     } catch { /* not ready */ }
+    // 清理进行中：返回 helper 每 5 秒写入的进度快照
+    try {
+      const progress = JSON.parse(fs.readFileSync(path.join(state.dir, 'progress.json'), 'utf8'));
+      return { ...progress, status: 'running', jobId, elevated: state.elevated, categoryIds: state.categoryIds };
+    } catch { /* no progress yet */ }
     if (state.childExit === 2 && !fs.existsSync(resultFile)) return { status: 'cancelled', jobId };
     if (state.childExit !== null && state.childExit !== 0 && !fs.existsSync(resultFile)) {
       return { status: 'error', jobId, error: `helper exit ${state.childExit}` };

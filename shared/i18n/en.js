@@ -1599,6 +1599,8 @@ export const messages = {
   'diskclean.status.error': 'Failed',
   'diskclean.truncated': 'truncated',
   'diskclean.progress': '{done}/{total} categories',
+  'diskclean.cleaning_progress': 'Cleaning: {removed} items removed · {size} freed',
+  'diskclean.cleaning_total': 'Scan found {files} files ({size})',
   'diskclean.need_select': 'Select at least one category',
   'diskclean.confirm_title': 'Confirm cleanup',
   'diskclean.confirm_body': 'Clean {count} categories, about {size}, method: {mode}.',

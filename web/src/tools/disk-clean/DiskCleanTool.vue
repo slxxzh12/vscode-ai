@@ -4,6 +4,7 @@ import { t } from '../../i18n';
 import { useProjects } from '../../useProjects';
 import { useDiskClean } from './useDiskClean';
 import { formatBytes } from './selection';
+import RunningSpinner from '../../components/RunningSpinner.vue';
 import type { DiskSettings } from './types';
 
 const dc = useDiskClean();
@@ -30,6 +31,8 @@ const groups = computed(() => {
 const totalCats = computed(() => dc.scan.value?.categories.length || 0);
 const doneCats = computed(() => (dc.scan.value?.categories || []).filter((c) => c.status === 'done' || c.status === 'error').length);
 const selectedCats = computed(() => (dc.scan.value?.categories || []).filter((c) => dc.selected.value.has(c.id)));
+const scanTotalFiles = computed(() => selectedCats.value.reduce((s, c) => s + (Number(c.files) || 0), 0));
+const scanTotalBytes = computed(() => selectedCats.value.reduce((s, c) => s + (Number(c.bytes) || 0), 0));
 const riskyCats = computed(() => selectedCats.value.filter((c) => c.risk === 'risky'));
 const errorText = computed(() => {
   const e = dc.error.value;
@@ -90,8 +93,9 @@ function openConfirm() { if (dc.canClean.value) showConfirm.value = true; }
 
 async function runClean() {
   showConfirm.value = false;
-  await dc.clean();
+  dc.result.value = { status: 'running', removed: 0, bytes: 0, total: scanTotalFiles.value, totalBytes: scanTotalBytes.value };
   showResult.value = true;
+  await dc.clean();
   overview.value = await fetch('/api/disk-clean/overview').then((r) => r.json()).catch(() => overview.value);
 }
 </script>
@@ -115,6 +119,7 @@ async function runClean() {
       <button class="btn" :disabled="!dc.canClean.value" @click="openConfirm">{{ $t('diskclean.clean') }}</button>
       <button class="btn" @click="openSettings">{{ $t('diskclean.settings') }}</button>
       <span v-if="dc.phase.value === 'scanning'" class="progress">{{ $t('diskclean.progress', { done: doneCats, total: totalCats }) }}</span>
+      <span v-else-if="dc.phase.value === 'cleaning'" class="progress">{{ $t('diskclean.cleaning_progress', { removed: dc.result.value?.removed || 0, total: dc.result.value?.total ?? scanTotalFiles, size: formatBytes(dc.result.value?.bytes || 0) }) }}</span>
     </div>
 
     <div v-if="errorText" class="err">{{ errorText }}</div>
@@ -198,6 +203,21 @@ async function runClean() {
       <div class="dlg">
         <div class="dlg-title">{{ $t('diskclean.result_title') }}</div>
         <div v-if="dc.result.value?.status === 'cancelled'" class="body">{{ $t('diskclean.cancelled') }}</div>
+        <template v-else-if="dc.result.value?.status === 'running'">
+          <div class="body progress-line">
+            <RunningSpinner />
+            <span>{{ $t('diskclean.cleaning_progress', {
+              removed: dc.result.value.removed || 0,
+              total: dc.result.value.total ?? scanTotalFiles,
+              size: formatBytes(dc.result.value.bytes || 0),
+            }) }}</span>
+          </div>
+          <div class="hint">{{ $t('diskclean.cleaning_total', {
+            files: dc.result.value.total ?? scanTotalFiles,
+            size: formatBytes(dc.result.value.totalBytes ?? scanTotalBytes),
+          }) }}</div>
+          <div v-if="dc.result.value.current" class="hint path" :title="dc.result.value.current">{{ dc.result.value.current }}</div>
+        </template>
         <template v-else-if="dc.result.value">
           <div class="body">
             {{ $t('diskclean.result_summary', {
@@ -245,6 +265,8 @@ async function runClean() {
 .btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
 .btn:disabled { opacity: .5; cursor: default; }
 .progress { font-size: 12px; color: var(--tx3); }
+.progress-line { display: flex; align-items: center; gap: 8px; }
+.path { word-break: break-all; font-family: ui-monospace, Consolas, monospace; }
 .err { color: var(--err); font-size: 12px; }
 .groups { display: flex; flex-direction: column; gap: 10px; max-width: 1000px; }
 .group { border: 1px solid var(--bd2); border-radius: 6px; overflow: hidden; }

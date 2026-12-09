@@ -32,6 +32,10 @@ export interface DiskCleanResult {
   removed?: number;
   bytes?: number;
   skipped?: number;
+  total?: number;
+  totalBytes?: number;
+  current?: string;
+  updatedAt?: string;
   failed?: Array<{ path: string; reason: string }>;
   mode?: 'recycle' | 'permanent';
   elevated?: boolean;
