@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { providersFromConfig, addablePresets, buildProviders, modelOptions, type ConfiguredProvider } from './llmPresets';
+import { providersFromConfig, presetOptions, buildProviders, modelOptions, type ConfiguredProvider } from './llmPresets';
 
 describe('llmPresets helpers', () => {
   it('providersFromConfig 回显预设与自定义 provider', () => {
@@ -39,11 +39,12 @@ describe('llmPresets helpers', () => {
     expect(providersFromConfig(null)).toEqual([]);
   });
 
-  it('addablePresets 排除已配置', () => {
+  it('presetOptions 列出全部预设并标注已配置项', () => {
     const list = providersFromConfig({ provider: { deepseek: {} } });
-    const ids = addablePresets(list).map((p) => p.id);
-    expect(ids).not.toContain('deepseek');
-    expect(ids).toContain('glm');
+    const opts = presetOptions(list);
+    expect(opts.map((o) => o.id)).toEqual(['deepseek', 'glm', 'qwen', 'minimax']);
+    expect(opts.find((o) => o.id === 'deepseek')!.added).toBe(true);
+    expect(opts.find((o) => o.id === 'glm')!.added).toBe(false);
   });
 
   it('buildProviders 合并勾选与手填、去重去空', () => {

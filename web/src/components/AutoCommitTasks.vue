@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import * as echarts from 'echarts/core';
+import { BarChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { loadPipelineState, type PipelineState } from '../pipeline';
 import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
+import { useTheme } from '../theme';
+import { t } from '../i18n';
+
+echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const props = defineProps<{ compact?: boolean }>();
 
@@ -20,6 +28,7 @@ const tasks = computed(() => {
         us,
         commit: String(it.commit || ''),
         branch: String(it.branch || ''),
+        author: String(it.docAuthor || '').trim(),
         at,
         atText: at ? new Date(at).toLocaleString() : '',
         jobId: String(it.lastJobId || ''),
@@ -27,6 +36,70 @@ const tasks = computed(() => {
     })
     .sort((a, b) => b.at - a.at);
 });
+
+// 按触发人（方案目录最近提交作者 docAuthor）分组统计
+interface AuthorRow {
+  author: string;
+  count: number;
+  lastAt: number;
+  us: { us: string; commit: string; jobId: string }[];
+}
+const authorRows = computed<AuthorRow[]>(() => {
+  const map = new Map<string, AuthorRow>();
+  for (const it of tasks.value) {
+    const key = it.author || '';
+    let row = map.get(key);
+    if (!row) { row = { author: key, count: 0, lastAt: 0, us: [] }; map.set(key, row); }
+    row.count += 1;
+    row.lastAt = Math.max(row.lastAt, it.at);
+    row.us.push({ us: it.us, commit: it.commit, jobId: it.jobId });
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count || b.lastAt - a.lastAt);
+});
+
+function usShort(us: string): string {
+  const m = /US\d{6}/.exec(us);
+  return m ? m[0] : us;
+}
+
+// 柱状图：横轴=触发人，纵轴=触发次数
+const { isDark } = useTheme();
+const chartEl = ref<HTMLElement | null>(null);
+let chart: echarts.ECharts | null = null;
+
+function disposeChart() {
+  if (chart) { chart.dispose(); chart = null; }
+}
+
+function draw() {
+  const el = chartEl.value;
+  if (!el) { disposeChart(); return; }
+  // happy-dom 等无布局环境尺寸为 0，跳过避免 canvas 初始化报错
+  if (!el.clientWidth && !el.clientHeight) return;
+  try {
+    if (!chart) chart = echarts.init(el);
+    const axis = isDark.value ? '#8b96a5' : '#6b7280';
+    const split = isDark.value ? '#2a323e' : '#e5e7eb';
+    const labels = authorRows.value.map((r) => r.author || t('codestat.docs.auto_stat_unknown'));
+    const counts = authorRows.value.map((r) => r.count);
+    chart.setOption({
+      grid: { left: 36, right: 12, top: 16, bottom: 58 },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: {
+        type: 'category', data: labels,
+        axisLabel: { color: axis, fontSize: 10, interval: 0, rotate: 30 },
+        axisLine: { lineStyle: { color: split } },
+      },
+      yAxis: {
+        type: 'value', minInterval: 1,
+        axisLabel: { color: axis, fontSize: 10 },
+        splitLine: { lineStyle: { color: split } },
+      },
+      series: [{ type: 'bar', data: counts, barMaxWidth: 36, itemStyle: { color: '#5b9bd5', borderRadius: [4, 4, 0, 0] } }],
+    }, true);
+    chart.resize();
+  } catch { /* 忽略渲染失败，不影响列表展示 */ }
+}
 
 async function load() {
   loading.value = true;
@@ -38,17 +111,29 @@ async function load() {
   } finally {
     loading.value = false;
   }
+  await nextTick();
+  draw();
 }
 
 function open(jobId: string) {
   if (jobId) requestSchedulerOpen({ taskId: 'auto_docs_update', jobId });
 }
 
+function onResize() { chart?.resize(); }
+
+watch(authorRows, async () => { await nextTick(); draw(); });
+watch(isDark, async () => { await nextTick(); draw(); });
+
 onMounted(() => {
   void load();
   timer = setInterval(() => { void load(); }, 5000);
+  window.addEventListener('resize', onResize);
 });
-onBeforeUnmount(() => { if (timer) clearInterval(timer); });
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer);
+  window.removeEventListener('resize', onResize);
+  disposeChart();
+});
 </script>
 
 <template>
@@ -61,15 +146,45 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
     <div class="act-hint">{{ $t('codestat.docs.auto_tasks_hint') }}</div>
     <div v-if="error" class="act-err">{{ error }}</div>
     <div v-else-if="!tasks.length" class="act-empty">{{ $t('codestat.docs.auto_tasks_empty') }}</div>
-    <div v-else class="act-list" data-testid="auto-task-list">
-      <button v-for="it in tasks" :key="it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
-        <span class="at-us" :title="it.us">{{ it.us }}</span>
-        <span class="at-commit" :title="it.commit">{{ it.commit.slice(0, 8) }}</span>
-        <span class="at-branch" :title="it.branch">{{ it.branch }}</span>
-        <span class="at-time">{{ it.atText }}</span>
-        <span class="at-go">{{ $t('codestat.docs.view_task') }} →</span>
-      </button>
-    </div>
+    <template v-else>
+      <div class="act-stats">
+        <div class="act-stats-head">{{ $t('codestat.docs.auto_stat_title') }}</div>
+        <div ref="chartEl" class="act-chart" />
+        <div class="act-tbl-wrap">
+          <table class="act-tbl">
+            <thead>
+              <tr>
+                <th class="author">{{ $t('codestat.docs.auto_stat_user') }}</th>
+                <th class="num">{{ $t('codestat.docs.auto_stat_count') }}</th>
+                <th>{{ $t('codestat.docs.auto_stat_us') }}</th>
+                <th>{{ $t('codestat.docs.auto_stat_last') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in authorRows" :key="row.author">
+                <td class="author" :title="row.author || $t('codestat.docs.auto_stat_unknown')">
+                  {{ row.author || $t('codestat.docs.auto_stat_unknown') }}
+                </td>
+                <td class="num">{{ row.count }}</td>
+                <td class="uscell">
+                  <span v-for="u in row.us" :key="u.us" class="us-tag" :title="u.us">{{ usShort(u.us) }}</span>
+                </td>
+                <td class="last">{{ row.lastAt ? new Date(row.lastAt).toLocaleString() : '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="act-list" data-testid="auto-task-list">
+        <button v-for="it in tasks" :key="it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
+          <span class="at-us" :title="it.us">{{ it.us }}</span>
+          <span class="at-commit" :title="it.commit">{{ it.commit.slice(0, 8) }}</span>
+          <span class="at-branch" :title="it.branch">{{ it.branch }}</span>
+          <span class="at-time">{{ it.atText }}</span>
+          <span class="at-go">{{ $t('codestat.docs.view_task') }} →</span>
+        </button>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -83,6 +198,18 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .act-hint { color: var(--tx4); font-size: 12px; }
 .act-err { color: var(--err); font-size: 12px; }
 .act-empty { color: var(--tx4); font-size: 13px; padding: 12px 0; }
+.act-stats { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--bd2); }
+.act-stats-head { font-size: 12px; font-weight: 600; color: var(--tx2); }
+.act-chart { width: 100%; height: 180px; }
+.act-tbl-wrap { overflow: auto; max-height: 220px; }
+.act-tbl { border-collapse: collapse; width: 100%; font-size: 12px; }
+.act-tbl th, .act-tbl td { border: 1px solid var(--bd); padding: 4px 8px; text-align: left; white-space: nowrap; color: var(--tx2); }
+.act-tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
+.act-tbl th.num, .act-tbl td.num { text-align: right; }
+.act-tbl td.author { color: var(--tx1); font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.act-tbl td.uscell { white-space: normal; }
+.act-tbl td.last { color: var(--tx4); }
+.us-tag { display: inline-block; margin: 1px 4px 1px 0; padding: 0 6px; border-radius: 4px; background: var(--bg4); border: 1px solid var(--bd); color: var(--ac2); font-size: 11px; }
 .act-list { display: flex; flex-direction: column; gap: 4px; }
 .act-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); color: var(--tx2); font-size: 13px; cursor: pointer; }
 .act-item:hover:not(:disabled) { border-color: var(--ac2); background: var(--bg4); }
@@ -109,4 +236,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .act.compact .at-branch { grid-area: branch; min-width: 0; }
 .act.compact .at-time { grid-area: time; justify-self: end; }
 .act.compact .at-go { grid-area: go; justify-self: end; margin-left: 0; }
+.act.compact .act-chart { height: 140px; }
+.act.compact .act-tbl { font-size: 11px; }
+.act.compact .act-tbl-wrap { max-height: 180px; }
 </style>

@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useLlm } from '../useLlm';
 import { LLM_PROVIDER_PRESETS, isVisionModel } from '@devflow/shared/llm-presets';
 import type { OpencodeConfigFile } from '../opencodeConfig';
-import { providersFromConfig, addablePresets, buildProviders, modelOptions, type ConfiguredProvider } from '../llmPresets';
+import { providersFromConfig, presetOptions, buildProviders, modelOptions, type ConfiguredProvider } from '../llmPresets';
 
 const emit = defineEmits<{ (e: 'saved'): void }>();
 const api = useLlm();
@@ -20,7 +20,7 @@ const revealed = ref<Set<number>>(new Set());   // 已点开明的 ApiKey 行下
 const presets = LLM_PROVIDER_PRESETS;
 const options = computed(() => modelOptions(providers.value));
 const invalid = computed(() => !!file.value && file.value.exists && file.value.config === null);
-const addable = computed(() => addablePresets(providers.value, presets));
+const addable = computed(() => presetOptions(providers.value, presets));
 const isPreset = (id: string) => !!presets.find((p) => p.id === id);
 const presetModels = (id: string) => presets.find((p) => p.id === id)?.models || [];
 
@@ -106,7 +106,7 @@ async function save() {
       <span class="muted">{{ $t('llm.setup.add') }}</span>
       <select data-test="add" @change="onAdd">
         <option value="">—</option>
-        <option v-for="p in addable" :key="p.id" :value="p.id">{{ p.name }}</option>
+        <option v-for="p in addable" :key="p.id" :value="p.id" :disabled="p.added">{{ p.name }}{{ p.added ? $t('llm.setup.added') : '' }}</option>
         <option value="__custom__">{{ $t('llm.setup.custom') }}</option>
       </select>
     </div>

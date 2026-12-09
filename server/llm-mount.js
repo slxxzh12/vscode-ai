@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { signJwt } from './llm-jwt.js';
 import { listProviders, getProvider, buildOpencodeConfigMulti, opencodeConfigDir } from './llm-config.js';
-import { readActiveConfig, mergeAndWrite } from './llm-opencode-config.js';
+import { readActiveConfig, mergeAndWrite, mergeClientProviders } from './llm-opencode-config.js';
 import { validateSelections, mergeConfiguredProviders } from './llm-provider-presets.js';
 import { createProxyHandler } from './llm-proxy.js';
 import { createCache } from './llm-cache.js';
@@ -66,6 +66,20 @@ function selectionsToProviders(url) {
     providers.push({ id: pid, baseURL: p.baseURL, models: pickModels(p.models, asked) });
   }
   return providers;
+}
+
+// 前端选中的 [{ id, models }] → 中转 provider 列表（baseURL 来自本机 opencode.json）
+function providersFromSelections(list) {
+  const out = [];
+  if (!Array.isArray(list)) return out;
+  for (const sel of list) {
+    if (!sel || typeof sel.id !== 'string' || !sel.id) continue;
+    const p = getProvider(sel.id);
+    if (!p || !p.baseURL) continue;
+    const asked = Array.isArray(sel.models) ? sel.models.map((m) => String(m).trim()).filter(Boolean) : [];
+    out.push({ id: sel.id, baseURL: p.baseURL, models: pickModels(p.models, asked) });
+  }
+  return out;
 }
 
 function relayUrl(host, port, pid, baseURL, suffix = '/chat/completions') {
@@ -218,6 +232,17 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
         const id = decodeURIComponent(seg[1]);
         vault.update((d) => { const t = d.tokens.find((x) => x.id === id); if (t) t.revoked = true; });
         return sendJson(res, 200, { ok: true });
+      }
+      // 把当前 token + 选中模型生成的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
+      if (seg[0] === 'opencode-apply' && method === 'POST') {
+        const b = await readJson(req);
+        const rec = vault.getData().tokens.find((t) => t.id === String(b.token || ''));
+        if (!rec) return sendJson(res, 404, { error: 'token not found' });
+        if (rec.revoked) return sendJson(res, 400, { error: 'token revoked' });
+        const providers = providersFromSelections(b.providers);
+        const built = buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers });
+        const saved = mergeClientProviders({ dir: opencodeDir, providers: built.provider });
+        return sendJson(res, 200, { ok: true, path: saved.path, backups: saved.backups, providers: Object.keys(built.provider) });
       }
       if (seg[0] === 'opencode-config' && method === 'GET') {
         const tokenId = url.searchParams.get('token') || '';

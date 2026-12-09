@@ -29,6 +29,7 @@ const rowManual = ref<Record<string, string>>({});
 const allModelKeys = () => (st.value?.providers || []).flatMap((p) => p.models.map((m) => `${p.id}::${m}`));
 const configText = ref('');
 const copied = ref(false);
+const applyMsg = ref('');
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 // —— 中转接口说明/curl 示例（取默认 provider 生成）——
@@ -165,6 +166,14 @@ function bundleUrl(tk: LlmToken) {
   const q = new URLSearchParams({ token: tk.id });
   for (const sel of selectedProviders()) for (const m of sel.models) { q.append('pid', sel.id); q.append('model', m); }
   return `/api/llm-admin/opencode-bundle?${q.toString()}`;
+}
+// 把当前 token + 选中模型的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
+async function applyConfig(tk: LlmToken) {
+  applyMsg.value = '';
+  await run(async () => {
+    const r = await api.applyOpencodeConfig({ token: tk.id, providers: selectedProviders() });
+    applyMsg.value = t('llm.config.applied', { n: r.providers.length, path: r.path });
+  });
 }
 const examples = ref<{ nonStream: string; stream: string } | null>(null);
 const testing = ref(false);
@@ -367,9 +376,11 @@ async function copyConfig() {
             <button @click="genConfig(tk)">{{ $t('llm.config.generate') }}</button>
             <button :disabled="!configText" @click="copyConfig">{{ copied ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
             <a class="dlbtn" :href="bundleUrl(tk)" download>{{ $t('llm.config.download') }}</a>
+            <button class="ghost" @click="applyConfig(tk)">{{ $t('llm.config.apply_local') }}</button>
             <button class="ghost" @click="rowKeys = allModelKeys()">{{ $t('llm.config.all') }}</button>
             <button class="ghost" @click="rowKeys = []">{{ $t('llm.config.none') }}</button>
           </div>
+          <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
           <div v-for="p in st?.providers || []" :key="p.id" class="pvgroup">
             <div class="pvname">{{ p.id }}</div>
             <div v-if="p.models.length" class="models">

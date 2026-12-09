@@ -70,6 +70,24 @@ export function aggregateByAuthor(entries: DocStatEntry[], commits: DocStatCommi
 function pad(n: number): string { return String(n).padStart(2, '0'); }
 function ymd(d: Date): string { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
+export type DocRangePreset = 'month' | 'halfYear' | 'year';
+
+// 以今天为终点回退若干个月，日期超出目标月天数时收敛到月末（如 3-31 回退 1 月 → 2-28/29）。
+function shiftMonths(d: Date, months: number): Date {
+  const day = d.getDate();
+  const out = new Date(d.getFullYear(), d.getMonth() - months, 1);
+  const last = new Date(out.getFullYear(), out.getMonth() + 1, 0).getDate();
+  out.setDate(Math.min(day, last));
+  return out;
+}
+
+// 快捷区间：最近一个月 / 半年 / 一年（终点为今天）。
+export function presetRange(preset: DocRangePreset, today: Date = new Date()): { since: string; until: string } {
+  const until = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const months = preset === 'month' ? 1 : preset === 'halfYear' ? 6 : 12;
+  return { since: ymd(shiftMonths(until, months)), until: ymd(until) };
+}
+
 export function bucketKey(date: string, g: DocStatGranularity): string {
   const y = parseInt(date.slice(0, 4), 10) || 1970;
   const m = parseInt(date.slice(5, 7), 10) || 1;

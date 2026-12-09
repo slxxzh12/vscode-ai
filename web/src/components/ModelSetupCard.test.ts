@@ -57,6 +57,20 @@ describe('ModelSetupCard', () => {
     expect(w.text()).toContain('暂无已配置的 provider');
   });
 
+  it('添加下拉把已配置的 preset 标为已添加并禁用', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({
+      deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
+    }) })));
+    const w = mount();
+    await flushPromises();
+    const opts = w.find('[data-test="add"]').findAll('option');
+    const ds = opts.find((o) => o.attributes('value') === 'deepseek')!;
+    expect(ds.attributes('disabled')).toBeDefined();
+    expect(ds.text()).toContain('已添加');
+    const glm = opts.find((o) => o.attributes('value') === 'glm')!;
+    expect(glm.attributes('disabled')).toBeUndefined();
+  });
+
   it('下拉添加自定义 provider 出现编辑框', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({}) })));
     const w = mount();

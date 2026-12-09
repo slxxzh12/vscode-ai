@@ -13,7 +13,7 @@ export type SideTab = 'files' | 'messages' | 'tree';
 const props = withDefaults(defineProps<{
   items: HistoryEntry[]; tab: SideTab; messages: HistoryMessage[];
   filter?: boolean; liveSessionIds?: string[]; sessions?: SessionExtra[];
-  projectId?: string | null; activePath?: string | null;
+  projectId?: string | null; projectRoot?: string; activePath?: string | null;
   sessionNames?: Record<string, string>;
   allStyle?: 'flat' | 'tree';
 }>(), {
@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
   liveSessionIds: () => [],
   sessions: () => [],
   projectId: null,
+  projectRoot: '',
   activePath: null,
   sessionNames: () => ({}),
   allStyle: 'flat',
@@ -169,11 +170,31 @@ const fileRows = computed(() => withDaySeps(shownItems.value, (r) => r.ts));
 
 // —— 全部会话：会话两级目录 ——
 const liveSet = computed(() => new Set(props.liveSessionIds || []));
-const expanded = ref<Set<string>>(new Set());
+// 默认全部展开：记录「被收起」的会话，未记录的即展开。
+const collapsed = ref<Set<string>>(new Set());
+const isExpanded = (key: string) => !collapsed.value.has(key);
 function toggleNode(key: string) {
-  const next = new Set(expanded.value);
+  const next = new Set(collapsed.value);
   if (next.has(key)) next.delete(key); else next.add(key);
-  expanded.value = next;
+  collapsed.value = next;
+}
+function normPath(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+// 会话的工作目录是否属于当前工作目录（相等或位于其下）。
+function nodeInProject(n: SessionNode): boolean {
+  const root = normPath(props.projectRoot);
+  if (!root) return false;
+  const cwd = normPath(n.cwd || '');
+  if (!cwd) return false;
+  return cwd === root || cwd.startsWith(root + '/');
+}
+// 当前工作目录的会话置顶，其余保持原顺序。
+function orderByProject(list: SessionNode[]): SessionNode[] {
+  if (!normPath(props.projectRoot)) return list;
+  const cur: SessionNode[] = []; const rest: SessionNode[] = [];
+  for (const n of list) (nodeInProject(n) ? cur : rest).push(n);
+  return cur.length ? [...cur, ...rest] : list;
 }
 const treeNodes = computed<SessionNode[]>(() => {
   const q = query.value.trim().toLowerCase();
@@ -194,14 +215,24 @@ const treeNodes = computed<SessionNode[]>(() => {
       const label = tailDate ? `${nameText} ${tailDate}` : nameText;
       return { ...n, label, cwd: ex?.cwd || null };
     });
-  if (!q) return all;
+  if (!q) return orderByProject(all);
   const out: SessionNode[] = [];
   for (const n of all) {
     if (match(n.label, q)) { out.push(n); continue; }
     const msgs = n.messages.filter((m) => match(m.text, q));
     if (msgs.length) out.push({ ...n, messages: msgs });
   }
-  return out;
+  return orderByProject(out);
+});
+// 分隔线位置：当前目录分组之后、第一个「其他目录」会话的 key（两组都存在时才有）。
+const dividerKey = computed(() => {
+  if (!normPath(props.projectRoot)) return '';
+  let seenCurrent = false;
+  for (const n of treeNodes.value) {
+    if (nodeInProject(n)) seenCurrent = true;
+    else if (seenCurrent) return n.key;
+  }
+  return '';
 });
 const treeTotal = computed(() => treeNodes.value.reduce((sum, n) => sum + n.messages.length, 0));
 const treeShown = computed<SessionNode[]>(() => {
@@ -279,35 +310,38 @@ function cwdParent(p: string): string {
           <div v-if="treeNodes.length === 0" class="empty">{{ $t('hist.empty_messages') }}</div>
           <div v-else-if="noMatch" class="empty">{{ $t('hist.no_match') }}</div>
           <template v-else>
-            <div v-for="n in treeShown" :key="n.key" class="tgroup">
-              <button class="tnode" @click="toggleNode(n.key)">
-                <span class="tcaret">{{ n.messages.length ? (expanded.has(n.key) ? '▾' : '▸') : '' }}</span>
-                <span class="tdot" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" />
-                <span class="tinfo">
-                  <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
-                  <span v-if="n.cwd" class="tcwd" :title="n.cwd">
-                    <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
-                  </span>
-                </span>
-                <span v-if="n.messages.length" class="tcount">{{ $t('hist.tree.count', { n: n.messages.length }) }}</span>
-                <span v-if="n.sessionId" class="topen" :title="$t('hist.tree.open_title')" @click.stop="openNode(n)">{{ $t('hist.tree.open') }}</span>
-                <span v-if="n.sessionId" class="tedit" :title="$t('hist.tree.edit_title')" @click.stop="editNode(n)">{{ $t('hist.tree.edit') }}</span>
-              </button>
-              <template v-if="expanded.has(n.key)">
-                <template v-for="(row, i) in nodeRows(n)" :key="i">
-                  <div v-if="'sep' in row" class="daysep">{{ row.sep }}</div>
-                  <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
-                    <span class="ic">💬</span>
-                    <span class="mbody">
-                      <span class="mtext">{{ row.item.text }}</span>
-                      <span class="mmeta"><span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span></span>
+            <template v-for="n in treeShown" :key="n.key">
+              <div v-if="n.key === dividerKey" class="dirsep"><span>{{ $t('hist.tree.other_dirs') }}</span></div>
+              <div class="tgroup">
+                <button class="tnode" @click="toggleNode(n.key)">
+                  <span class="tcaret">{{ n.messages.length ? (isExpanded(n.key) ? '▾' : '▸') : '' }}</span>
+                  <span class="tdot" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" />
+                  <span class="tinfo">
+                    <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
+                    <span v-if="n.cwd" class="tcwd" :title="n.cwd">
+                      <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
                     </span>
-                    <PromptCollectAddon class="mpc" :text="row.item.text" />
-                    <span class="x" :title="$t('hist.remove_message')" @click.stop="emit('remove-message', row.item)">×</span>
-                  </button>
+                  </span>
+                  <span v-if="n.messages.length" class="tcount">{{ $t('hist.tree.count', { n: n.messages.length }) }}</span>
+                  <span v-if="n.sessionId" class="topen" :title="$t('hist.tree.open_title')" @click.stop="openNode(n)">{{ $t('hist.tree.open') }}</span>
+                  <span v-if="n.sessionId" class="tedit" :title="$t('hist.tree.edit_title')" @click.stop="editNode(n)">{{ $t('hist.tree.edit') }}</span>
+                </button>
+                <template v-if="isExpanded(n.key)">
+                  <template v-for="(row, i) in nodeRows(n)" :key="i">
+                    <div v-if="'sep' in row" class="daysep">{{ row.sep }}</div>
+                    <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
+                      <span class="ic">💬</span>
+                      <span class="mbody">
+                        <span class="mtext">{{ row.item.text }}</span>
+                        <span class="mmeta"><span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span></span>
+                      </span>
+                      <PromptCollectAddon class="mpc" :text="row.item.text" />
+                      <span class="x" :title="$t('hist.remove_message')" @click.stop="emit('remove-message', row.item)">×</span>
+                    </button>
+                  </template>
                 </template>
-              </template>
-            </div>
+              </div>
+            </template>
           </template>
         </template>
         <template v-else>
@@ -364,6 +398,9 @@ function cwdParent(p: string): string {
 .list { flex: 1; min-height: 0; overflow-y: auto; }
 .daysep { display: flex; align-items: center; gap: 8px; padding: 8px 10px 4px; color: var(--tx5); font-size: 11px; font-family: Consolas, monospace; user-select: none; }
 .daysep::before, .daysep::after { content: ''; flex: 1; height: 1px; background: var(--bd); }
+/* 分会话：当前工作目录分组与「其他目录」之间的分隔线 */
+.dirsep { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px; color: var(--ac2); font-size: 11px; user-select: none; }
+.dirsep::before, .dirsep::after { content: ''; flex: 1; height: 1px; background: var(--bd); }
 .row { display: flex; align-items: flex-start; gap: 8px; width: 100%; background: none; border: none; text-align: left; padding: 6px 8px; cursor: pointer; }
 .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .nm { color: var(--tx1); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

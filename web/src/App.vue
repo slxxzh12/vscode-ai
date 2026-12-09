@@ -251,7 +251,7 @@ const NEW_WINDOW = (() => {
     return true;
   } catch { return false; }
 })();
-const historyTab = ref<HistoryTab>(NEW_WINDOW ? 'messages' : 'tree');
+const historyTab = ref<HistoryTab>('messages');
 type StatTab = 'code' | 'token' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('docs');
 
@@ -332,8 +332,8 @@ watch(pendingSchedulerOpen, (v) => { if (v) rail.value = 'scheduler'; });
 const msgHistory = useMessageHistory();
 
 // —— 窗口状态：上次页签/激活页签/左侧栏位/消息筛选 ——
-const msgFilter = ref(true);
-const msgAllStyle = ref<AllStyle>('flat');   // 「全部会话」的展示样式：flat=平铺（默认），tree=会话树
+const msgFilter = ref(false);                 // 默认「全部会话」
+const msgAllStyle = ref<AllStyle>('tree');   // 「全部会话」的展示样式：tree=分会话（默认，当前目录在前），flat=平铺
 const { map: sessionProjectMap, load: loadSessionProjects } = useSessionProjects();
 const { sessions: ledgerSessions, load: loadLedgerSessions } = useLedgerSessions();
 // 历史面板「全部会话」的会话来源：账本（含已关闭）∪ 运行中；历史消息里的会话由 sessionTree 合并
@@ -792,6 +792,24 @@ function sameProjectRoot(a: string, b: string): boolean {
   const n = (s: string) => String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   return !!a && n(a) === n(b);
 }
+function findProjectByRoot(root: string): ProjectInfo | null {
+  return projects.value.find((p) => sameProjectRoot(p.root, root)) || null;
+}
+
+// 添加目录时若目录已在项目列表中（服务端返回 already added），不告警，直接切换到该目录。
+async function addFolderOrFocus(pathStr: string): Promise<{ proj: ProjectInfo | null; existed: boolean }> {
+  try {
+    const proj = await projectsApi.add(pathStr);
+    await loadProjects();
+    return { proj, existed: false };
+  } catch (e) {
+    if (((e as Error)?.message || String(e)) === 'already added') {
+      const existing = findProjectByRoot(pathStr);
+      if (existing) return { proj: existing, existed: true };
+    }
+    throw e;
+  }
+}
 watch(pendingAgentRun, async (v) => {
   if (!v) return;
   pendingAgentRun.value = null;
@@ -865,8 +883,7 @@ async function addFolderDirect() {
     if (r.error) { alert(r.error === 'unsupported' ? t('top.pick_unsupported') : t('top.add_failed', { msg: r.message || r.error })); return; }
     if (!r.path) return;
     const wasFirst = projects.value.length === 0;
-    const proj = await projectsApi.add(r.path);
-    await loadProjects();
+    const { proj } = await addFolderOrFocus(r.path);
     if (proj?.id) selectProject(proj.id);
     if (wasFirst && proj?.id) {
       historyTab.value = 'tree';
@@ -880,8 +897,7 @@ async function confirmAddFolder() {
   if (!p) return;
   const wasFirst = projects.value.length === 0;   // 添加前是否无项目：仅首次添加目录触发引导
   try {
-    const proj = await projectsApi.add(p);
-    await loadProjects();
+    const { proj } = await addFolderOrFocus(p);
     if (proj?.id) selectProject(proj.id);
     addOpen.value = false;
     if (wasFirst && proj?.id) {
@@ -1130,7 +1146,7 @@ onBeforeUnmount(() => {
           <ToolSidebar v-if="activeTool" :tool="activeTool" />
           <LocalSidebar v-else-if="activeLocalRoot" />
           <HistoryList v-else :items="historyItems" :tab="historyTab" :messages="visibleMessages" :filter="msgFilter" :all-style="msgAllStyle"
-            :live-session-ids="liveSessionIds" :sessions="historySessionExtras" :session-names="sessionNames" :project-id="currentProject" :active-path="activeFilePath"
+            :live-session-ids="liveSessionIds" :sessions="historySessionExtras" :session-names="sessionNames" :project-id="currentProject" :project-root="currentProjectInfo?.root || ''" :active-path="activeFilePath"
             @update:tab="historyTab = $event" @open="openFromHistory" @remove="(pid, p) => removeFileHistory(pid, p)"
             @clear="clearFileHistory" @open-message="onOpenMessage" @remove-message="(m) => msgHistory.remove(m)"
             @update:filter="msgFilter = $event" @update:all-style="msgAllStyle = $event" @open-session="openHistorySession" @edit-session="editHistorySession"

@@ -13,19 +13,16 @@ import GitStat from './GitStat.vue';
 import RealCodeStat from './RealCodeStat.vue';
 import SecretScan from './SecretScan.vue';
 import GroupManager from './GroupManager.vue';
-import MemberUsageTable from '../collaboration/MemberUsageTable.vue';
-import UsageTrendChart from '../collaboration/UsageTrendChart.vue';
 import GroupView from '../collaboration/GroupView.vue';
 import TokenStatsView from '../collaboration/TokenStatsView.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import { useCollab } from '../collaboration/useCollab';
-import type { CollabUsage } from '../collaboration/types';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
 type StatTab = 'code' | 'token' | 'docs' | 'docstats';
-type CodeTab = 'git' | 'real' | 'scan' | 'usage';
+type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{ projectRoot?: string; tab?: StatTab; terminal?: ReturnType<typeof useTerminal> }>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
 const projectsApi = useProjects();
@@ -33,8 +30,6 @@ const projectsApi = useProjects();
 const { prefs, load: loadPrefs } = useCodePrefs();
 const { load: loadGroups } = useCodeGroups();
 const collab = useCollab();
-const usagePeers = ref<Record<string, CollabUsage>>({});
-const usageStale = ref(false);
 
 const innerTab = ref<StatTab>(props.tab || 'docs');
 const tab = computed<StatTab>({
@@ -416,16 +411,7 @@ onMounted(async () => {
   }
 });
 
-async function loadUsage() {
-  try {
-    const r = await fetch('/api/usage/peers?fresh=1').then((x) => x.json());
-    usagePeers.value = r.peers || {};
-    usageStale.value = !!r.stale;
-  } catch { /* ignore */ }
-}
-watch(codeTab, (v) => { if (v === 'usage') void loadUsage(); });
 watch(tab, (v) => {
-  if (v === 'code' && codeTab.value === 'usage') void loadUsage();
   if (v === 'token') void collab.refresh().catch(() => {});
 });
 
@@ -542,13 +528,6 @@ function remember(p: string) {
       </el-tab-pane>
       <el-tab-pane :label="$t('codestat.tab.scan')" name="scan">
         <SecretScan :dirs="dirs" :exclude-dirs-text="prefs.excludeDirs" @ran="remember" />
-      </el-tab-pane>
-      <el-tab-pane :label="$t('codestat.tab.usage')" name="usage">
-        <div class="usage-pane">
-          <div v-if="usageStale" class="cfghint">{{ $t('usage.pull_failed') }}</div>
-          <MemberUsageTable class="usage-table" :collab="collab" :peers="usagePeers" />
-          <UsageTrendChart class="usage-trend" :collab="collab" :peers="usagePeers" />
-        </div>
       </el-tab-pane>
     </el-tabs>
     </div>
@@ -676,7 +655,7 @@ function remember(p: string) {
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
     <section v-else class="pane token-pane">
       <div class="group-aside"><GroupView :collab="collab" left-only /></div>
-      <div class="token-main"><TokenStatsView /></div>
+      <div class="token-main"><TokenStatsView :collab="collab" /></div>
     </section>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
@@ -737,9 +716,6 @@ function remember(p: string) {
 .tabs :deep(.el-tabs__header) { flex: none; margin-bottom: 8px; }
 .tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
 .tabs :deep(.el-tab-pane) { height: 100%; }
-.usage-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-.usage-table { flex: 0 0 auto; }
-.usage-trend { flex: 1; min-height: 280px; }
 .docwrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
 .dochint { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .docrow { display: flex; align-items: center; gap: 10px; }

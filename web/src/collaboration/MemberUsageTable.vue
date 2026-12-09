@@ -62,15 +62,26 @@ function onRowClick(row: MachineRow) {
 }
 
 const num = (v?: number) => fmtNum(v);
+const NUMERIC = new Set(['messages', 'chatMessages', 'input', 'output', 'cacheRead', 'cacheWrite']);
+// 合计行：数值列求和，机器名列显示「合计」。
+function summaryMethod({ columns, data }: { columns: any[]; data: MachineRow[] }) {
+  return columns.map((col: any) => {
+    if (col.type === 'selection') return '';
+    if (!col.property) return t('master.col_total');
+    if (!NUMERIC.has(col.property)) return '';
+    const sum = data.reduce((acc, r) => acc + (Number((r as any)[col.property]) || 0), 0);
+    return num(sum);
+  });
+}
 
 const exporting = ref(false);
 async function exportCsv() {
   if (!rows.value.length) return;
   exporting.value = true;
   try {
-    const header = [t('usage.machine'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.input'), t('usage.output'), t('usage.cost'), t('usage.last_report')];
+    const header = [t('usage.machine'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
     const data = rows.value.map((r) => [
-      machineLabel(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.input ?? '', r.output ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
+      machineLabel(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
     ]);
     await downloadZip(`group-members-${zipStamp()}.zip`, [{ name: 'group-members.csv', content: toCsv(header, data) }]);
   } catch (e) {
@@ -105,6 +116,8 @@ async function exportCsv() {
       :default-sort="{ prop: 'messages', order: 'descending' }"
       :row-class-name="rowClassName"
       :empty-text="t('collab.member.empty')"
+      :show-summary="rows.length > 0"
+      :summary-method="summaryMethod"
       @row-click="onRowClick"
       @selection-change="onSelectionChange"
     >
@@ -132,6 +145,12 @@ async function exportCsv() {
       </el-table-column>
       <el-table-column prop="output" :label="$t('usage.output')" sortable width="64" align="right">
         <template #default="{ row }">{{ num(row.output) }}</template>
+      </el-table-column>
+      <el-table-column prop="cacheRead" :label="$t('usage.cache_read')" sortable width="80" align="right">
+        <template #default="{ row }">{{ num(row.cacheRead) }}</template>
+      </el-table-column>
+      <el-table-column prop="cacheWrite" :label="$t('usage.cache_write')" sortable width="80" align="right">
+        <template #default="{ row }">{{ num(row.cacheWrite) }}</template>
       </el-table-column>
       <el-table-column prop="receivedAt" :label="$t('usage.last_report')" sortable min-width="140" align="right">
         <template #default="{ row }">{{ fmtTime(row.receivedAt) }}</template>

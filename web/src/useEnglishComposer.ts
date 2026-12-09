@@ -1,5 +1,6 @@
 import { ref, watch, nextTick } from 'vue';
 import { t } from './i18n';
+import { requestProxyTab } from './uiIntents';
 
 export const COUNTDOWN_SECONDS = 3;
 const COUNTDOWN_TICK_MS = 1000;
@@ -55,7 +56,14 @@ export function useEnglishComposer(deps: EnglishComposerDeps = {}) {
   const getActiveSessionId = deps.getActiveSessionId || (() => null);
   const send = deps.send || (() => { /* noop */ });
   const recordHistory = deps.recordHistory || (() => { /* noop */ });
-  const onError = deps.onError || ((key: string, params?: Record<string, unknown>) => alert(t(key, params)));
+  // 默认：翻译不可用（无 provider / 无 key）时引导去「代理 → LLM 中转站」配置，其余仍弹提示。
+  const onError = deps.onError || ((key: string, params?: Record<string, unknown>) => {
+    if (key === 'et.no_provider' || key === 'et.no_key') {
+      if (window.confirm(t('et.need_config'))) requestProxyTab('llm');
+      return;
+    }
+    alert(t(key, params));
+  });
   const onSent = deps.onSent || (() => { /* noop */ });
 
   const translateMode = ref(false);

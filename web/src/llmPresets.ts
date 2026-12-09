@@ -42,12 +42,15 @@ export function providersFromConfig(
   });
 }
 
-export function addablePresets(
+export interface PresetOption { id: string; name: string; added: boolean }
+
+// 「添加」下拉的选项：列出全部预设，已配置的标记 added（前端置灰/标注，避免误以为缺失）。
+export function presetOptions(
   list: ConfiguredProvider[],
   presets: LlmProviderPreset[] = LLM_PROVIDER_PRESETS,
-): LlmProviderPreset[] {
+): PresetOption[] {
   const ids = new Set(list.map((p) => p.id));
-  return presets.filter((p) => !ids.has(p.id));
+  return presets.map((p) => ({ id: p.id, name: p.name, added: ids.has(p.id) }));
 }
 
 function splitIds(text: string): string[] {

@@ -2,8 +2,8 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
 import {
-  defaultDocRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
-  type DocStatsResult, type DocStatGranularity, type DocStatMetric,
+  defaultDocRange, presetRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
+  type DocStatsResult, type DocStatGranularity, type DocStatMetric, type DocRangePreset,
 } from '../docStat';
 import { toCsv, zipStamp, downloadZip } from '../csv';
 import { DOC_SLOTS } from '../docUpdate';
@@ -105,6 +105,13 @@ const trendMax = computed(() => {
 });
 const failedCats = computed(() => categories.value.filter((c) => !c.ok));
 
+function applyPreset(preset: DocRangePreset) {
+  const r = presetRange(preset);
+  since.value = r.since;
+  until.value = r.until;
+  void run();
+}
+
 async function run() {
   if (since.value > until.value) { error.value = t('gitstat.bad_range'); return; }
   if (loading.value) return;
@@ -175,6 +182,11 @@ function buildReport(): string {
     <div class="form">
       <label class="fld"><span>{{ $t('gitstat.since') }}</span><input v-model="since" type="date" /></label>
       <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" /></label>
+      <div class="presets">
+        <button class="ghost sm" @click="applyPreset('month')">{{ $t('docstat.preset.month') }}</button>
+        <button class="ghost sm" @click="applyPreset('halfYear')">{{ $t('docstat.preset.half_year') }}</button>
+        <button class="ghost sm" @click="applyPreset('year')">{{ $t('docstat.preset.year') }}</button>
+      </div>
       <button class="go" :disabled="loading" @click="run">{{ loading ? $t('gitstat.querying') : $t('gitstat.query') }}</button>
       <button class="ghost" :disabled="exporting || !result" @click="exportCsv">{{ $t('codestat.export') }}</button>
       <button class="ghost" :disabled="!result" @click="reportOpen = true">{{ $t('report.export') }}</button>
@@ -333,6 +345,8 @@ function buildReport(): string {
 .dirs-head { display: flex; align-items: center; gap: 8px; }
 .dirs-title { font-size: 12px; color: var(--tx3); }
 .ghost.sm { padding: 4px 10px; font-size: 12px; }
+.presets { display: flex; gap: 4px; align-items: flex-end; padding-bottom: 1px; }
+.presets .ghost.sm { padding: 6px 10px; }
 .dirrow { display: flex; gap: 6px; align-items: center; }
 .dirpath { flex: 1; min-width: 0; background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 8px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err { padding: 6px 10px; border-radius: 4px; background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); font-size: 12px; }

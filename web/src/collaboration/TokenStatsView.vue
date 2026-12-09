@@ -9,8 +9,14 @@ import { t } from '../i18n';
 import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
+import MemberUsageTable from './MemberUsageTable.vue';
+import UsageTrendChart from './UsageTrendChart.vue';
+import type { CollabApi } from './useCollab';
+import type { CollabUsage } from './types';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+
+defineProps<{ collab: CollabApi }>();
 
 interface RemoteState { enabled: boolean; expiresAt: number | null; forever?: boolean; address?: string | null; needRestart?: boolean; local?: boolean }
 interface RemoteUser { id: string; username: string; token: string; enabled: boolean; createdAt: number; updatedAt: number; lastLoginAt: number }
@@ -26,16 +32,11 @@ const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
 const stats = ref<Stats>(EMPTY);
 
-interface UsagePeer {
-  machineId: string; username?: string; employeeId?: string; host?: string; port?: number;
-  sessions?: number; messages?: number; chatMessages?: number;
-  input?: number; output?: number; cacheRead?: number; cacheWrite?: number; receivedAt?: number; at?: number;
-}
 interface TokenRow {
   machineId: string; name: string; input: number; output: number; cacheRead: number; cacheWrite: number;
   messages: number; chatMessages: number; at: number;
 }
-const usagePeers = ref<Record<string, UsagePeer>>({});
+const usagePeers = ref<Record<string, CollabUsage>>({});
 const usageRows = computed<TokenRow[]>(() => Object.values(usagePeers.value).map((p) => ({
   machineId: String(p.machineId || ''),
   name: p.username || p.employeeId || p.machineId || '',
@@ -45,7 +46,7 @@ const usageRows = computed<TokenRow[]>(() => Object.values(usagePeers.value).map
   cacheWrite: Number(p.cacheWrite) || 0,
   messages: Number(p.messages) || 0,
   chatMessages: Number(p.chatMessages) || 0,
-  at: Number(p.receivedAt || p.at) || 0,
+  at: Number(p.receivedAt) || 0,
 })).sort((a, b) => b.messages - a.messages || b.input - a.input));
 const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
   input: acc.input + r.input,
@@ -79,7 +80,7 @@ async function load() {
       fetch('/api/remote/state').then((x) => x.json()),
       fetch('/api/remote/users').then((x) => x.json()),
       fetch('/api/master/stats').then((x) => x.json()),
-      fetch('/api/usage/peers').then((x) => (x.ok ? x.json() : { peers: {} })).catch(() => ({ peers: {} })),
+      fetch('/api/usage/peers?fresh=1').then((x) => (x.ok ? x.json() : { peers: {} })).catch(() => ({ peers: {} })),
     ]);
     state.value = st || { enabled: false, expiresAt: null };
     users.value = Array.isArray(us.items) ? us.items : [];
@@ -241,45 +242,14 @@ function buildReport(): string {
     </section>
 
     <section class="box">
-      <h4>{{ $t('master.token_title') }}</h4>
-      <div class="hint">{{ $t('master.token_hint') }}</div>
-      <div v-if="!usageRows.length" class="hint">{{ $t('master.token_empty') }}</div>
-      <div v-else class="scroll">
-        <table class="tbl">
-          <thead><tr>
-            <th>{{ $t('usage.machine') }}</th>
-            <th>{{ $t('usage.input') }}</th>
-            <th>{{ $t('usage.output') }}</th>
-            <th>{{ $t('usage.cache_read') }}</th>
-            <th>{{ $t('usage.cache_write') }}</th>
-            <th>{{ $t('usage.messages') }}</th>
-            <th>{{ $t('usage.chat_messages') }}</th>
-            <th>{{ $t('usage.last_report') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="r in usageRows" :key="r.machineId">
-              <td>{{ r.name }}</td>
-              <td>{{ fmtNum(r.input) }}</td>
-              <td>{{ fmtNum(r.output) }}</td>
-              <td>{{ fmtNum(r.cacheRead) }}</td>
-              <td>{{ fmtNum(r.cacheWrite) }}</td>
-              <td>{{ fmtNum(r.messages) }}</td>
-              <td>{{ fmtNum(r.chatMessages) }}</td>
-              <td>{{ fmtTime(r.at) }}</td>
-            </tr>
-            <tr class="totalrow">
-              <td>{{ $t('master.col_total') }}</td>
-              <td>{{ fmtNum(usageTotals.input) }}</td>
-              <td>{{ fmtNum(usageTotals.output) }}</td>
-              <td>{{ fmtNum(usageTotals.cacheRead) }}</td>
-              <td>{{ fmtNum(usageTotals.cacheWrite) }}</td>
-              <td>{{ fmtNum(usageTotals.messages) }}</td>
-              <td>{{ fmtNum(usageTotals.chatMessages) }}</td>
-              <td></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <h4>{{ $t('master.member_usage_title') }}</h4>
+      <div class="hint">{{ $t('master.member_usage_hint') }}</div>
+      <MemberUsageTable :collab="collab" :peers="usagePeers" />
+    </section>
+
+    <section class="box">
+      <h4>{{ $t('master.machine_trend_title') }}</h4>
+      <UsageTrendChart :collab="collab" :peers="usagePeers" />
     </section>
 
     <section class="box">

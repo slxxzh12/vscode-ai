@@ -123,3 +123,47 @@ export function mergeAndWrite({ dir = opencodeConfigDir(), provider, model, now 
   }
   return { path: target, backups, config };
 }
+
+// 把「客户端接入中转站」的 devflow-* 条目合并进 opencode.json：
+// 保留其它 provider 与顶层 model 不动，只清掉旧的 devflow-* 再写入当前选中项（幂等同步）。
+export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}, now = new Date() } = {}) {
+  const current = readActiveConfig({ dir });
+  if (current.exists && current.config === null) fail('bad-existing', 'existing config is not valid JSON');
+  fs.mkdirSync(dir, { recursive: true });
+
+  const s = stamp(now);
+  const backups = [];
+  const jsonc = path.join(dir, 'opencode.jsonc');
+  if (fs.existsSync(jsonc)) {
+    const bak = path.join(dir, `opencode.jsonc.${s}.bak`);
+    fs.renameSync(jsonc, bak);
+    backups.push(bak);
+  }
+  const target = path.join(dir, 'opencode.json');
+  if (fs.existsSync(target)) {
+    const bak = path.join(dir, `opencode.${s}.bak`);
+    fs.copyFileSync(target, bak);
+    backups.push(bak);
+  }
+
+  const config = { ...(current.config || {}) };
+  if (!config.$schema) config.$schema = DEFAULT_SCHEMA;
+  const existing = isPlainObject(config.provider) ? config.provider : {};
+  const merged = {};
+  for (const [id, p] of Object.entries(existing)) {
+    if (/^devflow-/.test(id)) continue;   // 清掉旧的客户端接入条目，保持同步
+    merged[id] = p;
+  }
+  for (const [id, p] of Object.entries(providers || {})) merged[id] = p;
+  config.provider = merged;
+
+  const tmp = target + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  try {
+    fs.renameSync(tmp, target);
+  } catch {
+    try { fs.rmSync(target, { force: true }); } catch { /* ignore */ }
+    fs.renameSync(tmp, target);
+  }
+  return { path: target, backups, config };
+}

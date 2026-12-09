@@ -214,6 +214,42 @@ test('opencode-config 支持 pid/model 过滤（多 provider）', async (t) => {
   assert.deepEqual(Object.keys(JSON.parse(multi.config).provider).sort(), ['devflow-corp', 'devflow-glm']);
 });
 
+test('opencode-apply 把 devflow-* 写入本机 opencode.json，保留其它 provider 与 model', async (t) => {
+  const oc = fs.mkdtempSync(path.join(os.tmpdir(), 'dfoc-'));
+  fs.writeFileSync(path.join(oc, 'opencode.json'), JSON.stringify({
+    model: 'mine/m',
+    provider: {
+      corp: { options: { baseURL: 'https://gw/v1', apiKey: 'K' }, models: { a: {}, b: {} } },
+      mine: { options: { baseURL: 'https://m/v1', apiKey: 'M' }, models: { m: {} } },
+      'devflow-old': { options: { baseURL: 'http://old' } },
+    },
+  }));
+  const prev = process.env.DEVFLOW_OPENCODE_CONFIG;
+  process.env.DEVFLOW_OPENCODE_CONFIG = oc;
+  t.after(() => { if (prev === undefined) delete process.env.DEVFLOW_OPENCODE_CONFIG; else process.env.DEVFLOW_OPENCODE_CONFIG = prev; });
+
+  const vault = tmpVault();
+  vault.init('pw');
+  const mount = createLlmMount({ vault, host: '127.0.0.1', port: 1234, opencodeDir: oc });
+  await mount.ready;
+  const server = await startMount(mount);
+  t.after(() => server.close());
+  await jpost(server, '/api/llm-admin/secret', {});
+  const tok = JSON.parse((await jpost(server, '/api/llm-admin/tokens', { employeeId: 'E1', days: 1 })).body).token;
+
+  const r = await jpost(server, '/api/llm-admin/opencode-apply', { token: tok.id, providers: [{ id: 'corp', models: ['a'] }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body).providers, ['devflow-corp']);
+  const saved = JSON.parse(fs.readFileSync(path.join(oc, 'opencode.json'), 'utf8'));
+  assert.equal(saved.model, 'mine/m');
+  assert.deepEqual(Object.keys(saved.provider).sort(), ['corp', 'devflow-corp', 'mine']);
+  assert.equal(saved.provider['devflow-corp'].options.baseURL, 'http://127.0.0.1:1234/api/llm/corp/v1');
+  assert.ok(saved.provider['devflow-corp'].options.apiKey);
+
+  const bad = await jpost(server, '/api/llm-admin/opencode-apply', { token: 'nope', providers: [{ id: 'corp', models: ['a'] }] });
+  assert.equal(bad.status, 404);
+});
+
 test('签名密钥一次配置后持久、空保存不覆盖、可重新生成', async (t) => {
   const vault = tmpVault();
   vault.init('pw');

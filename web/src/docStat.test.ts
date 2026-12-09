@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  summarize, aggregateByAuthor, bucketKey, bucketTrend, fetchDocStats,
+  summarize, aggregateByAuthor, bucketKey, bucketTrend, fetchDocStats, presetRange,
   type DocStatEntry, type DocStatCommit, type DocStatCategory,
 } from './docStat';
 
@@ -68,6 +68,18 @@ describe('bucketTrend', () => {
     expect(k.values).toEqual([1, 1]);
     expect(r.values).toEqual([1, 0]);
     expect(s.values).toEqual([0, 0]);
+  });
+});
+
+describe('presetRange', () => {
+  const today = new Date(2026, 8, 15); // 2026-09-15
+  it('最近一个月 / 半年 / 一年均以今天为终点', () => {
+    expect(presetRange('month', today)).toEqual({ since: '2026-08-15', until: '2026-09-15' });
+    expect(presetRange('halfYear', today)).toEqual({ since: '2026-03-15', until: '2026-09-15' });
+    expect(presetRange('year', today)).toEqual({ since: '2025-09-15', until: '2026-09-15' });
+  });
+  it('回退到不存在的日期时收敛到月末', () => {
+    expect(presetRange('month', new Date(2026, 2, 31))).toEqual({ since: '2026-02-28', until: '2026-03-31' });
   });
 });
 

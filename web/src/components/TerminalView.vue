@@ -959,11 +959,7 @@ watch(() => props.terminal.state.activeSessionId, (id, oldId) => {
 
 function fillPrompt(text: string) { composerText.value = text; }
 
-// —— 输入历史：点击工具栏「历史」→ 打开左侧历史面板的「消息」页签 ——
 const msgHistory = useMessageHistory();
-function openHistory() {
-  window.dispatchEvent(new CustomEvent('df-open-history', { detail: { tab: 'messages' } }));
-}
 function onFillComposer(e: Event) {
   const detail = (e as CustomEvent).detail || {};
   const text = detail.text;
@@ -1107,6 +1103,21 @@ function chipPromptIndex(c: Chip): number {
   return (st.prompts || []).findIndex((p) => String(p).trim() === c.text);
 }
 const extraChips = computed(() => chips.value.filter((c) => c.append));    // 固定附加项 1/2/3/4/5（右侧，固定位置）
+// 扁平工作流（每个文件=一个提示词）：隐藏中间「阶段/文件名」层，把所有提示词直接作为 chips 展示。
+const isFlat = computed(() => STAGES.value.length > 0 && STAGES.value.every((s) => !s.group && (s.prompts || []).length <= 1));
+interface FlatChip { text: string; stageId: string; promptIndex: number }
+const flatChips = computed<FlatChip[]>(() => {
+  const out: FlatChip[] = [];
+  for (const s of STAGES.value) (s.prompts || []).forEach((p, i) => { if (String(p).trim()) out.push({ text: p, stageId: s.id, promptIndex: i }); });
+  return out;
+});
+function onFlatChipClick(c: FlatChip) {
+  activeStage.value = c.stageId;   // 让提示词收藏/运行状态定位到该提示词所在阶段
+  composerText.value = c.text;
+}
+function flatChipStepId(c: FlatChip): string { return promptStepId(c.stageId, c.promptIndex); }
+function flatChipStatus(c: FlatChip): string { const id = flatChipStepId(c); return id ? (wfStepStatus.value.get(id) || '') : ''; }
+function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); return s === 'error' || s === 'done'; }
 // —— 分组自动执行：run 状态与回退 ——
 interface WfRunStep { id: string; stageId: string; status: string; }
 interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; }
@@ -1945,7 +1956,7 @@ onBeforeUnmount(() => {
         <button class="cmin" :title="composerCollapsed ? $t('term.composer_expand') : $t('term.composer_min')" @mousedown.stop @click="composerMin = !composerMin">{{ composerCollapsed ? '❐' : '—' }}</button>
       </div>
       <template v-if="!composerCollapsed">
-        <div v-if="activeIsAgent" class="flowbar">
+        <div v-if="activeIsAgent && !isFlat && stageGroups.length" class="flowbar">
           <template v-for="(g, gi) in stageGroups" :key="gi">
             <div class="fgroup">
               <button
@@ -1964,26 +1975,47 @@ onBeforeUnmount(() => {
             <span v-if="gi < stageGroups.length - 1" class="fgap" />
           </template>
         </div>
-        <div v-if="activeIsAgent && chips.length" class="chipbar" :title="$t('term.phase_hints')">
+        <div v-if="activeIsAgent && (isFlat ? flatChips.length : chips.length)" class="chipbar" :title="$t('term.phase_hints')">
           <span class="chips-label">{{ $t('term.common') }}</span>
           <div class="chipstage">
-            <span v-for="(c, i) in stageChips" :key="i" class="chipwrap">
-              <button
-                class="chip"
-                :class="[{ on: composerText === c.text }, chipStatus(c)]"
-                :title="c.text"
-                @click="onChipClick(c)"
-              ><span class="cdot" />{{ chipText(c.text) }}<span v-if="stageIcon(chipStatus(c))" class="stic">{{ stageIcon(chipStatus(c)) }}</span></button>
-              <button v-if="chipRetryable(c)" class="rback" :title="$t('wf.step.rollback')" @mousedown.stop @click.stop="rollbackStep(chipStepId(c))">↺</button>
-              <PromptCollectAddon
-                :text="c.text"
-                editable
-                :workflow-id="curWf.id"
-                :stage-id="activeStageId"
-                :prompt-index="chipPromptIndex(c)"
-                @edited="loadWorkflows"
-              />
-            </span>
+            <template v-if="isFlat">
+              <span v-for="(c, i) in flatChips" :key="i" class="chipwrap">
+                <button
+                  class="chip"
+                  :class="[{ on: composerText === c.text }, flatChipStatus(c)]"
+                  :title="c.text"
+                  @click="onFlatChipClick(c)"
+                ><span class="cdot" />{{ chipText(c.text) }}<span v-if="stageIcon(flatChipStatus(c))" class="stic">{{ stageIcon(flatChipStatus(c)) }}</span></button>
+                <button v-if="flatChipRetryable(c)" class="rback" :title="$t('wf.step.rollback')" @mousedown.stop @click.stop="rollbackStep(flatChipStepId(c))">↺</button>
+                <PromptCollectAddon
+                  :text="c.text"
+                  editable
+                  :workflow-id="curWf.id"
+                  :stage-id="c.stageId"
+                  :prompt-index="c.promptIndex"
+                  @edited="loadWorkflows"
+                />
+              </span>
+            </template>
+            <template v-else>
+              <span v-for="(c, i) in stageChips" :key="i" class="chipwrap">
+                <button
+                  class="chip"
+                  :class="[{ on: composerText === c.text }, chipStatus(c)]"
+                  :title="c.text"
+                  @click="onChipClick(c)"
+                ><span class="cdot" />{{ chipText(c.text) }}<span v-if="stageIcon(chipStatus(c))" class="stic">{{ stageIcon(chipStatus(c)) }}</span></button>
+                <button v-if="chipRetryable(c)" class="rback" :title="$t('wf.step.rollback')" @mousedown.stop @click.stop="rollbackStep(chipStepId(c))">↺</button>
+                <PromptCollectAddon
+                  :text="c.text"
+                  editable
+                  :workflow-id="curWf.id"
+                  :stage-id="activeStageId"
+                  :prompt-index="chipPromptIndex(c)"
+                  @edited="loadWorkflows"
+                />
+              </span>
+            </template>
           </div>
           <div class="chipextra">
             <button
@@ -2014,7 +2046,6 @@ onBeforeUnmount(() => {
               <button class="cbtn" :disabled="!composerText && !translatedText && !activeStage" :title="$t('term.clear_prompt')" @mousedown.stop @click="clearPrompt">{{ $t('term.clear_prompt') }}</button>
               <button v-if="translateMode" class="cbtn" :disabled="translating || !composerText.trim()" :title="$t('term.translate')" @mousedown.stop @click="translateNow">{{ translating ? $t('term.translating') : $t('term.translate') }}</button>
               <button class="cbtn" :class="{ on: translateMode }" :title="$t('term.translate_toggle')" @mousedown.stop @click="toggleTranslate">{{ $t('term.translate_toggle') }}</button>
-              <button v-if="!phone" class="cbtn" :title="$t('term.history')" @mousedown.stop @click="openHistory">{{ $t('term.history') }}</button>
             </div>
           </div>
           <div v-if="translateMode" class="cinputwrap">

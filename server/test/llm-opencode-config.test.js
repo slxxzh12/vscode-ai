@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readActiveConfig, validateManaged, normalizeProviderKeys, mergeAndWrite } from '../llm-opencode-config.js';
+import { readActiveConfig, validateManaged, normalizeProviderKeys, mergeAndWrite, mergeClientProviders } from '../llm-opencode-config.js';
 
 function tmpDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'dfocc-')); }
 
@@ -99,4 +99,37 @@ test('mergeAndWrite 无文件时新建', () => {
   assert.equal(fs.existsSync(r.path), true);
   assert.deepEqual(r.backups, []);
   assert.equal(JSON.parse(fs.readFileSync(r.path, 'utf8')).model, 'a/m');
+});
+
+test('mergeClientProviders：只同步 devflow-*，保留其它 provider 与 model', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({
+    model: 'mine/m',
+    provider: { mine: { options: { baseURL: 'https://m' } }, 'devflow-old': {} },
+  }));
+  const r = mergeClientProviders({
+    dir,
+    providers: { 'devflow-corp': { options: { baseURL: 'http://127.0.0.1:1234/api/llm/corp/v1', apiKey: 'JWT' }, models: { a: {} } } },
+    now: new Date('2026-09-18T10:20:30'),
+  });
+  const saved = JSON.parse(fs.readFileSync(r.path, 'utf8'));
+  assert.deepEqual(Object.keys(saved.provider).sort(), ['devflow-corp', 'mine']);
+  assert.equal(saved.model, 'mine/m');
+  assert.equal(saved.provider['devflow-corp'].options.baseURL, 'http://127.0.0.1:1234/api/llm/corp/v1');
+  assert.deepEqual(r.backups.map((b) => path.basename(b)), ['opencode.20260918-102030.bak']);
+});
+
+test('mergeClientProviders：空 providers 清空所有 devflow-*', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ provider: { 'devflow-a': {}, keep: {} } }));
+  const r = mergeClientProviders({ dir, providers: {} });
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(r.path, 'utf8')).provider), ['keep']);
+});
+
+test('mergeClientProviders：无文件时新建并补 $schema', () => {
+  const dir = tmpDir();
+  const r = mergeClientProviders({ dir, providers: { 'devflow-x': { options: { baseURL: 'http://x' } } } });
+  const saved = JSON.parse(fs.readFileSync(r.path, 'utf8'));
+  assert.equal(saved.$schema, 'https://opencode.ai/config.json');
+  assert.deepEqual(Object.keys(saved.provider), ['devflow-x']);
 });

@@ -61,6 +61,18 @@ describe('DocStat', () => {
     expect(w.text()).toContain('Ann');
   });
 
+  it('快捷区间按钮：三个预设存在，点击即回退并重新查询', async () => {
+    const calls = mockFetch(RESULT);
+    const w = mountC(DocStat);
+    await flushPromises();
+    const presets = w.findAll('.presets button');
+    expect(presets.length).toBe(3);
+    const before = calls.filter((c) => c.url === '/api/doc-stats').length;
+    await presets[0].trigger('click');
+    await flushPromises();
+    expect(calls.filter((c) => c.url === '/api/doc-stats').length).toBe(before + 1);
+  });
+
   it('默认从流水线已勾选目录填充（只读），并在统计请求里带上 categories', async () => {
     const calls = mockFetch(RESULT);
     const w = mountC(DocStat);
