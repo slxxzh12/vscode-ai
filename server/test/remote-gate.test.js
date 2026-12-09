@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveInviteDays, resolveInviteDaysAllowForever, DEFAULT_INVITE_DAYS, MAX_INVITE_DAYS, isPeerRequest, resolveBindHost, hostRestartNeeded, LOOPBACK_HOST, PUBLIC_HOST } from '../remote-gate.js';
+import { resolveInviteDays, resolveInviteDaysAllowForever, DEFAULT_INVITE_DAYS, MAX_INVITE_DAYS, isPeerRequest, resolveBindHost, hostRestartNeeded, LOOPBACK_HOST, PUBLIC_HOST, rotatingPassword, verifyRotatingPassword, PASSWORD_ROTATE_MS } from '../remote-gate.js';
 
 test('resolveInviteDays：默认 1 天，允许 1..100，>100 收敛到 100，非法回退默认', () => {
   assert.equal(resolveInviteDays({}), DEFAULT_INVITE_DAYS);
@@ -56,3 +56,18 @@ test('hostRestartNeeded���л� master ״̬�뵱ǰ�󶨲�һ��ʱҪ�
   assert.equal(hostRestartNeeded({ current: '127.0.0.1', masterOn: false }), false);
   assert.equal(hostRestartNeeded({ current: '127.0.0.1', masterOn: true, envHost: '127.0.0.1' }), false);
 });
+
+test('rotatingPassword：每小时轮换，接受当前与上一窗口', () => {
+  const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+  assert.equal(PASSWORD_ROTATE_MS, 3600000);
+  const p = rotatingPassword('invite-token', t0);
+  assert.equal(p.length, 8);
+  assert.equal(rotatingPassword('invite-token', t0 + 1000), p);
+  assert.equal(verifyRotatingPassword('invite-token', p, t0 + 1000), true);
+  const next = rotatingPassword('invite-token', t0 + PASSWORD_ROTATE_MS);
+  assert.notEqual(next, p);
+  assert.equal(verifyRotatingPassword('invite-token', p, t0 + PASSWORD_ROTATE_MS), true);
+  assert.equal(verifyRotatingPassword('invite-token', next, t0 + PASSWORD_ROTATE_MS), true);
+  assert.equal(verifyRotatingPassword('invite-token', p, t0 + PASSWORD_ROTATE_MS * 3), false);
+});
+

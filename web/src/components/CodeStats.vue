@@ -24,7 +24,7 @@ import type { CollabUsage } from '../collaboration/types';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
+type StatTab = 'code' | 'token' | 'docs' | 'docstats';
 type CodeTab = 'git' | 'real' | 'scan' | 'usage';
 const props = defineProps<{ projectRoot?: string; tab?: StatTab; terminal?: ReturnType<typeof useTerminal> }>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
@@ -43,7 +43,7 @@ const tab = computed<StatTab>({
 });
 watch(() => props.tab, (v) => { if (v) innerTab.value = v; });
 const codeTab = ref<CodeTab>('git');
-const leftTabs: StatTab[] = ['docs', 'group'];
+const leftTabs: StatTab[] = ['docs'];
 const rightTabs: StatTab[] = ['docstats', 'code', 'token'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
@@ -426,7 +426,7 @@ async function loadUsage() {
 watch(codeTab, (v) => { if (v === 'usage') void loadUsage(); });
 watch(tab, (v) => {
   if (v === 'code' && codeTab.value === 'usage') void loadUsage();
-  if (v === 'group') void collab.refresh().catch(() => {});
+  if (v === 'token') void collab.refresh().catch(() => {});
 });
 
 function persistDirs() {
@@ -673,9 +673,11 @@ function remember(p: string) {
       </aside>
       </div>
     </section>
-    <section v-else-if="tab === 'group'" class="pane"><GroupView :collab="collab" /></section>
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
-    <section v-else class="pane scroll"><TokenStatsView /></section>
+    <section v-else class="pane token-pane">
+      <div class="group-aside"><GroupView :collab="collab" left-only /></div>
+      <div class="token-main"><TokenStatsView /></div>
+    </section>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
 
@@ -708,6 +710,9 @@ function remember(p: string) {
 .code-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .pane.scroll { overflow: auto; }
+.token-pane { min-width: 0; }
+.group-aside { width: 300px; flex: none; min-height: 0; display: flex; }
+.token-main { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .form { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .dirs { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .flabel { font-size: 11px; color: var(--tx3); }

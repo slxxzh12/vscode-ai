@@ -1,4 +1,6 @@
 // 远程访问门禁的纯判定（便于单测；index.js 消费）
+import crypto from 'node:crypto';
+
 export function isPeerRequest(pathname, method) {
   if (method !== 'POST') return false;
   return pathname === '/api/collab/peer' || pathname === '/api/usage/report' || pathname === '/api/usage/multimodal';
@@ -7,6 +9,20 @@ export function isPeerRequest(pathname, method) {
 export function matchAccessToken(access, invite, safeEqual) {
   if (!access || !invite || !invite.token) return false;
   return safeEqual(access, invite.token);
+}
+
+// 访问密码每 1 小时轮换一次（由邀请 token 派生，母机展示当前窗口的密码）
+export const PASSWORD_ROTATE_MS = 60 * 60 * 1000;
+export function rotatingPassword(token, now = Date.now(), windowMs = PASSWORD_ROTATE_MS) {
+  const win = Math.floor(Number(now) / Math.max(1000, Number(windowMs) || PASSWORD_ROTATE_MS));
+  return crypto.createHmac('sha256', String(token || '')).update(String(win)).digest('base64url').slice(0, 8);
+}
+export function verifyRotatingPassword(token, password, now = Date.now(), windowMs = PASSWORD_ROTATE_MS) {
+  const given = String(password || '');
+  if (!token || !given) return false;
+  const cur = rotatingPassword(token, now, windowMs);
+  const prev = rotatingPassword(token, now - Math.max(1000, Number(windowMs) || PASSWORD_ROTATE_MS), windowMs);
+  return given === cur || given === prev;
 }
 
 export const DEFAULT_INVITE_DAYS = 1;

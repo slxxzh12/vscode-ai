@@ -15,7 +15,7 @@ function wf(id, label, stages) {
 function dirs(dir) { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); }
 function files(dir) { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort(); }
 
-test('writeAll 生成 工作流/小组/阶段/技能 目录，readAll 读回', () => {
+test('writeAll 生成 2 级（工作流/提示词.md），readAll 读回', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   const out = store.writeAll([wf('dev', '测试流', [
@@ -25,23 +25,20 @@ test('writeAll 生成 工作流/小组/阶段/技能 目录，readAll 读回', (
   assert.equal(out.length, 1);
   assert.match(out[0].id, /^100_测试流$/);
   assert.equal(out[0].label, '测试流');
-  assert.deepEqual(out[0].stages.map((s) => s.group), ['需求', '开发交付']);
   const wfDir = path.join(dir, '100_测试流');
-  assert.deepEqual(dirs(wfDir), ['100_需求', '200_开发交付']);
-  const groupDir = path.join(wfDir, '100_需求');
-  assert.deepEqual(dirs(groupDir), ['100_基础']);
-  const skillFiles = files(path.join(groupDir, '100_基础'));
-  assert.equal(skillFiles.length, 2);
-  assert.match(skillFiles[0], /^100_/);
-  assert.match(skillFiles[1], /^200_/);
-  assert.equal(fs.readFileSync(path.join(groupDir, '100_基础', skillFiles[0]), 'utf8').trim(), '第一步');
+  assert.equal(dirs(wfDir).length, 0);
+  const wfFiles = files(wfDir);
+  assert.equal(wfFiles.length, 3);
+  assert.match(wfFiles[0], /^100_/);
+  assert.match(wfFiles[1], /^200_/);
+  assert.equal(fs.readFileSync(path.join(wfDir, wfFiles[0]), 'utf8').trim(), '第一步');
   const again = store.readAll();
-  assert.equal(again[0].stages[0].label, '基础');
-  assert.equal(again[0].stages[0].group, '需求');
-  assert.equal(again[0].stages[0].prompts[1], '第二步');
+  assert.equal(again[0].stages.length, 3);
+  assert.equal(again[0].stages[0].group, '');
+  assert.equal(again[0].stages[0].prompts[0], '第一步');
 });
 
-test('同一个 group 下的多个阶段放在同一个小组文件夹', () => {
+test('同一个 group 下的多个阶段压平到工作流目录', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   store.writeAll([wf('a', 'A', [
@@ -49,12 +46,12 @@ test('同一个 group 下的多个阶段放在同一个小组文件夹', () => {
     { id: 's2', label: 'S2', group: 'G', prompts: ['p2'] },
   ])]);
   const wfDir = path.join(dir, dirs(dir)[0]);
-  assert.deepEqual(dirs(wfDir), ['100_G']);
-  assert.deepEqual(dirs(path.join(wfDir, '100_G')), ['100_S1', '200_S2']);
+  assert.equal(dirs(wfDir).length, 0);
+  assert.deepEqual(files(wfDir).map((n) => n.replace(/^\d+_/, '')), ['S1.md', 'S2.md']);
   assert.deepEqual(store.readAll()[0].stages.map((s) => s.label), ['S1', 'S2']);
 });
 
-test('按文件夹数字前缀升序读取工作流/小组/阶段/技能', () => {
+test('按文件夹数字前缀升序读取工作流', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   store.writeAll([
@@ -64,24 +61,22 @@ test('按文件夹数字前缀升序读取工作流/小组/阶段/技能', () =>
   ]);
   assert.deepEqual(dirs(dir), ['100_B', '200_A', '300_C']);
   assert.deepEqual(store.readAll().map((w) => w.label), ['B', 'A', 'C']);
-  assert.deepEqual(store.readAll()[0].stages[0].prompts, ['z', 'a']);
+  assert.deepEqual(store.readAll()[0].stages.map((s) => s.prompts[0]), ['z', 'a']);
 });
 
-test('writeAll 删除不再存在的工作流/小组/阶段/技能', () => {
+test('writeAll 删除不再存在的提示词', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   const one = store.writeAll([wf('a', 'A', [{ id: 's', label: 'S', group: 'G', prompts: ['keep', 'remove'] }])])[0];
   const wfDir = path.join(dir, one.id);
-  const groupDir = path.join(wfDir, '100_G');
-  const stageDir = path.join(groupDir, '100_S');
-  assert.ok(files(stageDir).some((n) => n.includes('remove')));
+  assert.equal(files(wfDir).length, 2);
   store.writeAll([{ id: one.id, label: 'A', stages: [{ id: one.stages[0].id, label: 'S', group: 'G', prompts: ['keep'] }] }]);
-  assert.equal(files(stageDir).length, 1);
+  assert.equal(files(wfDir).length, 1);
   store.writeAll([{ id: one.id, label: 'A', stages: [] }]);
-  assert.deepEqual(dirs(wfDir), []);
+  assert.deepEqual(files(wfDir), []);
 });
 
-test('迁移旧 XML 文件为四层文件夹并删除 XML', () => {
+test('迁移旧 XML 文件为 2 级目录并删除 XML', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'dev.xml'), '<workflow id="dev" label="D"><stage id="s" label="S" group="需求"><prompt>p</prompt></stage></workflow>', 'utf8');
   const store = createWorkflowStore({ dir });
@@ -89,35 +84,33 @@ test('迁移旧 XML 文件为四层文件夹并删除 XML', () => {
   const out = store.readAll();
   assert.equal(out.length, 1);
   assert.equal(out[0].label, 'D');
-  assert.equal(out[0].stages[0].group, '需求');
+  assert.equal(out[0].stages[0].group, '');
   assert.equal(out[0].stages[0].prompts[0], 'p');
 });
 
-test('旧三层目录自动迁移为默认小组', () => {
+test('旧多级目录自动压平到工作流目录', () => {
   const dir = tmp();
-  fs.mkdirSync(path.join(dir, '100_W', '100_S'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '100_W', '100_S', '100_p.md'), 'p', 'utf8');
+  fs.mkdirSync(path.join(dir, '100_W', '100_G', '200_S'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '100_W', '100_G', '200_S', '100_p.md'), 'p', 'utf8');
   const store = createWorkflowStore({ dir });
   const wfDir = path.join(dir, '100_W');
-  const groups = dirs(wfDir);
-  assert.equal(groups.length, 1);
-  assert.match(groups[0], /^100_/);
-  assert.ok(dirs(path.join(wfDir, groups[0])).length === 1);
+  assert.equal(dirs(wfDir).length, 0);
+  assert.deepEqual(files(wfDir), ['100_200_100_p.md']);
   assert.equal(store.readAll()[0].stages[0].prompts[0], 'p');
 });
 
-test('addPrompt 在对应阶段目录追加提示词文件并按同阶段去重', () => {
+test('addPrompt 在工作流目录追加提示词文件并去重', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   store.writeAll([wf('dev', '测试流', [{ id: 's1', label: '基础', group: '需求', prompts: ['第一步'] }])]);
   const w = store.readAll()[0];
   const stageId = w.stages[0].id;
-  const stageDir = path.join(dir, w.id, ...stageId.split('/'));
+  const wfDir = path.join(dir, w.id);
   assert.equal(store.addPrompt(w.id, stageId, '第二步').status, 'ok');
-  assert.equal(files(stageDir).length, 2);
-  assert.deepEqual(store.readAll()[0].stages[0].prompts, ['第一步', '第二步']);
+  assert.equal(files(wfDir).length, 2);
+  assert.deepEqual(store.readAll()[0].stages.map((s) => s.prompts[0]), ['第一步', '第二步']);
   assert.equal(store.addPrompt(w.id, stageId, '  第二步  ').status, 'exists');
-  assert.equal(files(stageDir).length, 2);
+  assert.equal(files(wfDir).length, 2);
 });
 
 test('addPrompt 拒绝不存在/穿越的路径', () => {
@@ -130,15 +123,15 @@ test('addPrompt 拒绝不存在/穿越的路径', () => {
   assert.equal(store.addPrompt('no-such-workflow', w.stages[0].id, 'x').status, 'no-stage');
 });
 
-test('updatePrompt 覆盖指定下标的提示词文件', () => {
+test('updatePrompt 覆盖指定提示词文件', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
-  store.writeAll([wf('dev', '测试流', [{ id: 's1', label: '基础', group: '需求', prompts: ['第一步', '第二步'] }])]);
+  store.writeAll([wf('dev', '测试流', [{ id: 's1', label: '基础', group: '需求', prompts: ['第一步'] }])]);
   const w = store.readAll()[0];
   const stageId = w.stages[0].id;
-  assert.equal(store.updatePrompt(w.id, stageId, 1, '新第二步').status, 'ok');
-  assert.deepEqual(store.readAll()[0].stages[0].prompts, ['第一步', '新第二步']);
-  assert.equal(store.updatePrompt(w.id, stageId, 9, 'x').status, 'out-of-range');
+  assert.equal(store.updatePrompt(w.id, stageId, 0, '新第一步').status, 'ok');
+  assert.deepEqual(store.readAll()[0].stages[0].prompts, ['新第一步']);
+  assert.equal(store.updatePrompt(w.id, stageId, 1, 'x').status, 'out-of-range');
   assert.equal(store.updatePrompt(w.id, stageId, 0, '   ').status, 'empty');
 });
 
@@ -149,21 +142,20 @@ test('migrateFromConfigXml 拆分 <workflows> 并从配置移除该段', () => {
   fs.writeFileSync(cfg, xml, 'utf8');
   const store = createWorkflowStore({ dir, configFile: cfg });
   assert.equal(store.migrateFromConfigXml(), true);
-  assert.equal(store.readAll()[0].stages[0].group, '需求');
+  assert.equal(store.readAll()[0].stages[0].group, '');
   const after = fs.readFileSync(cfg, 'utf8');
   assert.ok(!/<workflows\b/i.test(after));
   assert.ok(/<server\b/.test(after) && /<agents\b/.test(after));
 });
 
-test('tree/readFile 返回四层文件夹树和技能内容', () => {
+test('tree/readFile 返回 2 级文件树和提示词内容', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   const out = store.writeAll([wf('a', 'A', [{ id: 's', label: 'S', group: 'G', prompts: ['第一段'] }])])[0];
   const tree = store.tree(out.id);
   assert.equal(tree.length, 1);
-  const group = tree[0].children[0];
-  const stage = group.children[0];
-  const file = stage.children[0];
+  const file = tree[0].children[0];
+  assert.equal(file.type, 'file');
   assert.match(file.name, /\.md$/);
   assert.equal(tree[0].abs, path.join(dir, out.id));
   assert.equal(file.abs, path.join(dir, file.path));
@@ -174,17 +166,17 @@ test('tree/readFile 返回四层文件夹树和技能内容', () => {
   assert.throws(() => store.readFile(file.path.replace(/\.md$/, '.js')));
 });
 
-test('deleteFile 直接删除技能文件，拒绝非 md/穿越/不存在', () => {
+test('deleteFile 直接删除提示词文件，拒绝非 md/穿越/不存在', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   const out = store.writeAll([wf('a', 'A', [{ id: 's', label: 'S', group: 'G', prompts: ['p1', 'p2'] }])])[0];
   const tree = store.tree(out.id);
-  const file = tree[0].children[0].children[0].children[0];
+  const file = tree[0].children[0];
   const abs = path.join(dir, file.path);
   assert.ok(fs.existsSync(abs));
   store.deleteFile(file.path);
   assert.equal(fs.existsSync(abs), false);
-  assert.equal(store.readAll()[0].stages[0].prompts.length, 1);
+  assert.equal(store.readAll()[0].stages.length, 1);
   assert.throws(() => store.deleteFile('../x.md'));
   assert.throws(() => store.deleteFile(file.path.replace(/\.md$/, '.js')));
   assert.throws(() => store.deleteFile(file.path));
@@ -200,7 +192,7 @@ test('目录已有文件夹时不迁移配置 XML', () => {
   assert.deepEqual(store.readAll().map((w) => w.label), ['K']);
 });
 
-test('moveFile：技能文件可移动到其他阶段目录，路径越界被拒绝', () => {
+test('moveFile：提示词文件可移动，路径越界被拒绝', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });
   const out = store.writeAll([wf('a', 'A', [
@@ -208,13 +200,11 @@ test('moveFile：技能文件可移动到其他阶段目录，路径越界被拒
     { id: 's2', label: 'S2', group: 'G', prompts: ['p2'] },
   ])]);
   const wfName = out[0].id;
-  const groupName = dirs(path.join(dir, wfName))[0];
-  const stages = dirs(path.join(dir, wfName, groupName));
-  const srcFile = files(path.join(dir, wfName, groupName, stages[0]))[0];
-  const from = `${wfName}/${groupName}/${stages[0]}/${srcFile}`;
-  const to = `${wfName}/${groupName}/${stages[1]}/moved.md`;
+  const srcFile = files(path.join(dir, wfName))[0];
+  const from = `${wfName}/${srcFile}`;
+  const to = `${wfName}/moved.md`;
   store.moveFile(from, to);
-  assert.equal(store.readAll()[0].stages.find((s) => s.label === 'S2').prompts.length, 2);
+  assert.deepEqual(store.readAll()[0].stages.map((s) => s.label).sort(), ['S2', 'moved']);
   assert.throws(() => store.moveFile(to, '../x.md'), /bad-path/);
 });
 
@@ -247,9 +237,9 @@ test('seedDir：升级时删除旧多级默认工作流并替换为扁平结构'
   fs.mkdirSync(seedWf, { recursive: true });
   fs.writeFileSync(path.join(seedWf, '200_new.md'), 'new\n', 'utf8');
   const dir = tmp();
-  createWorkflowStore({ dir }).writeAll([wf('a', 'A', [{ id: 's', label: 'S', group: 'G', prompts: ['old'] }])]);
-  const wfName = fs.readdirSync(dir).find((n) => n.endsWith('_A'));
-  assert.ok(wfName);
+  fs.mkdirSync(path.join(dir, '100_A', '100_G', '100_S'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '100_A', '100_G', '100_S', '100_old.md'), 'old\n', 'utf8');
+  const wfName = '100_A';
   assert.ok(fs.readdirSync(path.join(dir, wfName)).some((n) => fs.statSync(path.join(dir, wfName, n)).isDirectory()));
   const store = createWorkflowStore({ dir, seedDir: seed });
   const out = store.readAll().find((w) => w.label === 'A');

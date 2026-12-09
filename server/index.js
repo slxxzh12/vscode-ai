@@ -71,7 +71,7 @@ import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, ma
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
 import { setLocale, t } from './i18n.js';
-import { isPeerRequest, resolveInviteDaysAllowForever, resolveBindHost, hostRestartNeeded } from './remote-gate.js';
+import { isPeerRequest, resolveInviteDaysAllowForever, resolveBindHost, hostRestartNeeded, rotatingPassword, verifyRotatingPassword } from './remote-gate.js';
 import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
@@ -159,10 +159,28 @@ const ACCESS_COOKIE = 'devflow-access';
 const MAX_TTL_MS = 100 * 24 * 3600 * 1000;   // 密码/链接最长 100 天
 const LOCK_MS = 5 * 60 * 1000;             // 连续错误锁定 5 分钟
 const MAX_FAILS = 5;
-let remoteInvite = null;   // { token, password, expiresAt }（内存态，重启即失效）
+let remoteInvite = null;   // { token, username, expiresAt }（内存态，重启即失效）
 let remoteUsers = null;    // 多用户登录（<数据目录>/collab/users.json）
 let remoteFails = 0;
 let remoteLockedUntil = 0;
+const REMOTE_SESSION_MS = 24 * 3600 * 1000;   // 登录会话最长 24 小时（活跃也最多 1 天）
+const remoteSessions = new Map();             // sid -> { userId, createdAt, lastSeen }
+function createRemoteSession(userId = '') {
+  const now = Date.now();
+  for (const [sid, s] of remoteSessions) if (now - s.createdAt >= REMOTE_SESSION_MS) remoteSessions.delete(sid);
+  const sid = crypto.randomBytes(24).toString('hex');
+  remoteSessions.set(sid, { userId: String(userId || ''), createdAt: now, lastSeen: now });
+  return sid;
+}
+function remoteSessionOf(req) {
+  const sid = parseCookies(req)[ACCESS_COOKIE];
+  if (!sid) return null;
+  const s = remoteSessions.get(sid);
+  if (!s) return null;
+  if (Date.now() - s.createdAt >= REMOTE_SESSION_MS) { remoteSessions.delete(sid); return null; }
+  s.lastSeen = Date.now();
+  return s;
+}
 function activeInvite() { return isInviteActive(remoteInvite, Date.now()) ? remoteInvite : null; }
 function remoteLocked() { return Date.now() < remoteLockedUntil; }
 // 生成/查看/失效邀请都属于「主机侧」操作：只允许本机访问（忘记密码可在本机重置）
@@ -171,17 +189,16 @@ function denyRemote(res) {
   res.end(JSON.stringify({ error: 'local-only' }));
 }
 function remoteAllowed(req) {
-  const inv = activeInvite();
-  const tk = parseCookies(req)[ACCESS_COOKIE];
-  if (!tk) return false;
-  if (inv && safeEqual(tk, inv.token)) return true;
-  return !!(remoteUsers && remoteUsers.findByToken(tk));
+  return !!remoteSessionOf(req);
 }
 // 当前请求对应的登录用户（本机 / 邀请密码登录返回 null，视为主机本人）
 function remoteUserOf(req) {
   if (isLocalReq(req)) return null;
-  const tk = parseCookies(req)[ACCESS_COOKIE];
-  return tk && remoteUsers ? remoteUsers.findByToken(tk) : null;
+  const session = remoteSessionOf(req);
+  return session?.userId && remoteUsers ? remoteUsers.get(session.userId) : null;
+}
+function inviteUsername() {
+  try { return String(ws?.engine?.pub?.username || os.userInfo().username || 'host'); } catch { return 'host'; }
 }
 function clientIpOf(req) {
   return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
@@ -1153,7 +1170,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (isDocumentReq(url, req.method)) {
         // 文档请求：邀请密码登录需带登录后下发的一次性页面令牌；多用户令牌 Cookie 可直接续用
-        if (!consumePageToken(url.searchParams.get('__df')) && !remoteUserOf(req)) {
+        if (!consumePageToken(url.searchParams.get('__df')) && !remoteAllowed(req)) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(remoteLoginPage(false, pageNext(url)));
           return;
@@ -1168,19 +1185,21 @@ const server = http.createServer(async (req, res) => {
             if (remoteLocked()) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(remoteLoginPage(true, next)); return; }
             const username = String(form.get('username') || '').trim();
             const secret = form.get('password') || '';
-            let cookieValue = '';
+            let sessionId = '';
             if (username) {
               const u = remoteUsers ? remoteUsers.findByLogin(username, secret) : null;
-              if (u) cookieValue = u.token;
-            } else if (safeEqual(secret, inv.password)) {
-              cookieValue = inv.token;
+              if (u) sessionId = createRemoteSession(u.id);
+              else if (inv && username.toLowerCase() === String(inv.username || inviteUsername()).toLowerCase()
+                && verifyRotatingPassword(inv.token, secret)) {
+                sessionId = createRemoteSession('');
+              }
             }
-            if (cookieValue) {
+            if (sessionId) {
               remoteFails = 0;
-              // 会话级 Cookie（供资源和 /api、/ws 使用）；文档每次加载都靠一次性页面令牌重新验证
+              // 会话 Cookie（最长 24 小时）；文档每次加载都靠一次性页面令牌重新验证
               const loc = new URL(next, 'http://localhost');
               loc.searchParams.set('__df', issuePageToken());
-              res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${cookieValue}; HttpOnly; SameSite=Lax; Path=/`, Location: loc.pathname + (loc.search || '') });
+              res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sessionId}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search || '') });
               res.end();
             } else {
               remoteFails += 1;
@@ -1560,7 +1579,10 @@ const server = http.createServer(async (req, res) => {
     }
     const { address, link, publicKey: pk } = inviteLink(inv);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ enabled: true, password: inv.password, token: inv.token, link, address, publicKey: pk, expiresAt: inv.expiresAt, forever: inv.expiresAt === 0 }));
+    res.end(JSON.stringify({
+      enabled: true, username: inv.username || inviteUsername(), password: rotatingPassword(inv.token),
+      token: inv.token, link, address, publicKey: pk, expiresAt: inv.expiresAt, forever: inv.expiresAt === 0,
+    }));
     return;
   }
   if (url.pathname === '/api/master/stats' && req.method === 'GET') {
@@ -1627,8 +1649,8 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const days = resolveInviteDaysAllowForever(body);   // days=0 = 长期不过期；缺省 1 天，最长 100 天
       const token = crypto.randomBytes(24).toString('hex');
-      const password = crypto.randomBytes(6).toString('base64url');        // 8 字符，约 48 位随机量
-      remoteInvite = { token, password, expiresAt: days === 0 ? 0 : Date.now() + Math.min(days * 24 * 3600 * 1000, MAX_TTL_MS) };
+      const username = inviteUsername();
+      remoteInvite = { token, username, expiresAt: days === 0 ? 0 : Date.now() + Math.min(days * 24 * 3600 * 1000, MAX_TTL_MS) };
       if (ws && ws.paths) saveInvite(ws.paths.inviteFile, remoteInvite);
       remoteFails = 0;
       remoteLockedUntil = 0;
@@ -1636,7 +1658,10 @@ const server = http.createServer(async (req, res) => {
       if (ws && ws.engine) ws.engine.ensureGroup();
       const { address: addr, link, publicKey: pk } = inviteLink(remoteInvite);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ enabled: true, token, password, days, expiresAt: remoteInvite.expiresAt, link, address: addr, publicKey: pk, needRestart }));
+      res.end(JSON.stringify({
+        enabled: true, token, username, password: rotatingPassword(token), days,
+        expiresAt: remoteInvite.expiresAt, link, address: addr, publicKey: pk, needRestart,
+      }));
     });
     return;
   }

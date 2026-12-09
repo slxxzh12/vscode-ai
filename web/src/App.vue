@@ -252,7 +252,7 @@ const NEW_WINDOW = (() => {
   } catch { return false; }
 })();
 const historyTab = ref<HistoryTab>(NEW_WINDOW ? 'messages' : 'tree');
-type StatTab = 'code' | 'group' | 'token' | 'docs' | 'docstats';
+type StatTab = 'code' | 'token' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('docs');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
@@ -303,14 +303,14 @@ function applyHash() {
   // 兼容旧协作深链：#contacts/group → #stat/group，#contacts/master → #stat/token
   if (r === 'contacts') {
     rail.value = 'stat';
-    statTab.value = sub === 'master' ? 'token' : 'group';
+    statTab.value = 'token';
     return;
   }
   if (!r || (!RAILS.includes(r) && !historyAlias)) return;
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
   // 代码统计内部子页（git/real/usage）统一落到顶层「代码统计」；群组/Token 是平级页签
-  if (r === 'stat') statTab.value = sub === 'group' || sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'docs';
+  if (r === 'stat') statTab.value = sub === 'group' ? 'token' : (sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'docs');
 }
 function currentHash() {
   if (rail.value === 'explorer') {

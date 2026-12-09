@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { EMPTY_SNAPSHOT } from './types';
 import type { CollabApi } from './useCollab';
@@ -8,7 +8,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue';
 import CodeEditor from '../components/CodeEditor.vue';
 import { t } from '../i18n';
 
-const props = defineProps<{ collab: CollabApi }>();
+const props = defineProps<{ collab: CollabApi; leftOnly?: boolean }>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
 const groups = computed(() => snap.value.groups || []);
 const activeId = ref<string | null>(null);
@@ -43,6 +43,7 @@ watch(() => snap.value.identity.machineId, async (mid) => {
 // —— 远程访问（自设置迁入）——
 const remoteLink = ref('');
 const remotePassword = ref('');
+const remoteUsername = ref('');
 const remoteMsg = ref('');
 const remoteState = ref<{ enabled: boolean; expiresAt: number | null; address?: string | null; needRestart?: boolean; host?: string; locked?: boolean; local?: boolean }>({ enabled: false, expiresAt: null });
 
@@ -53,6 +54,7 @@ async function loadInvite() {
     if (!r.enabled) return;
     remoteLink.value = r.link || '';
     remotePassword.value = r.password || '';
+    remoteUsername.value = r.username || '';
   } catch (e) { remoteMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
 }
 async function loadRemote() {
@@ -65,6 +67,7 @@ async function genRemote() {
     const r = await fetch('/api/remote/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }).then((x) => x.json());
     remoteLink.value = r.link || '';
     remotePassword.value = r.password || '';
+    remoteUsername.value = r.username || '';
     remoteState.value = { ...remoteState.value, enabled: !!r.enabled, expiresAt: r.expiresAt || null, address: r.address, needRestart: !!r.needRestart };
     try { await props.collab.refresh(); } catch { /* ignore */ }
     if (r.needRestart) {
@@ -78,7 +81,7 @@ async function doRevokeRemote() {
   closeConfirmOpen.value = false;
   try {
     const r = await fetch('/api/remote/revoke', { method: 'POST' }).then((x) => x.json());
-    remoteLink.value = ''; remotePassword.value = '';
+    remoteLink.value = ''; remotePassword.value = ''; remoteUsername.value = '';
     remoteState.value = { ...remoteState.value, enabled: false, expiresAt: null, needRestart: !!r.needRestart };
     try { await props.collab.refresh(); } catch { /* ignore */ }
   } catch { /* ignore */ }
@@ -141,9 +144,12 @@ async function saveAnnounce() {
 }
 
 const isMaster = computed(() => !!group.value && group.value.hubId === me.value);
+let inviteTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   await loadRemote();
+  inviteTimer = setInterval(() => { if (remoteState.value.enabled) void loadInvite(); }, 60000);
 });
+onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTimer = null; } });
 </script>
 
 <template>
@@ -171,6 +177,10 @@ onMounted(async () => {
         <template v-if="remoteState.local !== false && remoteState.enabled && (remotePassword || remoteLink)">
           <div class="invitecard">
             <div class="cfghint">{{ $t('remote.invite_hint') }}</div>
+            <div v-if="remoteUsername" class="cfghint">{{ $t('remote.username_hint') }}</div>
+            <div v-if="remoteUsername" class="linkrow big">
+              <input :value="remoteUsername" readonly />
+            </div>
             <div v-if="remoteLink" class="linkrow big">
               <input :value="remoteLink" readonly @focus="($event.target as HTMLInputElement).select()" />
               <button class="copybtn" @click="copy(remoteLink)">{{ $t('remote.copy_invite') }}</button>
@@ -211,7 +221,7 @@ onMounted(async () => {
 
     </aside>
 
-    <section class="cw-right">
+    <section v-if="!leftOnly" class="cw-right">
       <div class="chat-col">
         <header class="gtop">
           <span class="tname">💬 {{ group ? group.name : $t('collab.placeholder_short') }}</span>

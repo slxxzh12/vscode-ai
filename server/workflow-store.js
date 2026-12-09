@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflowsXml, sortWorkflows } from '@devflow/shared/workflow-xml';
 import { validateWorkflows } from './devflow-config.js';
-import { t } from './i18n.js';
 
 const PREFIX_RE = /^(\d+)_/;
 const MD_EXT = '.md';
@@ -66,6 +65,24 @@ function uniqueName(base, used) {
   used.add(name);
   return name;
 }
+function uniqueFileName(base, used) {
+  const stem = base.toLowerCase().endsWith(MD_EXT) ? base.slice(0, -MD_EXT.length) : base;
+  let name = `${stem}${MD_EXT}`;
+  let i = 2;
+  while (used.has(name)) { name = `${stem}_${i}${MD_EXT}`; i += 1; }
+  used.add(name);
+  return name;
+}
+function flatLabel(name) {
+  return stripAllPrefixes(String(name || '').replace(/\.md$/i, '')) || 'prompt';
+}
+function prefixChainOf(name) {
+  const m = String(name || '').match(/^(?:\d+_)+/);
+  return m ? m[0].replace(/_+$/, '') : '';
+}
+function flatPrefixOfParts(parts) {
+  return (parts || []).map(prefixChainOf).filter(Boolean).join('_');
+}
 function folderName(id, label, used) {
   const rawPrefix = prefixText(id);
   if (rawPrefix) {
@@ -73,13 +90,6 @@ function folderName(id, label, used) {
   }
   return uniqueName(`${nextPrefix([...used])}_${safeName(label || id, 'workflow')}`, used);
 }
-function stageFolderName(id, label, existing, used) {
-  const oldName = String(id || '').split('/').pop() || '';
-  const oldPrefix = prefixText(oldName);
-  if (oldPrefix) return uniqueName(`${oldPrefix}_${safeName(label || stripPrefix(oldName), 'stage')}`, used);
-  return uniqueName(`${nextPrefix([...existing, ...used])}_${safeName(label || 'stage', 'stage')}`, used);
-}
-
 function copyTree(from, to) {
   fs.mkdirSync(to, { recursive: true });
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
@@ -90,10 +100,10 @@ function copyTree(from, to) {
   }
 }
 
-// 工作流目录结构：
-//   <workflows>/100_工作流/200_小组/300_阶段/400_技能.md
-// 文件夹名（含数字前缀）就是 id，显示名称去掉前缀；同一层按数字前缀升序。
-// 只读扫描一个工作流目录（工作流/小组/阶段/技能.md），不做 seed / 迁移 / 写盘。
+// 工作流目录结构（2 级）：
+//   <workflows>/100_工作流/200_提示词.md
+// 工作流文件夹名（含数字前缀）就是 id，显示名称去掉前缀；同一层按数字前缀升序。
+// 只读扫描，不做 seed / 迁移 / 写盘；同时兼容尚未迁移的旧多级目录。
 // 用于当前项目目录下的 `.void/workflows/` 等外部只读来源。
 export function readWorkflowsDir(dir, logger = null) {
   const out = [];
@@ -144,32 +154,6 @@ export function readWorkflowsDir(dir, logger = null) {
 
 export function createWorkflowStore({ dir, configFile = null, seedDir = null, seedStore = null, logger = console, seed = true } = {}) {
   fs.mkdirSync(dir, { recursive: true });
-
-  function groupHints() {
-    const hints = new Map();
-    const files = [configFile, path.join(process.cwd(), 'config', 'devflow.xml')];
-    for (const file of files) {
-      if (!file || !fs.existsSync(file)) continue;
-      try {
-        for (const wf of parseWorkflowsXml(fs.readFileSync(file, 'utf8'))) {
-          for (const st of wf.stages || []) {
-            if (st.label && st.group) hints.set(st.label, st.group);
-          }
-        }
-      } catch { /* ignore */ }
-    }
-    if (seedDir) {
-      for (const wfName of listDirs(seedDir)) {
-        const wfDir = path.join(seedDir, wfName);
-        for (const groupName of listDirs(wfDir)) {
-          for (const stageName of listDirs(path.join(wfDir, groupName))) {
-            hints.set(stripPrefix(stageName), stripPrefix(groupName));
-          }
-        }
-      }
-    }
-    return hints;
-  }
 
   // 从包内 config/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
@@ -260,32 +244,37 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     return { overwritten, added };
   }
 
-  // 旧的三层目录（工作流/阶段/技能）迁移为四层（工作流/小组/阶段/技能）。
+  // 旧的多级目录（工作流/小组/阶段/技能.md）统一压平为 2 级（工作流/提示词.md）。
+  // 各级数字前缀拼到文件名上，例如 100_组/200_阶段/300_提示.md → 100_200_300_提示.md。
   function migrateOldLayout() {
-    const hints = groupHints();
     for (const wfName of listDirs(dir)) {
       const wfDir = path.join(dir, wfName);
-      const children = listDirs(wfDir);
-      const oldStages = children.filter((name) => listMd(path.join(wfDir, name)).length > 0);
-      if (!oldStages.length) continue;
-      const used = new Set(children.filter((name) => !oldStages.includes(name)));
-      for (const oldName of oldStages) {
-        const groupLabel = hints.get(stripPrefix(oldName)) || t('workflow.default_group');
-        let groupName = [...used].find((name) => stripPrefix(name) === groupLabel);
-        if (!groupName) {
-          groupName = `${nextPrefix([...used])}_${safeName(groupLabel, 'group')}`;
-          used.add(groupName);
+      const walk = (current, relParts) => {
+        let entries = [];
+        try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+          const abs = path.join(current, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name === '.' || entry.name === '..') continue;
+            walk(abs, [...relParts, entry.name]);
+            continue;
+          }
+          if (!entry.isFile() || !entry.name.toLowerCase().endsWith(MD_EXT)) continue;
+          if (!relParts.length) continue;
+          const used = new Set(listMd(wfDir));
+          const prefix = flatPrefixOfParts([...relParts, entry.name]) || nextPrefix([...used]);
+          const base = `${prefix}_${safeName(flatLabel(entry.name), 'prompt')}${MD_EXT}`;
+          const target = uniqueFileName(base, used);
+          try {
+            fs.renameSync(abs, path.join(wfDir, target));
+          } catch (e) {
+            logger?.warn?.(`workflow flatten failed: ${entry.name}`, (e && e.message) || e);
+          }
         }
-        const groupDir = path.join(wfDir, groupName);
-        fs.mkdirSync(groupDir, { recursive: true });
-        const from = path.join(wfDir, oldName);
-        const to = path.join(groupDir, oldName);
-        try {
-          if (!fs.existsSync(to)) fs.renameSync(from, to);
-          else fs.rmSync(from, { recursive: true, force: true });
-        } catch (e) {
-          logger?.warn?.(`workflow migrate failed: ${oldName}`, (e && e.message) || e);
-        }
+      };
+      walk(wfDir, []);
+      for (const groupName of listDirs(wfDir)) {
+        try { fs.rmSync(path.join(wfDir, groupName), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
   }
@@ -294,6 +283,8 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     return readWorkflowsDir(dir, logger);
   }
 
+  // 写盘只保留 2 级：<工作流目录>/<数字前缀_提示词>.md。
+  // 一个阶段的多个提示词会拆成多个文件（每个提示词一个文件）。
   function writeAll(list) {
     const clean = validateWorkflows(list);
     const existingWf = new Set(listDirs(dir));
@@ -302,53 +293,28 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
       const wfName = folderName(wf.id, wf.label, wantedWf);
       const wfDir = path.join(dir, wfName);
       fs.mkdirSync(wfDir, { recursive: true });
-      const existingGroups = listDirs(wfDir);
-      const usedGroups = new Set();
-      const groupNameByLabel = new Map();
+      const usedFiles = new Set();
+      let next = 100;
       for (const stage of wf.stages || []) {
-        const groupLabel = String(stage.group || '').trim() || t('workflow.default_group');
-        if (groupNameByLabel.has(groupLabel)) continue;
-        let groupName = existingGroups.find((name) => stripPrefix(name) === groupLabel && !usedGroups.has(name));
-        if (!groupName) groupName = `${nextPrefix([...usedGroups])}_${safeName(groupLabel, 'group')}`;
-        usedGroups.add(groupName);
-        groupNameByLabel.set(groupLabel, groupName);
-      }
-      const usedStages = new Map();
-      for (const stage of wf.stages || []) {
-        const groupLabel = String(stage.group || '').trim() || t('workflow.default_group');
-        const groupName = groupNameByLabel.get(groupLabel);
-        const groupDir = path.join(wfDir, groupName);
-        fs.mkdirSync(groupDir, { recursive: true });
-        if (!usedStages.has(groupName)) usedStages.set(groupName, new Set());
-        const existingStages = listDirs(groupDir);
-        const stageName = stageFolderName(stage.id, stage.label, existingStages, usedStages.get(groupName));
-        const stageDir = path.join(groupDir, stageName);
-        fs.mkdirSync(stageDir, { recursive: true });
-        const usedFiles = new Set();
-        const prompts = (stage.prompts || []).filter((p) => String(p).trim() !== '');
+        const rawId = String(stage.id || '');
+        const last = rawId.split('/').pop() || '';
+        const prompts = (stage.prompts || []).map((p) => String(p)).filter((p) => p.trim() !== '');
         prompts.forEach((prompt, index) => {
-          const base = `${(index + 1) * 100}_${promptSlug(prompt)}${MD_EXT}`;
-          const fileName = uniqueName(base, usedFiles);
-          fs.writeFileSync(path.join(stageDir, fileName), `${String(prompt).replace(/\s+$/, '')}\n`, 'utf8');
+          const label = safeName(stage.label || flatLabel(last) || 'prompt', 'prompt');
+          const suffix = prompts.length > 1 ? `_${index + 1}` : '';
+          const fileName = uniqueFileName(`${next}_${label}${suffix}${MD_EXT}`, usedFiles);
+          next += 100;
+          fs.writeFileSync(path.join(wfDir, fileName), `${prompt.replace(/\s+$/, '')}\n`, 'utf8');
         });
-        for (const fileName of listMd(stageDir)) {
-          if (!usedFiles.has(fileName)) {
-            try { fs.rmSync(path.join(stageDir, fileName), { force: true }); } catch { /* ignore */ }
-          }
+      }
+      for (const fileName of listMd(wfDir)) {
+        if (!usedFiles.has(fileName)) {
+          try { fs.rmSync(path.join(wfDir, fileName), { force: true }); } catch { /* ignore */ }
         }
       }
-      for (const groupName of listDirs(wfDir)) {
-        const groupDir = path.join(wfDir, groupName);
-        if (!usedGroups.has(groupName)) {
-          try { fs.rmSync(groupDir, { recursive: true, force: true }); } catch { /* ignore */ }
-          continue;
-        }
-        const used = usedStages.get(groupName) || new Set();
-        for (const stageName of listDirs(groupDir)) {
-          if (!used.has(stageName)) {
-            try { fs.rmSync(path.join(groupDir, stageName), { recursive: true, force: true }); } catch { /* ignore */ }
-          }
-        }
+      // 2 级结构下工作流目录里不应再有子目录；旧目录内容已由 migrateOldLayout 压平。
+      for (const dirName of listDirs(wfDir)) {
+        try { fs.rmSync(path.join(wfDir, dirName), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
     for (const oldWf of existingWf) {
@@ -423,24 +389,35 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     return { path: rel };
   }
 
-  // 定位 工作流/小组/阶段 目录：workflowId 是工作流文件夹名，stageId 是「小组/阶段」。
-  // 只允许直接存在于当前目录下的子目录，避免路径穿越。
+  // 2 级结构：workflowId 是工作流文件夹名，stageId 是工作流目录下的提示词文件名。
+  // 兼容未迁移的旧「小组/阶段」：仍按两级子目录定位，便于升级时继续读写。
   function stageDirOf(workflowId, stageId) {
     const wfName = listDirs(dir).find((name) => name === workflowId);
     if (!wfName) return null;
-    const parts = String(stageId || '').split('/');
-    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-    const [groupName, stageName] = parts;
-    if ([groupName, stageName].some((n) => n === '.' || n === '..')) return null;
-    const stageDir = path.join(dir, wfName, groupName, stageName);
+    const id = String(stageId || '');
+    const wfDir = path.join(dir, wfName);
+    if (id.includes('/')) {
+      const parts = id.split('/');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+      const [groupName, stageName] = parts;
+      if ([groupName, stageName].some((n) => n === '.' || n === '..')) return null;
+      const stageDir = path.join(wfDir, groupName, stageName);
+      try {
+        if (!fs.statSync(path.dirname(stageDir)).isDirectory()) return null;
+        if (!fs.statSync(stageDir).isDirectory()) return null;
+      } catch { return null; }
+      return { wfName, dir: stageDir, flat: false };
+    }
+    if (!id || id === '.' || id === '..' || path.basename(id) !== id) return null;
+    if (!id.toLowerCase().endsWith(MD_EXT)) return null;
+    const file = path.join(wfDir, id);
     try {
-      if (!fs.statSync(path.dirname(stageDir)).isDirectory()) return null;
-      if (!fs.statSync(stageDir).isDirectory()) return null;
+      if (!fs.statSync(file).isFile()) return null;
     } catch { return null; }
-    return { wfName, stageDir };
+    return { wfName, dir: wfDir, file, flat: true };
   }
 
-  // 在指定阶段追加一个提示词文件（<下一个前缀>_<摘要>.md），同阶段内按 trim 去重。
+  // 在指定阶段追加一个提示词文件（<下一个前缀>_<摘要>.md），同目录内按 trim 去重。
   // 空文本/已存在 → exists；工作流或阶段不存在 → no-stage。
   function addPrompt(workflowId, stageId, text) {
     const plain = String(text == null ? '' : text);
@@ -448,17 +425,17 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     if (!key) return { status: 'exists' };
     const hit = stageDirOf(workflowId, stageId);
     if (!hit) return { status: 'no-stage' };
-    const existingFiles = listMd(hit.stageDir);
+    const existingFiles = listMd(hit.dir);
     for (const fileName of existingFiles) {
       try {
-        if (fs.readFileSync(path.join(hit.stageDir, fileName), 'utf8').trim() === key) return { status: 'exists' };
+        if (fs.readFileSync(path.join(hit.dir, fileName), 'utf8').trim() === key) return { status: 'exists' };
       } catch { /* ignore */ }
     }
     const used = new Set(existingFiles);
-    const fileName = uniqueName(`${nextPrefix(existingFiles)}_${promptSlug(plain)}${MD_EXT}`, used);
-    fs.writeFileSync(path.join(hit.stageDir, fileName), `${plain.replace(/\s+$/, '')}\n`, 'utf8');
+    const fileName = uniqueFileName(`${nextPrefix(existingFiles)}_${promptSlug(plain)}${MD_EXT}`, used);
+    fs.writeFileSync(path.join(hit.dir, fileName), `${plain.replace(/\s+$/, '')}\n`, 'utf8');
     seedStore?.update?.(readAll());
-    return { status: 'ok', path: `${workflowId}/${stageId}/${fileName}` };
+    return { status: 'ok', path: hit.flat ? `${workflowId}/${fileName}` : `${workflowId}/${stageId}/${fileName}` };
   }
 
   // 用 text 覆盖指定阶段第 index 个提示词文件（保持原文件名）。
@@ -467,10 +444,16 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     if (!plain.trim()) return { status: 'empty' };
     const hit = stageDirOf(workflowId, stageId);
     if (!hit) return { status: 'no-stage' };
-    const existingFiles = listMd(hit.stageDir);
+    if (hit.flat) {
+      if (!Number.isInteger(index) || index !== 0) return { status: 'out-of-range' };
+      fs.writeFileSync(hit.file, `${plain.replace(/\s+$/, '')}\n`, 'utf8');
+      seedStore?.update?.(readAll());
+      return { status: 'ok', path: `${workflowId}/${path.basename(hit.file)}` };
+    }
+    const existingFiles = listMd(hit.dir);
     if (!Number.isInteger(index) || index < 0 || index >= existingFiles.length) return { status: 'out-of-range' };
     const fileName = existingFiles[index];
-    fs.writeFileSync(path.join(hit.stageDir, fileName), `${plain.replace(/\s+$/, '')}\n`, 'utf8');
+    fs.writeFileSync(path.join(hit.dir, fileName), `${plain.replace(/\s+$/, '')}\n`, 'utf8');
     seedStore?.update?.(readAll());
     return { status: 'ok', path: `${workflowId}/${stageId}/${fileName}` };
   }
