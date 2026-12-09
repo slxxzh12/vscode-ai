@@ -15,9 +15,15 @@ function seedWorkflows() {
   return store.readAll();
 }
 
-test('seed 配置：工作流默认顺序 需求 > 常用 > 开发 > 测试 > 文档', () => {
+test('seed 配置：工作流默认顺序 需求 > 常用 > 开发 > robot > 测试 > 文档', () => {
   const workflows = seedWorkflows();
-  assert.deepEqual(workflows.map((w) => w.label), ['需求工作流', '常用工作流', '开发工作流', '测试工作流', '文档工作流']);
+  assert.deepEqual(workflows.map((w) => w.label), ['需求工作流', '常用工作流', '开发工作流', 'robot开发工作流', '测试工作流', '文档工作流']);
+});
+
+test('seed 配置：robot 开发工作流覆盖 读取→编码→自验证→提交→Push→合并', () => {
+  const w = seedWorkflows().find((x) => x.label === 'robot开发工作流');
+  assert.ok(w, '缺少 robot开发工作流');
+  assert.deepEqual(w.stages.map((s) => s.label), ['读取需求与方案', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并']);
 });
 
 test('seed 配置：需求工作流首阶段为「需求与方案」', () => {
