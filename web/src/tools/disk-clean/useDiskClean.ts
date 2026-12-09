@@ -4,28 +4,57 @@ import type { DiskCleanResult, DiskScan, DiskSettings } from './types';
 
 export type DiskPhase = 'idle' | 'scanning' | 'ready' | 'cleaning' | 'done' | 'error';
 
+const LAST_KEY = 'devflow-disk-clean-last';
+const phase = ref<DiskPhase>('idle');
+const error = ref('');
+const scan = ref<DiskScan | null>(null);
+const selected = ref<Set<string>>(new Set());
+const confirmed = ref<Set<string>>(new Set());
+const permanent = ref(false);
+const settings = ref<DiskSettings>({ exclusions: { dirs: [], patterns: [] }, customDirs: [] });
+const result = ref<DiskCleanResult | null>(null);
+const history = ref<any[]>([]);
+let timer: ReturnType<typeof setTimeout> | null = null;
+let stopped = false;
+
 export function useDiskClean() {
-  const phase = ref<DiskPhase>('idle');
-  const error = ref('');
-  const scan = ref<DiskScan | null>(null);
-  const selected = ref<Set<string>>(new Set());
-  const confirmed = ref<Set<string>>(new Set());
-  const permanent = ref(false);
-  const settings = ref<DiskSettings>({ exclusions: { dirs: [], patterns: [] }, customDirs: [] });
-  const result = ref<DiskCleanResult | null>(null);
-  const history = ref<any[]>([]);
   const busy = computed(() => phase.value === 'scanning' || phase.value === 'cleaning');
   const totals = computed(() => selectionTotals(scan.value?.categories || [], selected.value));
   const canClean = computed(() => phase.value === 'ready' && totals.value.count > 0);
-
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let stopped = false;
 
   function stopPolling() {
     stopped = true;
     if (timer) { clearTimeout(timer); timer = null; }
   }
   onBeforeUnmount(stopPolling);
+
+  function saveLast() {
+    try {
+      if (scan.value) localStorage.setItem(LAST_KEY, JSON.stringify({ scanId: scan.value.id, selected: [...selected.value] }));
+    } catch { /* ignore */ }
+  }
+
+  async function restoreLast(): Promise<boolean> {
+    if (scan.value) return true;
+    let cached: any = null;
+    try { cached = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); } catch { cached = null; }
+    if (!cached?.scanId) return false;
+    try {
+      const task = await api<DiskScan>(`/api/disk-clean/scan/${cached.scanId}`);
+      const done = task.categories.every((c) => c.status === 'done' || c.status === 'error');
+      if (!done) return false;
+      scan.value = task;
+      const ids = new Set<string>(Array.isArray(cached.selected) ? cached.selected : []);
+      selected.value = new Set(task.categories.filter((c) => ids.has(c.id)).map((c) => c.id));
+      confirmed.value = new Set();
+      phase.value = 'ready';
+      error.value = '';
+      return true;
+    } catch {
+      try { localStorage.removeItem(LAST_KEY); } catch { /* ignore */ }
+      return false;
+    }
+  }
 
   async function api<T>(url: string, init?: RequestInit): Promise<T> {
     const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...init });
@@ -67,7 +96,7 @@ export function useDiskClean() {
             confirmed.value = new Set();
           }
           const done = task.categories.filter((c) => c.status === 'done' || c.status === 'error');
-          if (done.length === task.categories.length) { phase.value = 'ready'; return; }
+          if (done.length === task.categories.length) { phase.value = 'ready'; saveLast(); return; }
         } catch (e: any) {
           if (String(e?.message || '') === 'scan_expired') { error.value = 'scan_expired'; phase.value = 'error'; return; }
           throw e;
@@ -85,6 +114,7 @@ export function useDiskClean() {
     const next = new Set(selected.value);
     if (next.has(id)) next.delete(id); else next.add(id);
     selected.value = next;
+    saveLast();
   }
 
   function toggleConfirm(id: string) {
@@ -119,6 +149,7 @@ export function useDiskClean() {
         result.value = st;
         if (st.status === 'running') { timer = setTimeout(poll, 500); return; }
         phase.value = 'done';
+        saveLast();
       };
       await poll();
       history.value = (await api<{ items: any[] }>('/api/disk-clean/history').catch(() => ({ items: [] }))).items || [];
@@ -138,6 +169,6 @@ export function useDiskClean() {
 
   return {
     phase, error, scan, selected, confirmed, permanent, settings, result, history,
-    busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, saveSettings,
+    busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, saveSettings, restoreLast,
   };
 }

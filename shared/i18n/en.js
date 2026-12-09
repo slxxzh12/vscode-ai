@@ -1568,6 +1568,7 @@ export const messages = {
   'diskclean.title': 'Disk cleanup',
   'diskclean.desc': 'Analyze, then select categories to clean. Items go to the Recycle Bin unless permanent delete is on.',
   'diskclean.analyze': 'Analyze',
+  'diskclean.reanalyze': 'Re-analyze',
   'diskclean.analyzing': 'Analyzing…',
   'diskclean.clean': 'Clean',
   'diskclean.cleaning': 'Cleaning…',

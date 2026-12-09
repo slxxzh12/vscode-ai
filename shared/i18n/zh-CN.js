@@ -1568,6 +1568,7 @@ export const messages = {
   'diskclean.title': '系统清理',
   'diskclean.desc': '分析后勾选要清理的类别；默认删除到回收站，可切换永久删除。',
   'diskclean.analyze': '分析',
+  'diskclean.reanalyze': '重新分析',
   'diskclean.analyzing': '分析中…',
   'diskclean.clean': '清理',
   'diskclean.cleaning': '清理中…',

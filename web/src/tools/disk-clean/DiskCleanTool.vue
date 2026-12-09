@@ -46,6 +46,7 @@ const errorText = computed(() => {
 onMounted(async () => {
   overview.value = await dc.loadBasics();
   if (!overview.value) dc.error.value = t('diskclean.unsupported');
+  await dc.restoreLast();
   syncDraft(dc.settings.value);
 });
 
@@ -114,7 +115,7 @@ async function runClean() {
 
     <div class="bar">
       <button class="btn primary" :disabled="dc.busy.value" @click="dc.analyze()">
-        {{ dc.phase.value === 'scanning' ? $t('diskclean.analyzing') : $t('diskclean.analyze') }}
+        {{ dc.phase.value === 'scanning' ? $t('diskclean.analyzing') : (dc.scan.value ? $t('diskclean.reanalyze') : $t('diskclean.analyze')) }}
       </button>
       <button class="btn" :disabled="!dc.canClean.value" @click="openConfirm">{{ $t('diskclean.clean') }}</button>
       <button class="btn" @click="openSettings">{{ $t('diskclean.settings') }}</button>
