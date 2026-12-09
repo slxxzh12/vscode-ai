@@ -8,6 +8,31 @@ export const REPORT_SLOT_HOURS = [13, 22];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CONFIG = { masterUrl: '', token: '', days: 60, masterPublicKey: '', lastSlot: '' };
 
+// 上报随附的会话清单条数上限（按最近活跃排序后截断，避免上报体过大）。
+export const MAX_SESSION_ROWS = 100;
+
+// 把本机会话行规整成上报用的最小字段集（只留会话名/sessionId 等展示需要的信息）。
+export function pickSessionRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  for (const r of rows) {
+    const sessionId = String((r && r.sessionId) || '').trim();
+    if (!sessionId) continue;
+    out.push({
+      sessionId,
+      tabName: String((r && r.tabName) || ''),
+      projectId: String((r && r.projectId) || ''),
+      userId: String((r && r.userId) || ''),
+      userName: String((r && r.userName) || ''),
+      messages: Number(r && r.messages) || 0,
+      chars: Number(r && r.chars) || 0,
+      lastTs: Number(r && r.lastTs) || 0,
+    });
+  }
+  out.sort((a, b) => b.lastTs - a.lastTs);
+  return out.slice(0, MAX_SESSION_ROWS);
+}
+
 // 解析 master 的访问链接：http://<host>:<port>/?access=<token>
 export function parseInviteLink(link) {
   let u;
@@ -95,6 +120,7 @@ export function createUsageReporter({
   getStartDir = null,   // () => 用户当前选中目录根；采集时作为 stats 命令的起始目录（无则回退用户主目录）
   statsFile = null,     // 采集原文落盘路径（如 <数据目录>/cache/collaboration/stats.txt），传给采集器
   getChatDaily = null,  // () => { 'YYYY-MM-DD': 当天用户聊天消息数 }（上报前一天），与 agent stats 一起上报
+  getSessions = null,   // () => 本机会话行数组（含 sessionId/tabName 等），随用量一起上报给 master
   readStats = readStatsFile,     // 读采集结果文件（消费）
   refresh = refreshStatsOutput,  // 后台刷新采集文件（生产）
   fetchFn = fetch, logger = console,
@@ -119,6 +145,7 @@ export function createUsageReporter({
   async function submit(usage) {
     const cfg = config();
     const chatDaily = typeof getChatDaily === 'function' ? (getChatDaily() || {}) : {};
+    const sessionRows = typeof getSessions === 'function' ? pickSessionRows(getSessions()) : null;
     const today = localDayKey(now());
     const todayChat = Number(chatDaily[today]);
     const clean = {
@@ -152,6 +179,7 @@ export function createUsageReporter({
     const wire = {
       machineId: self.machineId, employeeId: self.employeeId, username: self.username,
       host: self.host, port: self.port, usage: clean,
+      ...(sessionRows ? { sessionRows } : {}),
       ...(Object.keys(chatDaily).length ? { chatDaily } : {}),
     };
     try {

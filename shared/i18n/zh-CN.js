@@ -166,6 +166,8 @@ export const messages = {
   'master.member_usage_title': '成员用量',
   'master.member_usage_hint': '群成员与各机器上报的用量（含在线、群主、清理、导出）',
   'master.machine_trend_title': '按机器每日趋势',
+  'master.open_session_hint': '点击打开并恢复此会话',
+  'master.this_machine': '本机',
   'master.col_total': '合计',
   'usage.online': '在线',
   'usage.offline': '离线',

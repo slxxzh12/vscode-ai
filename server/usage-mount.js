@@ -2,6 +2,29 @@ import { parseInviteLink } from './usage-report.js';
 
 const MAX_BODY = 1024 * 1024;   // 上报体只放用量数字，1MB 足够
 const MAX_IMAGE_BODY = 10 * 1024 * 1024;   // 统计截图（多模态识别）上限
+const MAX_SESSION_ROWS = 100;
+
+// 上报随附的会话清单：只留展示所需字段并限条数，防过大/脏数据。
+function sanitizeSessionRows(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const r of v) {
+    const sessionId = String((r && r.sessionId) || '').trim();
+    if (!sessionId) continue;
+    out.push({
+      sessionId,
+      tabName: String((r && r.tabName) || ''),
+      projectId: String((r && r.projectId) || ''),
+      userId: String((r && r.userId) || ''),
+      userName: String((r && r.userName) || ''),
+      messages: Number(r && r.messages) || 0,
+      chars: Number(r && r.chars) || 0,
+      lastTs: Number(r && r.lastTs) || 0,
+    });
+    if (out.length >= MAX_SESSION_ROWS) break;
+  }
+  return out;
+}
 
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
@@ -58,6 +81,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         username: typeof body.username === 'string' ? body.username : '',
         host: typeof body.host === 'string' ? body.host : '',
         port: Number(body.port) || 0,
+        ...(Array.isArray(body.sessionRows) ? { sessionRows: sanitizeSessionRows(body.sessionRows) } : {}),
       });
       if (body.chatDaily && typeof body.chatDaily === 'object' && !Array.isArray(body.chatDaily)) {
         for (const [day, n] of Object.entries(body.chatDaily)) {

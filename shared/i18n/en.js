@@ -166,6 +166,8 @@ export const messages = {
   'master.member_usage_title': 'Member usage',
   'master.member_usage_hint': 'Usage reported by group members and machines (online, master, clean, export)',
   'master.machine_trend_title': 'Daily trend by machine',
+  'master.open_session_hint': 'Click to open and restore this session',
+  'master.this_machine': 'This machine',
   'master.col_total': 'Total',
   'usage.online': 'Online',
   'usage.offline': 'Offline',

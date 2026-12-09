@@ -4,6 +4,16 @@ export interface CollabGroup { id: string; name: string; hubId: string; createdA
 export interface CollabInboxItem { id: string; fromId: string; groupId: string | null; kind?: 'skill' | 'file'; skillName: string | null; fileName?: string | null; hash: string; size: number; status: 'received' | 'installed' | 'ignored' | 'invalid'; receivedAt: number; }
 export interface CollabGroupSkill { groupId: string; skillName: string; hash: string; distributedBy: string; installed: boolean; }
 export interface CollabOutItem { id: string; kind: 'skill' | 'file'; groupId: string | null; skillName: string | null; fileName: string; size: number; hash: string; createdAt: number; }
+export interface CollabSessionRow {
+  sessionId: string;
+  tabName?: string;
+  projectId?: string;
+  userId?: string;
+  userName?: string;
+  messages?: number;
+  chars?: number;
+  lastTs?: number;
+}
 export interface CollabUsage {
   agent: string; days: number;
   sessions?: number; messages?: number; totalCost?: number;
@@ -11,6 +21,7 @@ export interface CollabUsage {
   collectedAt?: number; receivedAt?: number; error?: string;
   machineId?: string; employeeId?: string; username?: string; host?: string; port?: number;
   source?: 'auto' | 'image';
+  sessionRows?: CollabSessionRow[];
 }
 export interface CollabSnapshot {
   identity: CollabProfile;

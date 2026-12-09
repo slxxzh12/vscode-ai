@@ -12,11 +12,11 @@ import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
 import UsageTrendChart from './UsageTrendChart.vue';
 import type { CollabApi } from './useCollab';
-import type { CollabUsage } from './types';
+import type { CollabUsage, CollabSessionRow } from './types';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
-defineProps<{ collab: CollabApi }>();
+const props = defineProps<{ collab: CollabApi }>();
 
 interface RemoteState { enabled: boolean; expiresAt: number | null; forever?: boolean; address?: string | null; needRestart?: boolean; local?: boolean }
 interface RemoteUser { id: string; username: string; token: string; enabled: boolean; createdAt: number; updatedAt: number; lastLoginAt: number }
@@ -109,6 +109,41 @@ function sessionLabel(s: StatSession) {
   return s.tabName || s.sessionId || t('master.unbound_session');
 }
 function projectLabel(projectId: string) { return projectId || t('master.unbound_project'); }
+
+// 会话汇总里的会话都是本机会话；有 sessionId 时可点击跳回首页并恢复该会话。
+function openSession(s: StatSession) {
+  if (!s.sessionId) return;
+  window.dispatchEvent(new CustomEvent('df-open-session', {
+    detail: { sessionId: s.sessionId, name: s.tabName || undefined },
+  }));
+}
+
+// 会话汇总 = 本机会话（可点击恢复）+ 各 slave 上报的会话（带机器名，只展示）
+interface SessionView extends StatSession { machine: string; machineId: string; local: boolean; }
+const ownMachineId = computed(() => props.collab.state.value?.identity.machineId || '');
+const allSessions = computed<SessionView[]>(() => {
+  const own = ownMachineId.value;
+  const rows: SessionView[] = [];
+  for (const s of stats.value.sessions) {
+    rows.push({ ...s, machineId: own, machine: t('master.this_machine'), local: true });
+  }
+  for (const [mid, peer] of Object.entries(usagePeers.value)) {
+    if (!mid || mid === own) continue;
+    const label = peer.username || peer.employeeId || mid;
+    for (const r of (peer.sessionRows || [])) {
+      if (!r.sessionId) continue;
+      rows.push({
+        userId: r.userId || '', userName: r.userName || label,
+        projectId: r.projectId || '', sessionId: r.sessionId, tabName: r.tabName || '',
+        messages: Number(r.messages) || 0, chars: Number(r.chars) || 0,
+        firstTs: 0, lastTs: Number(r.lastTs) || 0,
+        machineId: mid, machine: label, local: false,
+      });
+    }
+  }
+  rows.sort((a, b) => b.lastTs - a.lastTs);
+  return rows;
+});
 
 const monthList = computed(() => {
   const set = new Set(stats.value.months.map((m) => m.month).filter(Boolean));
@@ -242,6 +277,16 @@ function buildReport(): string {
     </section>
 
     <section class="box">
+      <h4>{{ $t('master.daily_title') }}</h4>
+      <div class="hint">{{ $t('master.daily_hint') }}</div>
+      <div class="metric">
+        <button class="mvbtn small" :class="{ on: metric === 'messages' }" @click="metric = 'messages'">{{ $t('master.metric_messages') }}</button>
+        <button class="mvbtn small" :class="{ on: metric === 'chars' }" @click="metric = 'chars'">{{ $t('master.metric_chars') }}</button>
+      </div>
+      <div ref="chartEl" class="chart" />
+    </section>
+
+    <section class="box">
       <h4>{{ $t('master.member_usage_title') }}</h4>
       <div class="hint">{{ $t('master.member_usage_hint') }}</div>
       <MemberUsageTable :collab="collab" :peers="usagePeers" />
@@ -272,16 +317,6 @@ function buildReport(): string {
     </section>
 
     <section class="box">
-      <h4>{{ $t('master.daily_title') }}</h4>
-      <div class="hint">{{ $t('master.daily_hint') }}</div>
-      <div class="metric">
-        <button class="mvbtn small" :class="{ on: metric === 'messages' }" @click="metric = 'messages'">{{ $t('master.metric_messages') }}</button>
-        <button class="mvbtn small" :class="{ on: metric === 'chars' }" @click="metric = 'chars'">{{ $t('master.metric_chars') }}</button>
-      </div>
-      <div ref="chartEl" class="chart" />
-    </section>
-
-    <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>
       <div class="hint">{{ $t('master.monthly_hint') }}</div>
       <div v-if="!monthList.length" class="hint">{{ $t('master.no_months') }}</div>
@@ -306,10 +341,11 @@ function buildReport(): string {
 
     <section class="box">
       <h4>{{ $t('master.sessions_title') }}</h4>
-      <div v-if="!stats.sessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
+      <div v-if="!allSessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
       <div v-else class="scroll">
         <table class="tbl">
           <thead><tr>
+            <th>{{ $t('usage.machine') }}</th>
             <th>{{ $t('master.col_user') }}</th>
             <th>{{ $t('master.col_session') }}</th>
             <th>{{ $t('master.col_project') }}</th>
@@ -318,9 +354,13 @@ function buildReport(): string {
             <th>{{ $t('master.col_last') }}</th>
           </tr></thead>
           <tbody>
-            <tr v-for="s in stats.sessions" :key="`${s.userId}|${s.sessionId}|${s.tabName}|${s.projectId}`">
+            <tr v-for="s in allSessions" :key="`${s.machineId}|${s.userId}|${s.sessionId}|${s.tabName}|${s.projectId}`"
+              :class="{ clickable: !!s.local && !!s.sessionId }"
+              :title="s.local && s.sessionId ? $t('master.open_session_hint') : ''"
+              @click="s.local && openSession(s)">
+              <td :class="{ remmachine: !s.local }">{{ s.machine }}</td>
               <td>{{ nameOf(s.userId, s.userName) }}</td>
-              <td>{{ sessionLabel(s) }}</td>
+              <td :class="{ slink: !!s.local && !!s.sessionId }">{{ sessionLabel(s) }}</td>
               <td>{{ projectLabel(s.projectId) }}</td>
               <td>{{ s.messages }}</td>
               <td>{{ s.chars }}</td>
@@ -377,4 +417,8 @@ function buildReport(): string {
 .cell .sub { display: block; color: var(--tx4); font-size: 10px; }
 .sub { color: var(--tx4); }
 .tbl tr.totalrow td { font-weight: 600; color: var(--tx1); border-top: 1px solid var(--bd); background: var(--bg4); }
+.tbl tr.clickable { cursor: pointer; }
+.tbl tr.clickable:hover td { background: var(--bg4); }
+.tbl td.slink { color: var(--ac2); text-decoration: underline dotted; }
+.tbl td.remmachine { color: var(--tx3); }
 </style>

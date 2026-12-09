@@ -39,7 +39,7 @@ const tab = computed<StatTab>({
 watch(() => props.tab, (v) => { if (v) innerTab.value = v; });
 const codeTab = ref<CodeTab>('git');
 const leftTabs: StatTab[] = ['docs'];
-const rightTabs: StatTab[] = ['docstats', 'code', 'token'];
+const rightTabs: StatTab[] = ['docstats', 'token', 'code'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
 const pickIndex = ref(-1);

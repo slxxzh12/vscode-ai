@@ -826,6 +826,7 @@ function buildWorkspace({ paths, port }) {
     getStartDir: getStatsStartDir,
     statsFile: paths.statsFile,
     getChatDaily: () => chatDailyCounts(),
+    getSessions: () => historyStats().sessions,
     onCollected: (u) => saveProbe(paths.usageProbeFile, toProbeRecord(u)),
   });
   const usageMount = createUsageMount({

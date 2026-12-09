@@ -512,6 +512,14 @@ function onOpenHistory(e: Event) {
   rail.value = 'explorer';
   historyTab.value = d.tab === 'messages' ? 'messages' : 'files';
 }
+// 会话汇总/其它页点击某会话：跳回首页并恢复（本机会话）
+function onOpenSession(e: Event) {
+  const d = (e as CustomEvent).detail || {};
+  const sid = String(d.sessionId || '');
+  if (!sid) return;
+  rail.value = 'explorer';
+  void openHistorySession(sid, d.name ? String(d.name) : undefined);
+}
 function fillComposer(text: string, sessionId?: string) {
   window.dispatchEvent(new CustomEvent('df-fill-composer', { detail: { text, sessionId } }));
 }
@@ -1014,6 +1022,7 @@ onMounted(async () => {
   syncHash();
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('df-open-history', onOpenHistory);
+  window.addEventListener('df-open-session', onOpenSession);
   window.addEventListener('df-settings-closed', onSettingsClosed);
   window.addEventListener('df-add-folder', openAddFolder);
   window.addEventListener('df-add-folder-direct', addFolderDirect);
@@ -1034,6 +1043,7 @@ onBeforeUnmount(() => {
   stopOpencodePoll();
   window.removeEventListener('hashchange', applyHash);
   window.removeEventListener('df-open-history', onOpenHistory);
+  window.removeEventListener('df-open-session', onOpenSession);
   window.removeEventListener('df-settings-closed', onSettingsClosed);
   window.removeEventListener('df-add-folder', openAddFolder);
   window.removeEventListener('df-add-folder-direct', addFolderDirect);
