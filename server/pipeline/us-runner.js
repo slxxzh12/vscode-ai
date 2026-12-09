@@ -22,7 +22,7 @@ function commitSubject(us) {
 export async function runOneUs({
   us, solutionDir, codeDir, user, logDir, runId,
   template, baseBranch = 'master', git = defaultGit, exec = defaultExec, runAi = null,
-  now = Date.now,
+  now = Date.now, workflowSteps = [],
 }) {
   fs.mkdirSync(logDir, { recursive: true });
   const item = {
@@ -55,13 +55,34 @@ export async function runOneUs({
   const prompt = renderUsPrompt(template, {
     us, branch: workBranch, base: baseBranch, cwd: codeDir, docs: collected.docs, commands,
   });
-  const aiLog = path.join(logDir, 'ai.log');
   let aiOk = false;
   if (runAi) {
-    const ai = await runAi({ us, solutionDir, cwd: codeDir, prompt, logPath: aiLog, timeoutMs: AI_TIMEOUT_MS });
-    item.logFiles.push('ai.log');
-    aiOk = !!ai?.ok;
-    if (!aiOk) item.error = ai?.error || 'ai-failed';
+    if (Array.isArray(workflowSteps) && workflowSteps.length) {
+      // 代码逐步驱动：每个步骤单独一次 AI 调用（共享同一 session），模型无法跳过；
+      // 任一步失败立即中止。提交/Push/合并等交付步骤随后由 shell 确定性执行。
+      item.aiSteps = workflowSteps.map((s) => s.label);
+      let sid = '';
+      for (let i = 0; i < workflowSteps.length; i += 1) {
+        const step = workflowSteps[i];
+        const header = i === 0
+          ? `${prompt}\n\n## 本步（${i + 1}/${workflowSteps.length}）：${step.label}\n${step.content}`
+          : `## 本步（${i + 1}/${workflowSteps.length}）：${step.label}\n${step.content}\n\n（同一会话，承接上一步；US=${us}；cwd=${codeDir}；分支=${workBranch}）`;
+        const logName = `ai-${String(i + 1).padStart(2, '0')}.log`;
+        const ai = await runAi({ us, solutionDir, cwd: codeDir, prompt: header, logPath: path.join(logDir, logName), timeoutMs: AI_TIMEOUT_MS, sessionId: sid });
+        item.logFiles.push(logName);
+        sid = ai?.sessionId || sid;
+        if (!ai?.ok) { aiOk = false; item.error = ai?.error || 'ai-failed'; break; }
+        aiOk = true;
+      }
+      if (aiOk && sid) item.aiSessionId = sid;
+    } else {
+      const aiLog = path.join(logDir, 'ai.log');
+      const ai = await runAi({ us, solutionDir, cwd: codeDir, prompt, logPath: aiLog, timeoutMs: AI_TIMEOUT_MS });
+      item.logFiles.push('ai.log');
+      aiOk = !!ai?.ok;
+      if (ai?.sessionId) item.aiSessionId = ai.sessionId;
+      if (!aiOk) item.error = ai?.error || 'ai-failed';
+    }
   } else {
     item.error = 'missing-ai-runner';
   }

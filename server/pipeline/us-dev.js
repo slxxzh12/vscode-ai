@@ -33,6 +33,35 @@ const AI_TASK_SCHEDULE = { mode: 'interval', interval: { every: 365, unit: 'day'
 const AI_TASK_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const AI_TASK_POLL_MS = 1500;
 
+function stripNumPrefix(name) {
+  return String(name || '').replace(/^\d+[_-]?/, '');
+}
+
+// 读取工作流里「交付步骤之前」的 AI 步骤（按数字前缀顺序），用于逐步驱动、且每步单独一次 AI 调用，
+// 从而避免模型在同一次输出里漏步骤。交付步骤（提交/Push/合并等）交给 shell 兜底。
+function loadWorkflowAiSteps(seedDir, workflowLabel, deliveryFrom) {
+  if (!seedDir || !workflowLabel) return [];
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(seedDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch { return []; }
+  const folder = dirs.find((n) => stripNumPrefix(n) === workflowLabel);
+  if (!folder) return [];
+  const wfDir = path.join(seedDir, folder);
+  let names = [];
+  try { names = fs.readdirSync(wfDir).filter((n) => /\.md$/i.test(n)); } catch { return []; }
+  names.sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b));
+  const steps = [];
+  for (const n of names) {
+    const label = stripNumPrefix(n.replace(/\.md$/i, ''));
+    if (deliveryFrom && label === deliveryFrom) break;
+    let content = '';
+    try { content = fs.readFileSync(path.join(wfDir, n), 'utf8'); } catch { continue; }
+    steps.push({ label, content });
+  }
+  return steps;
+}
+
 function sleep(ms) {
   return new Promise((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
 }
@@ -222,7 +251,15 @@ export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd
     await sleep(AI_TASK_POLL_MS);
     const job = await scheduler.queue.getJob(jobId).catch(() => null);
     if (!job) continue;
-    if (job.status === S.SUCCESS) { copyTaskLog(scheduler, saved.task.id, jobId, logPath); return { ok: true, jobId, taskId: saved.task.id }; }
+    if (job.status === S.SUCCESS) {
+      copyTaskLog(scheduler, saved.task.id, jobId, logPath);
+      let sessionId = '';
+      try {
+        const r = typeof job.result === 'string' ? JSON.parse(job.result || '{}') : (job.result || {});
+        sessionId = String(r.sessionId || r.ngaSessionId || '');
+      } catch { /* ignore */ }
+      return { ok: true, jobId, taskId: saved.task.id, sessionId };
+    }
     if (job.status === S.FAILED) { copyTaskLog(scheduler, saved.task.id, jobId, logPath); return { ok: false, jobId, taskId: saved.task.id, error: 'ai-failed' }; }
   }
   copyTaskLog(scheduler, saved.task.id, jobId, logPath);
@@ -230,14 +267,14 @@ export async function runAiViaTask({ scheduler, machineId, us, planDir = '', cwd
 }
 
 function makeRunAi(ctx) {
-  return async ({ us, solutionDir, cwd, prompt, logPath, timeoutMs }) => {
+  return async ({ us, solutionDir, cwd, prompt, logPath, timeoutMs, sessionId = '' }) => {
     const budget = Math.min(timeoutMs, ctx.remaining ? ctx.remaining() : timeoutMs);
     if (ctx.scheduler?.store && ctx.scheduler?.queue) {
       return runAiViaTask({
         scheduler: ctx.scheduler, machineId: ctx.machineId,
         us, planDir: solutionDir ? path.resolve(solutionDir, us) : '',
         cwd, prompt, timeoutMs: budget, logPath,
-        resumeSessionId: ctx.findSessionByUs ? ctx.findSessionByUs(us, cwd) : '',
+        resumeSessionId: sessionId || (ctx.findSessionByUs ? ctx.findSessionByUs(us, cwd) : ''),
         agent: ctx.codegenAgent || '',
       });
     }
@@ -247,7 +284,7 @@ function makeRunAi(ctx) {
     fs.writeFileSync(promptFile, prompt, 'utf8');
     const r = await ctx.runner.run({
       runId: ctx.runId,
-      spec: buildSpawnSpec({ type: 'ai', ai: { source: 'prompt', ...(ctx.codegenAgent ? { agent: ctx.codegenAgent } : {}) } }, {
+      spec: buildSpawnSpec({ type: 'ai', ai: { source: 'prompt', ...(ctx.codegenAgent ? { agent: ctx.codegenAgent } : {}), ...(sessionId ? { sessionId } : {}) } }, {
         cwd, aiPrompt: prompt, aiBin: ctx.aiBin, opencodeDataDir: ctx.opencodeDataDir,
         promptFilePath: promptFile, jsonFormat: true,
       }),
@@ -272,6 +309,7 @@ export function createUsDev({
   readOffset = defaultReadOffset, writeOffset = defaultWriteOffset, commitOffset = defaultCommitOffset,
   requireGate = false, validatePregate = defaultValidatePregate,
   commitGateReport = defaultCommitGateReport, writeGateReport = writeGateFailureReport,
+  workflowSeedDir = null,
 }) {
   const configStore = createUsConfigStore({ file: path.join(dir, 'config.json'), logger });
   const stateStore = createUsStateStore({ file: path.join(dir, 'us-state.json'), logger });
@@ -286,6 +324,7 @@ export function createUsDev({
   return async function run(ctx = {}) {
     const cfg = configStore.read();
     if (!cfg.autoDev) return { skipped: 'disabled', items: [], failed: 0 };
+    const aiSteps = loadWorkflowAiSteps(workflowSeedDir, cfg.workflow, cfg.deliveryFrom);
 
     const ds = docsState() || {};
     const solutionDir = ds.solution?.selected ? String(ds.solution.path || '').trim() : '';
@@ -429,6 +468,7 @@ export function createUsDev({
             logDir: path.join(ctx.logDir, 'us', us),
             runId: ctx.runId, template, baseBranch: cfg.baseBranch, git, runAi, now,
             runner: ctx.runner, aiBin: ctx.aiBin, opencodeDataDir: ctx.opencodeDataDir,
+            workflowSteps: aiSteps,
           });
         } catch (e) {
           return { us, status: 'failed', error: String(e?.message || e), finishedAt: now() };

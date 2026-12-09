@@ -138,3 +138,57 @@ test('us-runner：缺少 build 命令直接失败，不调用 AI', async () => {
   assert.equal(item.error, 'missing_build');
   assert.equal(aiCalled, false);
 });
+
+test('us-runner：workflowSteps 逐步调用 runAi、共享同一 sessionId', async () => {
+  const f = fixtures();
+  const calls = [];
+  const git = {
+    prepareUserBranch: async () => ({ branch: 'feature/zhangsan' }),
+    commitAll: async () => ({ commit: 'd'.repeat(40) }),
+    pushBranch: async () => ({ ok: true }),
+  };
+  const runAi = async ({ prompt, sessionId }) => {
+    calls.push({ prompt, sessionId });
+    return { ok: true, exitCode: 0, sessionId: sessionId || 'ses_123' };
+  };
+  const workflowSteps = [
+    { label: '读取需求与方案', content: 'READ' },
+    { label: '编码实现', content: 'CODE' },
+    { label: '自验证', content: 'VERIFY' },
+  ];
+  const item = await runOneUs({
+    us: f.us, solutionDir: f.solutionDir, codeDir: f.codeDir, user: 'zhangsan',
+    logDir: f.logDir, runId: 'j_test', template, git,
+    exec: async () => ({ ok: true, exitCode: 0 }), runAi, workflowSteps,
+  });
+  assert.equal(item.status, 'success');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map((c) => c.sessionId), ['', 'ses_123', 'ses_123']);
+  assert.match(calls[0].prompt, /读取需求与方案/);
+  assert.match(calls[1].prompt, /编码实现/);
+  assert.match(calls[2].prompt, /自验证/);
+  assert.equal(item.aiSessionId, 'ses_123');
+});
+
+test('us-runner：workflowSteps 任一步失败即中止后续步骤', async () => {
+  const f = fixtures();
+  const labels = [];
+  const git = { prepareUserBranch: async () => ({ branch: 'b' }), commitAll: async () => ({ commit: null }), pushBranch: async () => ({ ok: true }) };
+  const workflowSteps = [
+    { label: '读取需求与方案', content: '1' },
+    { label: '编码实现', content: '2' },
+    { label: '自验证', content: '3' },
+  ];
+  const runAi = async ({ prompt }) => {
+    const m = prompt.match(/本步（\d+\/\d+）：(.+)/);
+    labels.push(m ? m[1].trim() : '');
+    return { ok: labels.length < 2, exitCode: labels.length < 2 ? 0 : 1, sessionId: 's' };
+  };
+  const item = await runOneUs({
+    us: f.us, solutionDir: f.solutionDir, codeDir: f.codeDir, user: 'zhangsan',
+    logDir: f.logDir, runId: 'j_test', template, git,
+    exec: async () => ({ ok: true, exitCode: 0 }), runAi, workflowSteps,
+  });
+  assert.equal(item.status, 'failed');
+  assert.deepEqual(labels, ['读取需求与方案', '编码实现']);
+});

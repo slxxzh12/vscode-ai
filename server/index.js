@@ -532,6 +532,7 @@ function buildWorkspace({ paths, port }) {
     templateFile: path.join(__dirname, '..', 'config', 'pipeline', 'us-prompt-template.md'),
     logger: log,
     requireGate: true,
+    workflowSeedDir: WORKFLOW_SEED_DIR,
   });
   const composerPrefs = createComposerPrefs({ file: paths.composerPrefsFile, logger: log });
   const sessionProjects = createSessionProjects({ file: paths.sessionProjectsFile, logger: log });
