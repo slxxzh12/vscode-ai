@@ -17,7 +17,7 @@ const TOP_N = 10;
 type MetricKey = 'messages' | 'output' | 'input' | 'sessions' | 'chatMessages';
 type Days = Record<string, Record<string, number | undefined> | undefined>;
 
-const props = defineProps<{ collab: CollabApi; peers: Record<string, CollabUsage> }>();
+const props = defineProps<{ collab: CollabApi; peers: Record<string, CollabUsage>; days?: number }>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
 const machines = computed(() => mergeMachines(props.peers, snap.value.group?.members || []));
 const metric = ref<MetricKey>('messages');
@@ -35,7 +35,8 @@ const labelOf = computed(() => {
 
 async function loadDaily() {
   try {
-    const r = await fetch('/api/usage/daily').then((x) => x.json());
+    const q = props.days && props.days > 0 ? `?days=${props.days}` : '';
+    const r = await fetch('/api/usage/daily' + q).then((x) => x.json());
     daily.value = r.daily || {};
   } catch { /* ignore */ }
 }
@@ -90,6 +91,7 @@ onMounted(async () => { await loadDaily(); await nextTick(); draw(); });
 watch(metric, draw);
 watch(isDark, draw);
 watch(() => props.peers, async () => { await loadDaily(); await nextTick(); draw(); }, { deep: true });
+watch(() => props.days, async () => { await loadDaily(); await nextTick(); draw(); });
 function onResize() { chart?.resize(); }
 onMounted(() => window.addEventListener('resize', onResize));
 onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose(); chart = null; });

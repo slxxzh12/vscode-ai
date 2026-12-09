@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseOpenParam, parseVoidProject } from './deeplink';
+import { parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
 
 describe('parseOpenParam', () => {
   it('解析并解码 open 参数', () => {
@@ -22,5 +22,18 @@ describe('parseVoidProject', () => {
   it('无 voidProject 返回 null', () => {
     expect(parseVoidProject('')).toBeNull();
     expect(parseVoidProject('?open=x')).toBeNull();
+  });
+});
+
+describe('parseSessionParam', () => {
+  it('解析 sessionid 参数并兼容 sessionId', () => {
+    expect(parseSessionParam('?sessionid=s_123')).toBe('s_123');
+    expect(parseSessionParam('?sessionId=s_456')).toBe('s_456');
+    expect(parseSessionParam('?sessionid=a%20b')).toBe('a b');
+  });
+  it('无会话参数返回 null', () => {
+    expect(parseSessionParam('')).toBeNull();
+    expect(parseSessionParam('?open=x')).toBeNull();
+    expect(parseSessionParam('?sessionid=')).toBeNull();
   });
 });

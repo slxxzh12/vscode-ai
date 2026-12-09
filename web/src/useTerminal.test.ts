@@ -123,7 +123,7 @@ describe('useTerminal', () => {
     ws.emitOpen();
     const p = hook.term.restoreSession('s_old');
     expect(ws.sent.at(-1)).toMatchObject({ type: C2S.RESTORE, sessionId: 's_old' });
-    ws.emitMessage({ type: S2C.SESSION_CREATED, session: { id: 's_old', name: 'A', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, restored: true, kind: 'agent', resumed: false } });
+    ws.emitMessage({ type: S2C.SESSION_CREATED, requestId: (ws.sent.at(-1) as any).requestId, session: { id: 's_old', name: 'A', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, restored: true, kind: 'agent', resumed: false } });
     const s = await p;
     expect(s?.resumed).toBe(false);
     expect(hook.term.state.activeSessionId).toBe('s_old');
@@ -135,7 +135,7 @@ describe('useTerminal', () => {
     ws.emitOpen();
     const p = hook.term.restoreSession('s_gone', { name: '旧会话' });
     expect(ws.sent.at(-1)).toMatchObject({ type: C2S.RESTORE, sessionId: 's_gone', name: '旧会话' });
-    ws.emitMessage({ type: S2C.SESSION_CREATED, session: { id: 's_gone', name: '旧会话', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, recreated: true } });
+    ws.emitMessage({ type: S2C.SESSION_CREATED, requestId: (ws.sent.at(-1) as any).requestId, session: { id: 's_gone', name: '旧会话', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, recreated: true } });
     const s = await p;
     expect(s?.recreated).toBe(true);
   });
@@ -145,8 +145,26 @@ describe('useTerminal', () => {
     const ws = hook.sockets[0];
     ws.emitOpen();
     const p = hook.term.restoreSession('ghost');
-    ws.emitMessage({ type: S2C.ERROR, code: 'restore-failed', message: 'not-found' });
+    ws.emitMessage({ type: S2C.ERROR, code: 'restore-failed', message: 'not-found', requestId: (ws.sent.at(-1) as any).requestId });
     expect(await p).toBe(null);
+  });
+
+  it('并发 restoreSession 按 requestId 各自返回，不串结果', async () => {
+    hook.term.connect();
+    const ws = hook.sockets[0];
+    ws.emitOpen();
+    const p1 = hook.term.restoreSession('s_a');
+    const req1 = (ws.sent.at(-1) as any).requestId;
+    const p2 = hook.term.restoreSession('s_b');
+    const req2 = (ws.sent.at(-1) as any).requestId;
+    expect(req1).toBeTruthy();
+    expect(req2).toBeTruthy();
+    expect(req1).not.toBe(req2);
+    // 故意乱序返回
+    ws.emitMessage({ type: S2C.SESSION_CREATED, requestId: req2, session: { id: 's_b', name: 'B', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, restored: true } });
+    ws.emitMessage({ type: S2C.SESSION_CREATED, requestId: req1, session: { id: 's_a', name: 'A', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, restored: true } });
+    expect((await p1)?.id).toBe('s_a');
+    expect((await p2)?.id).toBe('s_b');
   });
 
   it('input/resize 转发到当前连接', () => {

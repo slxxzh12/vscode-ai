@@ -170,13 +170,13 @@ const fileRows = computed(() => withDaySeps(shownItems.value, (r) => r.ts));
 
 // —— 全部会话：会话两级目录 ——
 const liveSet = computed(() => new Set(props.liveSessionIds || []));
-// 默认全部展开：记录「被收起」的会话，未记录的即展开。
-const collapsed = ref<Set<string>>(new Set());
-const isExpanded = (key: string) => !collapsed.value.has(key);
+// 默认收起：首次进入只展示会话标题，点开才展示里面的消息。
+const expanded = ref<Set<string>>(new Set());
+const isExpanded = (key: string) => expanded.value.has(key);
 function toggleNode(key: string) {
-  const next = new Set(collapsed.value);
+  const next = new Set(expanded.value);
   if (next.has(key)) next.delete(key); else next.add(key);
-  collapsed.value = next;
+  expanded.value = next;
 }
 function normPath(p: string): string {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -315,7 +315,10 @@ function cwdParent(p: string): string {
               <div class="tgroup">
                 <button class="tnode" @click="toggleNode(n.key)">
                   <span class="tcaret">{{ n.messages.length ? (isExpanded(n.key) ? '▾' : '▸') : '' }}</span>
-                  <span class="tdot" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" />
+                  <svg class="tarch" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+                    <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="1.6" />
+                    <path d="M8 3.2v9.6M6.7 4.3h2.6M6.7 6.3h2.6M6.7 8.3h2.6M6.7 10.3h2.6" />
+                  </svg>
                   <span class="tinfo">
                     <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
                     <span v-if="n.cwd" class="tcwd" :title="n.cwd">
@@ -441,8 +444,8 @@ function cwdParent(p: string): string {
 .tnode { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: none; text-align: left; padding: 6px 10px; cursor: pointer; }
 .tnode:hover { background: var(--bg3); }
 .tcaret { color: var(--tx5); font-size: 10px; width: 10px; flex: none; }
-.tdot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx6); flex: none; }
-.tdot.live { background: var(--ac2); }
+.tarch { width: 14px; height: 14px; flex: none; color: var(--tx6); }
+.tarch.live { color: var(--ac2); }
 .tinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .tname { min-width: 0; color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
 .tcwd { display: flex; min-width: 0; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }

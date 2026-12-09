@@ -48,7 +48,7 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
   let listResolve: ((s: SessionSummary[]) => void) | null = null;
   let createdResolve: ((s: SessionSummary) => void) | null = null;
   let createdReject: ((e: Error) => void) | null = null;
-  let restoreResolve: ((s: SessionSummary | null) => void) | null = null;
+  const restorePending = new Map<string, (s: SessionSummary | null) => void>();
   let onOutputCb: ((data: string) => void) | null = null;
   let onReplayCb: ((data: string) => void) | null = null;
 
@@ -167,7 +167,9 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
         state.sessions = state.sessions.filter((s) => s.id !== msg.session.id).concat([msg.session]);
         state.activeSessionId = msg.session.id;
         createdResolve?.(msg.session); createdResolve = null; createdReject = null;
-        restoreResolve?.(msg.session); restoreResolve = null;
+        const rid = String(msg.requestId || '');
+        const restore = rid ? restorePending.get(rid) : null;
+        if (restore) { restorePending.delete(rid); restore(msg.session); }
         emit(S2C.SESSION_CREATED, msg); break;
       }
       case S2C.SESSION_EXITED: {
@@ -179,7 +181,11 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
       case S2C.REPLAY: if (msg.sessionId === state.activeSessionId) { onReplayCb?.(msg.data); emit(S2C.REPLAY, msg); } break;
       case S2C.ERROR:
         state.error = `${msg.code}: ${msg.message}`;
-        if (msg.code === 'restore-failed') { restoreResolve?.(null); restoreResolve = null; }
+        if (msg.code === 'restore-failed') {
+          const rid = String(msg.requestId || '');
+          const restore = rid ? restorePending.get(rid) : null;
+          if (restore) { restorePending.delete(rid); restore(null); }
+        }
         // create 失败必须让 await createSession 落地（否则调用方永久挂起、界面无任何反馈）
         if (createdReject) {
           const reject = createdReject;
@@ -238,8 +244,9 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
     },
     switchTo(id: string) { state.activeSessionId = id; send(C2S.START, { sessionId: id }); },
     restoreSession(id: string, opts: { name?: string } = {}) {
-      send(C2S.RESTORE, { sessionId: id, name: opts.name });
-      return new Promise<SessionSummary | null>((resolve) => { restoreResolve = resolve; });
+      const requestId = `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      send(C2S.RESTORE, { sessionId: id, name: opts.name, requestId });
+      return new Promise<SessionSummary | null>((resolve) => { restorePending.set(requestId, resolve); });
     },
     createSession(input: { projectId?: string | null; cols?: number; rows?: number; kind?: 'agent' | 'shell'; agentId?: string | null; agentCmd?: string | null }) {
       send(C2S.CREATE, { ...input });

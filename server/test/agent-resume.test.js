@@ -83,17 +83,22 @@ test('buildResumeCommand：resume="opencode" 时用 agent.cmd 生成续会话命
   assert.equal(buildResumeCommand({ agent, agentSessionId: null }), null);
 });
 
-test('isClaudeAgent：仅 resume="claude" 启用内建 claude 适配器', () => {
+test('isClaudeAgent：claudecode/codeagent 内建同一套，resume="claude" 也启用', () => {
   assert.equal(isClaudeAgent({ id: 'claudecode', cmd: 'claudecode', resume: 'claude' }), true);
   assert.equal(isClaudeAgent({ id: 'codeagent', cmd: 'codeagent', resume: 'claude' }), true);
-  assert.equal(isClaudeAgent({ id: 'claudecode', cmd: 'claudecode' }), false);
+  assert.equal(isClaudeAgent({ id: 'claudecode', cmd: 'claudecode' }), true);
+  assert.equal(isClaudeAgent({ id: 'codeagent', cmd: 'codeagent' }), true);
+  assert.equal(isClaudeAgent({ id: 'x', cmd: 'C:\\tools\\claude.exe' }), true);
+  assert.equal(isClaudeAgent({ id: 'x', cmd: 'opencode' }), false);
   assert.equal(isClaudeAgent(null), false);
 });
 
-test('buildResumeCommand：resume="claude" 用 --resume <id>', () => {
+test('buildResumeCommand：Claude 系（含 codeagent）用 --resume <id>', () => {
   const agent = { id: 'claudecode', cmd: 'claudecode', resume: 'claude' };
   assert.equal(buildResumeCommand({ agent, agentSessionId: 'u1' }), 'claudecode --resume u1');
   assert.equal(buildResumeCommand({ agent: { id: 'codeagent', cmd: 'codeagent', resume: 'claude' }, agentSessionId: 'u2' }), 'codeagent --resume u2');
+  assert.equal(buildResumeCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: 'u3' }), 'claudecode --resume u3');
+  assert.equal(buildResumeCommand({ agent: { id: 'codeagent', cmd: 'codeagent' }, agentSessionId: 'u4' }), 'codeagent --resume u4');
   assert.equal(buildResumeCommand({ agent, agentSessionId: null }), null);
 });
 

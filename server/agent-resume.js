@@ -23,10 +23,14 @@ function opencodeBin(agent) {
   return (typeof agent.cmd === 'string' && agent.cmd.trim()) || 'opencode';
 }
 
-// 内建 Claude 适配器（claudecode / codeagent 等）：会话记录在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，
-// 续接用 `<cmd> --resume <id>`。用 resume="claude" 显式启用（不影响其它 agent）。
+// 内建 Claude 适配器：claudecode 与 codeagent 视为同一套（会话在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，
+// 续接用 `<cmd> --resume <id>`）。显式 resume="claude" 也启用，兼容改名的 Claude CLI。
+const CLAUDE_IDS = new Set(['claudecode', 'codeagent']);
+const CLAUDE_CMDS = new Set(['claudecode', 'codeagent', 'claude']);
 export function isClaudeAgent(agent) {
-  return !!agent && typeof agent.resume === 'string' && agent.resume.trim().toLowerCase() === 'claude';
+  if (!agent) return false;
+  if (typeof agent.resume === 'string' && agent.resume.trim().toLowerCase() === 'claude') return true;
+  return CLAUDE_IDS.has(String(agent.id || '').toLowerCase()) || CLAUDE_CMDS.has(baseName(agent.cmd));
 }
 
 function claudeBin(agent) {
@@ -123,10 +127,11 @@ export function claudeProjectSlugs(cwd) {
 }
 
 // 从 [{ id, mtime }] 里按「最接近 since 且在时间窗内」选一个
-export function pickClaudeSession(entries, { since = 0, slackMs = 60000, now = Date.now() } = {}) {
+export function pickClaudeSession(entries, { since = 0, slackMs = 60000, now = Date.now(), exclude = null } = {}) {
+  const skip = exclude instanceof Set ? exclude : new Set(Array.isArray(exclude) ? exclude : []);
   let best = null;
   for (const e of Array.isArray(entries) ? entries : []) {
-    if (!e || typeof e.id !== 'string' || !e.id) continue;
+    if (!e || typeof e.id !== 'string' || !e.id || skip.has(e.id)) continue;
     const t = Number(e.mtime);
     if (!Number.isFinite(t)) continue;
     if (since && (t < since - slackMs || t > now + slackMs)) continue;
@@ -136,7 +141,7 @@ export function pickClaudeSession(entries, { since = 0, slackMs = 60000, now = D
   return best ? best.id : null;
 }
 
-export function discoverClaudeSessionId({ cwd, since = 0, home = os.homedir(), files = fs, now = Date.now(), slackMs = 60000 } = {}) {
+export function discoverClaudeSessionId({ cwd, since = 0, home = os.homedir(), files = fs, now = Date.now(), slackMs = 60000, exclude = null } = {}) {
   const root = path.join(home, '.claude', 'projects');
   for (const slug of claudeProjectSlugs(cwd)) {
     const dir = path.join(root, slug);
@@ -147,7 +152,7 @@ export function discoverClaudeSessionId({ cwd, since = 0, home = os.homedir(), f
       if (!n.endsWith('.jsonl')) continue;
       try { entries.push({ id: n.slice(0, -'.jsonl'.length), mtime: files.statSync(path.join(dir, n)).mtimeMs }); } catch { /* skip */ }
     }
-    const id = pickClaudeSession(entries, { since, slackMs, now });
+    const id = pickClaudeSession(entries, { since, slackMs, now, exclude });
     if (id) return id;
   }
   return null;
@@ -207,7 +212,7 @@ function defaultRun(command, { cwd, timeoutMs = DEFAULT_DISCOVER_MS } = {}) {
   });
 }
 
-export async function discoverAgentSessionId({ agent, cwd, since, run = defaultRun, exclude = null, home } = {}) {
+export async function discoverAgentSessionId({ agent, cwd, since, sinceActive = 0, run = defaultRun, exclude = null, home } = {}) {
   if (!agent) return null;
   if (typeof agent.resumeDiscover === 'string' && agent.resumeDiscover.trim()) {
     const out = await run(agent.resumeDiscover.trim(), { cwd });
@@ -220,7 +225,9 @@ export async function discoverAgentSessionId({ agent, cwd, since, run = defaultR
     return pickOpencodeSession(parseSessionList(out), { cwd, since, exclude });
   }
   if (isClaudeAgent(agent)) {
-    return discoverClaudeSessionId(home ? { cwd, since, home } : { cwd, since });
+    // Claude 的 JSONL mtime 会随对话持续更新：优先用「最近活跃」时间，长会话也能找到。
+    const anchor = Number(sinceActive) || since;
+    return discoverClaudeSessionId({ cwd, since: anchor, exclude, ...(home ? { home } : {}) });
   }
   if (isPiAgent(agent)) {
     return discoverPiSessionId({ cwd, since, home, exclude });

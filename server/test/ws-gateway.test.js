@@ -178,10 +178,11 @@ test('restore：成功 → SESSION_CREATED + REPLAY，summary 带 resumed', asyn
   const t = await startTestServer({ sessionManager: sm, restoreSessionById: async (id) => (id === 's_hist01' ? { ok: true, session } : { ok: false, reason: 'not-found' }) });
   try {
     const c = await t.connect();
-    c.send(C2S.RESTORE, { sessionId: 's_hist01' });
+    c.send(C2S.RESTORE, { sessionId: 's_hist01', requestId: 'r1' });
     const created = await c.wait((m) => m.type === S2C.SESSION_CREATED);
     assert.equal(created.session.id, 's_hist01');
     assert.equal(created.session.resumed, true);
+    assert.equal(created.requestId, 'r1');
     const replay = await c.wait((m) => m.type === S2C.REPLAY && m.sessionId === 's_hist01');
     assert.ok(replay.data.includes('old-line'));
   } finally {

@@ -81,6 +81,8 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         username: typeof body.username === 'string' ? body.username : '',
         host: typeof body.host === 'string' ? body.host : '',
         port: Number(body.port) || 0,
+        ...(Number.isFinite(Number(body.voidMessages)) ? { voidMessages: Math.max(0, Math.round(Number(body.voidMessages))) } : {}),
+        ...(Number.isFinite(Number(body.voidChars)) ? { voidChars: Math.max(0, Math.round(Number(body.voidChars))) } : {}),
         ...(Array.isArray(body.sessionRows) ? { sessionRows: sanitizeSessionRows(body.sessionRows) } : {}),
       });
       if (body.chatDaily && typeof body.chatDaily === 'object' && !Array.isArray(body.chatDaily)) {
@@ -113,11 +115,13 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
       return sendJson(res, 200, { ...peers.snapshot(), stale: true });
     }
 
-    // 每日留存（每台每天一条，最多 30 天）供趋势曲线；始终按 machineId 嵌套
+    // 每日留存（每台每天一条）供趋势曲线；始终按 machineId 嵌套；?days= 可扩大读取窗口
     if (seg[0] === 'daily' && seg.length === 1 && m === 'GET') {
       const id = url.searchParams.get('machineId') || '';
-      if (!id) return sendJson(res, 200, { daily: peers.listDaily() });
-      const days = peers.listDaily(id);
+      const dayArg = Number(url.searchParams.get('days')) || 0;
+      const win = dayArg > 0 ? dayArg : undefined;
+      if (!id) return sendJson(res, 200, { daily: peers.listDaily(undefined, win) });
+      const days = peers.listDaily(id, win);
       return sendJson(res, 200, { daily: Object.keys(days).length ? { [id]: days } : {} });
     }
 

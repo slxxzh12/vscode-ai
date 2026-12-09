@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue';
-import { ElMessageBox } from 'element-plus';
 import * as echarts from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components';
@@ -32,6 +31,36 @@ const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
 const stats = ref<Stats>(EMPTY);
 
+// 时间筛选：最近一个月 / 半年 / 一年。本机数据（会话/消息/字符/每日/每月）按范围重算，
+// 顶部「各 Agent」输入/输出等为上报快照（无按天增量，无法按范围重算，保持全量）。
+type RangeKey = '1m' | '6m' | '1y';
+const RANGE_DAYS: Record<RangeKey, number> = { '1m': 30, '6m': 180, '1y': 365 };
+const range = ref<RangeKey>('1m');
+const rangeDays = computed(() => RANGE_DAYS[range.value]);
+function dayKeyOf(d: Date) {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+const cutoff = computed(() => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - rangeDays.value + 1);
+  return d;
+});
+const startDayStr = computed(() => dayKeyOf(cutoff.value));
+const startMonthStr = computed(() => startDayStr.value.slice(0, 7));
+const startTs = computed(() => cutoff.value.getTime());
+// 范围内本机每日记录
+const localDays = computed(() => stats.value.days.filter((d) => !!d.day && d.day >= startDayStr.value));
+// 范围内本机合计（消息/字符/会话）
+const localTotals = computed(() => {
+  let messages = 0;
+  let chars = 0;
+  for (const d of localDays.value) { messages += Number(d.messages) || 0; chars += Number(d.chars) || 0; }
+  const sessions = stats.value.sessions.filter((s) => (Number(s.lastTs) || 0) >= startTs.value).length;
+  return { messages, chars, sessions };
+});
+
 interface TokenRow {
   machineId: string; name: string; input: number; output: number; cacheRead: number; cacheWrite: number;
   messages: number; chatMessages: number; at: number;
@@ -58,20 +87,10 @@ const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
 }), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0, chatMessages: 0 }));
 const loading = ref(false);
 const err = ref('');
-const userMsg = ref('');
 const reportOpen = ref(false);
-const newUserName = ref('');
 const metric = ref<'messages' | 'chars'>('messages');
 const chartEl = ref<HTMLElement | null>(null);
 let chart: echarts.ECharts | null = null;
-
-const USER_ERR: Record<string, string> = {
-  'bad-username': 'remote.err_bad_username',
-  'bad-token': 'remote.err_bad_token',
-  'duplicate-username': 'remote.err_duplicate_username',
-  'duplicate-token': 'remote.err_duplicate_token',
-};
-function userErr(code: string) { return USER_ERR[code] ? t(USER_ERR[code]) : code; }
 
 async function load() {
   loading.value = true; err.value = '';
@@ -118,18 +137,31 @@ function openSession(s: StatSession) {
   }));
 }
 
-// 会话汇总 = 本机会话（可点击恢复）+ 各 slave 上报的会话（带机器名，只展示）
-interface SessionView extends StatSession { machine: string; machineId: string; local: boolean; }
+// 会话汇总 = 本机会话（可点击恢复）+ 各 slave 上报的会话（带机器名，可按机器地址打开）。
+interface SessionView extends StatSession { machine: string; machineId: string; local: boolean; url: string; }
 const ownMachineId = computed(() => props.collab.state.value?.identity.machineId || '');
+function sessionUrl(sessionId: string, host = '', port = 0, local = false): string {
+  if (!sessionId) return '';
+  const q = `?sessionid=${encodeURIComponent(sessionId)}`;
+  if (local) {
+    // 本机会话固定用 127.0.0.1：用户在任意入口打开时，点击都能在本机恢复。
+    const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    return `${proto}//127.0.0.1${window.location.port ? ':' + window.location.port : ''}/${q}`;
+  }
+  if (!host || !port) return '';
+  return `http://${host}:${port}/${q}`;
+}
 const allSessions = computed<SessionView[]>(() => {
   const own = ownMachineId.value;
   const rows: SessionView[] = [];
   for (const s of stats.value.sessions) {
-    rows.push({ ...s, machineId: own, machine: t('master.this_machine'), local: true });
+    rows.push({ ...s, machineId: own, machine: t('master.this_machine'), local: true, url: sessionUrl(s.sessionId, '', 0, true) });
   }
   for (const [mid, peer] of Object.entries(usagePeers.value)) {
     if (!mid || mid === own) continue;
     const label = peer.username || peer.employeeId || mid;
+    const host = String(peer.host || '');
+    const port = Number(peer.port) || 0;
     for (const r of (peer.sessionRows || [])) {
       if (!r.sessionId) continue;
       rows.push({
@@ -138,6 +170,7 @@ const allSessions = computed<SessionView[]>(() => {
         messages: Number(r.messages) || 0, chars: Number(r.chars) || 0,
         firstTs: 0, lastTs: Number(r.lastTs) || 0,
         machineId: mid, machine: label, local: false,
+        url: sessionUrl(r.sessionId, host, port, false),
       });
     }
   }
@@ -145,8 +178,11 @@ const allSessions = computed<SessionView[]>(() => {
   return rows;
 });
 
+// 会话汇总按时间范围过滤（按最后活跃时间）
+const filteredSessions = computed(() => allSessions.value.filter((s) => (Number(s.lastTs) || 0) >= startTs.value));
+
 const monthList = computed(() => {
-  const set = new Set(stats.value.months.map((m) => m.month).filter(Boolean));
+  const set = new Set(stats.value.months.filter((m) => m.month && m.month >= startMonthStr.value).map((m) => m.month));
   return [...set].sort().reverse().slice(0, 12);
 });
 const monthMap = computed(() => {
@@ -155,15 +191,20 @@ const monthMap = computed(() => {
   return m;
 });
 function monthCell(userId: string, month: string) { return monthMap.value.get(`${userId}|${month}`); }
-const monthlyUsers = computed(() => stats.value.users.filter((u) => u.messages > 0));
+const monthlyUsers = computed(() => {
+  const ids = new Set(stats.value.months
+    .filter((m) => m.month && m.month >= startMonthStr.value && (Number(m.messages) > 0 || Number(m.chars) > 0))
+    .map((m) => m.userId));
+  return stats.value.users.filter((u) => ids.has(u.userId));
+});
 
 const chartDays = computed(() => {
-  const set = new Set(stats.value.days.map((d) => d.day).filter(Boolean));
-  return [...set].sort().slice(-30);
+  const set = new Set(localDays.value.map((d) => d.day).filter(Boolean));
+  return [...set].sort();
 });
 const chartSeries = computed(() => {
   const byUser = new Map<string, Map<string, number>>();
-  for (const d of stats.value.days) {
+  for (const d of localDays.value) {
     if (!d.day) continue;
     if (!byUser.has(d.userId)) byUser.set(d.userId, new Map());
     byUser.get(d.userId)!.set(d.day, Number(d[metric.value]) || 0);
@@ -193,46 +234,12 @@ function draw() {
   chart.resize();
 }
 
-async function addUser() {
-  userMsg.value = '';
-  try {
-    const r = await fetch('/api/remote/users', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: newUserName.value }),
-    }).then((x) => x.json());
-    if (r.error) { userMsg.value = userErr(r.error); return; }
-    newUserName.value = '';
-    await load();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function toggleUser(u: RemoteUser) {
-  userMsg.value = '';
-  try {
-    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !u.enabled }),
-    }).then((x) => x.json());
-    if (r.error) { userMsg.value = userErr(r.error); return; }
-    await load();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function delUser(u: RemoteUser) {
-  try { await ElMessageBox.confirm(t('remote.user_delete_confirm', { name: u.username }), t('remote.users_title'), { type: 'warning' }); } catch { return; }
-  userMsg.value = '';
-  try {
-    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, { method: 'DELETE' }).then((x) => x.json());
-    if (!r.ok) { userMsg.value = userErr(r.error || 'not-found'); return; }
-    await load();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function copy(v: string) {
-  try { await navigator.clipboard.writeText(v); userMsg.value = t('remote.copied'); setTimeout(() => { userMsg.value = ''; }, 1500); } catch { /* ignore */ }
-}
-
 onMounted(async () => { await load(); window.addEventListener('resize', onResize); });
 onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose(); chart = null; });
 function onResize() { chart?.resize(); }
 watch(metric, async () => { await nextTick(); draw(); });
 watch(isDark, async () => { await nextTick(); draw(); });
+watch(range, async () => { await nextTick(); draw(); });
 
 function buildReport(): string {
   return buildTokenReport({
@@ -252,6 +259,11 @@ function buildReport(): string {
     <header class="mvhead">
       <h3>{{ $t('master.title') }}</h3>
       <span class="mvhint">{{ $t('master.subtitle') }}</span>
+      <div class="range">
+        <button class="mvbtn small" :class="{ on: range === '1m' }" @click="range = '1m'">{{ $t('master.range_1m') }}</button>
+        <button class="mvbtn small" :class="{ on: range === '6m' }" @click="range = '6m'">{{ $t('master.range_6m') }}</button>
+        <button class="mvbtn small" :class="{ on: range === '1y' }" @click="range = '1y'">{{ $t('master.range_1y') }}</button>
+      </div>
       <button class="mvbtn" :disabled="loading" @click="load">{{ loading ? $t('master.loading') : $t('master.refresh') }}</button>
       <button class="mvbtn" @click="reportOpen = true">{{ $t('report.export') }}</button>
     </header>
@@ -267,9 +279,9 @@ function buildReport(): string {
         <div v-if="state.needRestart" class="mverr">{{ $t('master.need_restart') }}</div>
       </div>
       <div class="card"><div class="clabel">{{ $t('master.total_users') }}</div><div class="cvalue">{{ users.length }}</div></div>
-      <div class="card"><div class="clabel">{{ $t('master.sessions') }}</div><div class="cvalue">{{ stats.totals.sessions }}</div></div>
-      <div class="card"><div class="clabel">{{ $t('master.messages') }}</div><div class="cvalue">{{ stats.totals.messages }}</div></div>
-      <div class="card"><div class="clabel">{{ $t('master.chars') }}</div><div class="cvalue">{{ stats.totals.chars }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('master.sessions') }}</div><div class="cvalue">{{ localTotals.sessions }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('master.messages') }}</div><div class="cvalue">{{ localTotals.messages }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('master.chars') }}</div><div class="cvalue">{{ localTotals.chars }}</div></div>
       <div class="card"><div class="clabel">{{ $t('usage.input') }}</div><div class="cvalue">{{ fmtNum(usageTotals.input) }}</div></div>
       <div class="card"><div class="clabel">{{ $t('usage.output') }}</div><div class="cvalue">{{ fmtNum(usageTotals.output) }}</div></div>
       <div class="card"><div class="clabel">{{ $t('usage.messages') }}</div><div class="cvalue">{{ fmtNum(usageTotals.messages) }}</div></div>
@@ -294,26 +306,7 @@ function buildReport(): string {
 
     <section class="box">
       <h4>{{ $t('master.machine_trend_title') }}</h4>
-      <UsageTrendChart :collab="collab" :peers="usagePeers" />
-    </section>
-
-    <section class="box">
-      <h4>{{ $t('remote.users_title') }}</h4>
-      <div class="hint">{{ $t('remote.users_hint') }}</div>
-      <div v-if="!users.length" class="hint">{{ $t('master.users_empty') }}</div>
-      <div v-for="u in users" :key="u.id" class="userrow">
-        <span class="uname">{{ u.username }}</span>
-        <span class="ustat" :class="{ off: !u.enabled }">{{ u.enabled ? $t('remote.user_enabled') : $t('remote.user_disabled') }}</span>
-        <input class="utoken" :value="u.token" readonly @focus="($event.target as HTMLInputElement).select()" />
-        <button class="mvbtn small" @click="copy(u.token)">{{ $t('remote.copy') }}</button>
-        <button class="mvbtn small" @click="toggleUser(u)">{{ u.enabled ? $t('remote.user_disable') : $t('remote.user_enable') }}</button>
-        <button class="mvbtn small danger" @click="delUser(u)">×</button>
-      </div>
-      <div class="addrow">
-        <input v-model="newUserName" :placeholder="$t('remote.username')" @keyup.enter="addUser" />
-        <button class="mvbtn" @click="addUser">{{ $t('remote.add_user') }}</button>
-      </div>
-      <div v-if="userMsg" class="hint">{{ userMsg }}</div>
+      <UsageTrendChart :collab="collab" :peers="usagePeers" :days="rangeDays" />
     </section>
 
     <section class="box">
@@ -341,7 +334,7 @@ function buildReport(): string {
 
     <section class="box">
       <h4>{{ $t('master.sessions_title') }}</h4>
-      <div v-if="!allSessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
+      <div v-if="!filteredSessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
       <div v-else class="scroll">
         <table class="tbl">
           <thead><tr>
@@ -349,12 +342,13 @@ function buildReport(): string {
             <th>{{ $t('master.col_user') }}</th>
             <th>{{ $t('master.col_session') }}</th>
             <th>{{ $t('master.col_project') }}</th>
+            <th>{{ $t('master.col_session_url') }}</th>
             <th>{{ $t('master.col_messages') }}</th>
             <th>{{ $t('master.col_chars') }}</th>
             <th>{{ $t('master.col_last') }}</th>
           </tr></thead>
           <tbody>
-            <tr v-for="s in allSessions" :key="`${s.machineId}|${s.userId}|${s.sessionId}|${s.tabName}|${s.projectId}`"
+            <tr v-for="s in filteredSessions" :key="`${s.machineId}|${s.userId}|${s.sessionId}|${s.tabName}|${s.projectId}`"
               :class="{ clickable: !!s.local && !!s.sessionId }"
               :title="s.local && s.sessionId ? $t('master.open_session_hint') : ''"
               @click="s.local && openSession(s)">
@@ -362,6 +356,10 @@ function buildReport(): string {
               <td>{{ nameOf(s.userId, s.userName) }}</td>
               <td :class="{ slink: !!s.local && !!s.sessionId }">{{ sessionLabel(s) }}</td>
               <td>{{ projectLabel(s.projectId) }}</td>
+              <td class="surl">
+                <a v-if="s.url" :href="s.url" target="_blank" rel="noreferrer" :title="s.url" @click.stop>{{ s.url }}</a>
+                <span v-else>-</span>
+              </td>
               <td>{{ s.messages }}</td>
               <td>{{ s.chars }}</td>
               <td>{{ fmtTime(s.lastTs) }}</td>
@@ -386,6 +384,7 @@ function buildReport(): string {
 .mvhead { display: flex; align-items: center; gap: 10px; }
 .mvhead h3 { margin: 0; font-size: 16px; color: var(--tx1); }
 .mvhint { color: var(--tx4); font-size: 12px; flex: 1; }
+.range { display: flex; gap: 4px; }
 .mvbtn { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
 .mvbtn:hover { border-color: var(--ac2); color: var(--ac2); }
 .mvbtn.small { padding: 3px 8px; font-size: 11px; }
@@ -420,5 +419,7 @@ function buildReport(): string {
 .tbl tr.clickable { cursor: pointer; }
 .tbl tr.clickable:hover td { background: var(--bg4); }
 .tbl td.slink { color: var(--ac2); text-decoration: underline dotted; }
+.tbl td.surl { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+.tbl td.surl a { color: var(--ac2); text-decoration: underline dotted; }
 .tbl td.remmachine { color: var(--tx3); }
 </style>

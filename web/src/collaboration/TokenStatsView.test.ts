@@ -20,14 +20,15 @@ function ok(payload: unknown) {
   return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
 }
 
+const NOW = Date.now();
 const STATS = {
   totals: { messages: 2, chars: 9, sessions: 2, users: 1 },
-  users: [{ userId: 'u1', userName: 'Alice', messages: 2, chars: 9, sessions: 2, firstTs: 1, lastTs: 2 }],
+  users: [{ userId: 'u1', userName: 'Alice', messages: 2, chars: 9, sessions: 2, firstTs: NOW - 5000, lastTs: NOW }],
   months: [],
   days: [],
   sessions: [
-    { userId: 'u1', userName: 'Alice', projectId: 'p1', sessionId: 's_1', tabName: '登录修复', messages: 1, chars: 4, firstTs: 1, lastTs: 2 },
-    { userId: 'u1', userName: 'Alice', projectId: 'p1', sessionId: '', tabName: '无id会话', messages: 1, chars: 5, firstTs: 1, lastTs: 1 },
+    { userId: 'u1', userName: 'Alice', projectId: 'p1', sessionId: 's_1', tabName: '登录修复', messages: 1, chars: 4, firstTs: NOW - 4000, lastTs: NOW - 1000 },
+    { userId: 'u1', userName: 'Alice', projectId: 'p1', sessionId: '', tabName: '无id会话', messages: 1, chars: 5, firstTs: NOW - 5000, lastTs: NOW - 2000 },
   ],
 };
 
@@ -41,8 +42,8 @@ describe('TokenStatsView 会话汇总', () => {
       if (u.startsWith('/api/remote/users')) return ok({ items: [] });
       if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
       if (u.startsWith('/api/usage/peers')) return ok({ peers: {
-        m2: { agent: 'opencode', days: 60, username: 'Bob2', sessionRows: [
-          { sessionId: 's_r1', tabName: '远端会话', projectId: 'p2', userName: 'Bob', messages: 3, chars: 7, lastTs: 5 },
+        m2: { agent: 'opencode', days: 60, username: 'Bob2', host: '10.0.0.9', port: 22222, sessionRows: [
+          { sessionId: 's_r1', tabName: '远端会话', projectId: 'p2', userName: 'Bob', messages: 3, chars: 7, lastTs: NOW - 500 },
         ] },
       } });
       if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
@@ -72,6 +73,11 @@ describe('TokenStatsView 会话汇总', () => {
     expect(remote).toBeTruthy();
     expect(remote!.text()).toContain('Bob2');
     expect(remote!.classes()).not.toContain('clickable');
+
+    const links = w.findAll('.surl a');
+    const hrefs = links.map((a) => String(a.attributes('href') || ''));
+    expect(hrefs.some((h) => h.startsWith('http://127.0.0.1') && h.includes('sessionid=s_1'))).toBe(true);
+    expect(hrefs).toContain('http://10.0.0.9:22222/?sessionid=s_r1');
 
     window.removeEventListener('df-open-session', onOpen);
     w.unmount();

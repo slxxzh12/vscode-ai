@@ -109,7 +109,12 @@ function applyPreset(preset: DocRangePreset) {
   const r = presetRange(preset);
   since.value = r.since;
   until.value = r.until;
-  void run();
+  onRangeChange();
+}
+// 日期筛选由「方案统计」和「自动提交任务」两个页签共用；改完即保存，统计页立即重查。
+function onRangeChange() {
+  saveRange();
+  if (subTab.value === 'stats') void run();
 }
 
 async function run() {
@@ -174,19 +179,21 @@ function buildReport(): string {
 
 <template>
   <div class="ds">
+    <div class="rangebar">
+      <label class="fld"><span>{{ $t('gitstat.since') }}</span><input v-model="since" type="date" @change="onRangeChange" /></label>
+      <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" @change="onRangeChange" /></label>
+      <div class="presets">
+        <button class="ghost sm" @click="applyPreset('month')">{{ $t('docstat.preset.month') }}</button>
+        <button class="ghost sm" @click="applyPreset('halfYear')">{{ $t('docstat.preset.half_year') }}</button>
+        <button class="ghost sm" @click="applyPreset('year')">{{ $t('docstat.preset.year') }}</button>
+      </div>
+    </div>
     <div class="subnav">
       <button :class="{ on: subTab === 'stats' }" @click="subTab = 'stats'">{{ $t('docstat.tab.stats') }}</button>
       <button :class="{ on: subTab === 'auto' }" @click="subTab = 'auto'">{{ $t('docstat.tab.auto') }}</button>
     </div>
     <template v-if="subTab === 'stats'">
     <div class="form">
-      <label class="fld"><span>{{ $t('gitstat.since') }}</span><input v-model="since" type="date" /></label>
-      <label class="fld"><span>{{ $t('gitstat.until') }}</span><input v-model="until" type="date" /></label>
-      <div class="presets">
-        <button class="ghost sm" @click="applyPreset('month')">{{ $t('docstat.preset.month') }}</button>
-        <button class="ghost sm" @click="applyPreset('halfYear')">{{ $t('docstat.preset.half_year') }}</button>
-        <button class="ghost sm" @click="applyPreset('year')">{{ $t('docstat.preset.year') }}</button>
-      </div>
       <button class="go" :disabled="loading" @click="run">{{ loading ? $t('gitstat.querying') : $t('gitstat.query') }}</button>
       <button class="ghost" :disabled="exporting || !result" @click="exportCsv">{{ $t('codestat.export') }}</button>
       <button class="ghost" :disabled="!result" @click="reportOpen = true">{{ $t('report.export') }}</button>
@@ -319,7 +326,7 @@ function buildReport(): string {
       </section>
     </div>
     </template>
-    <AutoCommitTasks v-else />
+    <AutoCommitTasks v-else :since="since" :until="until" />
     <ReportExportDialog
       :open="reportOpen"
       :title="$t('report.docstat.title')"
@@ -335,6 +342,7 @@ function buildReport(): string {
 .subnav { display: flex; gap: 4px; border-bottom: 1px solid var(--bd); margin-bottom: 2px; }
 .subnav button { background: none; border: none; color: var(--tx3); padding: 8px 14px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .subnav button.on { color: var(--ac2); border-bottom-color: var(--ac2); }
+.rangebar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--tx3); }
 .fld input, .fld select { background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 8px; font-size: 13px; }

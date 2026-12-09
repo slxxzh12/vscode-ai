@@ -90,6 +90,54 @@ async function copy(v: string) {
   try { await navigator.clipboard.writeText(v); remoteMsg.value = t('remote.copied'); setTimeout(() => { remoteMsg.value = ''; }, 1500); } catch { /* ignore */ }
 }
 
+// —— 授权用户（远程网页访问账号），与「开启 master」同框放在下方 ——
+interface RemoteUser { id: string; username: string; token: string; enabled: boolean; expiresAt: number; createdAt: number; updatedAt: number; lastLoginAt: number }
+const users = ref<RemoteUser[]>([]);
+const newUserName = ref('');
+const newUserDays = ref(1);
+const userMsg = ref('');
+function fmtExpiry(expiresAt: number): string {
+  if (!expiresAt) return t('master.forever');
+  try { return new Date(expiresAt).toLocaleString(); } catch { return ''; }
+}
+function userExpired(u: RemoteUser): boolean { return !!u.expiresAt && Date.now() >= u.expiresAt; }
+const USER_ERR: Record<string, string> = {
+  'bad-username': 'remote.err_bad_username',
+  'bad-token': 'remote.err_bad_token',
+  'duplicate-username': 'remote.err_duplicate_username',
+  'duplicate-token': 'remote.err_duplicate_token',
+};
+function userErr(code: string) { return USER_ERR[code] ? t(USER_ERR[code]) : code; }
+async function loadUsers() {
+  try { const r = await fetch('/api/remote/users').then((x) => x.json()); users.value = Array.isArray(r.items) ? r.items : []; } catch { /* ignore */ }
+}
+async function addUser() {
+  userMsg.value = '';
+  try {
+    const r = await fetch('/api/remote/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUserName.value, days: Number(newUserDays.value) || 1 }) }).then((x) => x.json());
+    if (r.error) { userMsg.value = userErr(r.error); return; }
+    newUserName.value = '';
+    await loadUsers();
+  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
+}
+async function toggleUser(u: RemoteUser) {
+  userMsg.value = '';
+  try {
+    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !u.enabled }) }).then((x) => x.json());
+    if (r.error) { userMsg.value = userErr(r.error); return; }
+    await loadUsers();
+  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
+}
+async function delUser(u: RemoteUser) {
+  try { await ElMessageBox.confirm(t('remote.user_delete_confirm', { name: u.username }), t('remote.users_title'), { type: 'warning' }); } catch { return; }
+  userMsg.value = '';
+  try {
+    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, { method: 'DELETE' }).then((x) => x.json());
+    if (!r.ok) { userMsg.value = userErr(r.error || 'not-found'); return; }
+    await loadUsers();
+  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
+}
+
 // —— 加入（粘贴开启方链接）——
 const joinInput = ref('');
 const joinErr = ref('');
@@ -147,6 +195,7 @@ const isMaster = computed(() => !!group.value && group.value.hubId === me.value)
 let inviteTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   await loadRemote();
+  void loadUsers();
   inviteTimer = setInterval(() => { if (remoteState.value.enabled) void loadInvite(); }, 60000);
 });
 onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTimer = null; } });
@@ -199,6 +248,27 @@ onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTim
           <button class="mini" :disabled="restarting" @click="restartBackend">{{ restarting ? $t('term.port_restarting') : $t('term.port_restart') }}</button>
         </div>
         <div v-if="remoteMsg" class="cfghint">{{ remoteMsg }}</div>
+
+        <div class="allow">
+          <h4>{{ $t('remote.users_title') }}</h4>
+          <div class="cfghint">{{ $t('remote.users_hint') }}</div>
+          <div v-if="!users.length" class="empty">{{ $t('master.users_empty') }}</div>
+          <div v-for="u in users" :key="u.id" class="urow">
+            <span class="uname">{{ u.username }}</span>
+            <span class="ustat" :class="{ off: !u.enabled }">{{ u.enabled ? $t('remote.user_enabled') : $t('remote.user_disabled') }}</span>
+            <span class="uexp" :class="{ off: userExpired(u) }">{{ userExpired(u) ? $t('remote.user_expired') : $t('remote.user_expires', { time: fmtExpiry(u.expiresAt) }) }}</span>
+            <input class="utoken" :value="u.token" readonly @focus="($event.target as HTMLInputElement).select()" />
+            <button class="mini" @click="copy(u.token)">{{ $t('remote.copy') }}</button>
+            <button class="mini" @click="toggleUser(u)">{{ u.enabled ? $t('remote.user_disable') : $t('remote.user_enable') }}</button>
+            <button class="mini del" @click="delUser(u)">×</button>
+          </div>
+          <div class="addrow">
+            <input v-model="newUserName" :placeholder="$t('remote.username')" @keyup.enter="addUser" />
+            <input v-model.number="newUserDays" type="number" min="1" class="udays" :title="$t('remote.users_days')" />
+            <button class="mini" @click="addUser">{{ $t('remote.add_user') }}</button>
+          </div>
+          <div v-if="userMsg" class="cfghint">{{ userMsg }}</div>
+        </div>
 
       </div>
 
@@ -310,6 +380,14 @@ input, select { background: var(--bg4); border: 1px solid var(--bd); color: var(
 .linkrow input { flex: 1; min-width: 0; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 4px 6px; font-size: 11px; box-sizing: border-box; }
 .linkrow button { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 11px; }
 .invitecard { border: 1px solid var(--ac); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: color-mix(in srgb, var(--ac) 8%, var(--bg2)); }
+.urow { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--bd2); flex-wrap: wrap; font-size: 12px; }
+.uname { color: var(--tx1); font-weight: 600; }
+.ustat { font-size: 11px; color: var(--ac2); }
+.ustat.off { color: var(--tx6); }
+.uexp { font-size: 11px; color: var(--tx5); }
+.uexp.off { color: var(--err); }
+.utoken { flex: 1; min-width: 0; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx3); border-radius: 4px; padding: 3px 6px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; box-sizing: border-box; }
+.udays { width: 64px; flex: none; }
 .linkrow.big { gap: 8px; margin: 6px 0; }
 .linkrow.big input { padding: 9px 12px; font-size: 14px; border-color: var(--ac2); }
 .linkrow.big button.copybtn { background: var(--ac); color: var(--onac); border: none; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-weight: 700; min-width: 116px; cursor: pointer; }

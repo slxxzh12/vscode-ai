@@ -115,12 +115,16 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         if (sessionManager.kill(msg.sessionId) && conn.sessionId === msg.sessionId) conn.sessionId = null;
         break;
       case C2S.RESTORE: {
+        const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
         const r = restoreSessionById ? await restoreSessionById(msg.sessionId, { name: msg.name }) : null;
-        if (!r || !r.ok) { conn.send({ type: S2C.ERROR, code: 'restore-failed', message: (r && r.reason) || 'not-found' }); break; }
+        if (!r || !r.ok) {
+          conn.send({ type: S2C.ERROR, code: 'restore-failed', message: (r && r.reason) || 'not-found', ...(requestId ? { requestId } : {}) });
+          break;
+        }
         sessionManager.setActive(r.session.id, conn);
         const summary = sessionManager.summary(r.session);
         if (r.recreated) summary.recreated = true;
-        conn.send({ type: S2C.SESSION_CREATED, session: summary });
+        conn.send({ type: S2C.SESSION_CREATED, session: summary, ...(requestId ? { requestId } : {}) });
         replay(conn, r.session);
         break;
       }

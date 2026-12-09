@@ -11,7 +11,16 @@ import { t } from '../i18n';
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
-const props = defineProps<{ compact?: boolean }>();
+const props = defineProps<{ compact?: boolean; since?: string; until?: string }>();
+
+function dayTime(value: string | undefined, end: boolean): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), end ? 23 : 0, end ? 59 : 0, end ? 59 : 0, end ? 999 : 0);
+  return Number.isFinite(d.getTime()) ? d.getTime() : null;
+}
+const rangeFrom = computed(() => dayTime(props.since, false));
+const rangeTo = computed(() => dayTime(props.until, true));
 
 const state = ref<PipelineState | null>(null);
 const loading = ref(false);
@@ -20,6 +29,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 
 const tasks = computed(() => {
   const items = state.value?.items || {};
+  const from = rangeFrom.value;
+  const to = rangeTo.value;
   return Object.entries(items)
     .filter(([, it]) => !!it.commit)
     .map(([us, it]) => {
@@ -34,6 +45,7 @@ const tasks = computed(() => {
         jobId: String(it.lastJobId || ''),
       };
     })
+    .filter((it) => (from == null || it.at >= from) && (to == null || it.at <= to))
     .sort((a, b) => b.at - a.at);
 });
 

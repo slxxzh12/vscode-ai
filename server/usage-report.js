@@ -121,6 +121,7 @@ export function createUsageReporter({
   statsFile = null,     // 采集原文落盘路径（如 <数据目录>/cache/collaboration/stats.txt），传给采集器
   getChatDaily = null,  // () => { 'YYYY-MM-DD': 当天用户聊天消息数 }（上报前一天），与 agent stats 一起上报
   getSessions = null,   // () => 本机会话行数组（含 sessionId/tabName 等），随用量一起上报给 master
+  getVoidTotals = null, // () => { messages, chars } 本应用（黑洞）自身记录的用户消息总数/字符数
   readStats = readStatsFile,     // 读采集结果文件（消费）
   refresh = refreshStatsOutput,  // 后台刷新采集文件（生产）
   fetchFn = fetch, logger = console,
@@ -146,6 +147,10 @@ export function createUsageReporter({
     const cfg = config();
     const chatDaily = typeof getChatDaily === 'function' ? (getChatDaily() || {}) : {};
     const sessionRows = typeof getSessions === 'function' ? pickSessionRows(getSessions()) : null;
+    const vtot = typeof getVoidTotals === 'function' ? (getVoidTotals() || {}) : null;
+    const voidFields = vtot && Number.isFinite(Number(vtot.messages)) && Number.isFinite(Number(vtot.chars))
+      ? { voidMessages: Math.max(0, Math.round(Number(vtot.messages))), voidChars: Math.max(0, Math.round(Number(vtot.chars))) }
+      : {};
     const today = localDayKey(now());
     const todayChat = Number(chatDaily[today]);
     const clean = {
@@ -156,6 +161,7 @@ export function createUsageReporter({
     const me = (typeof identity === 'function' ? identity() : identity) || {};
     const self = {
       ...clean,
+      ...voidFields,
       machineId: me.machineId || '', employeeId: me.employeeId || '', username: me.username || '',
       host: me.host || '', port: me.port || 0,
     };
@@ -179,6 +185,7 @@ export function createUsageReporter({
     const wire = {
       machineId: self.machineId, employeeId: self.employeeId, username: self.username,
       host: self.host, port: self.port, usage: clean,
+      ...voidFields,
       ...(sessionRows ? { sessionRows } : {}),
       ...(Object.keys(chatDaily).length ? { chatDaily } : {}),
     };

@@ -28,9 +28,8 @@ import { createWindowState } from './window-state.js';
 import { createStartupPrefs } from './startup-prefs.js';
 import { createCurrentProjectStore } from './current-project.js';
 import { createSessionLedger } from './session-ledger.js';
-import { restoreSessions, restoreRecord } from './session-restore.js';
+import { restoreSessions, restoreSession } from './session-restore.js';
 import { discoverAgentSessionId } from './agent-resume.js';
-import { buildResumeCommand } from './agent-resume.js';
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
 import { CollabStore } from './collaboration/store.js';
@@ -678,7 +677,7 @@ function buildWorkspace({ paths, port }) {
       if (already && already.agentSessionId) return;
       const agent = agentList().find((a) => a.id === session.agentId) || null;
       const exclude = claimedAgentSessionIds(rows, session.id);
-      const sid = await discoverAgentSessionId({ agent, cwd: session.cwd, since: session.createdAt, exclude });
+      const sid = await discoverAgentSessionId({ agent, cwd: session.cwd, since: session.createdAt, sinceActive: Date.now(), exclude });
       if (!sid) return;
       const fresh = sessionLedger.read().sessions;
       if (claimedAgentSessionIds(fresh, session.id).has(sid)) return;   // 竞态兜底：已被别会话认领
@@ -740,30 +739,15 @@ function buildWorkspace({ paths, port }) {
     const agent = (loadDevflowConfig(configFile).agents.list || []).find((a) => a.id === rec.agentId) || null;
     if (!agent) return null;
     const exclude = claimedAgentSessionIds(sessionLedger.read().sessions, rec.id);
-    return await discoverAgentSessionId({ agent, cwd: rec.cwd, since: rec.createdAt, exclude });
+    const sinceActive = Math.max(Number(rec.updatedAt) || 0, Number(rec.createdAt) || 0);
+    return await discoverAgentSessionId({ agent, cwd: rec.cwd, since: rec.createdAt, sinceActive, exclude });
   }
-  async function restoreSessionById(id, { name } = {}) {
-    const live = sessionManager.get(id);
-    if (live && live.state === 'running') return { ok: true, session: live, redirected: false };
-    const rec = sessionLedger.read().sessions.find((r) => r.id === id);
-    if (!rec) {
-      const projectId = sessionProjects.read()[id] || null;
-      const session = await sessionManager.create({ id, name: name || id, projectId, kind: 'shell' });
-      return { ok: true, session, recreated: true };
-    }
-    if (rec.agentSessionId) {
-      const owner = findLiveByAgentSessionId(rec.agentSessionId, id);
-      if (owner) return { ok: true, session: owner, redirected: true };
-    }
-    try {
-      const { session } = await restoreRecord({
-        ledger: sessionLedger, sessionManager, agents: agentList(), logger: log, rec,
-        isAgentSessionIdTaken, discover: discoverForRecord,
-      });
-      return { ok: true, session, redirected: false };
-    } catch (e) {
-      return { ok: false, reason: (e && e.message) || 'restore-failed' };
-    }
+  async function restoreSessionById(id, { name, draft } = {}) {
+    return restoreSession({
+      ledger: sessionLedger, sessionManager, agents: agentList(), logger: log,
+      id, name, draft, projectId: sessionProjects.read()[id] || null,
+      isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
+    });
   }
   setInterval(() => sessionLedger.flushAll(), 10000).unref?.();
   const workflowRunner = new WorkflowRunner({
@@ -827,6 +811,7 @@ function buildWorkspace({ paths, port }) {
     statsFile: paths.statsFile,
     getChatDaily: () => chatDailyCounts(),
     getSessions: () => historyStats().sessions,
+    getVoidTotals: () => { const tt = historyStats().totals; return { messages: tt.messages, chars: tt.chars }; },
     onCollected: (u) => saveProbe(paths.usageProbeFile, toProbeRecord(u)),
   });
   const usageMount = createUsageMount({
@@ -954,14 +939,25 @@ function buildWorkspace({ paths, port }) {
     const projectRoot = snap.task?.projectId ? (projects.listProjects().find((p) => p.id === snap.task.projectId)?.root || '') : '';
     const cwd = String(snap.runDir || snap.task?.cwd || projectRoot || '');
     if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
-    const session = await sessionManager.create({
-      cwd, kind: 'agent', agentId: agent?.id || null, agentCmd: agent?.cmd || 'opencode',
-      projectId: snap.task?.projectId || null, name: snap.task?.name || '',
-    });
-    sessionLedger.upsert({ id: session.id, agentSessionId, updatedAt: Date.now() });
-    const cmd = buildResumeCommand({ agent, agentSessionId });
-    if (cmd) setTimeout(() => { try { sessionManager.write(session.id, `${cmd}\r`); } catch { /* ignore */ } }, 1200);
-    return { ok: true, sessionId: session.id, agentSessionId, resumed: !!cmd };
+    // 没有对应账本记录时先给一条 draft，再走统一的 restoreSessionById（重建、续接、日志与状态都复用同一套）。
+    const id = `s_${crypto.randomBytes(4).toString('hex')}`;
+    const draft = {
+      name: snap.task?.name || '',
+      projectId: snap.task?.projectId || null,
+      cwd,
+      kind: 'agent',
+      agentId: agent?.id || null,
+      agentCmd: agent?.cmd || 'opencode',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      state: 'running',
+      agentSessionId,
+    };
+    const r = await restoreSessionById(id, { draft });
+    if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
+    // 恢复失败不要把 draft 留在「running」，否则下次启动又会尝试拉起。
+    sessionLedger.upsert({ id, state: 'exited', updatedAt: Date.now() });
+    return { ok: false, error: r?.reason || 'restore-failed' };
   }
   // 内置「自动更新文档」任务：启动时确保存在，默认每分钟按「代码统计 → 更新文档」勾选的目录拉取最新提交。
   try {
@@ -1606,7 +1602,7 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       try {
-        const item = remoteUsers.create({ username: body.username });
+        const item = remoteUsers.create({ username: body.username, days: body.days });
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ item }));
       } catch (e) {

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionManager } from '../session-manager.js';
 import { makeFakePtyFactory } from './helpers/fake-pty.js';
-import { restoreSessions, restoreRecord } from '../session-restore.js';
+import { restoreSessions, restoreRecord, restoreSession } from '../session-restore.js';
 
 function makeLedger(sessions, logs = {}) {
   return { read: () => ({ sessions }), readLog: (id) => logs[id] ?? null };
@@ -225,4 +225,25 @@ test('恢复：指定 projectId 时只恢复该目录的会话，其它目录不
   assert.notEqual(sm.get('s_p1_a'), null);
   assert.notEqual(sm.get('s_p1_b'), null);
   assert.equal(sm.get('s_p2_a'), null);
+});
+
+test('restoreSession：任务队列 draft 走统一恢复，codeagent 与 claudecode 同样 --resume', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const upserts = [];
+  const ledger = { read: () => ({ sessions: [] }), readLog: () => null, upsert: (e) => upserts.push(e) };
+  const draft = {
+    name: 'job', projectId: null, cwd: process.cwd(), kind: 'agent',
+    agentId: 'codeagent', agentCmd: 'codeagent', agentSessionId: 'u9',
+    createdAt: Date.now(), updatedAt: Date.now(), state: 'running',
+  };
+  const out = await restoreSession({
+    ledger, sessionManager: sm, agents: [{ id: 'codeagent', cmd: 'codeagent' }],
+    id: 's_job', draft, resumeDelayMs: 0,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.resumed, true);
+  assert.equal(upserts.some((u) => u.id === 's_job' && u.agentSessionId === 'u9'), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(instances[0].pty.writes.includes('codeagent --resume u9\r'), true);
 });

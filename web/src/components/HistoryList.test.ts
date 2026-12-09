@@ -139,7 +139,7 @@ describe('HistoryList', () => {
     expect(files.find('.filterbtn').exists()).toBe(false);
   });
 
-  it('全部会话：渲染会话树，默认展开，点行收起，打开按钮 emit open-session', async () => {
+  it('全部会话：渲染会话树，默认收起只显示标题，点行展开', async () => {
     const messages = [
       { text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' },
       { text: 'm2', ts: 200, sessionId: 's2', tabName: 'B' },
@@ -149,8 +149,8 @@ describe('HistoryList', () => {
     const nodes = w.findAll('.tnode');
     expect(nodes).toHaveLength(2);
     expect(nodes.map((n) => n.find('.tname').text())).toEqual(['B', 'A']);
-    expect(w.findAll('.mrow')).toHaveLength(2);              // 默认展开
-    await nodes[1].trigger('click');                          // 收起 A
+    expect(w.findAll('.mrow')).toHaveLength(0);              // 默认收起，只显示标题
+    await nodes[1].trigger('click');                          // 展开 A
     expect(w.findAll('.mrow')).toHaveLength(1);
     await nodes[1].find('.topen').trigger('click');
     expect(w.emitted('open-session')?.[0]).toEqual(['s1', 'A']);
@@ -333,6 +333,7 @@ describe('HistoryList', () => {
     const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }];
     const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
     await w.vm.$nextTick();
+    await w.find('.tnode').trigger('click');                  // 默认收起，先展开
     await w.find('.mrow').trigger('click');
     expect(w.emitted('open-message')?.[0]).toEqual(['m1', 's1', 'A']);
   });
@@ -352,7 +353,7 @@ describe('HistoryList', () => {
     const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
     await w.vm.$nextTick();
     expect(w.findAll('.tnode')).toHaveLength(1);
-    expect(w.findAll('.mrow')).toHaveLength(1);              // 默认展开
+    expect(w.findAll('.mrow')).toHaveLength(0);              // 默认收起
   });
 
   it('全部会话：列出全部历史会话，搜索能命中超过默认节点上限的旧会话', async () => {
@@ -420,6 +421,7 @@ describe('HistoryList', () => {
     const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }];
     const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
     await w.vm.$nextTick();
+    await w.find('.tnode').trigger('click');                  // 默认收起，先展开
     expect(w.find('.mrow .pcadd').exists()).toBe(true);
   });
 });

@@ -57,9 +57,9 @@ test('hostRestartNeeded���л� master ״̬�뵱ǰ�󶨲�һ��ʱҪ�
   assert.equal(hostRestartNeeded({ current: '127.0.0.1', masterOn: true, envHost: '127.0.0.1' }), false);
 });
 
-test('rotatingPassword：每小时轮换，接受当前与上一窗口', () => {
+test('rotatingPassword：每天轮换，接受当前与上一窗口', () => {
   const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
-  assert.equal(PASSWORD_ROTATE_MS, 3600000);
+  assert.equal(PASSWORD_ROTATE_MS, 86400000);
   const p = rotatingPassword('invite-token', t0);
   assert.equal(p.length, 8);
   assert.equal(rotatingPassword('invite-token', t0 + 1000), p);

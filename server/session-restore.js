@@ -50,6 +50,41 @@ export async function restoreRecord({
   return { session, resumed: !!resumeCmd };
 }
 
+// 统一恢复入口：URL/历史点击/任务队列/启动恢复都走这里。
+// rec 可以是账本记录；draft 用于任务队列这类「账本里还没有对应会话」的场景。
+export async function restoreSession({
+  ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
+  isAgentSessionIdTaken = () => false, findOwner = null, discover = null,
+  id, name = '', projectId = null, draft = null, rec: providedRec = null,
+} = {}) {
+  if (!id) return { ok: false, reason: 'bad-session' };
+  const live = sessionManager.get(id);
+  if (live && live.state === 'running') return { ok: true, session: live, redirected: false, resumed: true };
+  const rows = ledger.read().sessions || [];
+  const rec = providedRec || rows.find((r) => r.id === id) || (draft ? { ...draft, id } : null);
+  if (!rec) {
+    try {
+      const session = await sessionManager.create({ id, name: name || id, projectId, kind: 'shell' });
+      return { ok: true, session, recreated: true };
+    } catch (e) {
+      return { ok: false, reason: (e && e.message) || 'restore-failed' };
+    }
+  }
+  if (draft && !rows.some((r) => r.id === id)) ledger.upsert?.(rec);
+  if (rec.agentSessionId && typeof findOwner === 'function') {
+    const owner = findOwner(rec.agentSessionId, id);
+    if (owner) return { ok: true, session: owner, redirected: true, resumed: true };
+  }
+  try {
+    const { session, resumed } = await restoreRecord({
+      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, isAgentSessionIdTaken, discover,
+    });
+    return { ok: true, session, redirected: false, resumed };
+  } catch (e) {
+    return { ok: false, reason: (e && e.message) || 'restore-failed' };
+  }
+}
+
 // 启动时最多自动恢复的会话数（按最近活跃时间取最新，默认 5）。其余标记为 exited，
 // 需要时从历史里按需恢复，避免一次拉起几十个 Agent 把内存和 CPU 打满。
 export const MAX_AUTO_RESTORE = 5;
@@ -98,7 +133,11 @@ export async function restoreSessions({
       continue;
     }
     try {
-      await restoreRecord({ ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, isAgentSessionIdTaken, discover });
+      const r = await restoreSession({
+        ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+        isAgentSessionIdTaken, discover, id: rec.id, rec,
+      });
+      if (!r.ok) throw new Error(r.reason || 'restore-failed');
       result.restored += 1;
     } catch (e) {
       const reason = (e && e.message) || 'restore-failed';

@@ -62,7 +62,10 @@ function onRowClick(row: MachineRow) {
 }
 
 const num = (v?: number) => fmtNum(v);
-const NUMERIC = new Set(['messages', 'chatMessages', 'input', 'output', 'cacheRead', 'cacheWrite']);
+// 黑洞（本应用）消息总数 / 字符总数：所有机器合计，展示在表格下方
+const totalVoidMessages = computed(() => rows.value.reduce((s, r) => s + (Number(r.voidMessages) || 0), 0));
+const totalVoidChars = computed(() => rows.value.reduce((s, r) => s + (Number(r.voidChars) || 0), 0));
+const NUMERIC = new Set(['messages', 'chatMessages', 'voidMessages', 'voidChars', 'input', 'output', 'cacheRead', 'cacheWrite']);
 // 合计行：数值列求和，机器名列显示「合计」。
 function summaryMethod({ columns, data }: { columns: any[]; data: MachineRow[] }) {
   return columns.map((col: any) => {
@@ -79,9 +82,9 @@ async function exportCsv() {
   if (!rows.value.length) return;
   exporting.value = true;
   try {
-    const header = [t('usage.machine'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
+    const header = [t('usage.machine'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.void_messages'), t('usage.void_chars'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
     const data = rows.value.map((r) => [
-      machineLabel(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
+      machineLabel(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.voidMessages ?? '', r.voidChars ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
     ]);
     await downloadZip(`group-members-${zipStamp()}.zip`, [{ name: 'group-members.csv', content: toCsv(header, data) }]);
   } catch (e) {
@@ -140,6 +143,12 @@ async function exportCsv() {
       <el-table-column prop="chatMessages" :label="$t('usage.chat_messages')" sortable width="96" align="right">
         <template #default="{ row }">{{ num(row.chatMessages) }}</template>
       </el-table-column>
+      <el-table-column prop="voidMessages" :label="$t('usage.void_messages')" sortable width="96" align="right">
+        <template #default="{ row }">{{ num(row.voidMessages) }}</template>
+      </el-table-column>
+      <el-table-column prop="voidChars" :label="$t('usage.void_chars')" sortable width="96" align="right">
+        <template #default="{ row }">{{ num(row.voidChars) }}</template>
+      </el-table-column>
       <el-table-column prop="input" :label="$t('usage.input')" sortable width="64" align="right">
         <template #default="{ row }">{{ num(row.input) }}</template>
       </el-table-column>
@@ -156,6 +165,10 @@ async function exportCsv() {
         <template #default="{ row }">{{ fmtTime(row.receivedAt) }}</template>
       </el-table-column>
     </el-table>
+    <div v-if="rows.length" class="msum">
+      <span>{{ $t('usage.total_void_messages') }}：{{ num(totalVoidMessages) }}</span>
+      <span>{{ $t('usage.total_void_chars') }}：{{ num(totalVoidChars) }}</span>
+    </div>
     <UsageProbeDialog :open="probeOpen" :label="probeLabel" @close="probeOpen = false" />
   </div>
 </template>
@@ -172,6 +185,8 @@ async function exportCsv() {
 .crown { flex: none; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
 .mebadge { flex: none; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--ac); color: var(--onac); font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
 .mwrap { display: flex; flex-direction: column; min-height: 0; }
+.msum { flex: none; display: flex; gap: 18px; padding: 6px 10px; border-top: 1px solid var(--bd); color: var(--tx3); font-size: 12px; }
+.msum span { white-space: nowrap; }
 .mtool { flex: none; display: flex; justify-content: flex-end; padding: 4px 8px; }
 .mtool .mini { background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; font-family: inherit; }
 .mtool .mini:disabled { opacity: 0.5; cursor: default; }

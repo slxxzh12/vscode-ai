@@ -55,6 +55,23 @@ test('remote users：登录校验、停用、忽略自定义令牌、删除', ()
   assert.equal(s.remove(a.id), false);
 });
 
+test('remote users：授权默认 1 天有效，过期后不能登录；可指定天数', () => {
+  const s = createRemoteUsers({ file: tmpFile() });
+  const a = s.create({ username: 'alice' });
+  const day = 24 * 3600 * 1000;
+  assert.ok(a.expiresAt > Date.now());
+  assert.ok(a.expiresAt <= Date.now() + day + 5000);
+  assert.equal(s.findByLogin('alice', a.token).id, a.id);
+
+  const week = s.create({ username: 'bob', days: 7 });
+  assert.ok(week.expiresAt > Date.now() + 6 * day);
+
+  // 手动改到过去 → 过期后登录/令牌校验都失效
+  s.update(a.id, { expiresAt: Date.now() - 1000 });
+  assert.equal(s.findByLogin('alice', a.token), null);
+  assert.equal(s.findByToken(a.token), null);
+});
+
 test('remote users：用户名/令牌规范化', () => {
   assert.equal(normalizeUsername('  alice  '), 'alice');
   assert.throws(() => normalizeUsername('a\nb'), (e) => e.code === 'bad-username');

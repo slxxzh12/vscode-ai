@@ -61,4 +61,34 @@ describe('AutoCommitTasks 统计', () => {
 
     w.unmount();
   });
+
+  it('按共享时间范围筛选统计表与任务列表', async () => {
+    const jan = new Date(2026, 0, 10).getTime();
+    const jun = new Date(2026, 5, 10).getTime();
+    const dec = new Date(2026, 11, 1).getTime();
+    const ranged = {
+      solutionDir: 'D:/sol', revs: {}, baseline: [],
+      items: {
+        US000001: { status: 'success', attempts: 1, lastJobId: 'j1', branch: 'feat/a', commit: 'aaaa1111', error: null, lastRunAt: jan, prUrl: null, mergeStatus: 'merged', docAuthor: 'alice' },
+        US000002: { status: 'success', attempts: 1, lastJobId: 'j2', branch: 'feat/b', commit: 'bbbb2222', error: null, lastRunAt: jun, prUrl: null, mergeStatus: 'merged', docAuthor: 'bob' },
+        US000003: { status: 'success', attempts: 1, lastJobId: 'j3', branch: 'feat/c', commit: 'cccc3333', error: null, lastRunAt: dec, prUrl: null, mergeStatus: 'merged', docAuthor: 'carol' },
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/pipeline/state')) return ok(ranged);
+      return ok({});
+    }));
+    const w = mountC(AutoCommitTasks, { props: { since: '2026-06-01', until: '2026-06-30' } });
+    await flushPromises();
+    await flushPromises();
+
+    const list = w.find('[data-testid="auto-task-list"]');
+    expect(list.text()).toContain('US000002');
+    expect(list.text()).not.toContain('US000001');
+    expect(list.text()).not.toContain('US000003');
+    const rows = w.findAll('.act-tbl tbody tr');
+    expect(rows.length).toBe(1);
+    expect(rows[0].text()).toContain('bob');
+    w.unmount();
+  });
 });

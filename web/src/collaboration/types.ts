@@ -21,6 +21,8 @@ export interface CollabUsage {
   collectedAt?: number; receivedAt?: number; error?: string;
   machineId?: string; employeeId?: string; username?: string; host?: string; port?: number;
   source?: 'auto' | 'image';
+  voidMessages?: number;
+  voidChars?: number;
   sessionRows?: CollabSessionRow[];
 }
 export interface CollabSnapshot {

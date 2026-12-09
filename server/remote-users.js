@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 const MAX_USERNAME = 64;
 const MIN_TOKEN = 6;
 const MAX_TOKEN = 256;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// 授权用户默认有效期：1 天（可用 create 的 days 覆盖）
+export const DEFAULT_USER_DAYS = 1;
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 function now() { return Date.now(); }
@@ -39,10 +42,15 @@ function normalizeStoredUser(raw) {
     username,
     token,
     enabled: raw.enabled !== false,
+    expiresAt: Number(raw.expiresAt) || 0,   // 0 = 长期有效（兼容旧数据）
     createdAt: Number(raw.createdAt) || 0,
     updatedAt: Number(raw.updatedAt) || 0,
     lastLoginAt: Number(raw.lastLoginAt) || 0,
   };
+}
+
+function expired(u, at = now()) {
+  return !!u.expiresAt && at >= u.expiresAt;
 }
 
 export function createRemoteUsers({ file, logger = console } = {}) {
@@ -67,6 +75,7 @@ export function createRemoteUsers({ file, logger = console } = {}) {
   function view(u) {
     return {
       id: u.id, username: u.username, token: u.token, enabled: u.enabled,
+      expiresAt: u.expiresAt || 0,
       createdAt: u.createdAt, updatedAt: u.updatedAt, lastLoginAt: u.lastLoginAt,
     };
   }
@@ -89,7 +98,12 @@ export function createRemoteUsers({ file, logger = console } = {}) {
       const token = genUserToken();
       ensureUnique(list, username, token, null);
       const ts = now();
-      const u = { id: crypto.randomUUID(), username, token, enabled: input.enabled !== false, createdAt: ts, updatedAt: ts, lastLoginAt: 0 };
+      const requested = Number(input.days);
+      const days = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_USER_DAYS;
+      const u = {
+        id: crypto.randomUUID(), username, token, enabled: input.enabled !== false,
+        expiresAt: ts + days * DAY_MS, createdAt: ts, updatedAt: ts, lastLoginAt: 0,
+      };
       list.push(u);
       persist();
       return view(u);
@@ -102,10 +116,15 @@ export function createRemoteUsers({ file, logger = console } = {}) {
       const username = patch.username === undefined ? u.username : normalizeUsername(patch.username);
       const token = u.token;
       ensureUnique(list, username, token, u.id);
+      const ts = now();
+      const requested = Number(patch.days);
+      const expiresAt = Number.isFinite(requested) && requested > 0
+        ? ts + requested * DAY_MS
+        : (patch.expiresAt === undefined ? (u.expiresAt || 0) : (Number(patch.expiresAt) || 0));
       list[i] = {
-        ...u, username, token,
+        ...u, username, token, expiresAt,
         enabled: patch.enabled === undefined ? u.enabled : !!patch.enabled,
-        updatedAt: now(),
+        updatedAt: ts,
       };
       persist();
       return view(list[i]);
@@ -122,7 +141,7 @@ export function createRemoteUsers({ file, logger = console } = {}) {
       const name = String(username || '').trim().toLowerCase();
       const tk = String(token || '');
       if (!name || !tk) return null;
-      const u = load().find((x) => x.enabled && x.username.toLowerCase() === name && safeEqual(tk, x.token));
+      const u = load().find((x) => x.enabled && !expired(x) && x.username.toLowerCase() === name && safeEqual(tk, x.token));
       if (!u) return null;
       u.lastLoginAt = now();
       try { persist(); } catch (e) { logger?.warn?.('remote user login persist failed', (e && e.message) || e); }
@@ -131,7 +150,7 @@ export function createRemoteUsers({ file, logger = console } = {}) {
     findByToken(token) {
       const tk = String(token || '');
       if (!tk) return null;
-      const u = load().find((x) => x.enabled && safeEqual(tk, x.token));
+      const u = load().find((x) => x.enabled && !expired(x) && safeEqual(tk, x.token));
       return u ? view(u) : null;
     },
   };

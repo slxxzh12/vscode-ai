@@ -16,7 +16,7 @@ import { useTheme } from './theme';
 import { useI18n } from './i18n';
 import { elementLocale } from './element-locale';
 import { ElConfigProvider } from 'element-plus';
-import { parseOpenParam, parseVoidProject } from './deeplink';
+import { parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
 import AppMarketView from './components/AppMarketView.vue';
 import { useLocalSources } from './local/useLocalSources';
@@ -964,6 +964,17 @@ async function processVoidProject() {
   await nextTick();
   requestStartAgent();
 }
+// 会话恢复深链：?sessionid=<会话ID>，打开后直接恢复并激活该会话。
+async function processSessionParam() {
+  const sid = parseSessionParam(window.location.search);
+  if (!sid) return;
+  const u = new URL(window.location.href);
+  u.searchParams.delete('sessionid');
+  u.searchParams.delete('sessionId');
+  window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+  rail.value = 'explorer';
+  await openHistorySession(sid);
+}
 function openAgentSettings(firstRun = false) {
   // 设置弹窗在 TerminalView 内，仅在「目录/历史」视图挂载；其他页（通讯录/统计/定时任务）需先切回目录
   if (rail.value !== 'explorer') { rail.value = 'explorer'; }
@@ -1033,6 +1044,7 @@ onMounted(async () => {
     maybeApplyTabOrder();
   });
   terminal.connect();
+  void processSessionParam();
   stopRemoteCoder = startDesktopRemoteCoder();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
 });

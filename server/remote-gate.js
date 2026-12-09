@@ -11,8 +11,8 @@ export function matchAccessToken(access, invite, safeEqual) {
   return safeEqual(access, invite.token);
 }
 
-// 访问密码每 1 小时轮换一次（由邀请 token 派生，母机展示当前窗口的密码）
-export const PASSWORD_ROTATE_MS = 60 * 60 * 1000;
+// 访问密码每 1 天轮换一次（由邀请 token 派生，母机展示当前窗口的密码）
+export const PASSWORD_ROTATE_MS = 24 * 60 * 60 * 1000;
 export function rotatingPassword(token, now = Date.now(), windowMs = PASSWORD_ROTATE_MS) {
   const win = Math.floor(Number(now) / Math.max(1000, Number(windowMs) || PASSWORD_ROTATE_MS));
   return crypto.createHmac('sha256', String(token || '')).update(String(win)).digest('base64url').slice(0, 8);
