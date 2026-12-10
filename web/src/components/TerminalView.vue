@@ -1122,8 +1122,30 @@ function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); 
 // —— 分组自动执行：run 状态与回退 ——
 interface WfRunStep { id: string; stageId: string; status: string; }
 interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; sessionId?: string; }
-const wfRun = ref<WfRunSnap | null>(null);
-const wfAnchor = ref<string>('');
+// 运行快照按会话保存：切到别的页签再切回来，进度/状态仍在
+interface WfRunEntry { run: WfRunSnap | null; anchor: string; }
+const wfRuns = ref<Record<string, WfRunEntry>>({});
+const wfActiveSid = computed(() => props.terminal.state.activeSessionId || '');
+const wfRun = computed<WfRunSnap | null>(() => wfRuns.value[wfActiveSid.value]?.run || null);
+const wfAnchor = computed<string>(() => wfRuns.value[wfActiveSid.value]?.anchor || '');
+function wfSetRun(sessionId: string | null | undefined, run: WfRunSnap | null, anchor?: string) {
+  const sid = sessionId || '';
+  if (!sid) return;
+  const prev = wfRuns.value[sid];
+  wfRuns.value = { ...wfRuns.value, [sid]: { run, anchor: anchor !== undefined ? anchor : (prev?.anchor || '') } };
+}
+function wfClearSession(sessionId: string | null | undefined) {
+  const sid = sessionId || '';
+  if (!sid || !(sid in wfRuns.value)) return;
+  const next = { ...wfRuns.value };
+  delete next[sid];
+  wfRuns.value = next;
+}
+function wfClearByRunId(runId: string) {
+  for (const [sid, e] of Object.entries(wfRuns.value)) {
+    if (e.run?.runId === runId) { wfClearSession(sid); return; }
+  }
+}
 const pipelineEl = ref<HTMLElement | null>(null);
 const wfStepStatus = computed(() => {
   const m = new Map<string, string>();
@@ -1131,22 +1153,20 @@ const wfStepStatus = computed(() => {
   return m;
 });
 const wfUnsubs: Array<() => void> = [
-  props.terminal.on(S2C.WF_STARTED, (m: any) => { wfRun.value = m.run; }),
-  props.terminal.on(S2C.WF_STATUS, (m: any) => { wfRun.value = m.run; }),
-  props.terminal.on(S2C.WF_FINISHED, () => { wfRun.value = null; wfAnchor.value = ''; }),
+  props.terminal.on(S2C.WF_STARTED, (m: any) => { wfSetRun(m?.run?.sessionId, m?.run ?? null); }),
+  props.terminal.on(S2C.WF_STATUS, (m: any) => { wfSetRun(m?.run?.sessionId, m?.run ?? null); }),
+  props.terminal.on(S2C.WF_FINISHED, (m: any) => { wfClearByRunId(String(m?.runId || '')); }),
 ];
 function groupRunning(anchor: string): boolean { return wfAnchor.value === anchor && wfRun.value?.status === 'running'; }
 function startGroupRun(anchor: string) {
   const sid = props.terminal.state.activeSessionId;
   if (!sid || !activeIsAgent.value) return;
-  wfRun.value = null;
-  wfAnchor.value = anchor;
+  wfSetRun(sid, null, anchor);
   props.terminal.send(C2S.WF_RUN, { workflowId: wfKind.value, groupAnchor: anchor, sessionId: sid });
 }
 function stopGroupRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
-  wfRun.value = null;
-  wfAnchor.value = '';
+  wfClearSession(props.terminal.state.activeSessionId);
 }
 // 整条工作流执行：从第一个提示词跑到最后一个，每步完成自动下一步（服务端 GroupRun 判定）
 const wfAllRunning = computed(() => {
@@ -1156,16 +1176,14 @@ const wfAllRunning = computed(() => {
 function startWorkflowRun() {
   const sid = props.terminal.state.activeSessionId;
   if (!sid || !activeIsAgent.value) return;
-  wfRun.value = null;
-  wfAnchor.value = '';
+  wfClearSession(sid);
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;   // 每次都从第一个提示词开始
   props.terminal.send(C2S.WF_RUN, { workflowId: wfKind.value, all: true, sessionId: sid });
 }
 function stopWorkflowRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
-  wfRun.value = null;
-  wfAnchor.value = '';
+  wfClearSession(props.terminal.state.activeSessionId);
 }
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {
@@ -1212,8 +1230,6 @@ function stageStatus(s: StageDef): string {
 }
 function stageIcon(st: string): string { return st === 'running' ? '▶' : st === 'done' ? '✓' : st === 'error' ? '✕' : ''; }
 watch(() => props.terminal.state.activeSessionId, () => {
-  wfRun.value = null;
-  wfAnchor.value = '';
   void loadWorkflows();   // 切会话后按新会话 cwd 重新加载（含 .opencode/workflows）
 });
 
@@ -2213,8 +2229,8 @@ onBeforeUnmount(() => {
 .chipextra { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; flex: none; }
 .chipextra .chip { padding: 3px 12px; gap: 4px; min-width: 34px; font-size: 13px; line-height: 18px; justify-content: center; }
 .chipextra .cdot { width: 5px; height: 5px; margin-top: 6px; }
-.chips-label { color: var(--tx3); font-size: 11px; flex: none; margin-right: 2px; line-height: 20px; }
-.chip { display: inline-flex; align-items: flex-start; gap: 5px; background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: 11px; font-weight: 700; line-height: 16px; text-align: left; white-space: normal; max-width: 100%; }
+.chips-label { color: var(--tx3); font-size: 11px; font-weight: 700; flex: none; margin-right: 2px; line-height: 20px; }
+.chip { display: inline-flex; align-items: flex-start; gap: 5px; background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 12px; padding: 2px 10px; cursor: pointer; font-size: 11px; line-height: 16px; text-align: left; white-space: normal; max-width: 100%; }
 .chip:hover { border-color: var(--ac2); color: var(--ac2); }
 .chip.on { background: var(--ac); border-color: var(--ac); color: var(--onac); }
 .cdot { width: 5px; height: 5px; margin-top: 5px; border-radius: 50%; background: var(--ac2); flex: none; }

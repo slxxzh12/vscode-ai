@@ -54,8 +54,9 @@ async function loadRoot() {
   } catch { nodes.value = []; }
 }
 
-async function loadChildren(node: Internal) {
-  if (node.loaded || node.loading) return;
+async function loadChildren(node: Internal, force = false) {
+  if (node.loading) return;
+  if (node.loaded && !force) return;
   node.loading = true;
   try {
     node.children = (await props.source.loadChildren(node.key)).map(toInternal);
@@ -78,12 +79,25 @@ async function refresh() {
 
 async function toggle(node: Internal) {
   if (node.kind !== 'dir') return;
-  if (!node.loaded) { await loadChildren(node); return; }
   const next = new Set(collapsed.value);
-  if (next.has(node.key)) next.delete(node.key); else next.add(node.key);
-  collapsed.value = next;
-  persistCollapsed();
-  if (!next.has(node.key)) await loadChildren(node);
+  if (!node.loaded) {
+    next.delete(node.key);
+    collapsed.value = next;
+    persistCollapsed();
+    await loadChildren(node, true);
+    return;
+  }
+  if (next.has(node.key)) {
+    // 当前折叠 → 展开：实时拉取该目录最新文件，避免用缓存导致不准
+    next.delete(node.key);
+    collapsed.value = next;
+    persistCollapsed();
+    await loadChildren(node, true);
+  } else {
+    next.add(node.key);
+    collapsed.value = next;
+    persistCollapsed();
+  }
 }
 
 function iconOf(node: Internal): string {
