@@ -37,9 +37,9 @@ watch(pendingTool, (id) => {
 .mtgroup { display: flex; flex-direction: column; gap: 8px; }
 .mtgtitle { color: var(--tx4); font-size: 12px; font-weight: 600; }
 .mtrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 14px; }
-.mticon { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: var(--bg2); border: 1px solid var(--bd); color: var(--tx2); border-radius: 16px; padding: 22px 12px; cursor: pointer; font-size: 15px; }
+.mticon { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: var(--bg2); border: 1px solid var(--bd); color: var(--tx2); border-radius: 16px; padding: 22px 12px; cursor: pointer; font-size: 13px; }
 .mticon:hover:not(:disabled) { border-color: var(--ac2); color: var(--ac2); }
 .mticon:disabled { opacity: .5; cursor: default; }
-.mtglyph { font-size: 40px; line-height: 1; }
-.mtname { text-align: center; line-height: 1.3; }
+.mtglyph { font-size: 36px; line-height: 1; }
+.mtname { font-size: 14px; font-weight: 600; text-align: center; line-height: 1.3; }
 </style>

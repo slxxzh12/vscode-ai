@@ -236,6 +236,7 @@ watch(pendingToolTab, (id) => {
   rail.value = 'explorer';
   center.openTool(id);
   clearPendingToolTab();
+  pushToolHash(id);
 }, { immediate: true });
 // 合并后的代理页：由 ProxyHubView 消费 pendingProxyTab 并选中子页签，这里只负责切 rail
 watch(pendingProxyTab, (tab) => {
@@ -289,6 +290,10 @@ function applyHash() {
     if (tool) center.openTool(tool);
     return;
   }
+  // 后退/前进到普通目录视图时，若当前仍停在工具页签，关掉它让界面跟随 URL
+  if ((r === 'explorer' || historyAlias) && center.active.value?.kind === 'tool') {
+    center.closeById(center.active.value.id);
+  }
   if (r === 'proxy') {
     rail.value = 'proxy';
     if (sub === 'nginx' || sub === 'static' || sub === 'llm') requestProxyTab(sub);
@@ -325,6 +330,14 @@ function syncHash() {
   const next = currentHash();
   if (window.location.hash !== next) {
     window.history.replaceState({}, '', window.location.pathname + window.location.search + next);
+  }
+}
+// 打开工具页签时新增一条历史记录（而非替换当前记录），使浏览器「后退」能回到打开工具前的视图
+// （如首页小工具磁贴 #mobile），而不是把当前记录覆盖成工具地址后无路可退。
+function pushToolHash(id: string) {
+  const next = `#tools/${id}`;
+  if (window.location.hash !== next) {
+    window.history.pushState({}, '', window.location.pathname + window.location.search + next);
   }
 }
 watch([rail, historyTab, statTab, () => center.activeId.value], syncHash);

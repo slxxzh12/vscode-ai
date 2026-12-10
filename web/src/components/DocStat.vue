@@ -79,6 +79,12 @@ function catLabel(key: string): string {
   const hit = dirs.value.find((d) => d.key === key);
   return hit ? (hit.label || baseName(hit.dir) || key) : key;
 }
+function catDesc(key: string): string {
+  if (!CAT_KEYS.includes(key)) return '';
+  const k = 'codestat.docs.desc.' + key;
+  const v = t(k);
+  return v === k ? '' : v;
+}
 
 const categories = computed(() => result.value?.categories ?? []);
 const summary = computed(() => (result.value ? summarize(result.value.entries, result.value.commits, result.value.categories) : null));
@@ -224,7 +230,7 @@ function buildReport(): string {
           <div class="card"><b>{{ summary.totalCommits }}</b><span>{{ $t('docstat.stat.commits') }}</span></div>
           <div v-for="c in categories" :key="c.key" class="card">
             <b>{{ summary.byCategory[c.key]?.entries || 0 }} / {{ summary.byCategory[c.key]?.commits || 0 }}</b>
-            <span>{{ catLabel(c.key) }}</span>
+            <span :title="catDesc(c.key)">{{ catLabel(c.key) }}</span>
           </div>
         </div>
       </section>
@@ -290,7 +296,7 @@ function buildReport(): string {
         </div>
         <div v-else class="empty">{{ $t('docstat.empty') }}</div>
         <div class="legend">
-          <span v-for="s in trend.series" :key="s.key" class="lg"><i :class="'c-' + s.key"></i>{{ catLabel(s.key) }}</span>
+          <span v-for="s in trend.series" :key="s.key" class="lg" :title="catDesc(s.key)"><i :class="'c-' + s.key"></i>{{ catLabel(s.key) }}</span>
         </div>
       </section>
 

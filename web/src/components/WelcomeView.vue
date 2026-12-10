@@ -63,7 +63,7 @@ const GROUPS = groupMiniTools();
   </div>
 </template>
 <style scoped>
-.welcome { position: absolute; inset: 0; z-index: 4; background: var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 40px 24px; box-sizing: border-box; }
+.welcome { position: absolute; inset: 0; z-index: 4; background: var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 40px 24px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .winner { margin: auto; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 28px; }
 .whero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 640px; }
 .wbrand { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -78,10 +78,10 @@ const GROUPS = groupMiniTools();
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }
 .wplus { font-size: 28px; line-height: 1; }
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.wmain { font-size: 17px; font-weight: 700; }
+.wmain { font-size: 17px; font-weight: 600; }
 .whint { font-size: 12px; opacity: .85; }
 .wtools { width: 100%; max-width: 760px; }
-.wthead { color: var(--tx1); font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+.wthead { color: var(--tx1); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
 .wthint { color: var(--tx4); font-size: 12px; margin-bottom: 12px; }
 .wgroup { margin-bottom: 14px; }
 .wgroup:last-child { margin-bottom: 0; }
@@ -91,5 +91,5 @@ const GROUPS = groupMiniTools();
 .tcard:hover { border-color: var(--ac2); color: var(--ac2); }
 .ticon { font-size: 30px; line-height: 1; }
 .tname { font-size: 14px; font-weight: 600; }
-.tdesc { color: var(--tx4); font-size: 11px; line-height: 1.4; }
+.tdesc { color: var(--tx4); font-size: 12px; line-height: 1.4; }
 </style>

@@ -154,10 +154,10 @@ watch(locale, loadNotice);
 </template>
 
 <style scoped>
-.market { padding: 14px; height: 100%; box-sizing: border-box; color: var(--tx); display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; overflow: hidden; }
+.market { padding: 14px; height: 100%; box-sizing: border-box; color: var(--tx); display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; overflow: hidden; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .col { display: flex; flex-direction: column; gap: 18px; min-height: 0; overflow: auto; }
 .block { margin: 0; }
-.btitle { margin: 0 0 10px; color: var(--tx1); font-size: 14px; }
+.btitle { margin: 0 0 10px; color: var(--tx1); font-size: 15px; font-weight: 600; }
 .cgroup { margin: 0 0 12px; }
 .cgroup:last-child { margin: 0; }
 .gtitle { margin: 0 0 8px; color: var(--tx3); font-size: 12px; font-weight: 600; }
@@ -165,7 +165,7 @@ watch(locale, loadNotice);
 .card { border: 1px solid var(--bd); border-radius: 10px; padding: 14px; background: var(--bg2); display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .cicon { font-size: 34px; line-height: 1; }
 .brand { display: block; color: var(--tx1); }
-.cname { font-weight: 700; color: var(--tx1); font-size: 13px; text-align: center; line-height: 1.3; min-height: 2.6em; display: flex; align-items: center; justify-content: center; }
+.cname { font-weight: 600; color: var(--tx1); font-size: 14px; text-align: center; line-height: 1.3; min-height: 2.6em; display: flex; align-items: center; justify-content: center; }
 .cver { color: var(--tx4); font-size: 11px; min-height: 14px; }
 .qr { background: #fff; border-radius: 6px; padding: 6px; box-sizing: content-box; }
 .dl { color: var(--ac2); font-size: 12px; font-weight: 600; text-decoration: none; }
@@ -173,7 +173,7 @@ watch(locale, loadNotice);
 .card.soon .cicon { filter: grayscale(1); opacity: .45; }
 .soon { color: var(--tx4); font-size: 12px; font-weight: 600; }
 .exts { list-style: none; margin: 0; padding: 0; }
-.ext { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--bd2); font-size: 12px; }
+.ext { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--bd2); font-size: 13px; }
 .ekind { flex: none; background: var(--bg4); color: var(--tx3); border-radius: 4px; padding: 1px 8px; font-size: 11px; }
 .ename { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
 .emeta { flex: none; color: var(--tx4); font-size: 11px; }
@@ -182,7 +182,7 @@ watch(locale, loadNotice);
 .empty { color: var(--tx4); font-size: 12px; }
 .hint { color: var(--tx3); font-size: 12px; margin-top: 6px; }
 .notice { margin: 0; border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
-.ntitle { margin: 0 0 6px; color: var(--tx1); font-size: 13px; }
+.ntitle { margin: 0 0 6px; color: var(--tx1); font-size: 15px; font-weight: 600; }
 .nbody { color: var(--tx2); font-size: 12px; line-height: 1.6; }
 .nbody :deep(h1) { font-size: 16px; margin: 0.5em 0 0.3em; }
 .nbody :deep(h2) { font-size: 14px; margin: 0.5em 0 0.3em; }
@@ -210,7 +210,7 @@ watch(locale, loadNotice);
 .panel { border: 1px solid var(--bd); border-radius: 10px; padding: 12px; background: var(--bg2); }
 /* 小工具：加边框底色与更大标题，作为应用市场的主入口 */
 .tools-block { border: 1px solid var(--ac2); border-radius: 14px; padding: 14px 16px; background: color-mix(in srgb, var(--ac2) 7%, var(--bg2)); }
-.tools-block .btitle { font-size: 17px; margin-bottom: 14px; }
+.tools-block .btitle { font-size: 16px; margin-bottom: 14px; }
 /* 新建 Agent：最显眼的推荐入口 */
 .newagent-block { border: 1px solid var(--ac); border-radius: 14px; padding: 12px; background: color-mix(in srgb, var(--ac) 12%, var(--bg2)); }
 .newagent { width: 100%; background: var(--ac); color: var(--onac); border: none; border-radius: 10px; padding: 12px 18px; font-size: 15px; font-weight: 700; cursor: pointer; }

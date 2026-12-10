@@ -586,14 +586,17 @@ function remember(p: string) {
             <button class="pick" @click="pickDocDir('base')">{{ $t('top.choose') }}</button>
           </div>
           <div class="dochint">{{ $t('codestat.docs.base_hint') }}</div>
-          <div v-for="s in docsGroupSlots" :key="s" class="docrow">
-            <label class="docchk">
-              <input type="checkbox" v-model="docState[s].selected" />
-              <span>{{ $t('codestat.docs.' + s) }}</span>
-            </label>
-            <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
-            <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
-          </div>
+          <template v-for="s in docsGroupSlots" :key="s">
+            <div class="docrow">
+              <label class="docchk">
+                <input type="checkbox" v-model="docState[s].selected" />
+                <span>{{ $t('codestat.docs.' + s) }}</span>
+              </label>
+              <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
+              <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
+            </div>
+            <div class="dochint slotdesc">{{ $t('codestat.docs.desc.' + s) }}</div>
+          </template>
         </div>
         <div class="docgroup">
           <div class="docgroup-title">{{ $t('codestat.docs.group_code') }}</div>
@@ -605,6 +608,7 @@ function remember(p: string) {
             <input class="docinput" v-model="docState.code.path" :placeholder="$t('codestat.docs.code_placeholder')" />
             <button class="pick" @click="pickDocDir('code')">{{ $t('top.choose') }}</button>
           </div>
+          <div class="dochint slotdesc">{{ $t('codestat.docs.desc.code') }}</div>
           <div class="docrow coderow">
             <label class="docchk"><span>{{ $t('codestat.docs.code_layout') }}</span></label>
             <select class="docinput docselect" v-model="codeLayout" :disabled="codeFetching">
@@ -622,14 +626,17 @@ function remember(p: string) {
         </div>
         <div class="docgroup">
           <div class="docgroup-title">{{ $t('codestat.docs.group_opencode') }}</div>
-          <div v-for="s in opencodeGroupSlots" :key="s" class="docrow">
-            <label class="docchk">
-              <input type="checkbox" v-model="docState[s].selected" />
-              <span>{{ $t('codestat.docs.' + s) }}</span>
-            </label>
-            <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
-            <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
-          </div>
+          <template v-for="s in opencodeGroupSlots" :key="s">
+            <div class="docrow">
+              <label class="docchk">
+                <input type="checkbox" v-model="docState[s].selected" />
+                <span>{{ $t('codestat.docs.' + s) }}</span>
+              </label>
+              <input class="docinput" v-model="docState[s].path" :placeholder="$t('codestat.docs.placeholder')" />
+              <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
+            </div>
+            <div class="dochint slotdesc">{{ $t('codestat.docs.desc.' + s) }}</div>
+          </template>
         </div>
         <div class="docbigbtns">
           <button class="bigbtn" :disabled="docInitRunning || docRunning" @click="runInitSamples">
