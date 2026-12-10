@@ -1,6 +1,6 @@
 {
   "status": "pass",
-  "reviewedAt": "2026-12-10T14:58:34",
+  "reviewedAt": "2026-12-10T15:09:07",
   "requiredSkills": [
     "brainstorming",
     "plan-ceo-review",
@@ -12,32 +12,32 @@
     {
       "skill": "brainstorming",
       "status": "pass",
-      "at": "2026-12-10T14:58:23",
+      "at": "2026-12-10T15:08:54",
       "evidence": "d55a1be593680f7d61e4d8601808d4ccb22c859b79cd9dd2ecb468e2e1d16918"
     },
     {
       "skill": "plan-ceo-review",
       "status": "pass",
-      "at": "2026-12-10T14:58:23",
+      "at": "2026-12-10T15:08:54",
       "evidence": "66c293be2a2cb9382320593f90e2a0701c03f9ef2e0ab47c9081f783757137ab"
     },
     {
       "skill": "plan-eng-review",
       "status": "pass",
-      "at": "2026-12-10T14:58:23",
+      "at": "2026-12-10T15:08:54",
       "evidence": "bbdeef97790bcf490dae0239c69056f740fb1b0b8728790607a06cf1924b374c",
       "note": "data-step 精确定位 + 纯函数 pipelineScrollTarget 单测"
     },
     {
       "skill": "plan-design-review",
       "status": "pass",
-      "at": "2026-12-10T14:58:23",
+      "at": "2026-12-10T15:08:54",
       "evidence": "2937babe2f6fd4e980c84822cb6632f309c85e5bda42093192e35d6e33f1f82b"
     },
     {
       "skill": "doc_write_plan",
       "status": "pass",
-      "at": "2026-12-10T14:58:23",
+      "at": "2026-12-10T15:08:54",
       "evidence": "1fa324f17a0b89487a314235b03474cc634c8e4380fbdf62306611390e5632e4"
     }
   ],
@@ -46,6 +46,6 @@
     "需求Review": "pass"
   },
   "openIssues": 0,
-  "planHash": "9055676f9bd99205318ca1fe0d509c45bb266b1a41ab464ebd81185eed1f9b14",
+  "planHash": "d14cfb45b049df05179209cc5e84a8473ed7211919b44d79d0bf95ce275cfe00",
   "planDir": "docs/version/F0017-工作流提示词可读性与进度跟随/US000021-20261210-提示词选中态可读与执行节点自动滚动"
 }
