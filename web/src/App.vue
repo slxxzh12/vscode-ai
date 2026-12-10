@@ -333,7 +333,7 @@ const msgHistory = useMessageHistory();
 
 // —— 窗口状态：上次页签/激活页签/左侧栏位/消息筛选 ——
 const msgFilter = ref(false);                 // 默认「全部会话」
-const msgAllStyle = ref<AllStyle>('tree');   // 「全部会话」的展示样式：tree=分会话（默认，当前目录在前），flat=平铺
+const msgAllStyle = ref<AllStyle>('flat');   // 「全部会话」的展示样式：flat=平铺（默认），tree=分会话
 const { map: sessionProjectMap, load: loadSessionProjects } = useSessionProjects();
 const { sessions: ledgerSessions, load: loadLedgerSessions } = useLedgerSessions();
 // 历史面板「全部会话」的会话来源：账本（含已关闭）∪ 运行中；历史消息里的会话由 sessionTree 合并

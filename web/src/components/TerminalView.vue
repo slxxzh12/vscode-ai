@@ -1120,7 +1120,7 @@ function flatChipStatus(c: FlatChip): string { const id = flatChipStepId(c); ret
 function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); return s === 'error' || s === 'done'; }
 // —— 分组自动执行：run 状态与回退 ——
 interface WfRunStep { id: string; stageId: string; status: string; }
-interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; }
+interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; sessionId?: string; }
 const wfRun = ref<WfRunSnap | null>(null);
 const wfAnchor = ref<string>('');
 const wfStepStatus = computed(() => {
@@ -1146,6 +1146,31 @@ function stopGroupRun() {
   wfRun.value = null;
   wfAnchor.value = '';
 }
+// 整条工作流执行：从第一个提示词跑到最后一个，每步完成自动下一步（服务端 GroupRun 判定）
+const wfAllRunning = computed(() => {
+  const r = wfRun.value;
+  return !!r && r.status === 'running' && r.workflowId === wfKind.value && r.sessionId === props.terminal.state.activeSessionId;
+});
+function startWorkflowRun() {
+  const sid = props.terminal.state.activeSessionId;
+  if (!sid || !activeIsAgent.value) return;
+  wfRun.value = null;
+  wfAnchor.value = '';
+  const first = curWf.value.stages[0];
+  if (first) activeStage.value = first.id;   // 每次都从第一个提示词开始
+  props.terminal.send(C2S.WF_RUN, { workflowId: wfKind.value, all: true, sessionId: sid });
+}
+function stopWorkflowRun() {
+  if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
+  wfRun.value = null;
+  wfAnchor.value = '';
+}
+// 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
+watch(() => wfRun.value, (r) => {
+  if (!r || r.workflowId !== wfKind.value) return;
+  const cur = (r.steps || [])[r.currentIndex];
+  if (cur && cur.stageId) activeStage.value = cur.stageId;
+});
 function rollbackStep(stepId: string) {
   if (stepId && wfRun.value) props.terminal.send(C2S.WF_ROLLBACK, { runId: wfRun.value.runId, stepId });
 }
@@ -1359,7 +1384,9 @@ function onSendClick() {
 function selectWf(id: string) {
   wfKind.value = id;
   const first = curWf.value.stages[0];
-  if (first) pickStage(first);   // 仅切换工作流并更新下方提示词，不触发 Agent
+  // 仅切换工作流并更新下方提示词，不替换输入框内容、不触发 Agent；
+  // 输入框只在点选具体提示词（chip/阶段）时才替换。
+  if (first) activeStage.value = first.id;
 }
 
 function init() {
@@ -1949,6 +1976,13 @@ onBeforeUnmount(() => {
       <div class="cbar" @mousedown="onComposerDragDown">
         <div v-if="activeIsAgent" class="wfbtns" @mousedown.stop>
           <button v-for="w in wfDefs" :key="w.id" class="wfbtn" :class="{ on: wfKind === w.id }" @click="selectWf(w.id)">{{ w.label }}</button>
+          <button
+            v-if="wfDefs.length"
+            class="wfbtn wfrun"
+            :class="{ stop: wfAllRunning, running: wfAllRunning }"
+            :title="wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run')"
+            @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
+          >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
         </div>
         <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit" :title="$t('wfe.title')" @mousedown.stop @click="editorOpen = true"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>{{ $t('wfe.open') }}</button>
         <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit wfreload" :class="{ busy: wfRefreshing }" :disabled="wfRefreshing" :title="$t('wfe.refresh_from_files_hint')" @mousedown.stop @click="reloadWorkflowsFromFiles"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>{{ $t('wfe.refresh_from_files') }}</button>
@@ -1968,7 +2002,7 @@ onBeforeUnmount(() => {
               >{{ groupRunning(g.stages[0].id) ? '■' : '▶' }}</button>
               <span v-if="g.name" class="fglabel">{{ g.name }}</span>
               <template v-for="(s, i) in g.stages" :key="s.id">
-                <button class="stage" :class="{ on: activeStage === s.id }" @click="pickStage(s)">{{ s.label }}<span v-if="stageStatus(s)" class="stic" :class="stageStatus(s)">{{ stageIcon(stageStatus(s)) }}</span></button>
+                <button class="stage" :class="{ on: activeStage === s.id, running: stageStatus(s) === 'running', done: stageStatus(s) === 'done', error: stageStatus(s) === 'error' }" @click="pickStage(s)">{{ s.label }}<span v-if="stageStatus(s)" class="stic" :class="stageStatus(s)">{{ stageIcon(stageStatus(s)) }}</span></button>
                 <span v-if="i < g.stages.length - 1" class="flowline" />
               </template>
             </div>
@@ -1979,23 +2013,32 @@ onBeforeUnmount(() => {
           <span class="chips-label">{{ $t('term.common') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
-              <span v-for="(c, i) in flatChips" :key="i" class="chipwrap">
-                <button
-                  class="chip"
-                  :class="[{ on: composerText === c.text }, flatChipStatus(c)]"
-                  :title="c.text"
-                  @click="onFlatChipClick(c)"
-                ><span class="cdot" />{{ chipText(c.text) }}<span v-if="stageIcon(flatChipStatus(c))" class="stic">{{ stageIcon(flatChipStatus(c)) }}</span></button>
-                <button v-if="flatChipRetryable(c)" class="rback" :title="$t('wf.step.rollback')" @mousedown.stop @click.stop="rollbackStep(flatChipStepId(c))">↺</button>
-                <PromptCollectAddon
-                  :text="c.text"
-                  editable
-                  :workflow-id="curWf.id"
-                  :stage-id="c.stageId"
-                  :prompt-index="c.promptIndex"
-                  @edited="loadWorkflows"
-                />
-              </span>
+              <div class="pipeline">
+                <template v-for="(c, i) in flatChips" :key="i">
+                  <span class="pipenode" :class="flatChipStatus(c) || 'waiting'">
+                    <button
+                      class="chip pchip"
+                      :class="[{ on: composerText === c.text }, flatChipStatus(c)]"
+                      :title="c.text"
+                      @click="onFlatChipClick(c)"
+                    >
+                      <span class="pnum">{{ i + 1 }}</span>
+                      <span class="ptext">{{ chipText(c.text) }}</span>
+                      <span v-if="stageIcon(flatChipStatus(c))" class="stic">{{ stageIcon(flatChipStatus(c)) }}</span>
+                    </button>
+                    <button v-if="flatChipRetryable(c)" class="rback" :title="$t('wf.step.rollback')" @mousedown.stop @click.stop="rollbackStep(flatChipStepId(c))">↺</button>
+                    <PromptCollectAddon
+                      :text="c.text"
+                      editable
+                      :workflow-id="curWf.id"
+                      :stage-id="c.stageId"
+                      :prompt-index="c.promptIndex"
+                      @edited="loadWorkflows"
+                    />
+                  </span>
+                  <span v-if="i < flatChips.length - 1" class="pipearrow" :class="{ lit: flatChipStatus(c) === 'done' }">→</span>
+                </template>
+              </div>
             </template>
             <template v-else>
               <span v-for="(c, i) in stageChips" :key="i" class="chipwrap">
@@ -2296,4 +2339,28 @@ onBeforeUnmount(() => {
 .chip.done { color: var(--ok); }
 .chip.error { color: var(--err); }
 .rback { background: none; border: none; color: var(--warn2); cursor: pointer; font-size: 11px; padding: 0 2px; }
+/* 整条工作流执行按钮 */
+.wfbtn.wfrun { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); border-radius: 4px; padding: 2px 9px; }
+.wfbtn.wfrun:hover { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 22%, transparent); }
+.wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
+/* 阶段节点运行/完成状态（分组工作流） */
+.stage.running { border-color: var(--ac2); color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
+.stage.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.stage.error { border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
+/* 扁平工作流：提示词流水线节点 */
+.pipeline { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; width: 100%; overflow-x: auto; padding: 1px 0; }
+.pipeline::-webkit-scrollbar { height: 6px; }
+.pipenode { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.pchip { align-items: center; gap: 6px; }
+.pnum { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; border-radius: 50%; background: var(--bg4); color: var(--tx4); font-size: 10px; flex: none; }
+.pipenode.running .pnum { background: var(--ac2); color: var(--onac); }
+.pipenode.done .pnum { background: var(--ok); color: #fff; }
+.pipenode.error .pnum { background: var(--err); color: #fff; }
+.pipearrow { flex: none; color: var(--tx6); font-size: 12px; padding: 0 2px; transition: color .2s; }
+.pipearrow.lit { color: var(--ok); }
+.pipenode.running .pchip { border-color: var(--ac2); color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
+.pipenode.done .pchip { border-color: color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.pipenode.error .pchip { border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
+@keyframes pipenode-pulse { 0%,100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ac2) 25%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ac2) 45%, transparent); } }
 </style>

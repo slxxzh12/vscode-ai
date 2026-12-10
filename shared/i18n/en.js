@@ -1474,6 +1474,8 @@ export const messages = {
   'term.composer_min': 'Minimize',
   'term.phase_hints': 'Common prompts for this stage: click a phrase to fill; click a number to send',
   'term.common': 'Common',
+  'term.wfrun.run': 'Run',
+  'term.wfrun.stop': 'Stop',
   'term.composer_placeholder': 'Type here; Enter sends to the active session; Shift+Enter for newline',
   'term.pick_file': '📎 File',
   'term.paste_image_failed': 'Failed to paste image: {msg}',
