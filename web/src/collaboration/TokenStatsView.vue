@@ -107,6 +107,7 @@ async function load() {
     usagePeers.value = (up && up.peers) || {};
     await nextTick();
     draw();
+    drawVoid();
   } catch (e) { err.value = t('master.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { loading.value = false; }
 }
@@ -271,12 +272,58 @@ function draw() {
   chart.resize();
 }
 
+// 黑洞消息趋势：数据来自 voidSessionRows（本机 + 各成员，已按时间范围过滤），按机器分线
+const voidMetric = ref<'messages' | 'chars'>('messages');
+const voidChartEl = ref<HTMLElement | null>(null);
+let voidChart: echarts.ECharts | null = null;
+const voidChartDays = computed(() => {
+  const set = new Set(voidSessionRows.value.map((r) => r.day).filter(Boolean));
+  return [...set].sort();
+});
+const voidChartSeries = computed(() => {
+  const byMachine = new Map<string, { name: string; days: Map<string, number> }>();
+  for (const r of voidSessionRows.value) {
+    if (!r.day) continue;
+    if (!byMachine.has(r.machineId)) byMachine.set(r.machineId, { name: r.machine || r.machineId, days: new Map() });
+    const e = byMachine.get(r.machineId)!;
+    e.days.set(r.day, (e.days.get(r.day) || 0) + (Number(r[voidMetric.value]) || 0));
+  }
+  const used = new Map<string, number>();
+  return [...byMachine.values()].map((m) => {
+    const n = (used.get(m.name) || 0) + 1;
+    used.set(m.name, n);
+    return {
+      name: n > 1 ? `${m.name} (${n})` : m.name,
+      type: 'line' as const,
+      smooth: true,
+      symbolSize: 4,
+      data: voidChartDays.value.map((day) => (m.days.has(day) ? m.days.get(day)! : null)),
+    };
+  });
+});
+function drawVoid() {
+  if (!voidChartEl.value) return;
+  if (!voidChart) voidChart = echarts.init(voidChartEl.value, isDark.value ? 'dark' : null);
+  const axis = isDark.value ? '#8b96a5' : '#6b7280';
+  const split = isDark.value ? '#2a323e' : '#e5e7eb';
+  voidChart.setOption({
+    grid: { left: 46, right: 16, top: 30, bottom: 26 },
+    tooltip: { trigger: 'axis' },
+    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
+    xAxis: { type: 'category', data: voidChartDays.value, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
+    yAxis: { type: 'value', axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
+    series: voidChartSeries.value,
+  }, true);
+  voidChart.resize();
+}
+
 onMounted(async () => { await load(); window.addEventListener('resize', onResize); });
-onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose(); chart = null; });
-function onResize() { chart?.resize(); }
+onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose(); chart = null; voidChart?.dispose(); voidChart = null; });
+function onResize() { chart?.resize(); voidChart?.resize(); }
 watch(metric, async () => { await nextTick(); draw(); });
-watch(isDark, async () => { await nextTick(); draw(); });
-watch(range, async () => { await nextTick(); draw(); });
+watch(voidMetric, async () => { await nextTick(); drawVoid(); });
+watch(isDark, async () => { await nextTick(); draw(); drawVoid(); });
+watch(range, async () => { await nextTick(); draw(); drawVoid(); });
 
 function buildReport(): string {
   return buildTokenReport({
@@ -404,6 +451,13 @@ function buildReport(): string {
     <section class="box">
       <h4>{{ $t('master.input_sessions_title') }}</h4>
       <div class="hint">{{ $t('master.input_sessions_hint') }}</div>
+      <template v-if="voidSessionRows.length">
+        <div class="metric">
+          <button class="mvbtn small" :class="{ on: voidMetric === 'messages' }" @click="voidMetric = 'messages'">{{ $t('usage.void_messages') }}</button>
+          <button class="mvbtn small" :class="{ on: voidMetric === 'chars' }" @click="voidMetric = 'chars'">{{ $t('usage.void_chars') }}</button>
+        </div>
+        <div ref="voidChartEl" class="chart" />
+      </template>
       <div v-if="!voidSessionRows.length" class="hint">{{ $t('master.no_void_sessions') }}</div>
       <div v-else class="scroll">
         <table class="tbl">
