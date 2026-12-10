@@ -37,6 +37,7 @@ import { buildChips, appendText, type Chip } from '../phaseChips';
 import WorkflowEditor from './WorkflowEditor.vue';
 import UpdateCheckDialog from './UpdateCheckDialog.vue';
 import { usePromptCollect } from '../prompts/usePromptCollect';
+import { pipelineScrollTarget } from './pipelineScroll';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
@@ -1123,6 +1124,7 @@ interface WfRunStep { id: string; stageId: string; status: string; }
 interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; sessionId?: string; }
 const wfRun = ref<WfRunSnap | null>(null);
 const wfAnchor = ref<string>('');
+const pipelineEl = ref<HTMLElement | null>(null);
 const wfStepStatus = computed(() => {
   const m = new Map<string, string>();
   for (const s of wfRun.value?.steps || []) m.set(s.id, s.status);
@@ -1170,6 +1172,23 @@ watch(() => wfRun.value, (r) => {
   if (!r || r.workflowId !== wfKind.value) return;
   const cur = (r.steps || [])[r.currentIndex];
   if (cur && cur.stageId) activeStage.value = cur.stageId;
+});
+// 执行推进时把当前运行节点横向滚动居中（仅扁平流水线；只随 currentIndex 变化触发，不劫持手动点击）
+watch(() => wfRun.value?.currentIndex, async () => {
+  const r = wfRun.value;
+  await nextTick();
+  const box = pipelineEl.value;
+  if (!r || !box) return;
+  const step = (r.steps || [])[r.currentIndex];
+  if (!step) return;
+  let node: HTMLElement | null = null;
+  for (const el of Array.from(box.querySelectorAll<HTMLElement>('[data-step]'))) {
+    if (el.dataset.step === step.id) { node = el; break; }
+  }
+  if (!node) return;
+  const target = pipelineScrollTarget(node.offsetLeft, box.clientWidth, node.offsetWidth, box.scrollWidth);
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  box.scrollTo({ left: target, behavior: reduce ? 'auto' : 'smooth' });
 });
 function rollbackStep(stepId: string) {
   if (stepId && wfRun.value) props.terminal.send(C2S.WF_ROLLBACK, { runId: wfRun.value.runId, stepId });
@@ -2013,9 +2032,9 @@ onBeforeUnmount(() => {
           <span class="chips-label">{{ $t('term.common') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
-              <div class="pipeline">
+              <div class="pipeline" ref="pipelineEl">
                 <template v-for="(c, i) in flatChips" :key="i">
-                  <span class="pipenode" :class="flatChipStatus(c) || 'waiting'">
+                  <span class="pipenode" :class="flatChipStatus(c) || 'waiting'" :data-step="flatChipStepId(c)">
                     <button
                       class="chip pchip"
                       :class="[{ on: composerText === c.text }, flatChipStatus(c)]"
@@ -2336,8 +2355,10 @@ onBeforeUnmount(() => {
 .stic.done { color: var(--ok); }
 .stic.error { color: var(--err); }
 .chipwrap { display: inline-flex; align-items: center; gap: 2px; }
-.chip.done { color: var(--ok); }
-.chip.error { color: var(--err); }
+.chip.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+.chip.error { border-color: color-mix(in srgb, var(--err) 60%, transparent); }
+.chip.done .cdot { background: var(--ok); }
+.chip.error .cdot { background: var(--err); }
 .rback { background: none; border: none; color: var(--warn2); cursor: pointer; font-size: 11px; padding: 0 2px; }
 /* 整条工作流执行按钮 */
 .wfbtn.wfrun { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); border-radius: 4px; padding: 2px 9px; }
@@ -2345,9 +2366,9 @@ onBeforeUnmount(() => {
 .wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
 /* 阶段节点运行/完成状态（分组工作流） */
-.stage.running { border-color: var(--ac2); color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
-.stage.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
-.stage.error { border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
+.stage.running { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
+.stage.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+.stage.error { border-color: color-mix(in srgb, var(--err) 60%, transparent); }
 /* 扁平工作流：提示词流水线节点 */
 .pipeline { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; width: 100%; overflow-x: auto; padding: 1px 0; }
 .pipeline::-webkit-scrollbar { height: 6px; }
@@ -2359,8 +2380,8 @@ onBeforeUnmount(() => {
 .pipenode.error .pnum { background: var(--err); color: #fff; }
 .pipearrow { flex: none; color: var(--tx6); font-size: 12px; padding: 0 2px; transition: color .2s; }
 .pipearrow.lit { color: var(--ok); }
-.pipenode.running .pchip { border-color: var(--ac2); color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
-.pipenode.done .pchip { border-color: color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
-.pipenode.error .pchip { border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 8%, transparent); }
+.pipenode.running .pchip { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
+.pipenode.done .pchip { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+.pipenode.error .pchip { border-color: color-mix(in srgb, var(--err) 60%, transparent); }
 @keyframes pipenode-pulse { 0%,100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ac2) 25%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ac2) 45%, transparent); } }
 </style>
