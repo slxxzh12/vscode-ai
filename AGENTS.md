@@ -160,6 +160,12 @@ docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US
 - **不做自动迁移**：旧 `%USERPROFILE%\.local\share\devflow` 的数据不会被读取；需要时手动把 `...\devflow\ports\22222\` 内容复制到 `...\void\ports\<新端口>\`。
 - `config/server.json`、`config/workflow.xml` 已废弃。
 
+## 前端 UI 控件（Element Plus，强制）
+
+- 前端界面控件**一律优先用 Element Plus**（`el-table`/`el-pagination`/`el-tag`/`el-button`/`el-tabs`/`el-dialog`/`el-select` 等），**禁止用原生 `<table>` 或自造原生分页/下拉/弹窗**重复造轮子；表格/列表类展示统一用 `el-table`，分页统一用 `el-pagination`（`small`、`background`，参考 `web/src/components/CsvTable.vue`）。
+- Element Plus 已在 `web/src/main.ts` 全局注册（`app.use(ElementPlus)`），组件内直接用 `<el-xxx>`，无需再 `import ElementPlus`；按需引入的 API（如 `ElMessage`/`ElMessageBox`）再从 `element-plus` 引入。
+- 确无对应控件或样式无法满足时才写自定义原生控件，并在就近注释说明原因。
+
 ## 国际化（i18n，强制）
 
 - **后续所有提示/文案用语必须支持国际化，至少中文（zh-CN）与英文（en）**；禁止在代码里写死单语言（含中文）的用户可见文案。
