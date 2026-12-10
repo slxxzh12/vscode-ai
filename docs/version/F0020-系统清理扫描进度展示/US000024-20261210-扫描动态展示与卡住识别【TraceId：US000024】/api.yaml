@@ -1,0 +1,172 @@
+openapi: 3.0.3
+info:
+  title: DevFlow 系统清理 - 扫描进度接口
+  version: "1.0"
+  description: >
+    本方案涉及的接口：扫描启动、扫描进度查询（响应新增进度字段）、扫描取消。
+    其余 disk-clean 接口（overview/categories/settings/history/clean）保持不变，不在本文档重复。
+    鉴权与既有 disk-clean 接口一致（本机调用，无额外令牌）。
+paths:
+  /api/disk-clean/scan:
+    post:
+      summary: 启动扫描
+      description: 立即返回 scanId，实际遍历在 Worker 线程执行。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                customDirs:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: 已开始
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scanId]
+                properties:
+                  scanId:
+                    type: string
+                    format: uuid
+        "501":
+          description: 非 Windows 平台不支持
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/disk-clean/scan/{scanId}:
+    get:
+      summary: 查询扫描任务与进度
+      parameters:
+        - name: scanId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 任务快照（含实时进度字段，前端 500ms 轮询）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiskScanTask"
+        "410":
+          description: 扫描已过期（scan_expired）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/disk-clean/scan/{scanId}/cancel:
+    post:
+      summary: 取消扫描
+      description: >
+        终止 Worker 线程；未完成分类标记为 error(取消)，任务置 cancelled=true。
+        真卡在阻塞的系统调用时 terminate 为 best-effort。
+      parameters:
+        - name: scanId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 已取消
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { type: boolean, example: true }
+        "410":
+          description: 扫描不存在/已过期
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: scan_expired
+
+    DiskCategory:
+      type: object
+      required: [id, group, risk, defaultChecked, needsAdmin, status, bytes, files, truncated, error]
+      properties:
+        id: { type: string }
+        group:
+          type: string
+          enum: [system, app, browser, custom]
+        risk:
+          type: string
+          enum: [safe, caution, risky]
+        defaultChecked: { type: boolean }
+        needsAdmin: { type: boolean }
+        minAgeDays: { type: integer, nullable: true }
+        status:
+          type: string
+          enum: [pending, scanning, done, error]
+        bytes: { type: integer, format: int64 }
+        files: { type: integer, format: int64 }
+        truncated: { type: boolean }
+        error:
+          type: string
+          nullable: true
+
+    DiskScanTask:
+      type: object
+      description: >
+        既有字段 (id/startedAt/categories) 保持不变；以下为新增的可选进度字段，
+        未开始时缺省。lastProgressAt 用于前端判断「疑似卡住」（now - lastProgressAt 超阈值）。
+      required: [id, startedAt, categories]
+      properties:
+        id: { type: string, format: uuid }
+        startedAt: { type: integer, format: int64, description: 扫描开始时间戳(ms) }
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiskCategory"
+        currentPath:
+          type: string
+          nullable: true
+          description: 当前正在遍历的路径
+        currentCategoryId:
+          type: string
+          nullable: true
+          description: 当前分类 id
+        runningFiles:
+          type: integer
+          format: int64
+          nullable: true
+          description: 已完成分类累计 + 当前分类实时的文件数
+        runningBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: 已完成分类累计 + 当前分类实时的字节数
+        lastProgressAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: 最近一次进度更新时间戳(ms)；无则回退 startedAt
+        cancelled:
+          type: boolean
+          nullable: true
+          description: 是否被用户取消
+        updatedAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: 任务最近更新时间戳(ms)

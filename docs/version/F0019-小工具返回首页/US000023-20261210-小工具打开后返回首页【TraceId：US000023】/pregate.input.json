@@ -1,0 +1,10 @@
+{
+  "requiredSkills": ["doc_write_plan"],
+  "appliedSkills": [
+    { "skill": "brainstorming", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "需求拆解阶段用 brainstorming 逐问澄清目的/范围/约束/成功标准，产出方案草稿" },
+    { "skill": "plan-ceo-review", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "需求 Review 用 plan-ceo-review 评估产品价值与范围，采纳“保留工具页签、仅切走显示”方案" },
+    { "skill": "plan-eng-review", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "核对 App.vue/useCenter.ts/TerminalView.vue 落点，审查 activeId=null 首页态、applyHash 一致性、关闭回退与刷新恢复边界" },
+    { "skill": "doc_write_plan", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "按 doc_write_plan 登记 F0019、建 US000023、写 方案设计.md/验收清单.md/UI设计.md" }
+  ],
+  "openIssues": 0
+}
