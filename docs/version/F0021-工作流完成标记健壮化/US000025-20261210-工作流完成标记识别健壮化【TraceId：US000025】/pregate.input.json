@@ -1,0 +1,10 @@
+{
+  "requiredSkills": ["doc_write_plan"],
+  "appliedSkills": [
+    { "skill": "brainstorming", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "明确“完成标记识别健壮化”的问题、范围(仅运行器识别)、约束(不破坏防回显)与成功标准" },
+    { "skill": "plan-ceo-review", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "判断为独立技术债/稳定性修复，价值高、范围收敛到运行器识别，不扩到结构化事件通道" },
+    { "skill": "plan-eng-review", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "基于架构评审定位 workflow-runner/workflow-group-run 匹配脆弱(窗口/ANSI/换行)，给出纯函数+滚动缓冲+不误命中回显的改造与测试缺口" },
+    { "skill": "doc_write_plan", "status": "pass", "at": "2026-12-10T00:00:00", "evidence": "按 doc_write_plan 登记 F0021、建 US000025、写 方案设计.md/验收清单.md" }
+  ],
+  "openIssues": 0
+}
