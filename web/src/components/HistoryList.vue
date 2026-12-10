@@ -86,7 +86,8 @@ const shownItems = computed(() => filteredItems.value.slice(0, fileLimit.value))
 const shownMessages = computed(() => filteredMessages.value.slice(0, msgLimit.value));
 const hasMore = computed(() => {
   if (props.tab === 'files') return fileLimit.value < filteredItems.value.length;
-  return msgLimit.value < (treeView.value ? treeTotal.value : filteredMessages.value.length);
+  if (treeView.value) return false;
+  return msgLimit.value < filteredMessages.value.length;
 });
 const searching = computed(() => query.value.trim().length > 0);
 const noMatch = computed(() => {
@@ -101,7 +102,7 @@ function onScroll(e: Event) {
   if (el.scrollTop + el.clientHeight < el.scrollHeight - 40) return;
   if (props.tab === 'files') {
     if (fileLimit.value < filteredItems.value.length) fileLimit.value += PAGE;
-  } else if (msgLimit.value < (treeView.value ? treeTotal.value : filteredMessages.value.length)) {
+  } else if (!treeView.value && msgLimit.value < filteredMessages.value.length) {
     msgLimit.value += PAGE;
   }
 }
@@ -234,18 +235,9 @@ const dividerKey = computed(() => {
   }
   return '';
 });
-const treeTotal = computed(() => treeNodes.value.reduce((sum, n) => sum + n.messages.length, 0));
-const treeShown = computed<SessionNode[]>(() => {
-  const out: SessionNode[] = [];
-  let budget = msgLimit.value;
-  for (const n of treeNodes.value) {
-    if (budget <= 0) break;
-    const take = n.messages.slice(0, budget);
-    out.push({ ...n, messages: take });
-    budget -= take.length;
-  }
-  return out;
-});
+const treeTotal = computed(() => treeNodes.value.length);
+// 全部会话树视图不再按消息/会话数截断：所有已存在会话都直接展示，折叠只影响消息。
+const treeShown = computed<SessionNode[]>(() => treeNodes.value);
 function nodeRows(n: SessionNode) { return withDaySeps(n.messages, (m) => m.ts); }
 function openNode(n: SessionNode) { if (n.sessionId) emit('open-session', n.sessionId, n.label); }
 function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sessionId, n.label); }

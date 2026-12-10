@@ -368,6 +368,24 @@ describe('HistoryList', () => {
     expect(w.find('.tname').text()).toBe('会话0');
   });
 
+  it('全部会话树视图按会话数分页，不因单个会话消息多而少显示会话', async () => {
+    const messages = Array.from({ length: 5 }).flatMap((_, s) =>
+      Array.from({ length: 20 }, (_, i) => ({ text: `m${s}-${i}`, ts: s * 100 + i, sessionId: `s${s}`, tabName: `会话${s}` })));
+    const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
+    await w.vm.$nextTick();
+    expect(w.findAll('.tnode')).toHaveLength(5);
+  });
+
+  it('全部会话树视图不截断，超过 50 个会话也全部展示', async () => {
+    const messages = Array.from({ length: 60 }, (_, i) => ({
+      text: `m${i}`, ts: i + 1, sessionId: `s${i}`, tabName: `会话${i}`,
+    }));
+    const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
+    await w.vm.$nextTick();
+    expect(w.findAll('.tnode')).toHaveLength(60);
+    expect(w.find('.more').exists()).toBe(false);
+  });
+
   it('全部会话：不同 session 的页签名带不同背景色类', async () => {
     const messages = [
       { text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' },
