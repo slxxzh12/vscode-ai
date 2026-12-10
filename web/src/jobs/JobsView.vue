@@ -10,6 +10,7 @@ import JobQueueIcon from './JobQueueIcon.vue';
 import Pager from '../components/Pager.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
 import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
+import { copyText } from '../clipboard';
 
 const jobs = useJobs();
 const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void; initialTaskId?: string; initialJobId?: string }>();
@@ -94,6 +95,34 @@ async function openExecution(job: Job) {
     props.onOpenSession?.(r.sessionId);
   } catch { alert(t('jobs.resume.failed')); }
   finally { resuming.value = false; }
+}
+
+// 作业记录里的 devflow 会话 id（s_ 开头）；nga 的 ses_ 需要先 resume 才能得到 s_。
+function devflowSessionIdOf(job: Job): string {
+  const r = resultOf(job);
+  const p = paramOf(job);
+  const s = String(r.sessionId || p.sessionId || '');
+  return /^s_/.test(s) ? s : '';
+}
+// 用 devflow 会话 id 拼可直接恢复会话的深链（?sessionid=）。
+function sessionDeepLink(sid: string): string {
+  return `${location.origin}${location.pathname}?sessionid=${encodeURIComponent(sid)}`;
+}
+// 直接拿到 s_；若作业只有 ses_(nga/id)，通过 resume 续接得到一个 devflow 会话再返回其 id。
+async function resolveSessionId(job: Job): Promise<string> {
+  const direct = devflowSessionIdOf(job);
+  if (direct) return direct;
+  const r = await jobs.resume(job.jobId);
+  return r && r.ok && r.sessionId ? String(r.sessionId) : '';
+}
+// 复制「?sessionid=」会话链接（无 s_ 时先 resume 获取）。
+async function copySessionLink(job: Job) {
+  try {
+    const sid = await resolveSessionId(job);
+    if (!sid) { alert(t('jobs.session.copy_fail')); return; }
+    const ok = await copyText(sessionDeepLink(sid));
+    alert(ok ? t('jobs.session.copy_ok') : t('jobs.session.copy_fail'));
+  } catch { alert(t('jobs.session.copy_fail')); }
 }
 
 async function loadWorkers() {
@@ -280,7 +309,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
-            <button v-if="sessionIdOf(row)" class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+            <template v-if="sessionIdOf(row)">
+              <button class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+              <button class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click.stop="copySessionLink(row)">🔗</button>
+            </template>
             <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
           </template>
         </el-table-column>
@@ -330,7 +362,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
-            <button v-if="sessionIdOf(row)" class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+            <template v-if="sessionIdOf(row)">
+              <button class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
+              <button class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click.stop="copySessionLink(row)">🔗</button>
+            </template>
             <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
           </template>
         </el-table-column>
@@ -372,7 +407,11 @@ onMounted(() => { void loadPipelineAutoDev(); });
       <div>{{ $t('jobs.col.executor') }}: {{ executorOf(detail) }}</div>
       <div>{{ $t('jobs.col.session') }}:
         <button v-if="sessionIdOf(detail)" class="sess-open" @click="openExecution(detail)">{{ sessionIdOf(detail) }}</button>
-        <span v-else class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+        <button v-if="sessionIdOf(detail)" class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click="copySessionLink(detail)">🔗</button>
+        <span v-if="!sessionIdOf(detail)" class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+      </div>
+      <div v-if="devflowSessionIdOf(detail)" class="session-url">
+        <a :href="sessionDeepLink(devflowSessionIdOf(detail))" target="_blank" rel="noopener">{{ sessionDeepLink(devflowSessionIdOf(detail)) }}</a>
       </div>
       <div>{{ $t('jobs.col.ip') }}: {{ detail.createIP || '—' }}</div>
       <div>parentJobId: {{ detail.parentJobId || '—' }}</div>
@@ -465,6 +504,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .jobs-table { width: 100%; cursor: pointer; }
 .sess-open { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .sess-open:hover { text-decoration: underline; }
+.sess-linkcopy { border: 0; background: transparent; padding: 0 2px; cursor: pointer; font-size: 12px; color: var(--ac2, #3b82f6); }
+.sess-linkcopy:hover { text-decoration: underline; }
+.session-url { font-size: 12px; word-break: break-all; }
+.session-url a { color: var(--ac2, #3b82f6); }
 .st-icon { margin-left: 6px; }
 .priority-edit { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .priority-edit input { width: 90px; }
