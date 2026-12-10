@@ -1995,13 +1995,6 @@ onBeforeUnmount(() => {
       <div class="cbar" @mousedown="onComposerDragDown">
         <div v-if="activeIsAgent" class="wfbtns" @mousedown.stop>
           <button v-for="w in wfDefs" :key="w.id" class="wfbtn" :class="{ on: wfKind === w.id }" @click="selectWf(w.id)">{{ w.label }}</button>
-          <button
-            v-if="wfDefs.length"
-            class="wfbtn wfrun"
-            :class="{ stop: wfAllRunning, running: wfAllRunning }"
-            :title="wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run')"
-            @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
-          >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
         </div>
         <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit" :title="$t('wfe.title')" @mousedown.stop @click="editorOpen = true"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>{{ $t('wfe.open') }}</button>
         <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit wfreload" :class="{ busy: wfRefreshing }" :disabled="wfRefreshing" :title="$t('wfe.refresh_from_files_hint')" @mousedown.stop @click="reloadWorkflowsFromFiles"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>{{ $t('wfe.refresh_from_files') }}</button>
@@ -2029,6 +2022,14 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <div v-if="activeIsAgent && (isFlat ? flatChips.length : chips.length)" class="chipbar" :title="$t('term.phase_hints')">
+          <button
+            v-if="wfDefs.length"
+            class="wfbtn wfrun"
+            :class="{ stop: wfAllRunning, running: wfAllRunning }"
+            :title="wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run')"
+            @mousedown.stop
+            @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
+          >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
           <span class="chips-label">{{ $t('term.common') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
@@ -2365,6 +2366,7 @@ onBeforeUnmount(() => {
 .wfbtn.wfrun:hover { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 22%, transparent); }
 .wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
+.chipbar .wfrun { flex: none; align-self: center; margin-left: 0; }
 /* 阶段节点运行/完成状态（分组工作流） */
 .stage.running { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
 .stage.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
