@@ -17,7 +17,6 @@ import GroupView from '../collaboration/GroupView.vue';
 import TokenStatsView from '../collaboration/TokenStatsView.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
-import ReqDevPanel from './ReqDevPanel.vue';
 import { useCollab } from '../collaboration/useCollab';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
@@ -553,7 +552,6 @@ function remember(p: string) {
           <input class="docinput" v-model="baseBranch" :placeholder="$t('pipeline.target_branch_ph')" @change="saveBaseBranch" />
         </div>
         <div class="dochint">{{ $t('pipeline.target_branch_hint') }}</div>
-        <ReqDevPanel />
         <div class="docdefaults">
           <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
