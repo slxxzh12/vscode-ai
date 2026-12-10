@@ -1,0 +1,39 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-10T17:11:18",
+      "evidence": "a91c817614b4acab3a367d68e47f174fc0a423d516c968c8618b8322a7b57040"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-10T17:11:18",
+      "evidence": "3a844af94577c1b82a0bd01692958ac22130d0836acbb4875339481e712613fc"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-10T17:11:18",
+      "evidence": "4cbbe83fc80b38d9bd9274c6912b4eacc51ece86397a9998d7a9690bdd6254d6"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-10T17:11:18",
+      "evidence": "f5e083559d4039b8a49720a37b04298ffd591c6fe40accf6e77f8abed7ec724f"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}
