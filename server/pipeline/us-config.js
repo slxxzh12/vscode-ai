@@ -5,17 +5,20 @@ import path from 'node:path';
 // workflow：代码生成按哪个工作流分步执行；deliveryFrom：从该步骤起交给 shell（AI 只跑它之前的 AI 步骤）。
 export const DEFAULT_US_CONFIG = {
   autoDev: false, autoMerge: true, watch: false, baseBranch: 'master',
-  agent: 'developer', workflow: 'robot开发工作流', deliveryFrom: '提交代码',
+  agent: 'developer', workflow: '开发工作流', deliveryFrom: '提交代码',
+  gateCheck: true,
 };
 
 export function normalizeUsConfig(raw) {
   const autoDev = raw?.autoDev === true;
   const baseBranch = String(raw?.baseBranch ?? '').trim() || 'master';
   const agent = String(raw?.agent ?? '').trim() || 'developer';
-  const workflow = String(raw?.workflow ?? '').trim() || 'robot开发工作流';
+  const workflow = String(raw?.workflow ?? '').trim() || '开发工作流';
   const deliveryFrom = String(raw?.deliveryFrom ?? '').trim() || '提交代码';
+  // 方案门禁（pregate.json 校验）默认开启；显式传 false 才关闭。
+  const gateCheck = raw?.gateCheck !== false;
   // 方案监控依赖自动编码能力：自动开发关闭时监控也一并关闭。
-  return { autoDev, autoMerge: raw?.autoMerge === true, watch: autoDev && raw?.watch === true, baseBranch, agent, workflow, deliveryFrom };
+  return { autoDev, autoMerge: raw?.autoMerge === true, watch: autoDev && raw?.watch === true, baseBranch, agent, workflow, deliveryFrom, gateCheck };
 }
 
 export function createUsConfigStore({ file, logger = console } = {}) {

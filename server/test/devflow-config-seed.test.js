@@ -8,6 +8,7 @@ import { createWorkflowStore } from '../workflow-store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = path.join(ROOT, '.opencode', 'workflows');
+const DEV_STAGES = ['读取需求与方案', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并'];
 
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));
@@ -15,15 +16,15 @@ function seedWorkflows() {
   return store.readAll();
 }
 
-test('seed 配置：工作流默认顺序 需求 > 常用 > 开发 > robot > 测试 > 文档', () => {
+test('seed 配置：工作流默认顺序 常用 > 需求 > 开发 > 测试 > 文档', () => {
   const workflows = seedWorkflows();
-  assert.deepEqual(workflows.map((w) => w.label), ['需求工作流', '常用工作流', '开发工作流', 'robot开发工作流', '测试工作流', '文档工作流']);
+  assert.deepEqual(workflows.map((w) => w.label), ['常用工作流', '需求工作流', '开发工作流', '测试工作流', '文档工作流']);
 });
 
-test('seed 配置：robot 开发工作流覆盖 读取→编码→自验证→提交→Push→合并', () => {
-  const w = seedWorkflows().find((x) => x.label === 'robot开发工作流');
-  assert.ok(w, '缺少 robot开发工作流');
-  assert.deepEqual(w.stages.map((s) => s.label), ['读取需求与方案', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并']);
+test('seed 配置：开发工作流覆盖 读取→编码→自验证→提交→Push→合并', () => {
+  const w = seedWorkflows().find((x) => x.label === '开发工作流');
+  assert.ok(w, '缺少开发工作流');
+  assert.deepEqual(w.stages.map((s) => s.label), DEV_STAGES);
 });
 
 test('seed 配置：需求工作流首阶段为「基础环境检查」', () => {
@@ -39,31 +40,17 @@ test('seed 配置：需求工作流首阶段为「基础环境检查」', () => 
   assert.deepEqual(dev.stages.map((s) => s.label), ['基础环境检查', '需求拆解', '需求Review', '架构评审', '编写方案', '方案提交门禁']);
 });
 
-test('seed 配置：开发工作流拆分为 编码→审查→测试→验证→定位→提交→推送→README→合并→更新→构建→定位', () => {
+test('seed 配置：开发工作流包含 提交/Push/合并 阶段且提示词含 push、MR、PR', () => {
   const dev = seedWorkflows().find((w) => w.label === '开发工作流');
   assert.ok(dev, '缺少开发工作流');
-  assert.deepEqual(dev.stages.map((s) => s.label), [
-    '编码实现', '代码审查与优化', '运行测试', '手工验证', '问题定位与经验',
-    '提交代码', 'Push当前分支', '更新README', '发起合并', '更新当前分支', '更新Master',
-    '构建发布', '问题定位',
-  ]);
-  assert.ok(dev.stages.find((s) => s.label === '构建发布').prompts[0].includes('打包 release'));
-  assert.ok(dev.stages.find((s) => s.label === 'Push当前分支').prompts[0].includes('push代码到当前分支'));
-});
-
-function assertPushMergePrompts(prompts) {
-  const expected = ['push代码到当前分支', 'update 当前分支代码', 'update Master分支代码'];
-  const text = prompts.join('\n');
-  expected.forEach((p) => assert.ok(text.includes(p), `提示词缺少 ${p}`));
-}
-
-test('seed 配置：推送/更新/合并阶段包含 push、update 提示词', () => {
-  const dev = seedWorkflows().find((w) => w.label === '开发工作流');
-  assert.ok(dev, '缺少开发工作流');
-  for (const label of ['提交代码', 'Push当前分支', '发起合并']) {
-    assert.ok(dev.stages.some((s) => s.label === label), `缺少 ${label} 阶段`);
+  const labels = dev.stages.map((s) => s.label);
+  for (const label of ['提交代码', 'Push分支', '发起合并']) {
+    assert.ok(labels.includes(label), `缺少 ${label} 阶段`);
   }
-  assertPushMergePrompts(dev.stages.flatMap((s) => s.prompts));
+  const push = dev.stages.find((s) => s.label === 'Push分支').prompts.join('\n');
+  assert.ok(push.includes('push'), 'Push 阶段提示词缺少 push');
+  const merge = dev.stages.find((s) => s.label === '发起合并').prompts.join('\n');
+  assert.ok(merge.includes('MR') && merge.includes('PR'), '合并阶段提示词缺少 MR/PR');
 });
 
 test('overwriteAllFromSeed：同名覆盖、补齐包内工作流、保留本地额外工作流', () => {
@@ -71,7 +58,8 @@ test('overwriteAllFromSeed：同名覆盖、补齐包内工作流、保留本地
   const store = createWorkflowStore({ dir, seedDir: SEED, logger: { warn() {} } });
   const wf = store.readAll().find((w) => w.label === '开发工作流');
   assert.ok(wf, '缺少开发工作流');
-  const pushStage = wf.stages.find((s) => s.label === 'Push当前分支');
+  const pushStage = wf.stages.find((s) => s.label === 'Push分支');
+  assert.ok(pushStage, '缺少 Push分支 阶段');
   const stageFile = path.join(dir, wf.id, pushStage.id);
   fs.writeFileSync(stageFile, '本地改动\n', 'utf8');
   const extra = path.join(dir, '999_本地额外');
@@ -81,7 +69,9 @@ test('overwriteAllFromSeed：同名覆盖、补齐包内工作流、保留本地
   assert.ok(r.overwritten >= 1);
   const after = store.readAll();
   const afterDev = after.find((w) => w.label === '开发工作流');
-  assertPushMergePrompts(afterDev.stages.flatMap((s) => s.prompts));
+  assert.deepEqual(afterDev.stages.map((s) => s.label), DEV_STAGES);
+  const push = afterDev.stages.find((s) => s.label === 'Push分支').prompts.join('\n');
+  assert.ok(push.includes('push'), 'Push 阶段应恢复为默认内容');
   assert.ok(after.some((w) => w.label === '本地额外'), '本地额外工作流应保留');
 });
 
@@ -90,11 +80,14 @@ test('restoreFromSeed：用默认内容覆盖本地工作流并保留本地文�
   const store = createWorkflowStore({ dir, seedDir: SEED, logger: { warn() {} } });
   const wf = store.readAll().find((w) => w.label === '开发工作流');
   assert.ok(wf, '缺少开发工作流');
-  const pushStage = wf.stages.find((s) => s.label === 'Push当前分支');
+  const pushStage = wf.stages.find((s) => s.label === 'Push分支');
+  assert.ok(pushStage, '缺少 Push分支 阶段');
   const localFile = path.join(dir, wf.id, pushStage.id);
   fs.writeFileSync(localFile, '本地改动\n', 'utf8');
   const restored = store.restoreFromSeed(wf.id);
   assert.equal(restored.label, '开发工作流');
   const after = store.readAll().find((w) => w.label === '开发工作流');
-  assertPushMergePrompts(after.stages.flatMap((s) => s.prompts));
+  assert.deepEqual(after.stages.map((s) => s.label), DEV_STAGES);
+  const push = after.stages.find((s) => s.label === 'Push分支').prompts.join('\n');
+  assert.ok(push.includes('push'), 'Push 阶段应恢复为默认内容');
 });

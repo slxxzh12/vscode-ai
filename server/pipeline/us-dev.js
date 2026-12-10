@@ -422,7 +422,8 @@ export function createUsDev({
       const rev = Object.prototype.hasOwnProperty.call(revs, us) ? (revs[us] || '') : '';
       if (rev) state.revs[us] = rev;
       // 方案执行前门禁：检查 pregate.json（标记有效 + 必需 skill 已应用）；不合格则不执行并提交失败报告。
-      if (requireGate) {
+      // 可在「代码生成流水线」用「校验方案 JSON」开关关闭（默认开启）。
+      if (requireGate && cfg.gateCheck !== false) {
         const usDir = path.join(solutionDir, us);
         const gate = await validatePregate(usDir);
         if (!gate.ok) {

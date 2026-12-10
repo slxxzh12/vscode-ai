@@ -66,6 +66,7 @@ const docRunning = ref(false);
 const docError = ref('');
 const autoDev = ref(false);
 const autoMerge = ref(false);
+const gateCheck = ref(true);
 const watchOn = ref(false);
 const watchBusy = ref(false);
 const watchPending = ref(0);
@@ -181,10 +182,12 @@ async function loadAutoDev() {
     const cfg = await loadPipelineConfig();
     autoDev.value = cfg.autoDev;
     autoMerge.value = cfg.autoMerge;
+    gateCheck.value = cfg.gateCheck !== false;
     baseBranch.value = cfg.baseBranch || 'master';
   } catch {
     autoDev.value = false;
     autoMerge.value = false;
+    gateCheck.value = true;
   }
   await loadPrompt();
 }
@@ -255,7 +258,7 @@ async function toggleWatch() {
     watchOn.value = !!j.running;
     watchPending.value = Number(j.pending || 0);
     watchLastScan.value = Number(j.lastScanAt || 0);
-    if (j.config) { autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge; }
+    if (j.config) { autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge; gateCheck.value = j.config.gateCheck !== false; }
     docHint.value = watchOn.value ? t('codestat.docs.watch_started') : t('codestat.docs.watch_stopped');
   } catch (e: any) {
     docError.value = t('pipeline.config_failed');
@@ -289,6 +292,18 @@ function onAutoDevChange(e: Event) {
 }
 function onAutoMergeChange(e: Event) {
   void toggleAutoMerge((e.target as HTMLInputElement).checked);
+}
+async function toggleGateCheck(v: boolean) {
+  try {
+    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, gateCheck: v });
+    gateCheck.value = cfg.gateCheck !== false;
+  } catch {
+    gateCheck.value = !v;
+    docError.value = t('pipeline.config_failed');
+  }
+}
+function onGateCheckChange(e: Event) {
+  void toggleGateCheck((e.target as HTMLInputElement).checked);
 }
 function agentsHint(r: any): string {
   const a = r?.agents;
@@ -545,7 +560,12 @@ function remember(p: string) {
           <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
           <span>{{ $t('codestat.docs.auto_merge') }}</span>
         </label>
+        <label class="docchk autodev" :class="{ dim: !autoDev }">
+          <input type="checkbox" :checked="gateCheck" :disabled="!autoDev" @change="onGateCheckChange" />
+          <span>{{ $t('codestat.docs.gate_check') }}</span>
+        </label>
         <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
+        <div v-if="gateCheck" class="dochint">{{ $t('pipeline.gate_check_hint') }}</div>
         <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
         <div class="docrow branchrow">
           <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>

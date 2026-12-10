@@ -11,7 +11,7 @@ async function api(method: string, path: string, body?: unknown) {
   return data;
 }
 
-export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string }
+export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gateCheck?: boolean }
 
 export interface PipelinePrompt { template: string; isDefault: boolean }
 
