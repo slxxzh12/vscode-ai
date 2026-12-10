@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import { ElMessageBox } from 'element-plus';
+import { ElMessageBox, ElDialog } from 'element-plus';
 import { EMPTY_SNAPSHOT } from './types';
 import type { CollabApi } from './useCollab';
 import GroupChatView from './GroupChatView.vue';
@@ -95,6 +95,8 @@ interface RemoteUser { id: string; username: string; token: string; enabled: boo
 const users = ref<RemoteUser[]>([]);
 const newUserName = ref('');
 const newUserHours = ref(1);
+const addOpen = ref(false);
+const addMsg = ref('');
 const userMsg = ref('');
 function fmtExpiry(expiresAt: number): string {
   if (!expiresAt) return t('master.forever');
@@ -111,15 +113,21 @@ function userErr(code: string) { return USER_ERR[code] ? t(USER_ERR[code]) : cod
 async function loadUsers() {
   try { const r = await fetch('/api/remote/users').then((x) => x.json()); users.value = Array.isArray(r.items) ? r.items : []; } catch { /* ignore */ }
 }
+function openAddUser() {
+  addMsg.value = '';
+  newUserName.value = '';
+  addOpen.value = true;
+}
 async function addUser() {
-  userMsg.value = '';
+  addMsg.value = '';
   try {
     const hours = Math.min(24, Math.max(1, Math.round(Number(newUserHours.value) || 1)));
     const r = await fetch('/api/remote/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUserName.value, hours }) }).then((x) => x.json());
-    if (r.error) { userMsg.value = userErr(r.error); return; }
+    if (r.error) { addMsg.value = userErr(r.error); return; }
     newUserName.value = '';
+    addOpen.value = false;
     await loadUsers();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
+  } catch (e) { addMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
 }
 async function toggleUser(u: RemoteUser) {
   userMsg.value = '';
@@ -269,16 +277,25 @@ onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTim
             </div>
           </div>
           <div class="addrow">
-            <input v-model="newUserName" :placeholder="$t('remote.username')" @keyup.enter="addUser" />
-            <label class="uhourslbl">
-              <span>{{ $t('remote.users_hours') }}</span>
-              <input v-model.number="newUserHours" type="number" min="1" max="24" class="uhours" />
-            </label>
-            <button class="mini" @click="addUser">{{ $t('remote.add_user') }}</button>
+            <button class="mini" @click="openAddUser">＋ {{ $t('remote.add_user') }}</button>
           </div>
-          <div class="cfghint">{{ $t('remote.users_hours_hint') }}</div>
           <div v-if="userMsg" class="cfghint">{{ userMsg }}</div>
         </div>
+
+        <ElDialog v-model="addOpen" :title="$t('remote.add_user')" width="380px" append-to-body>
+          <div class="addform">
+            <label class="addlbl">{{ $t('remote.username') }}</label>
+            <input v-model="newUserName" :placeholder="$t('remote.username')" class="addinput" @keyup.enter="addUser" />
+            <label class="addlbl">{{ $t('remote.users_hours') }}</label>
+            <input v-model.number="newUserHours" type="number" min="1" max="24" class="addinput" />
+            <div class="cfghint">{{ $t('remote.users_hours_hint') }}</div>
+            <div v-if="addMsg" class="err">{{ addMsg }}</div>
+          </div>
+          <template #footer>
+            <button class="mini" @click="addOpen = false">{{ $t('common.cancel') }}</button>
+            <button class="mini primary" @click="addUser">{{ $t('common.ok') }}</button>
+          </template>
+        </ElDialog>
 
       </div>
 
@@ -366,6 +383,9 @@ h4 { color: var(--tx2); text-transform: uppercase; font-size: 11px; margin: 14px
 .empty { color: var(--tx6); padding: 6px 2px; font-size: 12px; }
 .addrow { display: flex; gap: 6px; margin: 6px 0; }
 .addrow input { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 5px 8px; box-sizing: border-box; flex: 1; min-width: 0; }
+.addform { display: flex; flex-direction: column; gap: 6px; }
+.addlbl { font-size: 12px; color: var(--tx3); }
+.addinput { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 6px 8px; box-sizing: border-box; }
 .cfgrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--tx2); margin: 6px 0; }
 .cfghint { color: var(--tx6); font-size: 11px; margin: 2px 0; }
 .rowline { display: flex; align-items: center; gap: 6px; padding: 4px 2px; border-bottom: 1px solid var(--bd2); font-size: 13px; color: var(--tx); }
