@@ -1,0 +1,15 @@
+{
+  "us": "F0014-流水线路径分层/US000018-20261207-流水线文档仓与代码仓路径分层",
+  "status": "failed",
+  "reason": "gate_skills_missing:brainstorming,plan-ceo-review,plan-eng-review",
+  "checkedAt": "2026-12-10T07:04:56.746Z",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review"
+  ],
+  "appliedSkills": [],
+  "planHashExpected": "5cbefd8a93d5a1cccfc02a20361c1777f6c2f5eae164f8520faf030d94d96707",
+  "planHashComputed": "5cbefd8a93d5a1cccfc02a20361c1777f6c2f5eae164f8520faf030d94d96707",
+  "message": "required skill not applied; plan not executed"
+}
