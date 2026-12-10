@@ -123,6 +123,25 @@ async function runClean() {
       <span v-else-if="dc.phase.value === 'cleaning'" class="progress">{{ $t('diskclean.cleaning_progress', { removed: dc.result.value?.removed || 0, total: dc.result.value?.total ?? scanTotalFiles, size: formatBytes(dc.result.value?.bytes || 0) }) }}</span>
     </div>
 
+    <div v-if="dc.phase.value === 'scanning'" class="scanprog">
+      <el-progress :percentage="dc.progressPct.value" :stroke-width="8" :striped="true" :striped-flow="dc.progressPct.value < 100" />
+      <div class="scanline">
+        <RunningSpinner />
+        <span class="scanpath" :title="dc.scan.value?.currentPath || ''">{{ dc.scan.value?.currentPath || $t('diskclean.scan_initializing') }}</span>
+      </div>
+      <div class="scanmeta">
+        <span>{{ $t('diskclean.scan_files', { files: dc.scan.value?.runningFiles || 0, size: formatBytes(dc.scan.value?.runningBytes || 0) }) }}</span>
+        <span>{{ $t('diskclean.scan_elapsed', { sec: dc.elapsedSec.value }) }}</span>
+      </div>
+      <div v-if="dc.maybeStuck.value" class="warnbox scanstuck">
+        <span>{{ $t('diskclean.scan_maybe_stuck', { sec: dc.idleSec.value }) }}</span>
+        <button class="btn" @click="dc.cancelAnalyze()">{{ $t('diskclean.cancel_analyze') }}</button>
+      </div>
+      <div v-else class="scanacts">
+        <button class="btn" @click="dc.cancelAnalyze()">{{ $t('diskclean.cancel_analyze') }}</button>
+      </div>
+    </div>
+
     <div v-if="errorText" class="err">{{ errorText }}</div>
 
     <div class="groups">
@@ -266,6 +285,12 @@ async function runClean() {
 .btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
 .btn:disabled { opacity: .5; cursor: default; }
 .progress { font-size: 12px; color: var(--tx3); }
+.scanprog { display: flex; flex-direction: column; gap: 8px; max-width: 1000px; margin-top: 4px; }
+.scanline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scanpath { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--tx2); }
+.scanmeta { display: flex; gap: 14px; font-size: 12px; color: var(--tx3); }
+.scanstuck { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.scanacts { display: flex; justify-content: flex-end; }
 .progress-line { display: flex; align-items: center; gap: 8px; }
 .path { word-break: break-all; font-family: ui-monospace, Consolas, monospace; }
 .err { color: var(--err); font-size: 12px; }

@@ -5,6 +5,11 @@ import type { DiskCleanResult, DiskScan, DiskSettings } from './types';
 export type DiskPhase = 'idle' | 'scanning' | 'ready' | 'cleaning' | 'done' | 'error';
 
 const LAST_KEY = 'devflow-disk-clean-last';
+// 轮询间隔 / 视觉心跳 / 卡住判定阈值（可集中调）。
+const POLL_MS = 500;
+const TICK_MS = 1000;
+const STALL_MS = 11_000;
+
 const phase = ref<DiskPhase>('idle');
 const error = ref('');
 const scan = ref<DiskScan | null>(null);
@@ -14,19 +19,45 @@ const permanent = ref(false);
 const settings = ref<DiskSettings>({ exclusions: { dirs: [], patterns: [] }, customDirs: [] });
 const result = ref<DiskCleanResult | null>(null);
 const history = ref<any[]>([]);
+const nowTick = ref(Date.now());
 let timer: ReturnType<typeof setTimeout> | null = null;
+let tickTimer: ReturnType<typeof setInterval> | null = null;
 let stopped = false;
+
+function stopTick() {
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+}
+function startTick() {
+  if (tickTimer) return;
+  nowTick.value = Date.now();
+  tickTimer = setInterval(() => { nowTick.value = Date.now(); }, TICK_MS);
+}
 
 export function useDiskClean() {
   const busy = computed(() => phase.value === 'scanning' || phase.value === 'cleaning');
   const totals = computed(() => selectionTotals(scan.value?.categories || [], selected.value));
   const canClean = computed(() => phase.value === 'ready' && totals.value.count > 0);
 
+  // —— 扫描进度（每秒刷新）——
+  const totalCats = computed(() => scan.value?.categories?.length || 0);
+  const doneCats = computed(() => (scan.value?.categories || []).filter((c) => c.status === 'done' || c.status === 'error').length);
+  const progressPct = computed(() => (totalCats.value ? Math.floor((doneCats.value / totalCats.value) * 100) : 100));
+  const elapsedSec = computed(() => {
+    const s = scan.value?.startedAt;
+    return s ? Math.max(0, Math.floor((nowTick.value - s) / 1000)) : 0;
+  });
+  const idleSec = computed(() => {
+    const lp = scan.value?.lastProgressAt || scan.value?.startedAt;
+    return lp ? Math.max(0, Math.floor((nowTick.value - lp) / 1000)) : 0;
+  });
+  const maybeStuck = computed(() => phase.value === 'scanning' && idleSec.value >= Math.floor(STALL_MS / 1000));
+
   function stopPolling() {
     stopped = true;
     if (timer) { clearTimeout(timer); timer = null; }
+    stopTick();
   }
-  onBeforeUnmount(stopPolling);
+  onBeforeUnmount(() => { stopPolling(); });
 
   function saveLast() {
     try {
@@ -83,6 +114,7 @@ export function useDiskClean() {
     phase.value = 'scanning';
     error.value = '';
     result.value = null;
+    startTick();
     try {
       const { scanId } = await api<{ scanId: string }>('/api/disk-clean/scan', { method: 'POST', body: '{}' });
       const poll = async () => {
@@ -96,17 +128,31 @@ export function useDiskClean() {
             confirmed.value = new Set();
           }
           const done = task.categories.filter((c) => c.status === 'done' || c.status === 'error');
-          if (done.length === task.categories.length) { phase.value = 'ready'; saveLast(); return; }
+          if (done.length === task.categories.length) { phase.value = 'ready'; stopTick(); saveLast(); return; }
         } catch (e: any) {
-          if (String(e?.message || '') === 'scan_expired') { error.value = 'scan_expired'; phase.value = 'error'; return; }
+          if (String(e?.message || '') === 'scan_expired') { error.value = 'scan_expired'; phase.value = 'error'; stopTick(); return; }
           throw e;
         }
-        timer = setTimeout(poll, 500);
+        timer = setTimeout(poll, POLL_MS);
       };
       await poll();
     } catch (e: any) {
       error.value = String(e?.message || e);
       phase.value = 'error';
+      stopTick();
+    }
+  }
+
+  // 取消扫描：调 cancel 接口终止 Worker，复位到可再次分析。
+  async function cancelAnalyze() {
+    const s = scan.value;
+    stopPolling();
+    phase.value = 'idle';
+    error.value = '';
+    scan.value = null;
+    result.value = null;
+    if (s?.id) {
+      try { await api(`/api/disk-clean/scan/${s.id}/cancel`, { method: 'POST', body: '{}' }); } catch { /* ignore */ }
     }
   }
 
@@ -147,7 +193,7 @@ export function useDiskClean() {
         if (stopped) return;
         const st = await api<DiskCleanResult>(`/api/disk-clean/clean/${jobId}`);
         result.value = st;
-        if (st.status === 'running') { timer = setTimeout(poll, 500); return; }
+        if (st.status === 'running') { timer = setTimeout(poll, POLL_MS); return; }
         phase.value = 'done';
         saveLast();
       };
@@ -170,5 +216,7 @@ export function useDiskClean() {
   return {
     phase, error, scan, selected, confirmed, permanent, settings, result, history,
     busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, saveSettings, restoreLast,
+    // 进度（每秒刷新）
+    nowTick, totalCats, doneCats, progressPct, elapsedSec, idleSec, maybeStuck, cancelAnalyze,
   };
 }

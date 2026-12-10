@@ -97,6 +97,12 @@ export function createDiskCleanMount({
       sendJson(res, 200, task);
       return;
     }
+    if (head === 'scan' && seg.length === 3 && seg[2] === 'cancel' && req.method === 'POST') {
+      const ok = typeof scanner.stop === 'function' ? scanner.stop(seg[1]) : false;
+      if (!ok) { sendJson(res, 410, { error: 'scan_expired' }); return; }
+      sendJson(res, 200, { cancelled: true });
+      return;
+    }
 
     if (head === 'clean' && seg.length === 1 && req.method === 'POST') {
       const scan = scanner.get(String(body.scanId || ''));

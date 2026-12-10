@@ -20,6 +20,13 @@ export interface DiskScan {
   id: string;
   startedAt: number;
   categories: DiskCategory[];
+  currentPath?: string | null;
+  currentCategoryId?: string | null;
+  runningFiles?: number;
+  runningBytes?: number;
+  lastProgressAt?: number | null;
+  updatedAt?: number;
+  cancelled?: boolean;
 }
 
 export interface DiskSettings {

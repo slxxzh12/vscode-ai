@@ -54,7 +54,9 @@ export function createDiskCleanScanner({
   function purge() {
     const t = now();
     for (const [id, task] of tasks) {
-      if (t - task.startedAt > ttlMs) {
+      // 正在扫描（有 scanning 分类、未取消）的长任务不参与 TTL 回收，避免被中途清掉。
+      const running = !task.cancelled && task.categories.some((c) => c.status === 'scanning');
+      if (!running && t - task.startedAt > ttlMs) {
         tasks.delete(id);
         stopWorker(id);
       }
@@ -69,7 +71,11 @@ export function createDiskCleanScanner({
       ...c, status: 'pending', bytes: 0, files: 0, truncated: false, error: null,
     }));
     const scanId = crypto.randomUUID();
-    const task = { id: scanId, startedAt: now(), customDirs: dirs, exclusions: settings.exclusions, categories: cats };
+    const task = {
+      id: scanId, startedAt: now(), customDirs: dirs, exclusions: settings.exclusions, categories: cats,
+      cancelled: false, currentPath: null, currentCategoryId: null,
+      runningFiles: 0, runningBytes: 0, lastProgressAt: null, updatedAt: now(),
+    };
     tasks.set(scanId, task);
     void begin(scanId, task);
     return { scanId };
@@ -98,12 +104,27 @@ export function createDiskCleanScanner({
 
     worker.on?.('message', (msg) => {
       const cur = tasks.get(scanId);
-      if (!cur || !msg || typeof msg !== 'object') return;
+      if (!cur || !msg || typeof msg !== 'object' || cur.cancelled) return;
       if (msg.type === 'done') { stopWorker(scanId); return; }
+      if (msg.type === 'progress') {
+        let doneFiles = 0;
+        let doneBytes = 0;
+        for (const c of cur.categories) {
+          if (c.status === 'done') { doneFiles += Number(c.files) || 0; doneBytes += Number(c.bytes) || 0; }
+        }
+        cur.currentPath = String(msg.path || '');
+        cur.currentCategoryId = String(msg.id || '');
+        cur.runningFiles = doneFiles + (Number(msg.files) || 0);
+        cur.runningBytes = doneBytes + (Number(msg.bytes) || 0);
+        cur.lastProgressAt = now();
+        cur.updatedAt = now();
+        return;
+      }
       const cat = cur.categories.find((c) => c.id === msg.id);
       if (!cat) return;
       if (msg.type === 'category-start') {
         cat.status = 'scanning';
+        cur.currentCategoryId = String(msg.id || '');
       } else if (msg.type === 'category-done') {
         cat.bytes = Number(msg.bytes) || 0;
         cat.files = Number(msg.files) || 0;
@@ -115,7 +136,7 @@ export function createDiskCleanScanner({
     worker.on?.('error', (e) => {
       const cur = tasks.get(scanId);
       const msg = String((e && e.message) || e);
-      if (cur) {
+      if (cur && !cur.cancelled) {
         for (const cat of cur.categories) {
           if (cat.status === 'pending' || cat.status === 'scanning') { cat.status = 'error'; cat.error = msg; }
         }
@@ -124,11 +145,24 @@ export function createDiskCleanScanner({
     });
     worker.on?.('exit', () => {
       const cur = tasks.get(scanId);
-      if (!cur) return;
+      if (!cur || cur.cancelled) return;
       for (const cat of cur.categories) {
         if (cat.status === 'pending' || cat.status === 'scanning') { cat.status = 'error'; cat.error = cat.error || 'worker_exit'; }
       }
     });
+  }
+
+  // 取消：先置 cancelled（供 exit/消息处理器识别，避免被覆盖成 worker_exit），未完成分类标 cancelled，再终止 Worker。
+  function stop(scanId) {
+    const task = tasks.get(scanId);
+    if (!task) return false;
+    task.cancelled = true;
+    task.updatedAt = now();
+    for (const cat of task.categories) {
+      if (cat.status === 'pending' || cat.status === 'scanning') { cat.status = 'error'; cat.error = 'cancelled'; }
+    }
+    stopWorker(scanId);
+    return true;
   }
 
   function get(scanId) {
@@ -136,5 +170,5 @@ export function createDiskCleanScanner({
     return tasks.get(scanId) || null;
   }
 
-  return { start, get };
+  return { start, get, stop };
 }

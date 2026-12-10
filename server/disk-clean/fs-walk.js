@@ -19,7 +19,7 @@ function ageCutoff(minAgeDays, now) {
   return minAgeDays > 0 ? now - minAgeDays * 86400000 : 0;
 }
 
-export function measureDir(dir, { minAgeDays = 0, recursive = true, maxFiles = MAX_FILES, maxMs = MAX_MS, skip = null } = {}) {
+export function measureDir(dir, { minAgeDays = 0, recursive = true, maxFiles = MAX_FILES, maxMs = MAX_MS, skip = null, onProgress = null } = {}) {
   const started = Date.now();
   const cutoff = ageCutoff(minAgeDays, started);
   let files = 0;
@@ -43,6 +43,7 @@ export function measureDir(dir, { minAgeDays = 0, recursive = true, maxFiles = M
         if (cutoff && st.mtimeMs > cutoff) continue;
         files += 1;
         bytes += st.size;
+        if (typeof onProgress === 'function') onProgress(full, files, bytes);
       }
     }
   }
@@ -51,11 +52,12 @@ export function measureDir(dir, { minAgeDays = 0, recursive = true, maxFiles = M
   return { bytes, files, truncated };
 }
 
-export function listEntries(dir, { patterns = [], minAgeDays = 0, maxFiles = MAX_FILES, skip = null } = {}) {
+export function listEntries(dir, { patterns = [], minAgeDays = 0, maxFiles = MAX_FILES, skip = null, onProgress = null } = {}) {
   const cutoff = ageCutoff(minAgeDays, Date.now());
   const regs = patterns.map(globToRegExp);
   const entries = [];
   let truncated = false;
+  let bytes = 0;
   let list;
   try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return { entries, truncated }; }
   for (const e of list) {
@@ -67,7 +69,10 @@ export function listEntries(dir, { patterns = [], minAgeDays = 0, maxFiles = MAX
     try { st = fs.lstatSync(full); } catch { continue; }
     if (regs.length && !regs.some((r) => r.test(e.name))) continue;
     if (cutoff && st.mtimeMs > cutoff) continue;
-    entries.push({ path: full, size: st.isFile() ? st.size : 0, isDir: st.isDirectory() });
+    const size = st.isFile() ? st.size : 0;
+    entries.push({ path: full, size, isDir: st.isDirectory() });
+    bytes += size;
+    if (typeof onProgress === 'function') onProgress(full, entries.length, bytes);
   }
   return { entries, truncated };
 }
