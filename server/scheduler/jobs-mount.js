@@ -18,6 +18,9 @@ const readBody = (req, limit = 1024 * 1024) => new Promise((resolve, reject) => 
 
 export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, store = null }) {
   const isMaster = () => role === 'master';
+  const PAGE_SIZES = [50, 100, 200, 1000];
+  const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
+  const normPageSize = (v) => { const n = Math.trunc(Number(v)); return PAGE_SIZES.includes(n) ? n : 50; };
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -29,7 +32,11 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const groupName = url.searchParams.get('groupName');
         const categoryRaw = url.searchParams.get('category');
         const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
-        const limit = Number(url.searchParams.get('limit')) || 500;
+        // 兼容旧调用（如按任务取最近若干条）：显式传 limit 即按 limit 取第一页；否则用 page/pageSize 标准分页
+        const limitRaw = url.searchParams.get('limit');
+        const pageSize = limitRaw !== null
+          ? Math.max(1, Math.min(5000, Number(limitRaw) || 50))
+          : normPageSize(url.searchParams.get('pageSize'));
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
@@ -37,10 +44,15 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           groupName: groupName || null,
           category,
         };
-        const jobs = await queue.listJobs({ ...filters, limit });
+        const summary = await queue.summary(filters);
+        const maxPage = Math.max(1, Math.ceil((summary.total || 0) / pageSize));
+        const page = Math.min(normPage(url.searchParams.get('page')), maxPage);
+        const offset = (page - 1) * pageSize;
+        const jobs = await queue.listJobs({ ...filters, limit: pageSize, offset });
         return sendJson(res, 200, {
-          jobs, summary: await queue.summary(filters), partitions: await queue.partitionStats(),
+          jobs, summary, partitions: await queue.partitionStats(),
           topic: queue.topic, partitionCount: await queue.partitionCount(),
+          total: summary.total || 0, page, pageSize,
         });
       }
       if (p === '/api/scheduler/jobs/off-peak-stats' && req.method === 'GET') {

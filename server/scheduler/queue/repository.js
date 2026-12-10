@@ -63,10 +63,10 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return rows[0] || null;
   }
 
-  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, limit = 500 } = {}) {
+  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, limit = 500, offset = 0 } = {}) {
     const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId, category });
-    const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ?`;
-    params.push(Math.max(1, Math.min(5000, Number(limit) || 500)));
+    const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ? OFFSET ?`;
+    params.push(Math.max(1, Math.min(5000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
     return driver.query(sql, params);
   }
 

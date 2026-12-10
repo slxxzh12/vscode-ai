@@ -26,6 +26,9 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
     nextRunAt: engine.nextRunAtOf(task.id),
     recentJobs: await queue.listJobs({ taskIds: [task.id], limit: 10 }),
   });
+  const PAGE_SIZES = [50, 100, 200, 1000];
+  const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
+  const normPageSize = (v) => { const n = Math.trunc(Number(v)); return PAGE_SIZES.includes(n) ? n : 50; };
   const savePrompt = async (task, meta) => {
     if (!task || task.type !== 'ai' || task.ai?.source !== 'prompt') return;
     const prompt = store.promptTextOf ? store.promptTextOf(task) : String(task.ai.prompt || '');
@@ -37,7 +40,20 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
     const p = url.pathname;
     try {
       if (p === '/api/scheduler/tasks' && req.method === 'GET') {
-        return sendJson(res, 200, { tasks: await Promise.all(store.listTasks().map(withNext)), serverTime: Date.now() });
+        const filter = String(url.searchParams.get('filter') || 'all');
+        const pageSize = normPageSize(url.searchParams.get('pageSize'));
+        let all = store.listTasks();
+        if (filter === 'once') all = all.filter((t) => !!t.once);
+        else if (filter === 'recurring') all = all.filter((t) => !t.once);
+        const total = all.length;
+        const maxPage = Math.max(1, Math.ceil(total / pageSize));
+        const page = Math.min(normPage(url.searchParams.get('page')), maxPage);
+        const start = (page - 1) * pageSize;
+        const pageTasks = all.slice(start, start + pageSize);
+        return sendJson(res, 200, {
+          tasks: await Promise.all(pageTasks.map(withNext)),
+          total, page, pageSize, serverTime: Date.now(),
+        });
       }
       if (p === '/api/scheduler/tasks' && req.method === 'POST') {
         const meta = operatorOf(req);

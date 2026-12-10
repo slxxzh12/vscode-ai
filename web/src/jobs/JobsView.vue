@@ -7,6 +7,7 @@ import { jobStatusLabel, periodLabel, periodTagType } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import JobQueueIcon from './JobQueueIcon.vue';
+import Pager from '../components/Pager.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
 import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
 
@@ -114,6 +115,7 @@ async function cleanup() {
 }
 function applyFilters() {
   jobs.state.partition = null;
+  jobs.state.page = 1;
   void jobs.refresh();
 }
 async function savePartitions() {
@@ -358,6 +360,11 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
       </el-table>
     </div>
+    <Pager
+      v-if="jobs.state.total > 0"
+      :total="jobs.state.total" :page="jobs.state.page" :page-size="jobs.state.pageSize"
+      @update:page="jobs.goPage($event)" @update:page-size="jobs.setPageSize($event)"
+    />
     <aside v-if="detail" class="job-drawer">
       <button class="close" @click="detail = null">×</button>
       <h3>{{ $t('jobs.detail.title') }}</h3>

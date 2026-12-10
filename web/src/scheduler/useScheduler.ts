@@ -39,6 +39,10 @@ export function useScheduler(terminal?: TerminalLike) {
     tasks: [] as TaskView[],
     summary: { total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 } as SchedulerSummary,
     aiCommands: [] as AiCommandInfo[],
+    taskTotal: 0,
+    taskPage: 1,
+    taskPageSize: 50,
+    taskFilter: 'all' as 'all' | 'once' | 'recurring',
     loading: false,
     error: '',
   });
@@ -46,8 +50,15 @@ export function useScheduler(terminal?: TerminalLike) {
   async function refresh() {
     state.loading = true;
     try {
-      const d = await api('GET', '/api/scheduler/tasks');
+      const q = new URLSearchParams();
+      q.set('page', String(state.taskPage));
+      q.set('pageSize', String(state.taskPageSize));
+      q.set('filter', state.taskFilter);
+      const d = await api('GET', `/api/scheduler/tasks?${q}`);
       state.tasks = d.tasks || [];
+      state.taskTotal = typeof d.total === 'number' ? d.total : state.tasks.length;
+      if (typeof d.page === 'number') state.taskPage = d.page;
+      if (typeof d.pageSize === 'number') state.taskPageSize = d.pageSize;
       void loadSummary();
       state.error = '';
     } catch (e: any) {
@@ -56,6 +67,9 @@ export function useScheduler(terminal?: TerminalLike) {
       state.loading = false;
     }
   }
+  function goTaskPage(page: number) { state.taskPage = Math.max(1, Math.trunc(Number(page)) || 1); return refresh(); }
+  function setTaskPageSize(size: number) { state.taskPageSize = size; state.taskPage = 1; return refresh(); }
+  function setTaskFilter(filter: 'all' | 'once' | 'recurring') { state.taskFilter = filter; state.taskPage = 1; return refresh(); }
   async function createTask(input: unknown) {
     const d = await api('POST', '/api/scheduler/tasks', input);
     await refresh();
@@ -138,5 +152,5 @@ export function useScheduler(terminal?: TerminalLike) {
     unsubs.push(terminal.on(SchedulerS2C.SCHED_RUN_END, onAny));
   }
 
-  return { state, refresh, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
+  return { state, refresh, goTaskPage, setTaskPageSize, setTaskFilter, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
 }

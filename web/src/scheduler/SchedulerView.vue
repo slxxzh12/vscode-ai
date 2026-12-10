@@ -11,6 +11,7 @@ import { t } from '../i18n';
 import { pickErrorText } from '../pickFolder';
 import CodeEditor from '../components/CodeEditor.vue';
 import RunningSpinner from '../components/RunningSpinner.vue';
+import Pager from '../components/Pager.vue';
 import CleanupDialog from './CleanupDialog.vue';
 import { SCHED_QUEUE_TOPIC } from '@devflow/shared/scheduler';
 import { renderRemoteMarkdown } from '../markdown';
@@ -38,13 +39,8 @@ watch(pendingSchedulerOpen, (v) => {
   mainTab.value = 'jobs';
   clearSchedulerOpen();
 }, { immediate: true });
-const taskFilter = ref<'all' | 'once' | 'recurring'>('all');
 const cleanupOpen = ref(false);
-const filteredTasks = computed(() => state.tasks.filter((t) => {
-  if (taskFilter.value === 'once') return !!t.once;
-  if (taskFilter.value === 'recurring') return !t.once;
-  return true;
-}));
+const filteredTasks = computed(() => state.tasks);
 
 function emptyForm() {
   return {
@@ -598,7 +594,7 @@ onBeforeUnmount(() => {
       <span class="title">{{ $t('sched.title') }}</span>
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
-      <select v-model="taskFilter" class="task-filter" :title="$t('sched.filter.label')">
+      <select v-model="state.taskFilter" class="task-filter" :title="$t('sched.filter.label')" @change="sched.setTaskFilter(state.taskFilter)">
         <option value="all">{{ $t('sched.filter.all') }}</option>
         <option value="once">{{ $t('sched.filter.once') }}</option>
         <option value="recurring">{{ $t('sched.filter.recurring') }}</option>
@@ -634,13 +630,13 @@ onBeforeUnmount(() => {
           <span class="lh-hist">{{ $t('sched.recent_n', { n: RECENT_N }) }}</span>
           <span class="lh-acts">{{ $t('sched.col.actions') }}</span>
         </div>
-        <div v-if="!state.tasks.length" class="blank">
+        <div v-if="!state.tasks.length && state.taskFilter === 'all'" class="blank">
           <div class="blank-icon">📅</div>
           <div class="blank-title">{{ $t('sched.empty.title') }}</div>
           <div class="blank-hint">{{ $t('sched.empty.hint') }}</div>
           <button @click.stop="openCreate">{{ $t('sched.empty.create') }}</button>
         </div>
-        <div v-else-if="!filteredTasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
+        <div v-else-if="!state.tasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
         <div v-for="t in filteredTasks" :key="t.id" class="row" @click="openDetail(t)">
           <div class="rowmain">
             <div class="name">
@@ -675,6 +671,11 @@ onBeforeUnmount(() => {
             <button @click.stop="remove(t)">{{ $t('sched.delete') }}</button>
           </div>
         </div>
+        <Pager
+          v-if="state.taskTotal > 0"
+          :total="state.taskTotal" :page="state.taskPage" :page-size="state.taskPageSize"
+          @update:page="sched.goTaskPage($event)" @update:page-size="sched.setTaskPageSize($event)"
+        />
       </div>
     </div>
       <JobsView v-else :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" />

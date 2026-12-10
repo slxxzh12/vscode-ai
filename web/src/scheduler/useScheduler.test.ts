@@ -6,7 +6,7 @@ beforeEach(() => {
   calls.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
     calls.push({ url, method: init.method || 'GET' });
-    if (url === '/api/scheduler/tasks' && (init.method || 'GET') === 'GET') {
+    if (url.startsWith('/api/scheduler/tasks?') && (init.method || 'GET') === 'GET') {
       return { ok: true, text: async () => JSON.stringify({ tasks: [{ id: 't1', name: 'a' }] }) } as any;
     }
     if (url === '/api/scheduler/summary') {

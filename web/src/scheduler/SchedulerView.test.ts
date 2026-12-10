@@ -10,7 +10,7 @@ function ok(data: unknown) { return { ok: true, text: async () => JSON.stringify
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/api/scheduler/tasks') return ok({ tasks: [{ id: 't1', name: 'scan', enabled: true, type: 'shell', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } }] });
+    if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [{ id: 't1', name: 'scan', enabled: true, type: 'shell', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } }] });
     if (url === '/api/scheduler/summary') return ok({ total: 5, success: 2, failed: 1, running: 0, queued: 1, pending: 1 });
     if (String(url).startsWith('/api/scheduler/jobs?')) return ok({ jobs: [] });
     return ok({});
@@ -30,7 +30,7 @@ describe('SchedulerView', () => {
 
   it('没有任务时显示空白提示，可直接新建', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/scheduler/tasks') return ok({ tasks: [] });
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });
       if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
       return ok({});
     }));
@@ -46,7 +46,7 @@ describe('SchedulerView', () => {
 
   it('类型支持普通命令、AI 命令和更新文档，普通命令提示会交给 AI', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/scheduler/tasks') return ok({ tasks: [] });
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });
       if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
       return ok({});
     }));
@@ -68,7 +68,7 @@ describe('SchedulerView', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
       const method = init.method || 'GET';
       calls.push({ url, method, body: init.body ? JSON.parse(init.body) : undefined });
-      if (url === '/api/scheduler/tasks' && method === 'GET') return ok({ tasks: [] });
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url) && method === 'GET') return ok({ tasks: [] });
       if (url === '/api/scheduler/tasks' && method === 'POST') {
         return ok({ task: { id: 't1', name: 'x', type: 'ai', ai: { source: 'prompt', prompt: 'hello' }, schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } } } });
       }
@@ -95,7 +95,7 @@ describe('SchedulerView', () => {
 
   it('编辑 AI 任务可按提示词 ID 或 Hash 加载对应版本', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/scheduler/tasks') return ok({ tasks: [{ id: 't1', name: 'ai', enabled: true, type: 'ai', ai: { source: 'prompt', prompt: 'current' }, promptHash: 'h2', schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } } }] });
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [{ id: 't1', name: 'ai', enabled: true, type: 'ai', ai: { source: 'prompt', prompt: 'current' }, promptHash: 'h2', schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } } }] });
       if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
       if (String(url).startsWith('/api/scheduler/tasks/t1/prompts')) return ok({
         prompts: [

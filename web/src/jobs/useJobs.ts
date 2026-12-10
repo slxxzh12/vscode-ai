@@ -34,6 +34,7 @@ export function useJobs() {
     recordRetentionDays: 30, onceRetentionDays: 15, role: 'master',
     status: null as number | null, partition: null as number | null, taskId: '',
     category: 'all',
+    page: 1, pageSize: 50, total: 0,
     periodStats: { ...EMPTY_PERIOD_STATS } as PeriodStats,
     loading: false, error: '',
   });
@@ -45,16 +46,23 @@ export function useJobs() {
       if (state.partition !== null) q.set('partition', String(state.partition));
       if (state.taskId.trim()) q.set('taskId', state.taskId.trim());
       if (state.category !== 'all') q.set('category', state.category);
+      q.set('page', String(state.page));
+      q.set('pageSize', String(state.pageSize));
       const d = await api('GET', `/api/scheduler/jobs?${q}`);
       state.jobs = d.jobs || [];
       state.summary = { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0, ...(d.summary || {}) };
       state.partitions = d.partitions || [];
       state.partitionCount = d.partitionCount || 16;
       state.topic = d.topic || 'scheduler.jobs';
+      state.total = typeof d.total === 'number' ? d.total : state.jobs.length;
+      if (typeof d.page === 'number') state.page = d.page;
+      if (typeof d.pageSize === 'number') state.pageSize = d.pageSize;
       state.error = '';
     } catch (e: any) { state.error = String(e?.message || e); }
     finally { state.loading = false; }
   }
+  function goPage(page: number) { state.page = Math.max(1, Math.trunc(Number(page)) || 1); return refresh(); }
+  function setPageSize(size: number) { state.pageSize = size; state.page = 1; return refresh(); }
   async function loadPeriodStats() {
     try {
       const d = await api('GET', '/api/scheduler/jobs/off-peak-stats');
@@ -63,7 +71,7 @@ export function useJobs() {
   }
   const action = (name: string) => (id: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/${name}`);
   return {
-    state, refresh, loadPeriodStats,
+    state, refresh, goPage, setPageSize, loadPeriodStats,
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'), retry: action('retry'),
     reclassify: () => api('POST', '/api/scheduler/jobs/reclassify'),
     cleanup: (opts?: { days?: number; all?: boolean; partitionId?: number }) => api('POST', '/api/scheduler/jobs/cleanup', opts || {}),
