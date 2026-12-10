@@ -26,16 +26,17 @@ test('seed 配置：robot 开发工作流覆盖 读取→编码→自验证→�
   assert.deepEqual(w.stages.map((s) => s.label), ['读取需求与方案', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并']);
 });
 
-test('seed 配置：需求工作流首阶段为「需求与方案」', () => {
+test('seed 配置：需求工作流首阶段为「基础环境检查」', () => {
   const dev = seedWorkflows().find((w) => w.label === '需求工作流');
   assert.ok(dev, '缺少需求工作流');
   const first = dev.stages[0];
-  assert.equal(first.label, '需求与方案');
+  assert.equal(first.label, '基础环境检查');
   assert.equal(first.group, '');
   assert.equal(first.prompts.length, 1);
   for (const token of ['基础环境检查', 'knowledge', 'memory', 'version', 'AGENTS.md']) {
     assert.ok(first.prompts[0].includes(token), `提示词缺少 ${token}`);
   }
+  assert.deepEqual(dev.stages.map((s) => s.label), ['基础环境检查', '需求拆解', '需求Review', '架构评审', '编写方案', '方案提交门禁']);
 });
 
 test('seed 配置：开发工作流拆分为 编码→审查→测试→验证→定位→提交→推送→README→合并→更新→构建→定位', () => {

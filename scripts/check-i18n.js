@@ -7,6 +7,8 @@ const ROOT = path.resolve(__dirname, '..');
 const HAN = /[\u4e00-\u9fff]/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-portable', 'env', '.git']);
 const SKIP_FILE = /\.test\.|\.d\.ts$/;
+// 排除 AI 指令文本（发给模型的 prompt / 默认工作流名），不是用户可见 UI 文案
+const SKIP_PATH = /[\\/]server[\\/]pipeline[\\/](us-runner|us-config|req-dev)\.js$/;
 // 明确排除：日志行（不属于用户可见文案）
 const LOG_LINE = /\b(console\.|logger\.|log\.(info|warn|error|debug))\b/;
 
@@ -15,7 +17,7 @@ function walk(dir, out = []) {
     if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) walk(full, out);
-    else if (/\.(js|ts|vue)$/.test(e.name) && !SKIP_FILE.test(e.name)) out.push(full);
+    else if (/\.(js|ts|vue)$/.test(e.name) && !SKIP_FILE.test(e.name) && !SKIP_PATH.test(full)) out.push(full);
   }
   return out;
 }

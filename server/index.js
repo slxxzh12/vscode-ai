@@ -19,6 +19,7 @@ import { createCodeGroups } from './code-groups.js';
 import { createCodePrefs } from './code-prefs.js';
 import { createDocUpdateStore, selectedDocDirs } from './doc-update-store.js';
 import { createUsDev } from './pipeline/us-dev.js';
+import { createReqDev } from './pipeline/req-dev.js';
 import { createPipelineMount } from './pipeline/pipeline-mount.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
 import { buildDocsAgentsSection } from './docs-agents.js';
@@ -1093,7 +1094,14 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
+  // 需求开发流水线：分步驱动，每步 agent 由工作流 agents.json 决定，共享同一 session
+  const reqDev = createReqDev({
+    logger: log,
+    workflowSeedDir: WORKFLOW_SEED_DIR,
+    aiBin: agentBin || agent?.cmd || 'opencode',
+    opencodeDataDir: path.join(paths.dir, 'opencode-data'),
+  });
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, reqDev, docUpdateStore };
 }
 
 // ---- 工作区（端口档案）----
@@ -1874,6 +1882,34 @@ const server = http.createServer(async (req, res) => {
   }
   if (ws && ws.proxyEngine && ws.proxyEngine.matchPath(url.pathname)) {
     ws.proxyEngine.handleHttp(req, res, url);
+    return;
+  }
+  if (url.pathname === '/api/req-dev/run' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      const requirement = String(body.requirement || '').trim();
+      if (!requirement) return send(400, { error: 'empty-requirement' });
+      const ds = ws.docUpdateStore?.read?.() || {};
+      const cwd = ds.solution?.selected ? String(ds.solution.path || '') : (ds.code?.selected ? String(ds.code.path || '') : '');
+      if (!cwd) return send(400, { error: 'no-cwd' });
+      const id = `req-${Date.now()}`;
+      const logDir = path.join(ws.paths.dir, 'req-dev', id);
+      Promise.resolve(ws.reqDev.run({ id, requirement, cwd, logDir })).catch((e) => console.warn('req-dev run failed', (e && e.message) || e));
+      return send(202, { ok: true, id });
+    });
+    return;
+  }
+  if (url.pathname === '/api/req-dev/run' && req.method === 'GET') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    const id = url.searchParams.get('id') || '';
+    const run = ws.reqDev?.getRun(id) || null;
+    res.writeHead(run ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(run ? { ok: run.status !== 'failed', run } : { error: 'not-found' }));
     return;
   }
   if (url.pathname.startsWith('/api/opencode/')) { await ws.opencodeMount(req, res, url); return; }
