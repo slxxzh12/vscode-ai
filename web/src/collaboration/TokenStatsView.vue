@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue';
+import * as echarts from 'echarts/core';
+import { LineChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { t } from '../i18n';
+import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
+
+echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 const props = defineProps<{ collab: CollabApi }>();
 
@@ -19,6 +26,7 @@ interface StatVoidSessionDay { userId: string; userName: string; day: string; se
 interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[] }
 
 const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [] };
+const { isDark } = useTheme();
 const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
 const stats = ref<Stats>(EMPTY);
@@ -107,6 +115,8 @@ async function loadDaily() {
     const r = await fetch('/api/usage/daily?days=' + rangeDays.value).then((x) => (x.ok ? x.json() : { daily: {} })).catch(() => ({ daily: {} }));
     usageDaily.value = (r && r.daily) || {};
   } catch { usageDaily.value = {}; }
+  await nextTick();
+  drawMergeChart();
 }
 
 function fmtTime(ts: number) {
@@ -279,7 +289,39 @@ const mergeTotals = computed(() => mergedRows.value.reduce((acc, r) => ({
 const showOcCols = computed(() => statsSource.value !== 'void');
 const showVoidCols = computed(() => statsSource.value !== 'opencode');
 
-onMounted(() => { void load(); });
+// 合并趋势折线图（黑洞消息等）：按来源页签展示 消息 条数趋势
+const mergeChartEl = ref<HTMLElement | null>(null);
+let mergeChart: echarts.ECharts | null = null;
+const chartRows = computed(() => [...mergedRows.value].slice().sort((a, b) => a.day.localeCompare(b.day)));
+function mergeSeries() {
+  const rows = chartRows.value;
+  const series: Array<{ name: string; type: 'line'; smooth: boolean; symbolSize: number; data: number[] }> = [];
+  if (statsSource.value !== 'void') series.push({ name: t('usage.messages'), type: 'line', smooth: true, symbolSize: 4, data: rows.map((r) => r.ocMessages) });
+  if (statsSource.value === 'opencode') series.push({ name: t('usage.chat_messages'), type: 'line', smooth: true, symbolSize: 4, data: rows.map((r) => r.ocChat) });
+  if (statsSource.value !== 'opencode') series.push({ name: t('usage.void_messages'), type: 'line', smooth: true, symbolSize: 4, data: rows.map((r) => r.voidMessages) });
+  return series;
+}
+function drawMergeChart() {
+  if (!mergeChartEl.value) return;
+  if (!mergeChart) mergeChart = echarts.init(mergeChartEl.value, isDark.value ? 'dark' : null);
+  const axis = isDark.value ? '#8b96a5' : '#6b7280';
+  const split = isDark.value ? '#2a323e' : '#e5e7eb';
+  mergeChart.setOption({
+    grid: { left: 46, right: 16, top: 28, bottom: 24 },
+    tooltip: { trigger: 'axis' },
+    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
+    xAxis: { type: 'category', data: chartRows.value.map((r) => r.day), axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
+    yAxis: { type: 'value', axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
+    series: mergeSeries(),
+  }, true);
+  mergeChart.resize();
+}
+
+onMounted(async () => { await load(); window.addEventListener('resize', onResize); });
+function onResize() { mergeChart?.resize(); }
+onBeforeUnmount(() => { window.removeEventListener('resize', onResize); mergeChart?.dispose(); mergeChart = null; });
+watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
+watch(isDark, async () => { await nextTick(); drawMergeChart(); });
 watch(range, () => { void loadDaily(); });
 
 function buildReport(): string {
@@ -337,6 +379,7 @@ function buildReport(): string {
         <button class="mvbtn small" :class="{ on: statsSource === 'opencode' }" @click="statsSource = 'opencode'">{{ $t('master.source_opencode') }}</button>
         <button class="mvbtn small" :class="{ on: statsSource === 'void' }" @click="statsSource = 'void'">{{ $t('master.source_void') }}</button>
       </div>
+      <div v-if="mergedRows.length" ref="mergeChartEl" class="chart" />
       <div v-if="!mergedRows.length" class="hint">{{ $t('master.no_merged_stats') }}</div>
       <div v-else class="scroll">
         <table class="tbl">
