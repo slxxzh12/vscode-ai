@@ -1,18 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue';
-import * as echarts from 'echarts/core';
-import { LineChart } from 'echarts/charts';
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components';
-import { CanvasRenderer } from 'echarts/renderers';
+import { computed, onMounted, ref, watch } from 'vue';
 import { t } from '../i18n';
-import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
-
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 const props = defineProps<{ collab: CollabApi }>();
 
@@ -26,7 +19,6 @@ interface StatVoidSessionDay { userId: string; userName: string; day: string; se
 interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[] }
 
 const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [] };
-const { isDark } = useTheme();
 const state = ref<RemoteState>({ enabled: false, expiresAt: null });
 const users = ref<RemoteUser[]>([]);
 const stats = ref<Stats>(EMPTY);
@@ -88,9 +80,8 @@ const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
 const loading = ref(false);
 const err = ref('');
 const reportOpen = ref(false);
-const metric = ref<'messages' | 'chars'>('messages');
-const chartEl = ref<HTMLElement | null>(null);
-let chart: echarts.ECharts | null = null;
+const usageDaily = ref<Record<string, Record<string, Record<string, number> | undefined> | undefined> | null>(null);
+const statsSource = ref<'all' | 'opencode' | 'void'>('all');
 
 async function load() {
   loading.value = true; err.value = '';
@@ -105,11 +96,17 @@ async function load() {
     users.value = Array.isArray(us.items) ? us.items : [];
     stats.value = ss.stats || EMPTY;
     usagePeers.value = (up && up.peers) || {};
-    await nextTick();
-    draw();
-    drawVoid();
+    await loadDaily();
   } catch (e) { err.value = t('master.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { loading.value = false; }
+}
+
+// OpenCode agent 每日用量（机器·天，/api/usage/daily），用于与黑洞按天合并
+async function loadDaily() {
+  try {
+    const r = await fetch('/api/usage/daily?days=' + rangeDays.value).then((x) => (x.ok ? x.json() : { daily: {} })).catch(() => ({ daily: {} }));
+    usageDaily.value = (r && r.daily) || {};
+  } catch { usageDaily.value = {}; }
 }
 
 function fmtTime(ts: number) {
@@ -236,94 +233,54 @@ const monthlyUsers = computed(() => {
   return stats.value.users.filter((u) => ids.has(u.userId));
 });
 
-const chartDays = computed(() => {
-  const set = new Set(localDays.value.map((d) => d.day).filter(Boolean));
-  return [...set].sort();
-});
-const chartSeries = computed(() => {
-  const byUser = new Map<string, Map<string, number>>();
-  for (const d of localDays.value) {
-    if (!d.day) continue;
-    if (!byUser.has(d.userId)) byUser.set(d.userId, new Map());
-    byUser.get(d.userId)!.set(d.day, Number(d[metric.value]) || 0);
+// 合并（按天）：OpenCode agent 用量（/api/usage/daily，机器·天）+ 黑洞本应用输入（voidSessionRows）
+const ocDailyByDay = computed(() => {
+  const m = new Map<string, { messages: number; chatMessages: number }>();
+  for (const days of Object.values(usageDaily.value || {})) {
+    for (const [day, rec] of Object.entries(days || {})) {
+      if (!day || day < startDayStr.value) continue;
+      const e = m.get(day) || { messages: 0, chatMessages: 0 };
+      e.messages += Number(rec?.messages) || 0;
+      e.chatMessages += Number(rec?.chatMessages) || 0;
+      m.set(day, e);
+    }
   }
-  return [...byUser.entries()].map(([userId, map]) => ({
-    name: nameOf(userId),
-    type: 'line' as const,
-    smooth: true,
-    symbolSize: 4,
-    data: chartDays.value.map((day) => (map.has(day) ? map.get(day)! : null)),
-  }));
+  return m;
 });
-
-function draw() {
-  if (!chartEl.value) return;
-  if (!chart) chart = echarts.init(chartEl.value, isDark.value ? 'dark' : null);
-  const axis = isDark.value ? '#8b96a5' : '#6b7280';
-  const split = isDark.value ? '#2a323e' : '#e5e7eb';
-  chart.setOption({
-    grid: { left: 46, right: 16, top: 30, bottom: 26 },
-    tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
-    xAxis: { type: 'category', data: chartDays.value, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
-    yAxis: { type: 'value', axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
-    series: chartSeries.value,
-  }, true);
-  chart.resize();
-}
-
-// 黑洞消息趋势：数据来自 voidSessionRows（本机 + 各成员，已按时间范围过滤），按机器分线
-const voidMetric = ref<'messages' | 'chars'>('messages');
-const voidChartEl = ref<HTMLElement | null>(null);
-let voidChart: echarts.ECharts | null = null;
-const voidChartDays = computed(() => {
-  const set = new Set(voidSessionRows.value.map((r) => r.day).filter(Boolean));
-  return [...set].sort();
-});
-const voidChartSeries = computed(() => {
-  const byMachine = new Map<string, { name: string; days: Map<string, number> }>();
+const voidDailyByDay = computed(() => {
+  const m = new Map<string, { messages: number; chars: number }>();
   for (const r of voidSessionRows.value) {
     if (!r.day) continue;
-    if (!byMachine.has(r.machineId)) byMachine.set(r.machineId, { name: r.machine || r.machineId, days: new Map() });
-    const e = byMachine.get(r.machineId)!;
-    e.days.set(r.day, (e.days.get(r.day) || 0) + (Number(r[voidMetric.value]) || 0));
+    const e = m.get(r.day) || { messages: 0, chars: 0 };
+    e.messages += r.messages;
+    e.chars += r.chars;
+    m.set(r.day, e);
   }
-  const used = new Map<string, number>();
-  return [...byMachine.values()].map((m) => {
-    const n = (used.get(m.name) || 0) + 1;
-    used.set(m.name, n);
-    return {
-      name: n > 1 ? `${m.name} (${n})` : m.name,
-      type: 'line' as const,
-      smooth: true,
-      symbolSize: 4,
-      data: voidChartDays.value.map((day) => (m.days.has(day) ? m.days.get(day)! : null)),
-    };
-  });
+  return m;
 });
-function drawVoid() {
-  if (!voidChartEl.value) return;
-  if (!voidChart) voidChart = echarts.init(voidChartEl.value, isDark.value ? 'dark' : null);
-  const axis = isDark.value ? '#8b96a5' : '#6b7280';
-  const split = isDark.value ? '#2a323e' : '#e5e7eb';
-  voidChart.setOption({
-    grid: { left: 46, right: 16, top: 30, bottom: 26 },
-    tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
-    xAxis: { type: 'category', data: voidChartDays.value, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
-    yAxis: { type: 'value', axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
-    series: voidChartSeries.value,
-  }, true);
-  voidChart.resize();
-}
+interface MergeRow { day: string; ocMessages: number; ocChat: number; voidMessages: number; voidChars: number }
+const mergedRows = computed<MergeRow[]>(() => {
+  const days = new Set<string>([...ocDailyByDay.value.keys(), ...voidDailyByDay.value.keys()]);
+  const rows: MergeRow[] = [];
+  for (const day of days) {
+    const o = ocDailyByDay.value.get(day);
+    const v = voidDailyByDay.value.get(day);
+    rows.push({ day, ocMessages: o?.messages || 0, ocChat: o?.chatMessages || 0, voidMessages: v?.messages || 0, voidChars: v?.chars || 0 });
+  }
+  rows.sort((a, b) => b.day.localeCompare(a.day));
+  return rows;
+});
+const mergeTotals = computed(() => mergedRows.value.reduce((acc, r) => ({
+  ocMessages: acc.ocMessages + r.ocMessages,
+  ocChat: acc.ocChat + r.ocChat,
+  voidMessages: acc.voidMessages + r.voidMessages,
+  voidChars: acc.voidChars + r.voidChars,
+}), { ocMessages: 0, ocChat: 0, voidMessages: 0, voidChars: 0 }));
+const showOcCols = computed(() => statsSource.value !== 'void');
+const showVoidCols = computed(() => statsSource.value !== 'opencode');
 
-onMounted(async () => { await load(); window.addEventListener('resize', onResize); });
-onBeforeUnmount(() => { window.removeEventListener('resize', onResize); chart?.dispose(); chart = null; voidChart?.dispose(); voidChart = null; });
-function onResize() { chart?.resize(); voidChart?.resize(); }
-watch(metric, async () => { await nextTick(); draw(); });
-watch(voidMetric, async () => { await nextTick(); drawVoid(); });
-watch(isDark, async () => { await nextTick(); draw(); drawVoid(); });
-watch(range, async () => { await nextTick(); draw(); drawVoid(); });
+onMounted(() => { void load(); });
+watch(range, () => { void loadDaily(); });
 
 function buildReport(): string {
   return buildTokenReport({
@@ -373,13 +330,41 @@ function buildReport(): string {
     </section>
 
     <section class="box">
-      <h4>{{ $t('master.daily_title') }}</h4>
-      <div class="hint">{{ $t('master.daily_hint') }}</div>
+      <h4>{{ $t('master.merge_stats_title') }}</h4>
+      <div class="hint">{{ $t('master.merge_stats_hint') }}</div>
       <div class="metric">
-        <button class="mvbtn small" :class="{ on: metric === 'messages' }" @click="metric = 'messages'">{{ $t('master.metric_messages') }}</button>
-        <button class="mvbtn small" :class="{ on: metric === 'chars' }" @click="metric = 'chars'">{{ $t('master.metric_chars') }}</button>
+        <button class="mvbtn small" :class="{ on: statsSource === 'all' }" @click="statsSource = 'all'">{{ $t('master.source_all') }}</button>
+        <button class="mvbtn small" :class="{ on: statsSource === 'opencode' }" @click="statsSource = 'opencode'">{{ $t('master.source_opencode') }}</button>
+        <button class="mvbtn small" :class="{ on: statsSource === 'void' }" @click="statsSource = 'void'">{{ $t('master.source_void') }}</button>
       </div>
-      <div ref="chartEl" class="chart" />
+      <div v-if="!mergedRows.length" class="hint">{{ $t('master.no_merged_stats') }}</div>
+      <div v-else class="scroll">
+        <table class="tbl">
+          <thead><tr>
+            <th>{{ $t('master.col_day') }}</th>
+            <th v-if="showOcCols">{{ $t('usage.messages') }}</th>
+            <th v-if="showOcCols">{{ $t('usage.chat_messages') }}</th>
+            <th v-if="showVoidCols">{{ $t('usage.void_messages') }}</th>
+            <th v-if="showVoidCols">{{ $t('usage.void_chars') }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in mergedRows" :key="r.day">
+              <td>{{ r.day }}</td>
+              <td v-if="showOcCols">{{ fmtNum(r.ocMessages) }}</td>
+              <td v-if="showOcCols">{{ fmtNum(r.ocChat) }}</td>
+              <td v-if="showVoidCols">{{ fmtNum(r.voidMessages) }}</td>
+              <td v-if="showVoidCols">{{ fmtNum(r.voidChars) }}</td>
+            </tr>
+            <tr class="totalrow">
+              <td>{{ $t('master.col_total') }}</td>
+              <td v-if="showOcCols">{{ fmtNum(mergeTotals.ocMessages) }}</td>
+              <td v-if="showOcCols">{{ fmtNum(mergeTotals.ocChat) }}</td>
+              <td v-if="showVoidCols">{{ fmtNum(mergeTotals.voidMessages) }}</td>
+              <td v-if="showVoidCols">{{ fmtNum(mergeTotals.voidChars) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <section class="box">
@@ -442,41 +427,6 @@ function buildReport(): string {
               <td>{{ s.messages }}</td>
               <td>{{ s.chars }}</td>
               <td>{{ fmtTime(s.lastTs) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="box">
-      <h4>{{ $t('master.input_sessions_title') }}</h4>
-      <div class="hint">{{ $t('master.input_sessions_hint') }}</div>
-      <template v-if="voidSessionRows.length">
-        <div class="metric">
-          <button class="mvbtn small" :class="{ on: voidMetric === 'messages' }" @click="voidMetric = 'messages'">{{ $t('usage.void_messages') }}</button>
-          <button class="mvbtn small" :class="{ on: voidMetric === 'chars' }" @click="voidMetric = 'chars'">{{ $t('usage.void_chars') }}</button>
-        </div>
-        <div ref="voidChartEl" class="chart" />
-      </template>
-      <div v-if="!voidSessionRows.length" class="hint">{{ $t('master.no_void_sessions') }}</div>
-      <div v-else class="scroll">
-        <table class="tbl">
-          <thead><tr>
-            <th>{{ $t('master.col_day') }}</th>
-            <th>{{ $t('usage.machine') }}</th>
-            <th>{{ $t('master.col_user') }}</th>
-            <th>{{ $t('master.col_session') }}</th>
-            <th>{{ $t('master.col_messages') }}</th>
-            <th>{{ $t('master.col_chars') }}</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="r in voidSessionRows" :key="r.key">
-              <td>{{ r.day }}</td>
-              <td>{{ r.machine }}</td>
-              <td>{{ nameOf(r.userId, r.userName) }}</td>
-              <td :title="r.projectId || ''">{{ r.tabName || r.sessionId || $t('master.unbound_session') }}</td>
-              <td>{{ r.messages }}</td>
-              <td>{{ r.chars }}</td>
             </tr>
           </tbody>
         </table>

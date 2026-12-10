@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
 import { mountC } from '../test-utils';
 import { EMPTY_SNAPSHOT } from './types';
+import { t } from '../i18n';
 
 const h = vi.hoisted(() => {
   const chart = { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() };
@@ -93,8 +94,8 @@ describe('TokenStatsView 会话汇总', () => {
   });
 });
 
-describe('TokenStatsView 每日会话输入', () => {
-  it('合并本机与成员的「天×会话」输入明细', async () => {
+describe('TokenStatsView 消息统计（按天合并）', () => {
+  it('合并 OpenCode 每日用量与黑洞输入，并按来源页签筛选', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url);
       if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
@@ -106,7 +107,10 @@ describe('TokenStatsView 每日会话输入', () => {
           { day: dayStr(-400), sessionId: 'r_old', tabName: '超范围', messages: 9, chars: 99 },
         ] },
       } });
-      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {
+        m1: { [dayStr(0)]: { messages: 5, chatMessages: 2 } },
+        m2: { [dayStr(0)]: { messages: 1, chatMessages: 1 }, [dayStr(-400)]: { messages: 9 } },
+      } });
       return ok({});
     }));
     const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
@@ -117,14 +121,20 @@ describe('TokenStatsView 每日会话输入', () => {
     await flushPromises();
     await flushPromises();
 
-    const rows = w.findAll('tr');
-    const local = rows.find((r) => r.text().includes('本机会话A'));
-    const remote = rows.find((r) => r.text().includes('远端输入'));
-    expect(local).toBeTruthy();
-    expect(remote).toBeTruthy();
-    expect(remote!.text()).toContain('Bob2');
-    // 超出「最近一个月」范围的明细不展示
-    expect(rows.some((r) => r.text().includes('超范围'))).toBe(false);
+    const rowFor = (txt: string) => w.findAll('tr').find((r) => r.text().includes(txt));
+    const dayRow = rowFor(dayStr(0));
+    expect(dayRow).toBeTruthy();
+    // 列：日期 | OpenCode消息(5+1=6) | 聊天(2+1=3) | 黑洞消息(3+4=7) | 黑洞字符(12+20=32)
+    expect(dayRow!.findAll('td').map((c) => c.text())).toEqual([dayStr(0), '6', '3', '7', '32']);
+    // 超出「最近一个月」范围的行不展示
+    expect(rowFor(dayStr(-400))).toBeUndefined();
+
+    // 切到「黑洞」页签：只剩 日期 + 黑洞消息 + 黑洞字符 三列
+    const voidBtn = w.findAll('button').find((b) => b.text().trim() === t('master.source_void'));
+    expect(voidBtn).toBeTruthy();
+    await voidBtn!.trigger('click');
+    await flushPromises();
+    expect(rowFor(dayStr(0))!.findAll('td').map((c) => c.text())).toEqual([dayStr(0), '7', '32']);
 
     w.unmount();
   });
