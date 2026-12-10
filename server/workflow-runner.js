@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { buildMarkerCmd } from './pty-runner.js';
+import { appendBuffer, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './workflow-marker.js';
 import { expandGroupSteps, expandAllSteps } from '@devflow/shared/workflow-group';
 import { GroupRun } from './workflow-group-run.js';
 
@@ -15,7 +16,14 @@ class Run {
     this.currentIndex = 0;
     this.errorMessage = null;
     this.steps = workflow.steps.map((s) => ({ ...s, status: 'waiting', startedAt: null, finishedAt: null }));
-    this._tail = '';
+    this._buf = '';
+    this._stall = 0;
+  }
+  _resetBuf() { this._buf = ''; this._stall = 0; }
+  _maybeStallLog() {
+    this._stall += 1;
+    if (this._stall % STALL_LOG_EVERY !== 0) return;
+    this.runner.log?.debug?.(`[wf] marker not seen: run=${this.runId} step=${this.currentIndex} tail=${JSON.stringify(stripAnsi(this._buf).slice(-200))}`);
   }
   snapshot() {
     return { runId: this.runId, workflowId: this.workflow.id, workflowName: this.workflow.name,
@@ -30,6 +38,7 @@ class Run {
     step.status = 'running';
     step.startedAt = Date.now();
     this.status = 'running';
+    this._resetBuf();
     const session = this.runner.sm.get(this.sessionId);
     if (!session || !session.alive) { this._fail('session exited'); return; }
     let line = step.cmd;
@@ -54,11 +63,11 @@ class Run {
     if (this.status !== 'running') return;
     const step = this._current();
     if (!step || step.advance !== 'auto') return;
-    this._tail = (this._tail + chunk).slice(-96);
-    if (this._tail.includes(this._marker(this.currentIndex))) {
+    this._buf = appendBuffer(this._buf, chunk);
+    if (matchCmdMarker(this._buf, this._marker(this.currentIndex))) {
       step.status = 'done';
       step.finishedAt = Date.now();
-      this._tail = '';
+      this._resetBuf();
       this.currentIndex += 1;
       if (this.currentIndex < this.steps.length) {
         if (this.steps[this.currentIndex].advance === 'manual') this._beginManual();
@@ -66,6 +75,8 @@ class Run {
       } else {
         this._finish();
       }
+    } else {
+      this._maybeStallLog();
     }
   }
   _beginManual() {
@@ -73,6 +84,7 @@ class Run {
     step.status = 'manual';
     step.startedAt = Date.now();
     this.status = 'paused';
+    this._resetBuf();
     const session = this.runner.sm.get(this.sessionId);
     if (session && session.alive) this.runner.sm.write(this.sessionId, step.cmd + '\r');
     this._emit();
@@ -82,7 +94,7 @@ class Run {
     if (!step) return;
     step.status = 'done';
     step.finishedAt = Date.now();
-    this._tail = '';
+    this._resetBuf();
     this.currentIndex += 1;
     if (this.currentIndex < this.steps.length) {
       if (this.steps[this.currentIndex].advance === 'manual') this._beginManual();

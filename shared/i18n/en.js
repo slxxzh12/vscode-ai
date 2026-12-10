@@ -1484,6 +1484,7 @@ export const messages = {
   'term.prompts': 'Prompts',
   'term.wfrun.run': 'Run',
   'term.wfrun.stop': 'Stop',
+  'term.pipeline.advance': 'Advance to next step',
   'term.composer_placeholder': 'Type here; Enter sends to the active session; Shift+Enter for newline',
   'term.pick_file': '📎 File',
   'term.paste_image_failed': 'Failed to paste image: {msg}',

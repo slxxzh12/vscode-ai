@@ -38,6 +38,7 @@ import WorkflowEditor from './WorkflowEditor.vue';
 import UpdateCheckDialog from './UpdateCheckDialog.vue';
 import { usePromptCollect } from '../prompts/usePromptCollect';
 import { pipelineScrollTarget } from './pipelineScroll';
+import { isAdvanceArrowClickable } from './pipelineArrow';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
@@ -1119,6 +1120,22 @@ function onFlatChipClick(c: FlatChip) {
 function flatChipStepId(c: FlatChip): string { return promptStepId(c.stageId, c.promptIndex); }
 function flatChipStatus(c: FlatChip): string { const id = flatChipStepId(c); return id ? (wfStepStatus.value.get(id) || '') : ''; }
 function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); return s === 'error' || s === 'done'; }
+// 箭头「推进到下一步」：仅当前运行步骤右侧、下一步未打勾的那个箭头可点（R6）。
+// 按下标前先按 stepId 解析到 run.steps，避免空提示词导致 chips/steps 下标错位。
+function flatChipStepIndex(c: FlatChip): number {
+  const r = wfRun.value;
+  if (!r) return -1;
+  const id = flatChipStepId(c);
+  return (r.steps || []).findIndex((s) => s.id === id);
+}
+function pipeArrowClickable(c: FlatChip): boolean {
+  return isAdvanceArrowClickable(wfRun.value, flatChipStepIndex(c));
+}
+function advanceStep(c: FlatChip) {
+  const r = wfRun.value;
+  if (!r || !pipeArrowClickable(c)) return;
+  props.terminal.send(C2S.WF_NEXT, { runId: r.runId });
+}
 // —— 分组自动执行：run 状态与回退 ——
 interface WfRunStep { id: string; stageId: string; status: string; }
 interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; sessionId?: string; }
@@ -2072,7 +2089,16 @@ onBeforeUnmount(() => {
                       @edited="loadWorkflows"
                     />
                   </span>
-                  <span v-if="i < flatChips.length - 1" class="pipearrow" :class="{ lit: flatChipStatus(c) === 'done' }">→</span>
+                  <button
+                    v-if="i < flatChips.length - 1"
+                    type="button"
+                    class="pipearrow"
+                    :class="{ lit: flatChipStatus(c) === 'done', clickable: pipeArrowClickable(c) }"
+                    :disabled="!pipeArrowClickable(c)"
+                    :title="pipeArrowClickable(c) ? $t('term.pipeline.advance') : ''"
+                    @mousedown.stop
+                    @click.stop="advanceStep(c)"
+                  >→</button>
                 </template>
               </div>
             </template>
@@ -2396,8 +2422,10 @@ onBeforeUnmount(() => {
 .pipenode.running .pnum { background: var(--ac2); color: var(--onac); }
 .pipenode.done .pnum { background: var(--ok); color: #fff; }
 .pipenode.error .pnum { background: var(--err); color: #fff; }
-.pipearrow { flex: none; color: var(--tx6); font-size: 12px; padding: 0 2px; transition: color .2s; }
+.pipearrow { flex: none; color: var(--tx6); font-size: 12px; padding: 0 2px; transition: color .2s; background: none; border: none; line-height: 1; cursor: default; }
 .pipearrow.lit { color: var(--ok); }
+.pipearrow.clickable { color: var(--ac2); cursor: pointer; }
+.pipearrow.clickable:hover { color: var(--ac1); }
 .pipenode.running .pchip { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
 .pipenode.done .pchip { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
 .pipenode.error .pchip { border-color: color-mix(in srgb, var(--err) 60%, transparent); }

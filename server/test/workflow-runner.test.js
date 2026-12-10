@@ -376,6 +376,33 @@ test('startAll 遇 advance=manual 步在该步后 paused，advance 续跑到 don
   runner.stopAll();
 });
 
+test('用户 advance 当前 running 的 manual 步：一次到位开始下一步并写提示词', async () => {
+  const W = [{ id: 'mm', label: 'MM', stages: [
+    { id: 'a', label: 'A', group: '', prompts: ['p-a'] },
+    { id: 'm', label: 'M', group: '', advance: 'manual', prompts: ['p-m'] },
+    { id: 'c', label: 'C', group: '', prompts: ['p-c'] },
+  ] }];
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({});
+  const runner = new WorkflowRunner({ sessionManager: sm, getWorkflows: () => W, doneMarker: (token) => `DONE>${token}` });
+  const res = runner.startAll({ workflowId: 'mm', sessionId: session.id });
+  const { runId } = res.run;
+  // 第 0 步完成 → 第 1 步（manual）running
+  instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
+  assert.equal(res.run.snapshot().steps[1].status, 'running');
+  const writesBefore = instances[0].pty.writes.length;
+  // 用户主动推进当前 manual 步：应打勾并立即开始第 2 步、写其提示词（不进入 paused）
+  res.run.advance();
+  const snap = res.run.snapshot();
+  assert.equal(snap.steps[1].status, 'done');
+  assert.equal(snap.steps[2].status, 'running');
+  assert.equal(snap.status, 'running');
+  assert.equal(instances[0].pty.writes.length, writesBefore + 1);
+  assert.ok(instances[0].pty.writes[writesBefore].startsWith('p-c'));
+  runner.stopAll();
+});
+
 test('onStatus 返回退订函数', async () => {
   const { runner } = await makeAllRunner();
   const off = runner.onStatus(() => {});

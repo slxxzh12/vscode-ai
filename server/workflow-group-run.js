@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { buildMarkerCmd } from './pty-runner.js';
+import { appendBuffer, matchDoneToken, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './workflow-marker.js';
 
 const newRunId = () => 'grp_' + crypto.randomBytes(4).toString('hex');
 
@@ -17,9 +18,16 @@ export class GroupRun {
     this.currentIndex = 0;
     this.errorMessage = null;
     this.steps = steps;
-    this._tail = '';
+    this._buf = '';
+    this._stall = 0;
     this._timer = null;
     this.finalStatus = finalStatus;
+  }
+  _resetBuf() { this._buf = ''; this._stall = 0; }
+  _maybeStallLog() {
+    this._stall += 1;
+    if (this._stall % STALL_LOG_EVERY !== 0) return;
+    this.runner.log?.debug?.(`[wf] marker not seen: run=${this.runId} step=${this.currentIndex} tail=${JSON.stringify(stripAnsi(this._buf).slice(-200))}`);
   }
   snapshot() {
     return {
@@ -39,6 +47,7 @@ export class GroupRun {
     step.status = 'running';
     step.startedAt = Date.now();
     this.status = 'running';
+    this._resetBuf();
     const session = this.runner.sm.get(this.sessionId);
     if (!session || !session.alive) { this._fail('session exited'); return; }
     let line = step.text;
@@ -55,14 +64,15 @@ export class GroupRun {
     this._timer.unref?.();
   }
   _clearTimeout() { if (this._timer) { clearTimeout(this._timer); this._timer = null; } }
-  _succeedStep(i) {
+  _succeedStep(i, { honorManualPause = true } = {}) {
     const step = this.steps[i];
     step.status = 'done';
     step.finishedAt = Date.now();
     this._clearTimeout();
-    this._tail = '';
+    this._resetBuf();
     this.currentIndex += 1;
-    if (step.advance === 'manual') { this.status = 'paused'; this._emit(); return; }
+    // 标记驱动默认尊重 manual 的暂停边界；用户主动 advance 时传 honorManualPause:false 一步到位。
+    if (honorManualPause && step.advance === 'manual') { this.status = 'paused'; this._emit(); return; }
     if (this.currentIndex < this.steps.length) this._beginStep(this.currentIndex);
     else this._finishGroup();
   }
@@ -84,9 +94,12 @@ export class GroupRun {
     if (this.status !== 'running') return;
     const step = this._current();
     if (!step) return;
-    this._tail = (this._tail + chunk).slice(-256);
-    const needle = step.type === 'cmd' ? this._marker(this.currentIndex) : this._token(this.currentIndex);
-    if (this._tail.includes(needle)) this._succeedStep(this.currentIndex);
+    this._buf = appendBuffer(this._buf, chunk);
+    const matched = step.type === 'cmd'
+      ? matchCmdMarker(this._buf, this._marker(this.currentIndex))
+      : matchDoneToken(this._buf, this._token(this.currentIndex));
+    if (matched) this._succeedStep(this.currentIndex);
+    else this._maybeStallLog();
   }
   rollback(stepId) {
     const idx = this.steps.findIndex((s) => s.id === stepId);
@@ -105,7 +118,8 @@ export class GroupRun {
   advance() {
     const cur = this._current();
     if (cur && cur.status === 'waiting') { this._beginStep(this.currentIndex); return; }
-    if (cur) { this._succeedStep(this.currentIndex); return; }
+    // 用户主动推进：manual 当前步也在同一次调用里完成并开始下一步、发出提示词（R6/D 验收）。
+    if (cur) { this._succeedStep(this.currentIndex, { honorManualPause: false }); return; }
     this._finishGroup();
   }
   abort() {
