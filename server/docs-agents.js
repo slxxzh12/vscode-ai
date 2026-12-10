@@ -17,13 +17,13 @@ function inside(base, target) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-// 从任意目录推断文档仓根目录：命中 <root>/docs/... 时取 docs 的上一级；否则原样返回。
+// 从任意目录推断文档仓根目录：命中 <root>/(docs|doc|document|documents)/... 时取其上一级；否则原样返回。
 export function docsRepoRootOf(input) {
   const list = typeof input === 'string' ? [input] : Object.values(input || {});
   for (const v of list) {
     const s = String(v || '').trim();
     if (!s) continue;
-    const m = s.match(/^(.*?)[\\/]docs(?:[\\/]|$)/i);
+    const m = s.match(/^(.*?)[\\/](?:docs?|documents?)(?:[\\/]|$)/i);
     if (m && m[1]) return m[1];
   }
   return typeof input === 'string' ? String(input || '').trim() : '';

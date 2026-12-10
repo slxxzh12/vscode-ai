@@ -6,7 +6,7 @@ import path from 'node:path';
 export const DEFAULT_US_CONFIG = {
   autoDev: false, autoMerge: true, watch: false, baseBranch: 'master',
   agent: 'developer', workflow: '开发工作流', deliveryFrom: '提交代码',
-  gateCheck: true,
+  gateCheck: false,
 };
 
 export function normalizeUsConfig(raw) {
@@ -15,8 +15,8 @@ export function normalizeUsConfig(raw) {
   const agent = String(raw?.agent ?? '').trim() || 'developer';
   const workflow = String(raw?.workflow ?? '').trim() || '开发工作流';
   const deliveryFrom = String(raw?.deliveryFrom ?? '').trim() || '提交代码';
-  // 方案门禁（pregate.json 校验）默认开启；显式传 false 才关闭。
-  const gateCheck = raw?.gateCheck !== false;
+  // 方案门禁（pregate.json 校验）默认关闭；显式传 true 才开启。
+  const gateCheck = raw?.gateCheck === true;
   // 方案监控依赖自动编码能力：自动开发关闭时监控也一并关闭。
   return { autoDev, autoMerge: raw?.autoMerge === true, watch: autoDev && raw?.watch === true, baseBranch, agent, workflow, deliveryFrom, gateCheck };
 }

@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 
-// 服务端会话账本（<端口数据目录>/sessions.json，≤30 条）：含已关闭的会话。
+// 服务端会话账本（<端口数据目录>/sessions.json，最多 MAX_SESSIONS≈5000 条）：含已关闭的会话。
 // 历史面板「全部会话」用它把没有历史消息的会话也列出来。
 export interface LedgerSession {
   id: string; name: string; projectId: string | null; cwd?: string;

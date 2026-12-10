@@ -1,8 +1,8 @@
 import { parseInviteLink } from './usage-report.js';
 
-const MAX_BODY = 1024 * 1024;   // 上报体只放用量数字，1MB 足够
+const MAX_BODY = 8 * 1024 * 1024;   // 上报体会带会话清单（最多 5000 条）+ 用量数字，放宽到 8MB
 const MAX_IMAGE_BODY = 10 * 1024 * 1024;   // 统计截图（多模态识别）上限
-const MAX_SESSION_ROWS = 100;
+const MAX_SESSION_ROWS = 5000;   // 与会话账本 MAX_SESSIONS 对齐，避免 slave 会话被截断
 const MAX_VOID_SESSION_ROWS = 500;
 
 // 上报随附的会话清单：只留展示所需字段并限条数，防过大/脏数据。

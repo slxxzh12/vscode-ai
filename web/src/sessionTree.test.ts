@@ -46,8 +46,8 @@ describe('buildSessionTree', () => {
     expect(tree.find((n) => n.sessionId === 's2')!.messages).toEqual([]);
   });
 
-  it('默认最多 30 个会话节点', () => {
+  it('默认不限制会话节点数（全部展示，分页由 UI 控制）', () => {
     const msgs = Array.from({ length: 40 }, (_, i) => m({ text: 'x', ts: i + 1, sessionId: `s${i}` }));
-    expect(buildSessionTree(msgs).length).toBe(30);
+    expect(buildSessionTree(msgs).length).toBe(40);
   });
 });

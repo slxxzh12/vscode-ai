@@ -11,16 +11,15 @@ export interface SessionNode {
 }
 
 const UNKNOWN_KEY = '__unknown__';
-export const MAX_SESSION_NODES = 30;
 
 // 把历史消息按会话分组（sessionId 优先，其次 tabName，最后未知组），并合并「运行中/账本」
 // 会话来源（extras，按 id 去重）：即使没有历史消息也生成节点，可被打开。
-// 组内消息倒序；组间按 (最新消息 ts, extra.updatedAt) 取大者倒序；默认最多 MAX_SESSION_NODES 个。
+// 组内消息倒序；组间按 (最新消息 ts, extra.updatedAt) 取大者倒序；默认不限制节点数（分页由 UI 控制）。
 export function buildSessionTree(
   messages: HistoryMessage[],
   unknownLabel = 'unknown',
   extras: SessionExtra[] = [],
-  limit = MAX_SESSION_NODES,
+  limit = Number.POSITIVE_INFINITY,
 ): SessionNode[] {
   const groups = new Map<string, { sessionId: string | null; messages: HistoryMessage[]; extra?: SessionExtra }>();
   for (const msg of messages) {

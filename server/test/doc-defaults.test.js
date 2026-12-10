@@ -64,3 +64,44 @@ test('doc-defaults：create 不重复创建已存在的目录', () => {
 test('doc-defaults：根目录不存在返回错误', () => {
   assert.equal(detectDocDefaults(path.join(tmpRoot(), 'missing')).error, 'bad-root');
 });
+
+test('doc-defaults：识别 document / doc / documents 等文档目录名', () => {
+  for (const name of ['document', 'doc', 'documents']) {
+    const root = tmpRoot();
+    for (const rel of [`${name}/knowledge`, `${name}/version`, `${name}/learn`, `${name}/memory`]) {
+      fs.mkdirSync(path.join(root, rel), { recursive: true });
+    }
+    const r = detectDocDefaults(root);
+    assert.equal(r.docsDir, name);
+    assert.equal(r.paths.knowledge, path.join(root, name, 'knowledge'));
+    assert.equal(r.paths.solution, path.join(root, name, 'version'));
+    assert.equal(r.paths.workflow, path.join(root, name, 'learn'));
+    assert.equal(r.paths.experience, path.join(root, name, 'memory'));
+  }
+});
+
+test('doc-defaults：识别到大写文档目录名时沿用其真实名字', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'Docs', 'knowledge'), { recursive: true });
+  const r = detectDocDefaults(root);
+  assert.equal(r.docsDir, 'Docs');
+  assert.equal(r.paths.knowledge, path.join(root, 'Docs', 'knowledge'));
+});
+
+test('doc-defaults：命中文档目录后 create 缺失子目录也落在该目录下', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'document'), { recursive: true });
+  const r = detectDocDefaults(root, { create: true });
+  assert.equal(r.failed.length, 0);
+  for (const rel of ['document/knowledge', 'document/version', 'document/learn', 'document/memory']) {
+    assert.ok(fs.statSync(path.join(root, rel)).isDirectory());
+  }
+  assert.ok(!fs.existsSync(path.join(root, 'docs')));
+});
+
+test('doc-defaults：没有任何文档目录时回退到默认 docs', () => {
+  const root = tmpRoot();
+  const r = detectDocDefaults(root, { create: true });
+  assert.equal(r.docsDir, 'docs');
+  assert.ok(fs.statSync(path.join(root, 'docs', 'knowledge')).isDirectory());
+});

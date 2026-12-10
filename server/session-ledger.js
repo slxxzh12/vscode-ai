@@ -3,9 +3,8 @@ import path from 'node:path';
 import { createJsonStore } from './json-store.js';
 
 // 会话账本 + 终端回滚落盘。一个端口一份：sessions.json + session-logs/<id>.log。
-// 存储上限（保留 kind/agentId/agentCmd/agentSessionId 供按原 agent 恢复）；UI 另按 30 个展示，
-// 见 web/src/sessionTree.ts 的 MAX_SESSION_NODES。
-export const MAX_SESSIONS = 500;
+// 存储上限（保留 kind/agentId/agentCmd/agentSessionId 供按原 agent 恢复）；UI 分页展示会话。
+export const MAX_SESSIONS = 5000;
 export const MAX_LOG_BYTES = 512 * 1024;
 export const KINDS = ['agent', 'shell', 'workflow'];   // workflow 仅用于识别并跳过恢复
 

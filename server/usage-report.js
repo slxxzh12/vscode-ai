@@ -8,8 +8,9 @@ export const REPORT_SLOT_HOURS = [13, 22];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CONFIG = { masterUrl: '', token: '', days: 60, masterPublicKey: '', lastSlot: '' };
 
-// 上报随附的会话清单条数上限（按最近活跃排序后截断，避免上报体过大）。
-export const MAX_SESSION_ROWS = 100;
+// 上报随附的会话清单条数上限（按最近活跃排序后截断）。会话账本本身最多保留 5000 个（session-ledger 的 MAX_SESSIONS），
+// 这里与之对齐，保证 slave 上报的会话不被额外截断。
+export const MAX_SESSION_ROWS = 5000;
 
 // 「黑洞」每日×会话输入明细：按最近天数窗口 + 条数上限截断。
 export const MAX_VOID_SESSION_ROWS = 500;

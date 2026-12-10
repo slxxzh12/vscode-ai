@@ -66,7 +66,7 @@ const docRunning = ref(false);
 const docError = ref('');
 const autoDev = ref(false);
 const autoMerge = ref(false);
-const gateCheck = ref(true);
+const gateCheck = ref(false);
 const watchOn = ref(false);
 const watchBusy = ref(false);
 const watchPending = ref(0);
@@ -182,12 +182,12 @@ async function loadAutoDev() {
     const cfg = await loadPipelineConfig();
     autoDev.value = cfg.autoDev;
     autoMerge.value = cfg.autoMerge;
-    gateCheck.value = cfg.gateCheck !== false;
+    gateCheck.value = cfg.gateCheck === true;
     baseBranch.value = cfg.baseBranch || 'master';
   } catch {
     autoDev.value = false;
     autoMerge.value = false;
-    gateCheck.value = true;
+    gateCheck.value = false;
   }
   await loadPrompt();
 }
@@ -258,7 +258,7 @@ async function toggleWatch() {
     watchOn.value = !!j.running;
     watchPending.value = Number(j.pending || 0);
     watchLastScan.value = Number(j.lastScanAt || 0);
-    if (j.config) { autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge; gateCheck.value = j.config.gateCheck !== false; }
+    if (j.config) { autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge; gateCheck.value = j.config.gateCheck === true; }
     docHint.value = watchOn.value ? t('codestat.docs.watch_started') : t('codestat.docs.watch_stopped');
   } catch (e: any) {
     docError.value = t('pipeline.config_failed');
@@ -296,7 +296,7 @@ function onAutoMergeChange(e: Event) {
 async function toggleGateCheck(v: boolean) {
   try {
     const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, gateCheck: v });
-    gateCheck.value = cfg.gateCheck !== false;
+    gateCheck.value = cfg.gateCheck === true;
   } catch {
     gateCheck.value = !v;
     docError.value = t('pipeline.config_failed');
@@ -552,20 +552,22 @@ function remember(p: string) {
       <div class="docmain">
       <div class="docwrap">
         <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
-        <label class="docchk autodev">
-          <input type="checkbox" :checked="autoDev" @change="onAutoDevChange" />
-          <span>{{ $t('codestat.docs.auto_dev') }}</span>
-        </label>
-        <label class="docchk autodev" :class="{ dim: !autoDev }">
-          <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
-          <span>{{ $t('codestat.docs.auto_merge') }}</span>
-        </label>
+        <div class="docrow">
+          <label class="docchk autodev">
+            <input type="checkbox" :checked="autoDev" @change="onAutoDevChange" />
+            <span>{{ $t('codestat.docs.auto_dev') }}</span>
+          </label>
+          <label class="docchk autodev" :class="{ dim: !autoDev }">
+            <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
+            <span>{{ $t('codestat.docs.auto_merge') }}</span>
+          </label>
+        </div>
         <label class="docchk autodev" :class="{ dim: !autoDev }">
           <input type="checkbox" :checked="gateCheck" :disabled="!autoDev" @change="onGateCheckChange" />
           <span>{{ $t('codestat.docs.gate_check') }}</span>
         </label>
         <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
-        <div v-if="gateCheck" class="dochint">{{ $t('pipeline.gate_check_hint') }}</div>
+        <div class="dochint" :class="{ warn: !gateCheck }">{{ gateCheck ? $t('pipeline.gate_check_hint') : $t('pipeline.gate_check_off_hint') }}</div>
         <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
         <div class="docrow branchrow">
           <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>
@@ -738,6 +740,7 @@ function remember(p: string) {
 .tabs :deep(.el-tab-pane) { height: 100%; }
 .docwrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
 .dochint { color: var(--tx3); font-size: 12px; line-height: 1.6; }
+.dochint.warn { color: var(--warn); }
 .docrow { display: flex; align-items: center; gap: 10px; }
 .docgroup { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
 .docgroup-title { font-size: 12px; font-weight: 700; color: var(--tx1); }

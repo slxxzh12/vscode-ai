@@ -623,8 +623,39 @@ function buildWorkspace({ paths, port }) {
     }
     return files;
   }
+  // 合并本机会话账本与历史记录：历史行带消息/字符数，账本补齐未被历史覆盖的会话（消息数为 0）。
+  function mergeLocalSessions(historyRows) {
+    const rows = Array.isArray(historyRows) ? historyRows.slice() : [];
+    const seen = new Set();
+    for (const r of rows) if (r && r.sessionId) seen.add(r.sessionId);
+    let ledger = [];
+    try { ledger = sessionLedger.read().sessions || []; } catch { ledger = []; }
+    for (const s of ledger) {
+      if (!s || !s.id || seen.has(s.id)) continue;
+      const created = Number(s.createdAt) || 0;
+      let last = Math.max(Number(s.updatedAt) || 0, created);
+      try { const m = sessionLedger.logMtime(s.id); if (m > last) last = m; } catch { /* ignore */ }
+      rows.push({
+        userId: '',
+        userName: '',
+        projectId: s.projectId || '',
+        sessionId: s.id,
+        tabName: s.name && s.name !== s.id ? s.name : '',
+        messages: 0,
+        chars: 0,
+        firstTs: created,
+        lastTs: last,
+      });
+      seen.add(s.id);
+    }
+    rows.sort((a, b) => (Number(b.lastTs) || 0) - (Number(a.lastTs) || 0) || (Number(b.messages) || 0) - (Number(a.messages) || 0));
+    return rows;
+  }
   function historyStats() {
     const base = summarizeHistory(historyFileList());
+    // 会话汇总以本机会话账本为准：历史记录提供消息/字符数，账本补齐未进入历史（被 200 条上限截掉或从未有输入）的会话，
+    // 避免汇总会话数远小于本地实际会话数。
+    const sessions = mergeLocalSessions(base.sessions);
     if (!inputStats.seeded()) inputStats.seed(base.days);
     const exact = inputStats.summary();
     const merged = new Map();
@@ -654,11 +685,11 @@ function buildWorkspace({ paths, port }) {
       totals: {
         messages: hasExact ? exact.totals.messages : base.totals.messages,
         chars: hasExact ? exact.totals.chars : base.totals.chars,
-        sessions: base.totals.sessions,
+        sessions: sessions.length,
         users: hasExact ? users.length : base.totals.users,
       },
       users,
-      sessions: base.sessions,
+      sessions,
       months: hasExact ? exact.months : base.months,
       days: hasExact ? exact.days : base.days,
       voidSessionDays: exact.sessionDays || [],

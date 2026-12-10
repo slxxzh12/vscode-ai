@@ -16,6 +16,12 @@ test('docs-agents: docsRepoRootOf resolves the repo containing docs/', () => {
   assert.equal(docsRepoRootOf({ code: 'D:/repo', solution: 'D:/repo/docs/version' }), 'D:/repo');
 });
 
+test('docs-agents: docsRepoRootOf also handles doc/document/documents folders', () => {
+  assert.equal(docsRepoRootOf('D:/repo/doc/version'), 'D:/repo');
+  assert.equal(docsRepoRootOf('D:/repo/document/knowledge'), 'D:/repo');
+  assert.equal(docsRepoRootOf('D:\\repo\\documents\\memory'), 'D:\\repo');
+});
+
 test('docs-agents: creates AGENTS.md with solution naming rules', () => {
   const root = tmpRoot();
   const r = ensureDocsAgents(root);

@@ -18,7 +18,7 @@ function setup() {
   fs.writeFileSync(path.join(root, 'template.md'), 'US={{us}}');
   const dir = path.join(root, 'pipeline');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoDev: true }));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoDev: true, gateCheck: true }));
   fs.writeFileSync(path.join(dir, 'us-state.json'), JSON.stringify({
     solutionDir: solution, baseline: ['US000001-2021-A'], items: {},
   }));

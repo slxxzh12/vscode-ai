@@ -2,6 +2,7 @@ import type { DocSlot } from './docUpdate';
 
 export interface DocDefaultsResult {
   root?: string;
+  docsDir?: string;
   paths: Record<DocSlot, string> & { base?: string };
   detected?: Partial<Record<DocSlot | 'code' | 'base', string>>;
   created?: string[];

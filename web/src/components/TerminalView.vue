@@ -2022,6 +2022,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <div v-if="activeIsAgent && (isFlat ? flatChips.length : chips.length)" class="chipbar" :title="$t('term.phase_hints')">
+          <span class="chips-label">{{ $t('term.prompts') }}</span>
           <button
             v-if="wfDefs.length"
             class="wfbtn wfrun"
@@ -2030,7 +2031,6 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
           >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
-          <span class="chips-label">{{ $t('term.common') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">

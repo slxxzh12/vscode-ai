@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { detectDocsDir } from './doc-defaults.js';
 
-// 代码仓地址写在文档仓的 docs/readme.md（兼容 docs/README.md / docs/README.zh-CN.md）。
-const README_DIR = 'docs';
+// 代码仓地址写在文档仓的 <docsDir>/readme.md（兼容 README.md / README.zh-CN.md）；
+// <docsDir> 为 docs/doc/document/documents 中命中的目录，找不到回退 docs。
 const README_NAMES = ['readme.md', 'README.md', 'README.zh-CN.md'];
 const DEFAULT_TIMEOUT = 5 * 60 * 1000;
 
@@ -59,12 +60,12 @@ function pickFirstUrl(text) {
   return '';
 }
 
-// 读取 <base>/docs/readme.md → docs/README.md → docs/README.zh-CN.md。
+// 读取 <base>/<docsDir>/readme.md → README.md → README.zh-CN.md。
 // 返回 { file, url, hasCandidate }：url 为第一个合法地址；hasCandidate 表示文中存在地址样式片段。
 export function detectReadmeRepoUrl(base) {
   const root = String(base || '').trim();
   if (!root) return null;
-  const docsDir = path.join(root, README_DIR);
+  const docsDir = path.join(root, detectDocsDir(root));
   for (const name of README_NAMES) {
     const file = path.join(docsDir, name);
     let text;

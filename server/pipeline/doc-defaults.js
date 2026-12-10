@@ -1,33 +1,59 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const CANDIDATES = {
-  knowledge: ['docs/knowledge'],
-  solution: ['docs/version'],
-  workflow: ['docs/learn', 'docs/workflows', '.opencode/workflows', '.void/workflows', 'workflow'],
-  experience: ['docs/memory'],
-  skills: ['.opencode/skills', '.opencode/skill', '.claude/skills', '.void/skills', 'skills'],
-  rules: ['.opencode/rules', '.opencode/rule', '.claude/rules', '.void/rules', 'docs/rules'],
-};
+// 文档目录可能的目录名（大小写不敏感）；找不到时回退到默认 docs。
+export const DOCS_DIR_NAMES = ['docs', 'doc', 'document', 'documents'];
+const DOCS_FALLBACK = 'docs';
 
-const FALLBACK = {
-  knowledge: 'docs/knowledge',
-  solution: 'docs/version',
-  workflow: 'docs/learn',
-  experience: 'docs/memory',
-  skills: '.opencode/skills',
-  rules: '.opencode/rules',
-};
+const WORKFLOW_EXTRA = ['.opencode/workflows', '.void/workflows', 'workflow'];
+const SKILLS_CANDIDATES = ['.opencode/skills', '.opencode/skill', '.claude/skills', '.void/skills', 'skills'];
+const RULES_EXTRA = ['.opencode/rules', '.opencode/rule', '.claude/rules', '.void/rules'];
 
 function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-// root = 文档仓根目录（base）。代码仓默认在 <root>/code，知识库在 <root>/docs/*，
-// skills/rules 默认在 <root>/.opencode/*。返回 paths 含 base 与 7 个实际目录。
+// 在 root 下探测文档目录名：优先 docs，其次 doc/document/documents（大小写不敏感）；
+// 命中返回其真实名字，找不到返回默认 'docs'。
+export function detectDocsDir(root) {
+  const base = String(root || '').trim();
+  if (!base) return DOCS_FALLBACK;
+  let entries = [];
+  try { entries = fs.readdirSync(base); } catch { return DOCS_FALLBACK; }
+  const dirs = entries.filter((name) => isDir(path.join(base, name)));
+  for (const wanted of DOCS_DIR_NAMES) {
+    const hit = dirs.find((name) => name.toLowerCase() === wanted);
+    if (hit) return hit;
+  }
+  return DOCS_FALLBACK;
+}
+
+// root = 文档仓根目录（base）。代码仓默认在 <root>/code，知识库在 <root>/<docsDir>/*，
+// skills/rules 默认在 <root>/.opencode/*。docsDir 为命中的文档目录名（docs/doc/document/documents）。
+// 返回 paths 含 base 与 7 个实际目录。
 export function detectDocDefaults(root, { create = false } = {}) {
   const base = path.resolve(String(root || ''));
   if (!isDir(base)) return { error: 'bad-root' };
+  const docsDir = detectDocsDir(base);
+  const inDocs = (rel) => `${docsDir}/${rel}`;
+
+  const candidates = {
+    knowledge: [inDocs('knowledge')],
+    solution: [inDocs('version')],
+    workflow: [inDocs('learn'), inDocs('workflows'), ...WORKFLOW_EXTRA],
+    experience: [inDocs('memory')],
+    skills: SKILLS_CANDIDATES,
+    rules: [...RULES_EXTRA, inDocs('rules')],
+  };
+  const fallback = {
+    knowledge: inDocs('knowledge'),
+    solution: inDocs('version'),
+    workflow: inDocs('learn'),
+    experience: inDocs('memory'),
+    skills: '.opencode/skills',
+    rules: '.opencode/rules',
+  };
+
   const codeTarget = path.join(base, 'code');
   const paths = { base, code: codeTarget };
   const detected = { code: isDir(codeTarget) ? 'code' : '' };
@@ -43,9 +69,9 @@ export function detectDocDefaults(root, { create = false } = {}) {
     }
   }
 
-  for (const [slot, candidates] of Object.entries(CANDIDATES)) {
-    const hit = candidates.find((rel) => isDir(path.join(base, rel))) || '';
-    const rel = hit || FALLBACK[slot];
+  for (const [slot, list] of Object.entries(candidates)) {
+    const hit = list.find((rel) => isDir(path.join(base, rel))) || '';
+    const rel = hit || fallback[slot];
     const target = path.join(base, rel);
     paths[slot] = target;
     detected[slot] = hit;
@@ -58,5 +84,5 @@ export function detectDocDefaults(root, { create = false } = {}) {
       }
     }
   }
-  return { root: base, paths, detected, created, failed };
+  return { root: base, docsDir, paths, detected, created, failed };
 }

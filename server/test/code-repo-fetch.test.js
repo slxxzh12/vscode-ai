@@ -81,6 +81,19 @@ test('detectReadmeRepoUrl：读取 docs/readme.md，缺失时回退 docs/README.
   assert.equal(rb.url, 'https://gitee.com/o/r.git');
 });
 
+test('detectReadmeRepoUrl：文档目录为 document/doc/documents 时也能读到 readme', () => {
+  for (const name of ['document', 'doc', 'documents']) {
+    const base = tmpBase();
+    const dir = path.join(base, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'readme.md'), '[code](https://gitee.com/o/r.git)', 'utf8');
+    const r = detectReadmeRepoUrl(base);
+    assert.ok(r, name);
+    assert.equal(r.url, 'https://gitee.com/o/r.git');
+    assert.equal(r.file, path.join(dir, 'readme.md'));
+  }
+});
+
 test('fetchCodeRepo：bad-base（空/不存在）返回 bad-base', async () => {
   assert.equal((await fetchCodeRepo('', { git: makeGit() })).error, 'bad-base');
   assert.equal((await fetchCodeRepo(path.join(tmpBase(), 'missing'), { git: makeGit() })).error, 'bad-base');

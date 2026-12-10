@@ -56,17 +56,18 @@ const activeTab = computed({
   set: (v: string | number) => emit('update:tab', v as SideTab),
 });
 
-// 每次最多展示 50 条，滚动到底部再加载下一批
+// 每次最多展示 50 条，滚动到底部或点「更多」再加载下一批
 const PAGE = 50;
 const fileLimit = ref(PAGE);
 const msgLimit = ref(PAGE);
+const treeLimit = ref(PAGE);
 const query = ref('');
-watch(() => props.tab, () => { fileLimit.value = PAGE; msgLimit.value = PAGE; });
-watch(query, () => { fileLimit.value = PAGE; msgLimit.value = PAGE; });
+watch(() => props.tab, () => { fileLimit.value = PAGE; msgLimit.value = PAGE; treeLimit.value = PAGE; });
+watch(query, () => { fileLimit.value = PAGE; msgLimit.value = PAGE; treeLimit.value = PAGE; });
 
 // 全部会话的展示样式：tree=会话树；其余（含 filter=true）走平铺
 const treeView = computed(() => !props.filter && props.allStyle === 'tree');
-watch(() => props.allStyle, () => { msgLimit.value = PAGE; });
+watch(() => props.allStyle, () => { msgLimit.value = PAGE; treeLimit.value = PAGE; });
 
 function match(text: string, q: string) { return text.toLowerCase().includes(q); }
 
@@ -86,7 +87,7 @@ const shownItems = computed(() => filteredItems.value.slice(0, fileLimit.value))
 const shownMessages = computed(() => filteredMessages.value.slice(0, msgLimit.value));
 const hasMore = computed(() => {
   if (props.tab === 'files') return fileLimit.value < filteredItems.value.length;
-  if (treeView.value) return false;
+  if (treeView.value) return treeLimit.value < treeNodes.value.length;
   return msgLimit.value < filteredMessages.value.length;
 });
 const searching = computed(() => query.value.trim().length > 0);
@@ -100,9 +101,14 @@ const noMatch = computed(() => {
 function onScroll(e: Event) {
   const el = e.target as HTMLElement;
   if (el.scrollTop + el.clientHeight < el.scrollHeight - 40) return;
+  loadMore();
+}
+function loadMore() {
   if (props.tab === 'files') {
     if (fileLimit.value < filteredItems.value.length) fileLimit.value += PAGE;
-  } else if (!treeView.value && msgLimit.value < filteredMessages.value.length) {
+  } else if (treeView.value) {
+    if (treeLimit.value < treeNodes.value.length) treeLimit.value += PAGE;
+  } else if (msgLimit.value < filteredMessages.value.length) {
     msgLimit.value += PAGE;
   }
 }
@@ -236,8 +242,8 @@ const dividerKey = computed(() => {
   return '';
 });
 const treeTotal = computed(() => treeNodes.value.length);
-// 全部会话树视图不再按消息/会话数截断：所有已存在会话都直接展示，折叠只影响消息。
-const treeShown = computed<SessionNode[]>(() => treeNodes.value);
+// 全部会话树视图分页展示（点「更多」或滚到底部加载下一批），默认每批 50 个，最终可展示全部会话。
+const treeShown = computed<SessionNode[]>(() => treeNodes.value.slice(0, treeLimit.value));
 function nodeRows(n: SessionNode) { return withDaySeps(n.messages, (m) => m.ts); }
 function openNode(n: SessionNode) { if (n.sessionId) emit('open-session', n.sessionId, n.label); }
 function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sessionId, n.label); }
@@ -363,7 +369,7 @@ function cwdParent(p: string): string {
         </template>
       </template>
 
-      <div v-if="hasMore" class="more">{{ $t('hist.more') }}</div>
+      <button v-if="hasMore" class="more" @click="loadMore">{{ $t('hist.more') }}</button>
       <div v-else-if="(tab === 'files' ? filteredItems.length : (treeView ? treeTotal : filteredMessages.length)) > 0" class="foot">{{ $t('hist.foot') }}</div>
     </div>
     </template>
@@ -416,7 +422,8 @@ function cwdParent(p: string): string {
 .mtab { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
 .mtab.clickable { cursor: pointer; }
 .mtab.clickable:hover { text-decoration: underline; }
-.more { color: var(--tx5); font-size: 11px; text-align: center; padding: 10px; }
+.more { display: block; width: 100%; background: none; border: none; cursor: pointer; color: var(--tx5); font-size: 11px; text-align: center; padding: 10px; }
+.more:hover { color: var(--ac2); }
 .foot { color: var(--tx6); font-size: 11px; text-align: center; padding: 10px; }
 .row:hover, .mrow:hover { background: var(--bg3); }
 .d-0 { background: transparent; }
