@@ -185,7 +185,7 @@ test('fetchCodeRepo：外层已有代码但无 README → skipped has-code，不
   assert.equal(git.calls.some((c) => c.args[0] === 'clone' || c.args[0] === 'pull'), false);
 });
 
-test('fetchCodeRepo：origin 与 README 地址不一致 → remote-mismatch，不 pull 不覆盖', async () => {
+test('fetchCodeRepo：origin 与 README 地址不一致 → 仍按本地 origin pull，标记 mismatch（不 clone、不改 remote）', async () => {
   const base = tmpBase();
   const codeDir = path.join(base, 'code');
   fs.mkdirSync(codeDir);
@@ -193,9 +193,11 @@ test('fetchCodeRepo：origin 与 README 地址不一致 → remote-mismatch，�
   const repos = new Map([[codeDir, 'https://github.com/other/repo']]);
   const git = makeGit({ repos });
   const r = await fetchCodeRepo(base, { git });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'remote-mismatch');
-  assert.equal(git.calls.some((c) => c.args[0] === 'clone' || c.args[0] === 'pull'), false);
+  assert.equal(r.ok, true);
+  assert.equal(r.action, 'pulled');
+  assert.equal(r.originMismatch, true);
+  assert.equal(git.calls.some((c) => c.args[0] === 'clone'), false);
+  assert.equal(git.calls.some((c) => c.args[0] === 'pull'), true);
 });
 
 test('fetchCodeRepo：<base>/code 非 git 仓库且非空 → not-a-repo，不覆盖', async () => {

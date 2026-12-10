@@ -216,13 +216,18 @@ export async function fetchCodeRepo(baseInput, { url, layout = 'auto', logger, t
 
     const target = reuseLayout === 'root' ? base : codeDir;
     const targetOrigin = reuseLayout === 'root' ? rootOrigin : codeOrigin;
-    // 有期望地址时校验 origin；不一致不 pull、不覆盖。
-    if (repoUrl && !isSameRemote(targetOrigin, repoUrl)) {
-      return fail('remote-mismatch', { path: target, layout: reuseLayout, origin: targetOrigin });
-    }
-    // 没有 README 地址时无法确认是否同一仓库，保守跳过，不覆盖。
+    // 没有文档地址时无法确认是否同一仓库：保守跳过，不覆盖（保持原行为）。
     if (!repoUrl) return skipped('has-code', { path: target, layout: reuseLayout });
-    return pullOrExists(target, (action) => result(action, { path: target, layout: reuseLayout }), { logger, timeoutMs, git });
+    // origin 与文档地址不一致：不再跳过/报错，按本地已有 origin 继续 pull（不改写 remote），仅标记 mismatch。
+    const originMismatch = !isSameRemote(targetOrigin, repoUrl);
+    return pullOrExists(
+      target,
+      (action) => result(action, {
+        path: target, layout: reuseLayout,
+        originMismatch, origin: targetOrigin || null, expectedUrl: repoUrl,
+      }),
+      { logger, timeoutMs, git },
+    );
   }
 
   // 3. 外层没有代码：需要 README 提供地址才 clone。

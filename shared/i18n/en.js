@@ -855,6 +855,7 @@ export const messages = {
   'codestat.docs.code_fetching': 'Reading README…',
   'codestat.docs.code_fetch_done': 'Code repo: {url} ({action})',
   'codestat.docs.code_fetch_skipped': 'Skipped clone ({reason})',
+  'codestat.docs.code_fetch_mismatch': 'Code repo origin differs from docs (local {origin} / docs {url}); pulled from local origin',
   'codestat.docs.code_fetch_failed': 'Failed to fetch code repo: {msg}',
   'codestat.docs.code_hint': 'When code already exists outside (<root>/code or <root> itself is a code repo), reuse it and never clone; otherwise read <root>/docs/readme.md and clone to <root>/code only when a URL is found, otherwise skip.',
   'codestat.docs.code_action.cloned': 'cloned',

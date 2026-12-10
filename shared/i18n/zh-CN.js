@@ -855,6 +855,7 @@ export const messages = {
   'codestat.docs.code_fetching': '正在读取 README…',
   'codestat.docs.code_fetch_done': '代码仓：{url}（{action}）',
   'codestat.docs.code_fetch_skipped': '已跳过 clone（{reason}）',
+  'codestat.docs.code_fetch_mismatch': '代码仓 origin 与文档地址不一致（本地 {origin} / 文档 {url}），已按本地 origin 拉取',
   'codestat.docs.code_fetch_failed': '获取代码仓失败：{msg}',
   'codestat.docs.code_hint': '外层已有代码（<根>/code 或 <根> 本身是代码仓）时复用、不 clone；没有代码时读取 <根>/docs/readme.md，识别到地址才 clone 到 <根>/code，否则跳过。',
   'codestat.docs.code_action.cloned': '已克隆',

@@ -136,6 +136,10 @@ async function fetchCodeFromReadme(baseInput: string) {
       docState.value.code.path = r.path;
       docState.value.code.selected = true;
     }
+    if (r.originMismatch) {
+      codeFetchHint.value = t('codestat.docs.code_fetch_mismatch', { origin: r.origin || '', url: r.expectedUrl || '' });
+      return;
+    }
     if (r.action === 'skipped') {
       codeFetchHint.value = t('codestat.docs.code_fetch_skipped', {
         reason: t('codestat.docs.code_reason.' + (r.reason || 'no-url')),

@@ -65,6 +65,9 @@ export interface CodeRepoFetchResult {
   reason?: 'has-code' | 'no-readme' | 'no-url' | 'bad-url' | null;
   message?: string | null;
   error?: string;
+  originMismatch?: boolean;
+  origin?: string | null;
+  expectedUrl?: string | null;
 }
 
 // 读取文档仓 README 识别代码仓地址，并 clone/pull 到 <base>/code（或根目录布局）。
