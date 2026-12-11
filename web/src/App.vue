@@ -1118,14 +1118,16 @@ onBeforeUnmount(() => {
                 <span v-if="gitBranch" class="proj-branches-cur">{{ gitBranch }}</span>
               </div>
               <div v-if="gitBranches.length" class="proj-branches-list">
-                <button
+                <div
                   v-for="b in gitBranches"
                   :key="b"
-                  class="proj-branch-item"
+                  class="proj-item"
                   :class="{ on: b === gitBranch }"
                   :title="b"
                   @click="pickBranchFromMenu(b)"
-                >{{ b }}</button>
+                >
+                  <span class="proj-item-name">{{ b }}</span>
+                </div>
               </div>
               <div v-else class="proj-branches-empty">{{ $t('top.no_branches') }}</div>
             </div>
@@ -1251,9 +1253,6 @@ onBeforeUnmount(() => {
 .proj-branches-head { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px; color: var(--tx4); font-size: 11px; text-transform: uppercase; }
 .proj-branches-cur { margin-left: auto; color: var(--ac2); text-transform: none; font-family: ui-monospace, Consolas, monospace; }
 .proj-branches-list { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; }
-.proj-branch-item { display: block; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--tx2); padding: 5px 8px; cursor: pointer; font: 12px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-branch-item:hover { background: var(--bg4); }
-.proj-branch-item.on { border-color: var(--ac2); color: var(--ac2); }
 .proj-branches-empty { padding: 2px 8px 6px; color: var(--tx5); font-size: 12px; }
 .spacer { flex: 1; }
 .theme-btn { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 9px; cursor: pointer; font-size: 14px; line-height: 1; }
