@@ -2,9 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { needsSelectedAgentSession, canReuseAgentSession, isRetiredAgent, needsAgentStart, resolveAgentSelection } from './agentTarget';
 
 describe('isRetiredAgent', () => {
-  it('pi 视为已下线，其它保留', () => {
+  it('pi / codeagent 视为已下线，其它保留', () => {
     expect(isRetiredAgent('pi')).toBe(true);
     expect(isRetiredAgent('PI')).toBe(true);
+    expect(isRetiredAgent('codeagent')).toBe(true);
+    expect(isRetiredAgent('CodeAgent')).toBe(true);
+    expect(isRetiredAgent('codeagentcli')).toBe(false);
     expect(isRetiredAgent('opencode')).toBe(false);
     expect(isRetiredAgent('')).toBe(false);
   });
