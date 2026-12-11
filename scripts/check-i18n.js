@@ -8,7 +8,7 @@ const HAN = /[\u4e00-\u9fff]/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-portable', 'env', '.git']);
 const SKIP_FILE = /\.test\.|\.d\.ts$/;
 // 排除 AI 指令文本（发给模型的 prompt / 默认工作流名），不是用户可见 UI 文案
-const SKIP_PATH = /[\\/]server[\\/]pipeline[\\/](us-runner|us-config)\.js$/;
+const SKIP_PATH = /[\\/]server[\\/](?:pipeline[\\/](?:us-runner|us-config)|workflow-guard)\.js$/;
 // 明确排除：日志行（不属于用户可见文案）
 const LOG_LINE = /\b(console\.|logger\.|log\.(info|warn|error|debug))\b/;
 

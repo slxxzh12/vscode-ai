@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { buildMarkerCmd } from './pty-runner.js';
 import { appendBuffer, matchDoneToken, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './workflow-marker.js';
+import { applyStepGuard } from './workflow-guard.js';
 
 const newRunId = () => 'grp_' + crypto.randomBytes(4).toString('hex');
 
@@ -51,8 +52,12 @@ export class GroupRun {
     const session = this.runner.sm.get(this.sessionId);
     if (!session || !session.alive) { this._fail('session exited'); return; }
     let line = step.text;
-    if (step.type === 'cmd') line = buildMarkerCmd(step.text, this.runId, i, session.pty.shell);
-    else line = `${step.text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
+    if (step.type === 'cmd') {
+      line = buildMarkerCmd(step.text, this.runId, i, session.pty.shell);
+    } else {
+      const text = applyStepGuard(step.text, i, step.type);
+      line = `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
+    }
     const ok = this.runner.sm.write(this.sessionId, line + '\r');
     if (!ok) { this._fail('write failed'); return; }
     this._armTimeout();
