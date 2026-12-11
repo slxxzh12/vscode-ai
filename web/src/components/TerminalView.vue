@@ -21,7 +21,7 @@ import { localRootDocSource, localFileDocSource } from '../local/localDocSource'
 import type { DocSource } from '../tools/doc/docSource';
 import TextToolBody from '../tools/text/TextToolBody.vue';
 import Base64Tool from '../tools/base64/Base64Tool.vue';
-import OpencodeCleanup from '../tools/disk-clean/OpencodeCleanup.vue';
+import AgentCleanup from '../tools/disk-clean/AgentCleanup.vue';
 import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
 import { nodeFp } from '../nodeKey';
@@ -1932,7 +1932,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
-              <OpencodeCleanup />
+              <AgentCleanup />
             </div>
           </template>
           <template v-else>

@@ -107,13 +107,8 @@ import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
 import { createAiSite } from './ai-site/index.js';
-import { createDiskCleanStore } from './disk-clean/store.js';
-import { createDiskCleanScanner } from './disk-clean/scan.js';
-import { createDiskCleanCleaner } from './disk-clean/clean.js';
-import { createDiskCleanMount } from './disk-clean/mount.js';
-import { listCategories, resolveTargets } from './disk-clean/catalog.js';
-import { validateCustomDir } from './disk-clean/validate.js';
-import { discoverOpencodeDirs, scanOpencode, createOpencodeCleaner } from './disk-clean/opencode.js';
+import { createAgentCleanupMount } from './disk-clean/mount.js';
+import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = createLogger('[server]');
@@ -1140,32 +1135,19 @@ function buildWorkspace({ paths, port }) {
       }
     },
   });
-  const diskCleanStore = createDiskCleanStore({ dir: paths.diskCleanDir });
-  const diskCleanScanner = createDiskCleanScanner({
-    listCategories,
-    resolveTargets,
-    readSettings: () => diskCleanStore.readSettings(),
-  });
-  const diskCleanCleaner = createDiskCleanCleaner({
-    jobsDir: path.join(paths.diskCleanDir, 'jobs'),
-    resolveTargets,
-    appendHistory: (entry) => diskCleanStore.appendHistory(entry),
-    logger: log,
-  });
-  const diskCleanMount = createDiskCleanMount({
-    store: diskCleanStore,
-    scanner: diskCleanScanner,
-    cleaner: diskCleanCleaner,
-    validateCustomDir,
-    listCategories,
-    forbiddenRoots: [APP_DIR, paths.dir, os.homedir(), process.env.SystemRoot || ''],
-    opencode: {
-      discover: () => discoverOpencodeDirs({ dataHome: dataHome() }),
-      scan: (opts) => scanOpencode(opts),
-      cleaner: createOpencodeCleaner({ jobsDir: path.join(paths.diskCleanDir, 'opencode-jobs') }),
-      killOpencode: () => killAllAgents({ sessionManager, logger: log }),
+  const diskCleanMount = createAgentCleanupMount({
+    discover: () => {
+      const dh = dataHome();
+      return {
+        dataHome: dh,
+        opencodeDirs: discoverOpencodeDirs({ dataHome: dh }),
+        claudeDirs: discoverClaudeDirs({}),
+        claudeDir: process.env.CLAUDE_CONFIG_DIR || null,
+      };
     },
-    logger: log,
+    scan: (opts) => scanAgentData(opts),
+    cleaner: createAgentCleaner({ jobsDir: path.join(paths.diskCleanDir, 'jobs') }),
+    killAgents: () => killAllAgents({ sessionManager, logger: log }),
   });
   const httpApi = createHttpApi({
     projects, saveProjects, logger: log, repoRoot: path.join(__dirname, '..'),
@@ -1185,7 +1167,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanStore, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
 }
 
 // ---- 工作区（端口档案）----
