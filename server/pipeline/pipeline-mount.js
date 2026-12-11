@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createUsConfigStore } from './us-config.js';
+import { createPipelineRegistry } from './pipeline-store.js';
 import { readEffectiveTemplate, writeCustomTemplate, resetCustomTemplate } from './us-prompt.js';
-import { createUsStateStore, resetBaseline } from './us-state.js';
+import { resetBaseline } from './us-state.js';
 import { US_RE, listUsDirs } from './us-detect.js';
 import { detectDocDefaults } from './doc-defaults.js';
 import { fetchCodeRepo } from './code-repo-fetch.js';
@@ -57,12 +57,28 @@ export function createPipelineMount({
   dir, docsState = () => ({}), scheduler, logger = console, templateFile = '',
   runDirFor = (jobId) => scheduler.store.runDirFor('auto_docs_update', jobId),
 }) {
-  const config = createUsConfigStore({ file: path.join(dir, 'config.json'), logger });
-  const state = createUsStateStore({ file: path.join(dir, 'us-state.json'), logger });
-  const watch = createSolutionWatch({ configStore: config, stateStore: state, docsState, scheduler, logger });
+  // 多流水线：注册表管理列表 + 活动流水线；config/state 按活动流水线取（各自独立目录存储）。
+  const reg = createPipelineRegistry({ dir, logger });
+  const activeId = () => reg.read().activeId;
+  const config = {
+    read: () => reg.configStore(activeId()).read(),
+    write: (c) => reg.configStore(activeId()).write(c),
+  };
+  const state = {
+    read: () => reg.stateStore(activeId()).read(),
+    write: (s) => reg.stateStore(activeId()).write(s),
+  };
+  const activeSolutionDir = () => String((reg.active() || {}).solutionDir || '').trim();
+  // 活动流水线配了自己的方案目录就优先用它；否则回落到全局选中的方案目录。
+  const pipelineDocsState = () => {
+    const sol = activeSolutionDir();
+    if (sol) return { solution: { selected: true, path: sol } };
+    return docsState() || {};
+  };
+  const watch = createSolutionWatch({ configStore: config, stateStore: state, docsState: pipelineDocsState, scheduler, logger });
 
   async function resetWatchBaseline() {
-    const ds = docsState() || {};
+    const ds = pipelineDocsState();
     const solutionDir = ds.solution?.selected ? String(ds.solution.path || '').trim() : '';
     if (!solutionDir || !fs.existsSync(solutionDir)) return;
     state.write(resetBaseline(solutionDir, listUsDirs(solutionDir)));
@@ -103,6 +119,10 @@ export function createPipelineMount({
       }
       if (url.pathname === '/api/pipeline/config' && req.method === 'POST') {
         const body = await readBody(req);
+        // 活动流水线可同时更新名称/方案目录（存到注册表），其余字段落到该仓的 config。
+        if (body && (body.name !== undefined || body.solutionDir !== undefined || body.codeDir !== undefined)) {
+          reg.update(activeId(), { name: body.name, solutionDir: body.solutionDir, codeDir: body.codeDir });
+        }
         const before = config.read();
         const next = config.write({ ...before, ...body });
         if (!before.autoDev && next.autoDev) await resetWatchBaseline();
@@ -168,6 +188,49 @@ export function createPipelineMount({
         if (!inside(runDir, target) || !fs.existsSync(target)) return sendJson(res, 404, { error: 'not-found' });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(target, 'utf8'));
+      }
+      // —— 多流水线（多代码仓）管理 ——
+      if (url.pathname === '/api/pipeline/pipelines' && req.method === 'GET') {
+        const data = reg.read();
+        const pipelines = data.pipelines.map((p) => ({ ...p, config: reg.configStore(p.id).read() }));
+        return sendJson(res, 200, { activeId: data.activeId, pipelines });
+      }
+      if (url.pathname === '/api/pipeline/pipelines' && req.method === 'POST') {
+        const body = await readBody(req);
+        const entry = reg.add({ name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        return sendJson(res, 200, { ok: true, pipeline: entry, ...reg.read() });
+      }
+      if (url.pathname === '/api/pipeline/pipelines/update' && req.method === 'POST') {
+        const body = await readBody(req);
+        const entry = reg.update(String(body?.id || ''), { name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        if (!entry) return sendJson(res, 404, { error: 'not-found' });
+        return sendJson(res, 200, { ok: true, pipeline: entry, ...reg.read() });
+      }
+      if (url.pathname === '/api/pipeline/pipelines/remove' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = reg.remove(String(body?.id || ''));
+        if (!r.ok) return sendJson(res, r.error === 'last-one' ? 400 : 404, r);
+        watch.stop();
+        const cfg = config.read();
+        if (cfg.watch && cfg.autoDev) { await resetWatchBaseline(); watch.start(); }
+        return sendJson(res, 200, { ok: true, ...reg.read() });
+      }
+      if (url.pathname === '/api/pipeline/active' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = reg.setActive(String(body?.id || ''));
+        if (!id) return sendJson(res, 404, { error: 'not-found' });
+        // 切「活动仓」：先停旧监控；需要时按新仓配置重新开启并立即扫一次（作业照旧入任务队列）。
+        watch.stop();
+        if (body?.enabled === true) {
+          const next = config.write({ ...config.read(), autoDev: true, watch: true });
+          await resetWatchBaseline();
+          watch.start();
+          await watch.scan();
+          return sendJson(res, 200, { activeId: id, config: next, ...watch.status(), ...reg.read() });
+        }
+        const cfg = config.read();
+        if (cfg.watch && cfg.autoDev) { await resetWatchBaseline(); watch.start(); }
+        return sendJson(res, 200, { activeId: id, config: cfg, ...watch.status(), ...reg.read() });
       }
       return sendJson(res, 404, { error: 'not-found' });
     } catch (e) {

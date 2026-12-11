@@ -25,17 +25,6 @@ export function createSolutionWatch({
     return ds.solution?.selected ? String(ds.solution.path || '').trim() : '';
   }
 
-  async function hasActiveJob() {
-    try {
-      const rows = await scheduler?.queue?.listJobs?.({
-        taskIds: ['auto_docs_update'], status: [0, 3, 4], limit: 1,
-      });
-      return Array.isArray(rows) && rows.length > 0;
-    } catch {
-      return false;
-    }
-  }
-
   async function scan() {
     if (scanning) return { ...status };
     scanning = true;
@@ -66,11 +55,8 @@ export function createSolutionWatch({
       stateStore.write(state);
       status.pending = pending.length;
       status.error = null;
-      if (pending.length && !(await hasActiveJob())) {
-        await scheduler?.engine?.manualRun?.('auto_docs_update');
-        status.lastTriggerAt = now();
-        logger?.info?.(`solution-watch: ${pending.length} new solution(s) -> auto coding`);
-      }
+      // 只扫描并标记 pending，不在这里入队：避免每 15s 往任务队列堆任务。
+      // 真正的执行由已有的定时任务 auto_docs_update（每分钟 tick）拉取 pending 处理。
       return { ...status };
     } catch (e) {
       status.error = String((e && e.message) || e);

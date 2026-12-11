@@ -6,7 +6,7 @@ import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
-import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt, fetchCodeRepo } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, loadPipelinePrompt, savePipelinePrompt, resetPipelinePrompt, fetchCodeRepo, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline } from '../pipeline';
 import { detectDocDefaults } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import GitStat from './GitStat.vue';
@@ -72,6 +72,9 @@ const watchBusy = ref(false);
 const watchPending = ref(0);
 const watchLastScan = ref(0);
 let watchTimer: ReturnType<typeof setInterval> | undefined;
+// 多流水线（多代码仓）页签：每个仓一份独立配置，同一时刻一个活动仓
+const pipelines = ref<{ id: string; name: string; solutionDir: string; codeDir: string }[]>([]);
+const activePipelineId = ref('');
 // 目标分支（默认 master）+ 可编辑的 AI 任务提示词（可恢复默认）
 const baseBranch = ref('master');
 const promptText = ref('');
@@ -91,6 +94,15 @@ async function persistDocState() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(docState.value),
     });
   } catch { /* 离线时保留本地，下次修改再同步 */ }
+  // 同时把目录写回当前流水线（每仓独立配置）
+  try {
+    if (activePipelineId.value) {
+      await updatePipeline(activePipelineId.value, {
+        solutionDir: docState.value.solution?.path || '',
+        codeDir: docState.value.code?.path || '',
+      });
+    }
+  } catch { /* ignore */ }
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
@@ -249,6 +261,54 @@ async function loadWatch() {
     watchLastScan.value = Number(r.lastScanAt || 0);
   } catch { /* ignore */ }
 }
+// —— 多流水线（多代码仓）页签：加载 / 新建 / 切换 / 删除 ——
+async function loadPipelines() {
+  try {
+    const r = await listPipelines();
+    pipelines.value = (r.pipelines || []).map((p) => ({ id: p.id, name: p.name, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '' }));
+    activePipelineId.value = r.activeId || (pipelines.value[0]?.id || '');
+    // 首次：把已有全局目录迁移进当前流水线，避免空流水线把已有配置清掉
+    const act = pipelines.value.find((p) => p.id === activePipelineId.value);
+    const sol = docState.value.solution?.path || '';
+    const cod = docState.value.code?.path || '';
+    if (act && !act.solutionDir && !act.codeDir && (sol || cod)) {
+      try { await updatePipeline(act.id, { solutionDir: sol, codeDir: cod }); act.solutionDir = sol; act.codeDir = cod; } catch { /* ignore */ }
+    }
+  } catch { /* 忽略 */ }
+}
+async function addPipeline() {
+  try {
+    const j = await createPipeline({});
+    await loadPipelines();
+    if (j?.pipeline?.id) await switchPipeline(j.pipeline.id);
+  } catch { docError.value = t('pipeline.config_failed'); }
+}
+async function switchPipeline(id: string) {
+  if (!id || id === activePipelineId.value) return;
+  try {
+    await setActivePipeline(id, { enabled: watchOn.value });
+    activePipelineId.value = id;
+    // 载入该仓自己的文档/代码目录（空则清空，避免把上一个仓的目录串过来）
+    const entry = pipelines.value.find((p) => p.id === id);
+    if (entry) {
+      docState.value.solution.path = entry.solutionDir || '';
+      docState.value.solution.selected = !!entry.solutionDir;
+      docState.value.code.path = entry.codeDir || '';
+      docState.value.code.selected = !!entry.codeDir;
+    }
+    await loadAutoDev();
+    await loadWatch();
+  } catch { docError.value = t('pipeline.config_failed'); }
+}
+async function removeActivePipeline() {
+  if (pipelines.value.length <= 1) return;
+  try {
+    await removePipeline(activePipelineId.value);
+    await loadPipelines();
+    await loadAutoDev();
+    await loadWatch();
+  } catch { docError.value = t('pipeline.config_failed'); }
+}
 async function toggleWatch() {
   watchBusy.value = true;
   docError.value = '';
@@ -339,6 +399,7 @@ async function applyDocDefaults() {
 }
 onMounted(() => {
   void loadAutoDev();
+  void loadPipelines();
   void loadWatch();
   watchTimer = setInterval(() => { void loadWatch(); }, 5000);
 });
@@ -555,6 +616,12 @@ function remember(p: string) {
       <div class="docgrid">
       <div class="docmain">
       <div class="docwrap">
+        <div class="pipeline-tabs">
+          <button v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activePipelineId }"
+            :title="p.solutionDir || ''" @click="switchPipeline(p.id)">{{ p.name }}</button>
+          <button class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
+          <button v-if="pipelines.length > 1" class="ptab pdel" :title="$t('pipeline.tab_remove')" @click="removeActivePipeline">×</button>
+        </div>
         <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
         <div class="docrow">
           <label class="docchk autodev">
@@ -750,6 +817,12 @@ function remember(p: string) {
 .tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
 .tabs :deep(.el-tab-pane) { height: 100%; }
 .docwrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
+.pipeline-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
+.ptab { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx3); border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.ptab.on { background: var(--acc, #2563eb); border-color: var(--acc, #2563eb); color: #fff; }
+.ptab.padd { font-weight: 700; }
+.ptab.pdel { margin-left: auto; }
+.ptab:hover { border-color: var(--acc, #2563eb); }
 .dochint { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .dochint.warn { color: var(--warn); }
 .docrow { display: flex; align-items: center; gap: 10px; }

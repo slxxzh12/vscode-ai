@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { formatBytes } from './format';
 import type { AgentScan, AgentScanTool, AgentCleanResult } from './types';
 
-const days = ref(60);
+const days = ref(30);
 const scan = ref<AgentScan | null>(null);
 const busy = ref(false);
 const error = ref('');
@@ -90,11 +90,9 @@ async function doClean() {
         <label class="acdays">
           {{ $t('diskclean.agent_keep_days') }}
           <select v-model.number="days" class="acsel">
+            <option :value="15">{{ $t('diskclean.agent.d15') }}</option>
             <option :value="30">{{ $t('diskclean.agent.m1') }}</option>
             <option :value="60">{{ $t('diskclean.agent.m2') }}</option>
-            <option :value="90">{{ $t('diskclean.agent.m3') }}</option>
-            <option :value="180">{{ $t('diskclean.agent.m6') }}</option>
-            <option :value="365">{{ $t('diskclean.agent.m12') }}</option>
           </select>
         </label>
         <button class="btn" :disabled="busy" @click="doScan">

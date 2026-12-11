@@ -22,6 +22,7 @@ import type { DocSource } from '../tools/doc/docSource';
 import TextToolBody from '../tools/text/TextToolBody.vue';
 import Base64Tool from '../tools/base64/Base64Tool.vue';
 import AgentCleanup from '../tools/disk-clean/AgentCleanup.vue';
+import TempDirHint from '../tools/disk-clean/TempDirHint.vue';
 import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
 import { nodeFp } from '../nodeKey';
@@ -1933,6 +1934,7 @@ onBeforeUnmount(() => {
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
               <AgentCleanup />
+              <TempDirHint />
             </div>
           </template>
           <template v-else>

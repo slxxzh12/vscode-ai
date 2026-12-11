@@ -109,6 +109,12 @@ import { createReportMount } from './report-mount.js';
 import { createAiSite } from './ai-site/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
 import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
+import { createDiskCleanMount } from './disk-clean/system-mount.js';
+import { createDiskCleanStore } from './disk-clean/store.js';
+import { createDiskCleanScanner } from './disk-clean/scan.js';
+import { createDiskCleanCleaner } from './disk-clean/clean.js';
+import { listCategories, resolveTargets } from './disk-clean/catalog.js';
+import { validateCustomDir } from './disk-clean/validate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = createLogger('[server]');
@@ -1135,7 +1141,8 @@ function buildWorkspace({ paths, port }) {
       }
     },
   });
-  const diskCleanMount = createAgentCleanupMount({
+  // Agent 历史数据清理（/api/disk-clean/agent/*）
+  const agentCleanMount = createAgentCleanupMount({
     discover: () => {
       const dh = dataHome();
       return {
@@ -1149,6 +1156,34 @@ function buildWorkspace({ paths, port }) {
     cleaner: createAgentCleaner({ jobsDir: path.join(paths.diskCleanDir, 'jobs') }),
     killAgents: () => killAllAgents({ sessionManager, logger: log }),
   });
+  // 系统清理（/api/disk-clean/scan|clean|overview|categories|settings|history）
+  const diskCleanStore = createDiskCleanStore({ dir: paths.diskCleanDir });
+  const diskCleanScanner = createDiskCleanScanner({
+    listCategories,
+    resolveTargets,
+    readSettings: () => diskCleanStore.readSettings(),
+  });
+  const diskCleanCleaner = createDiskCleanCleaner({
+    jobsDir: path.join(paths.diskCleanDir, 'jobs'),
+    resolveTargets,
+    appendHistory: (entry) => diskCleanStore.appendHistory(entry),
+    logger: log,
+  });
+  const systemCleanMount = createDiskCleanMount({
+    store: diskCleanStore,
+    scanner: diskCleanScanner,
+    cleaner: diskCleanCleaner,
+    validateCustomDir,
+    listCategories,
+    forbiddenRoots: [APP_DIR, paths.dir, os.homedir(), process.env.SystemRoot || ''],
+    logger: log,
+  });
+  // 合并分流：agent 路由走 agent 清理，其余走系统清理。
+  const diskCleanMount = (req, res, url) => (
+    url.pathname.startsWith('/api/disk-clean/agent')
+      ? agentCleanMount(req, res, url)
+      : systemCleanMount(req, res, url)
+  );
   const httpApi = createHttpApi({
     projects, saveProjects, logger: log, repoRoot: path.join(__dirname, '..'),
     codeGroups, codePrefs, docUpdateStore, composerPrefs, sessionProjects, windowState, startupPrefs, currentProjectStore: currentProject,
@@ -1167,7 +1202,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
 }
 
 // ---- 工作区（端口档案）----

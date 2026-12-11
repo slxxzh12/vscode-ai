@@ -45,20 +45,19 @@ test('solution-watch: first scan records baseline and does not trigger', async (
   assert.deepEqual(f.state().baseline, ['US000001-20260315-A']);
 });
 
-test('solution-watch: new solution triggers auto coding once while job is active', async () => {
+test('solution-watch: 新方案只标记 pending，不往任务队列入队', async () => {
   const f = setup();
   await f.watcher.scan();
   f.add('US000002-20260316-B');
   const s1 = await f.watcher.scan();
   assert.equal(s1.pending, 1);
-  assert.equal(f.triggers(), 1);
+  assert.equal(f.triggers(), 0);   // 扫描不再触发入队（执行交给定时任务）
   const s2 = await f.watcher.scan();
   assert.equal(s2.pending, 1);
-  assert.equal(f.triggers(), 1);
-  f.idle();
+  assert.equal(f.triggers(), 0);
   f.state().items['US000002-20260316-B'] = { status: 'success' };
   await f.watcher.scan();
-  assert.equal(f.triggers(), 1);
+  assert.equal(f.triggers(), 0);
 });
 
 test('solution-watch: disabled config never triggers', async () => {

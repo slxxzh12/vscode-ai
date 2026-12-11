@@ -15,6 +15,26 @@ export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBran
 
 export interface PipelinePrompt { template: string; isDefault: boolean }
 
+export interface PipelineEntry { id: string; name: string; solutionDir: string; codeDir: string; config: PipelineConfig }
+export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }
+
+// 多流水线（多代码仓）：列表 / 新建 / 更新 / 删除 / 切换活动仓
+export function listPipelines(): Promise<PipelineList> {
+  return api('GET', '/api/pipeline/pipelines');
+}
+export function createPipeline(input: { name?: string; solutionDir?: string; codeDir?: string } = {}): Promise<any> {
+  return api('POST', '/api/pipeline/pipelines', input);
+}
+export function updatePipeline(id: string, patch: { name?: string; solutionDir?: string; codeDir?: string }): Promise<any> {
+  return api('POST', '/api/pipeline/pipelines/update', { id, ...patch });
+}
+export function removePipeline(id: string): Promise<any> {
+  return api('POST', '/api/pipeline/pipelines/remove', { id });
+}
+export function setActivePipeline(id: string, opts: { enabled?: boolean } = {}): Promise<any> {
+  return api('POST', '/api/pipeline/active', { id, ...opts });
+}
+
 export function loadPipelineConfig(): Promise<PipelineConfig> {
   return api('GET', '/api/pipeline/config');
 }
