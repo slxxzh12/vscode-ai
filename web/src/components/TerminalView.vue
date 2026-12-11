@@ -1236,6 +1236,15 @@ function stopWorkflowRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
   wfClearSession(props.terminal.state.activeSessionId);
 }
+// 一键清除：清空当前会话的工作流执行进度（若仍在运行，先中止）
+function clearWorkflowRun() {
+  const sid = props.terminal.state.activeSessionId;
+  if (!sid) return;
+  if (wfRun.value && wfRun.value.status === 'running') {
+    props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
+  }
+  wfClearSession(sid);
+}
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {
   if (!r || r.workflowId !== wfKind.value) return;
@@ -2120,6 +2129,7 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
           >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
+          <button v-if="wfDefs.length" class="wfbtn wfclear" :title="$t('wf.clear')" @mousedown.stop @click="clearWorkflowRun">🧹 {{ $t('wf.clear') }}</button>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
