@@ -21,7 +21,7 @@ import { localRootDocSource, localFileDocSource } from '../local/localDocSource'
 import type { DocSource } from '../tools/doc/docSource';
 import TextToolBody from '../tools/text/TextToolBody.vue';
 import Base64Tool from '../tools/base64/Base64Tool.vue';
-import DiskCleanTool from '../tools/disk-clean/DiskCleanTool.vue';
+import OpencodeCleanup from '../tools/disk-clean/OpencodeCleanup.vue';
 import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
 import { nodeFp } from '../nodeKey';
@@ -636,6 +636,7 @@ function onOpenSettings(e: Event) {
 const newOpen = ref(false);
 const newAgentOnly = ref(false);   // 从「新建 Agent」进入：只列 Agent，创建固定 Agent 会话
 const newSelected = ref('cmd');
+const lastNewAgentId = ref('');   // 新建弹框里上次选的（持久化），下次默认勾选它
 const newName = ref('');
 const newNameEl = ref<HTMLInputElement | null>(null);
 const newNameError = ref('');
@@ -646,10 +647,16 @@ const newChoices = computed(() => {
   ];
   return newAgentOnly.value ? list.filter((c) => c.id !== 'cmd') : list;
 });
+function pickNew(id: string) {
+  newSelected.value = id;
+  lastNewAgentId.value = id;
+  saveCfg();
+}
 function openNew() {
   newAgentOnly.value = false;
   const ids = newChoices.value.map((c) => c.id);
-  newSelected.value = ids.includes(agentId.value) ? agentId.value : (ids[0] || 'cmd');
+  const pref = ids.includes(lastNewAgentId.value) ? lastNewAgentId.value : (ids.includes(agentId.value) ? agentId.value : (ids[0] || 'cmd'));
+  newSelected.value = pref;
   newName.value = '';
   newNameError.value = '';
   newOpen.value = true;
@@ -657,7 +664,8 @@ function openNew() {
 }
 function openNewAgent() {
   newAgentOnly.value = true;
-  newSelected.value = agentId.value;
+  const ids = newChoices.value.map((c) => c.id);
+  newSelected.value = ids.includes(lastNewAgentId.value) ? lastNewAgentId.value : (ids.includes(agentId.value) ? agentId.value : (ids[0] || ''));
   newName.value = '';
   newNameError.value = '';
   newOpen.value = true;
@@ -739,12 +747,13 @@ function loadCfg() {
     }
     if (typeof c.agentId === 'string' && agents.value.some((a) => a.id === c.agentId)) agentId.value = c.agentId;
     else if (c.engine === 'opencode' || c.engine === 'claudecode') agentId.value = c.engine;   // 兼容旧配置
+    if (typeof c.newAgentId === 'string') lastNewAgentId.value = c.newAgentId;
     if (typeof c.wf === 'string') wfKind.value = c.wf;
   } catch { /* ignore */ }
 }
 function saveCfg() {
   if (!cfgLoaded) return;   // 避免加载前用默认值覆盖
-  try { localStorage.setItem(cfgKey, JSON.stringify({ agentId: agentId.value, agents: agents.value, wf: wfKind.value })); } catch { /* ignore */ }
+  try { localStorage.setItem(cfgKey, JSON.stringify({ agentId: agentId.value, newAgentId: lastNewAgentId.value, agents: agents.value, wf: wfKind.value })); } catch { /* ignore */ }
 }
 function resetCfg() {
   agents.value = defaultAgents.value.map((a) => ({ ...a }));
@@ -1783,7 +1792,7 @@ onBeforeUnmount(() => {
           <div v-else class="newname-hint">{{ $t('term.new_task_name_hint') }}</div>
         </div>
         <div class="newlist">
-          <button v-for="c in newChoices" :key="c.id" class="newitem" :class="{ on: newSelected === c.id }" @click="newSelected = c.id">
+          <button v-for="c in newChoices" :key="c.id" class="newitem" :class="{ on: newSelected === c.id }" @click="pickNew(c.id)">
             <span class="ni-label">{{ c.label }}</span>
             <span class="ni-cmd">{{ c.cmd || $t('term.default_shell') }}</span>
           </button>
@@ -1923,7 +1932,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
-              <DiskCleanTool />
+              <OpencodeCleanup />
             </div>
           </template>
           <template v-else>
@@ -2361,7 +2370,7 @@ onBeforeUnmount(() => {
 .quitsec { border: 1px solid var(--err); border-radius: 8px; padding: 14px 16px; background: color-mix(in srgb, var(--err) 6%, transparent); }
 .quittitle { font-size: 14px; font-weight: 700; color: var(--err); }
 .quitbtn { align-self: flex-start; margin-top: 8px; }
-.cleanwrap { display: flex; flex-direction: column; min-height: 560px; }
+.cleanwrap { display: flex; flex-direction: column; }
 .aboutval { font-size: 13px; font-weight: 400; color: var(--tx1); white-space: nowrap; word-break: keep-all; }
 .aboutrow { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .aboutk { color: var(--tx3); width: 74px; flex: none; }

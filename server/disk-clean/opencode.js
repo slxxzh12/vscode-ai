@@ -91,6 +91,7 @@ export async function scanOpencode({ dirs = [], days = DEFAULT_DAYS, now = Date.
     const dbBytes = statSize(dbPath) + statSize(`${dbPath}-wal`);
     const logBytes = dirUsage(path.join(dir, 'log')).bytes;
     const cacheBytes = dirUsage(path.join(dir, 'tool-output')).bytes
+      + dirUsage(path.join(dir, 'snapshot')).bytes
       + dirUsage(path.join(dir, 'storage', 'session_diff')).bytes;
     const counts = await countSessions(dbPath, cutoffMs);
     rows.push({
