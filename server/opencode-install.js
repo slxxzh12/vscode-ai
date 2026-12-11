@@ -8,8 +8,7 @@ import { promisify } from 'node:util';
 import yauzl from 'yauzl';
 import { resolveAgentBin } from './collaboration/agent-stats.js';
 
-export const OPENCODE_DOWNLOAD_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip';
-export const KNOWN_AGENT_CMDS = ['opencode', 'claudecode', 'claude', 'nga', 'pi', 'codeagent'];
+export const KNOWN_AGENT_CMDS = ['opencode', 'claudecode', 'claude', 'nga', 'pi', 'codeagentcli', 'codeagent'];
 
 const execFileAsync = promisify(execFile);
 
@@ -115,7 +114,7 @@ export function createOpencodeInstaller({
   appRoot,
   agents = () => [],
   getAgents = null,
-  url = process.env.DEVFLOW_OPENCODE_URL || OPENCODE_DOWNLOAD_URL,
+  url = process.env.DEVFLOW_OPENCODE_URL || '',
   env = process.env,
   platform = process.platform,
   arch = process.arch,

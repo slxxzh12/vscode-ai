@@ -59,6 +59,14 @@ test('serialize → parse 往返一致', () => {
   assert.equal(back.workflows[0].id, cfg.workflows[0].id);
 });
 
+test('opencode downloadUrl 走配置（缺省回退内置默认值）', () => {
+  const custom = 'https://mirror.test/opencode.zip';
+  const c = parseDevflowConfig(`<devflow><opencode downloadUrl="${custom}" /></devflow>`);
+  assert.equal(c.opencode.downloadUrl, custom);
+  assert.match(serializeDevflowConfig(c), /<opencode downloadUrl="https:\/\/mirror\.test\/opencode\.zip" \/>/);
+  assert.equal(parseDevflowConfig('<devflow></devflow>').opencode.downloadUrl, buildDefaultConfig().opencode.downloadUrl);
+});
+
 test('ensureConfigFile 缺失时生成默认，二次不覆盖', () => {
   const f = tmpFile();
   assert.equal(ensureConfigFile(f), true);
@@ -68,7 +76,7 @@ test('ensureConfigFile 缺失时生成默认，二次不覆盖', () => {
 
 test('默认 Agent 列表不再包含 pi 且按名称字母序', () => {
   const names = DEFAULT_AGENTS.map((a) => a.name);
-  assert.deepEqual(names, ['ClaudeCode', 'codeagent', 'nga', 'OpenCode']);
+  assert.deepEqual(names, ['ClaudeCode', 'codeagentcli', 'nga', 'OpenCode']);
   assert.ok(!DEFAULT_AGENTS.some((a) => a.id === 'pi'));
 });
 
@@ -77,7 +85,7 @@ test('ensureBuiltinAgents 把缺失的内置 agent 追加到 <agents>，保留�
   fs.writeFileSync(f, SAMPLE, 'utf8');
   const added = ensureBuiltinAgents(f);
   assert.ok(added.includes('claudecode'), '补上 claudecode');
-  assert.ok(added.includes('codeagent'), '补上 codeagent');
+  assert.ok(added.includes('codeagentcli'), '补上 codeagentcli');
   assert.ok(!added.includes('pi'), '不再补 pi');
   const xml = fs.readFileSync(f, 'utf8');
   assert.doesNotMatch(xml, /<agent id="pi"/);
@@ -183,7 +191,7 @@ test('resolveActiveConfigFile 首次从模板复制到 ports/<端口>/downloads'
     assert.ok(got.includes('<!-- keep me -->'), '模板内容已复制');
     assert.ok(got.includes('<agent id="opencode" name="OpenCode" cmd="opencode" />'));
     assert.ok(got.includes('<agent id="nga" name="nga" cmd="nga.cmd" />'));
-    assert.ok(got.includes('<agent id="codeagent" name="codeagent" cmd="codeagent" resume="claude" />'), '缺失的内置 agent 自动补齐');
+    assert.ok(got.includes('<agent id="codeagentcli" name="codeagentcli" cmd="codeagentcli" resume="claude" />'), '缺失的内置 agent 自动补齐');
     assert.ok(!got.includes('<agent id="pi"'), '不再补齐已下线的 pi');
   });
 });

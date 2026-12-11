@@ -29,7 +29,7 @@ import { createStartupPrefs } from './startup-prefs.js';
 import { createCurrentProjectStore } from './current-project.js';
 import { createSessionLedger } from './session-ledger.js';
 import { restoreSessions, restoreSession } from './session-restore.js';
-import { discoverAgentSessionId } from './agent-resume.js';
+import { discoverAgentSessionId, isClaudeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
 import { CollabStore } from './collaboration/store.js';
@@ -741,13 +741,25 @@ function buildWorkspace({ paths, port }) {
     onCreated: (s) => {
       sessionProjects.record(s.id, s.projectId);
       if (s.kind === 'workflow') return;
+      // Claude 系（claudecode/codeagent）在创建时就定下 agent 会话 id 并拼好启动命令，
+      // 立即落账本 → 恢复时 --resume 一定带得上 id；随后前端按 launchCommand 启动。
+      let agentSessionId = null;
+      if (s.kind === 'agent') {
+        const agent = agentList().find((a) => a.id === s.agentId) || null;
+        if (agent && isClaudeAgent(agent)) {
+          agentSessionId = newAgentSessionId();
+          s.agentSessionId = agentSessionId;
+          s.launchCommand = buildLaunchCommand({ agent, agentSessionId });
+        }
+      }
       sessionLedger.upsert({
         id: s.id, name: s.name, projectId: s.projectId, cwd: s.cwd, kind: s.kind,
         agentId: s.agentId, agentCmd: s.agentCmd, cols: s.cols, rows: s.rows,
         createdAt: s.createdAt, updatedAt: Date.now(), state: 'running',
+        ...(agentSessionId ? { agentSessionId } : {}),
       });
       if (s.kind === 'agent') {
-        scheduleAgentDiscovery(s);
+        if (!agentSessionId) scheduleAgentDiscovery(s);
         startupGuard?.arm(s);
       }
     },
@@ -836,6 +848,8 @@ function buildWorkspace({ paths, port }) {
   const opencodeInstaller = createOpencodeInstaller({
     appRoot: APP_DIR,
     getAgents: () => loadDevflowConfig(configFile).agents.list || [],
+    // 下载地址走配置（devflow.xml 的 <opencode downloadUrl>）；DEVFLOW_OPENCODE_URL 优先级最高
+    url: process.env.DEVFLOW_OPENCODE_URL || loadDevflowConfig(configFile).opencode?.downloadUrl || '',
     logger: log,
   });
   const opencodeMount = createOpencodeMount({ installer: opencodeInstaller });

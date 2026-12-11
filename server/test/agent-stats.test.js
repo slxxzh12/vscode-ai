@@ -70,8 +70,10 @@ test('collectAgentStats 命令不存在返回 error', async () => {
   assert.equal(r.agent, 'definitely-not-a-cmd-xyz');
 });
 
-test('isClaudeFamily：claudecode/codeagent 命中，其余不命中', () => {
+test('isClaudeFamily：claudecode/codeagentcli(旧 codeagent) 命中，其余不命中', () => {
   assert.equal(isClaudeFamily('claudecode'), true);
+  assert.equal(isClaudeFamily('codeagentcli'), true);
+  assert.equal(isClaudeFamily('C:\\tools\\codeagentcli.cmd'), true);
   assert.equal(isClaudeFamily('C:\\tools\\codeagent.cmd'), true);
   assert.equal(isClaudeFamily('opencode'), false);
   assert.equal(isClaudeFamily('nga'), false);

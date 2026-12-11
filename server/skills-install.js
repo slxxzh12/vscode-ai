@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { opencodeConfigDir } from './llm-config.js';
 
-const CLAUDE_CMDS = new Set(['claudecode', 'claude', 'codeagent']);
+const CLAUDE_CMDS = new Set(['claudecode', 'claude', 'codeagentcli', 'codeagent']);
 
 function agentCmd(agent) {
   return path.basename(String(agent?.cmd || '')).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');
@@ -33,7 +33,7 @@ export function piAgentDir(env = process.env) {
 }
 
 // 各 agent 的 skills 目录：toolDir 用于判断工具是否装在本机，skillsDir 为实际安装目标。
-// 内置 opencode / Claude Code（claudecode、codeagent 等同属 Claude 系，共用 ~/.claude/skills），
+// 内置 opencode / Claude Code（claudecode、codeagentcli 等同属 Claude 系，共用 ~/.claude/skills），
 // 再按 devflow.xml 的 agents 补充：opencode 系共用 opencode 目录、Claude 系共用 Claude 目录、
 // 其余用各自 skillsDir；按目录去重，避免同一目录重复计数/重复安装。
 export function skillTargets(agents = []) {

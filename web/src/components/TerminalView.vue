@@ -698,7 +698,8 @@ async function createNew(id: string) {
   }
   props.terminal.switchTo(s.id);
   if (c.cmd) setTimeout(() => {
-    props.terminal.input(`${c.cmd}`);
+    // Claude 系服务端会在 summary 里给 launchCommand（带 --session-id）；其余回落原始 cmd
+    props.terminal.input(s.launchCommand || `${c.cmd}`);
     setTimeout(() => props.terminal.input('\r'), 200);
   }, 1200);
 }
@@ -803,7 +804,9 @@ function launchAgentCmd(gen = agentGen) {
   if (agentCliReady.value || agentLaunching) return;   // 已就绪/正在启动：绝不重复注入启动命令
   agentLaunching = true;
   props.terminal.switchTo(agentSid.value);
-  const cmd = agentCmd.value;
+  // Claude 系走服务端给的 launchCommand（带 --session-id），其余回落 agent cmd
+  const sess = props.terminal.state.sessions.find((x) => x.id === agentSid.value);
+  const cmd = sess?.launchCommand || agentCmd.value;
   // 先输入命令，稍后单独发回车（避免部分环境下 \r 未触发提交）
   props.terminal.input(cmd);
   setTimeout(() => {

@@ -71,6 +71,7 @@ export class SessionManager extends EventEmitter {
       cols: s.cols, rows: s.rows, exitCode: s.exitCode, createdAt: s.createdAt,
       lastActiveAt: s.lastActiveAt || s.createdAt || 0,
       kind: s.kind || 'shell', agentId: s.agentId || null, restored: !!s.restored,
+      agentSessionId: s.agentSessionId || null, launchCommand: s.launchCommand || null,
       resumed: s.resumed === true ? true : undefined };
   }
   live() { return [...this.sessions.values()]; }

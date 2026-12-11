@@ -6,10 +6,12 @@ import { serializeWorkflow, decode } from '@devflow/shared/workflow-xml';
 import { downloadsDir } from './data-home.js';
 
 export const DEFAULT_AGENT = 'opencode';
+// 内置 opencode 离线包下载地址（缺省值；可在 devflow.xml 的 <opencode downloadUrl> 覆盖）
+export const DEFAULT_OPENCODE_DOWNLOAD_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip';
 // 内置 agent 按名称字母序排列（设置面板/新建会话都沿用该顺序）
 export const DEFAULT_AGENTS = [
   { id: 'claudecode', name: 'ClaudeCode', cmd: 'claudecode', resume: 'claude' },
-  { id: 'codeagent', name: 'codeagent', cmd: 'codeagent', resume: 'claude' },
+  { id: 'codeagentcli', name: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' },
   { id: 'nga', name: 'nga', cmd: 'nga', resume: 'opencode', statsCmd: 'nga stats --days {days}' },
   { id: 'opencode', name: 'OpenCode', cmd: 'opencode', statsCmd: 'opencode stats --days {days}' },
 ];
@@ -33,6 +35,7 @@ function escXml(s) {
 export function buildDefaultConfig() {
   return {
     server: { language: detectLocale(), host: '127.0.0.1' },
+    opencode: { downloadUrl: DEFAULT_OPENCODE_DOWNLOAD_URL },
     agents: { default: DEFAULT_AGENT, list: DEFAULT_AGENTS.map((a) => ({ ...a })), chosen: false },
     workflows: fallbackWorkflows(),
   };
@@ -49,6 +52,10 @@ export function parseDevflowConfig(xml) {
     ? defaults.server.language
     : normalizeLocale(rawLanguage);
   const host = decode(attr(serverTag, 'host')) || defaults.server.host;
+
+  // opencode 离线包下载地址：优先 devflow.xml 的 <opencode downloadUrl>，缺省回退内置默认值
+  const opencodeTag = (text.match(/<opencode\b([^>]*?)\/?>/i) || [])[1] || '';
+  const opencodeUrl = decode(attr(opencodeTag, 'downloadUrl')) || decode(attr(opencodeTag, 'url')) || defaults.opencode.downloadUrl;
 
   let list = defaults.agents.list;
   let defAgent = defaults.agents.default;
@@ -85,6 +92,7 @@ export function parseDevflowConfig(xml) {
   const workflows = parseWorkflowXml(text);
   return {
     server: { language, host },
+    opencode: { downloadUrl: opencodeUrl },
     agents: { default: defAgent, list, chosen },
     workflows: workflows.length ? workflows : fallbackWorkflows(),
   };
@@ -105,10 +113,13 @@ export function serializeDevflowConfig(cfg) {
     .map((a) => `    ${agentTag(a)}`)
     .join('\n');
   const wfs = cfg.workflows.map(serializeWorkflow).join('\n\n');
+  const opencodeUrl = (cfg.opencode && cfg.opencode.downloadUrl) || DEFAULT_OPENCODE_DOWNLOAD_URL;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<!-- DevFlow 统一配置：server（端口/语言）+ agents（默认 Agent 列表）+ workflows（工作流/提示语） -->
+<!-- DevFlow 统一配置：server（端口/语言）+ opencode（离线包下载地址）+ agents（默认 Agent 列表）+ workflows（工作流/提示语） -->
 <devflow>
   <server language="${escXml(cfg.server.language)}" host="${escXml(cfg.server.host || '127.0.0.1')}" />
+
+  <opencode downloadUrl="${escXml(opencodeUrl)}" />
 
   <agents default="${escXml(cfg.agents.default)}"${cfg.agents.chosen ? ' chosen="1"' : ''}>
 ${agents}
@@ -279,7 +290,7 @@ export function validateWorkflows(workflows) {
 export function updateWorkflows(file, workflows, seedStore = null) {
   const list = validateWorkflows(workflows);
   const cur = loadDevflowConfig(file);
-  fs.writeFileSync(file, serializeDevflowConfig({ server: cur.server, agents: cur.agents, workflows: list }), 'utf8');
+  fs.writeFileSync(file, serializeDevflowConfig({ server: cur.server, opencode: cur.opencode, agents: cur.agents, workflows: list }), 'utf8');
   seedStore?.update?.(list);
   return list;
 }
