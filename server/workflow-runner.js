@@ -150,6 +150,11 @@ export class WorkflowRunner {
     return this.workflows.map((w) => ({ id: w.id, name: w.name, steps: w.steps }));
   }
   get(runId) { return this.runs.get(runId) || null; }
+  activeRunForSession(sessionId) {
+    const rid = this._sessionRun.get(sessionId);
+    if (!rid) return null;
+    return this.runs.get(rid) || null;
+  }
   start(workflowId, sessionId) {
     const wf = this.workflows.find((w) => w.id === workflowId);
     if (!wf) return { ok: false, code: 'not-found', message: 'workflow not found' };

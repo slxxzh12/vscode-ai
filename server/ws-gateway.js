@@ -69,6 +69,16 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
     conn.send({ type: S2C.REPLAY, sessionId: session.id, data: REPLAY_RESET + session.ring.content });
   }
 
+  // 刷新/重连后客户端重新 START 会话：若有正在运行/暂停中的工作流，把连接重新绑定到该 run
+  // 并把当前快照补发一次，否则后续 WF_STATUS 仍会发往已断开的旧连接、页面进度条永久消失。
+  function resumeWorkflow(conn, sessionId) {
+    if (!workflowRunner || !sessionId || typeof workflowRunner.activeRunForSession !== 'function') return;
+    const run = workflowRunner.activeRunForSession(sessionId);
+    if (!run) return;
+    workflowRunner.attachConn(run.runId, conn);
+    conn.send({ type: S2C.WF_STATUS, run: run.snapshot() });
+  }
+
   async function handleMessage(conn, msg) {
     switch (msg.type) {
       case C2S.LIST:
@@ -98,6 +108,7 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         if (session.state === 'exited') { conn.send({ type: S2C.ERROR, code: 'exited', message: 'session has exited' }); break; }
         sessionManager.setActive(session.id, conn);
         replay(conn, session);
+        resumeWorkflow(conn, session.id);
         break;
       }
       case C2S.INPUT: {
