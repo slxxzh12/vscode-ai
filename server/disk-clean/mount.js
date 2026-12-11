@@ -41,6 +41,7 @@ export function createDiskCleanMount({
   validateCustomDir = () => ({ ok: true }),
   forbiddenRoots = [],
   listCategories = () => [],
+  opencode = null,
 } = {}) {
   const supported = platform === 'win32';
 
@@ -85,6 +86,36 @@ export function createDiskCleanMount({
     if (head === 'history' && req.method === 'GET') {
       sendJson(res, 200, { items: store.readHistory(100) });
       return;
+    }
+
+    if (head === 'opencode' && opencode) {
+      const sub = seg[1] || '';
+      if (sub === 'scan' && req.method === 'GET') {
+        const days = url.searchParams.get('days');
+        try {
+          sendJson(res, 200, await Promise.resolve(opencode.scan({ dirs: opencode.discover(), days })));
+        } catch (e) {
+          sendJson(res, 500, { error: String((e && e.message) || e) });
+        }
+        return;
+      }
+      if (sub === 'kill' && req.method === 'POST') {
+        try { opencode.killOpencode(); sendJson(res, 200, { ok: true }); }
+        catch (e) { sendJson(res, 500, { error: String((e && e.message) || e) }); }
+        return;
+      }
+      if (sub === 'clean' && seg.length === 2 && req.method === 'POST') {
+        const r = opencode.cleaner.start({ dirs: opencode.discover(), days: body.days, vacuum: body.vacuum !== false });
+        if (r.error) { sendJson(res, 400, { error: r.error }); return; }
+        sendJson(res, 200, r);
+        return;
+      }
+      if (sub === 'clean' && seg.length === 3 && req.method === 'GET') {
+        const st = opencode.cleaner.get(seg[2]);
+        if (!st) { sendJson(res, 404, { error: 'not_found' }); return; }
+        sendJson(res, 200, st);
+        return;
+      }
     }
 
     if (head === 'scan' && seg.length === 1 && req.method === 'POST') {

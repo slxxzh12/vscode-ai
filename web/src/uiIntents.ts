@@ -22,6 +22,12 @@ export function clearPendingProxyTab() { pendingProxyTab.value = null; }
 export function requestStartAgent() { pendingStartAgent.value = true; }
 export function clearPendingStartAgent() { pendingStartAgent.value = false; }
 
+// 打开设置弹窗并选中指定页签（磁盘清理磁贴点击后直达「清理」页）。
+export type SettingsTab = 'general' | 'active' | 'cleanup' | 'about';
+export const pendingSettingsTab = ref<SettingsTab | null>(null);
+export function requestSettingsTab(tab: SettingsTab) { pendingSettingsTab.value = tab; }
+export function clearPendingSettingsTab() { pendingSettingsTab.value = null; }
+
 // 在中心区以「执行页签」打开 AI 工具运行（TerminalView 消费）
 export const pendingRun = ref<{ runId: string; label: string } | null>(null);
 export function requestRunTab(runId: string, label: string) { pendingRun.value = { runId, label }; }

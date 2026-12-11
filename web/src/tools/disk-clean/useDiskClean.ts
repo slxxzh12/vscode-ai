@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { defaultSelection, missingRiskyConfirmations, selectionTotals } from './selection';
-import type { DiskCleanResult, DiskScan, DiskSettings } from './types';
+import type { DiskCleanResult, DiskScan, DiskSettings, OpencodeScan, OpencodeCleanResult } from './types';
 
 export type DiskPhase = 'idle' | 'scanning' | 'ready' | 'cleaning' | 'done' | 'error';
 
@@ -19,6 +19,12 @@ const permanent = ref(false);
 const settings = ref<DiskSettings>({ exclusions: { dirs: [], patterns: [] }, customDirs: [] });
 const result = ref<DiskCleanResult | null>(null);
 const history = ref<any[]>([]);
+// OpenCode 数据清理（独立于文件类扫描/清理）
+const opencodeDays = ref(60);
+const opencodeScan = ref<OpencodeScan | null>(null);
+const opencodeResult = ref<OpencodeCleanResult | null>(null);
+const opencodeBusy = ref(false);
+const opencodeError = ref('');
 const nowTick = ref(Date.now());
 let timer: ReturnType<typeof setTimeout> | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -213,10 +219,58 @@ export function useDiskClean() {
     return settings.value;
   }
 
+  async function scanOpencode() {
+    opencodeBusy.value = true;
+    opencodeError.value = '';
+    try {
+      const days = Number(opencodeDays.value) || 60;
+      opencodeScan.value = await api<OpencodeScan>(`/api/disk-clean/opencode/scan?days=${encodeURIComponent(String(days))}`);
+    } catch (e: any) {
+      opencodeError.value = String(e?.message || e);
+    } finally {
+      opencodeBusy.value = false;
+    }
+  }
+
+  async function killOpencode() {
+    await api('/api/disk-clean/opencode/kill', { method: 'POST', body: '{}' });
+  }
+
+  // 清理 OpenCode 旧会话：默认先结束所有 opencode（避免 DB/WAL 被占用），再后台删库内旧会话并 VACUUM。
+  async function cleanOpencode({ killFirst = true } = {}) {
+    opencodeBusy.value = true;
+    opencodeError.value = '';
+    opencodeResult.value = { status: 'running' };
+    try {
+      if (killFirst) {
+        try { await killOpencode(); } catch { /* 没有运行中的 opencode 也无妨 */ }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      const { jobId } = await api<{ jobId: string }>('/api/disk-clean/opencode/clean', {
+        method: 'POST',
+        body: JSON.stringify({ days: Number(opencodeDays.value) || 60, vacuum: true }),
+      });
+      const poll = async (): Promise<void> => {
+        const st = await api<OpencodeCleanResult>(`/api/disk-clean/opencode/clean/${jobId}`);
+        opencodeResult.value = st;
+        if (st.status === 'running') { await new Promise((r) => setTimeout(r, 900)); return poll(); }
+      };
+      await poll();
+      await scanOpencode();
+    } catch (e: any) {
+      opencodeError.value = String(e?.message || e);
+      opencodeResult.value = { status: 'error', error: opencodeError.value };
+    } finally {
+      opencodeBusy.value = false;
+    }
+  }
+
   return {
     phase, error, scan, selected, confirmed, permanent, settings, result, history,
     busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, saveSettings, restoreLast,
     // 进度（每秒刷新）
     nowTick, totalCats, doneCats, progressPct, elapsedSec, idleSec, maybeStuck, cancelAnalyze,
+    // OpenCode 数据清理
+    opencodeDays, opencodeScan, opencodeResult, opencodeBusy, opencodeError, scanOpencode, cleanOpencode,
   };
 }

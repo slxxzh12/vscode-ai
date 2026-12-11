@@ -13,6 +13,7 @@ const overview = ref<any>(null);
 const showSettings = ref(false);
 const showConfirm = ref(false);
 const showResult = ref(false);
+const showOpencodeConfirm = ref(false);
 const draft = reactive<{ exclusionDirs: string[]; patternsText: string; customDirs: string[] }>({
   exclusionDirs: [], patternsText: '', customDirs: [],
 });
@@ -99,6 +100,16 @@ async function runClean() {
   await dc.clean();
   overview.value = await fetch('/api/disk-clean/overview').then((r) => r.json()).catch(() => overview.value);
 }
+
+function openOpencodeConfirm() {
+  if (!dc.opencodeScan.value?.totalOldSessions) return;
+  showOpencodeConfirm.value = true;
+}
+async function runOpencodeClean() {
+  showOpencodeConfirm.value = false;
+  await dc.cleanOpencode({ killFirst: true });
+  overview.value = await fetch('/api/disk-clean/overview').then((r) => r.json()).catch(() => overview.value);
+}
 </script>
 
 <template>
@@ -159,6 +170,48 @@ async function runClean() {
         </label>
       </section>
     </div>
+
+    <section class="oc">
+      <div class="ochead">
+        <div>
+          <div class="octtl">{{ $t('diskclean.opencode_title') }}</div>
+          <div class="ocdesc">{{ $t('diskclean.opencode_desc') }}</div>
+        </div>
+        <div class="ocactions">
+          <label class="ocdays">
+            {{ $t('diskclean.opencode_keep_days') }}
+            <input v-model.number="dc.opencodeDays.value" type="number" min="1" max="3650" />
+          </label>
+          <button class="btn" :disabled="dc.opencodeBusy.value" @click="dc.scanOpencode()">
+            {{ dc.opencodeBusy.value ? $t('diskclean.opencode_working') : $t('diskclean.opencode_scan') }}
+          </button>
+          <button class="btn primary" :disabled="dc.opencodeBusy.value || !dc.opencodeScan.value?.totalOldSessions" @click="openOpencodeConfirm">
+            {{ $t('diskclean.opencode_clean') }}
+          </button>
+        </div>
+      </div>
+      <div v-if="dc.opencodeError.value" class="err">{{ dc.opencodeError.value }}</div>
+      <div v-if="dc.opencodeScan.value" class="ocbody">
+        <div class="ochint">
+          {{ $t('diskclean.opencode_summary', {
+            sessions: dc.opencodeScan.value.totalOldSessions,
+            db: formatBytes(dc.opencodeScan.value.totalDbBytes),
+            cache: formatBytes(dc.opencodeScan.value.totalCacheBytes),
+          }) }}
+        </div>
+        <div v-for="d in dc.opencodeScan.value.dirs" :key="d.path" class="ocdir">
+          <span class="ocpath" :title="d.path">{{ d.path }}</span>
+          <span>{{ $t('diskclean.opencode_dir_sessions', { old: d.oldSessions ?? '-', total: d.sessions ?? '-' }) }}</span>
+          <span>{{ formatBytes(d.dbBytes) }}</span>
+        </div>
+      </div>
+      <div v-if="dc.opencodeResult.value" class="ochint">
+        <template v-if="dc.opencodeResult.value.status === 'running'">{{ $t('diskclean.opencode_cleaning', { sessions: dc.opencodeResult.value.removedSessions || 0 }) }}</template>
+        <template v-else-if="dc.opencodeResult.value.status === 'done'">{{ $t('diskclean.opencode_done', { sessions: dc.opencodeResult.value.removedSessions || 0, size: formatBytes(dc.opencodeResult.value.bytes || 0) }) }}</template>
+        <template v-else-if="dc.opencodeResult.value.status === 'error'">{{ $t('diskclean.opencode_failed', { error: dc.opencodeResult.value.error || '' }) }}</template>
+      </div>
+      <div class="warnbox">{{ $t('diskclean.opencode_warn') }}</div>
+    </section>
 
     <div class="foot">
       <span>{{ $t('diskclean.selected', { count: dc.totals.value.count }) }}</span>
@@ -263,6 +316,20 @@ async function runClean() {
       </div>
     </div>
 
+    <div v-if="showOpencodeConfirm" class="mask" @click.self="showOpencodeConfirm = false">
+      <div class="dlg">
+        <div class="dlg-title">{{ $t('diskclean.opencode_confirm_title') }}</div>
+        <div class="body">
+          {{ $t('diskclean.opencode_confirm_body', { days: dc.opencodeDays.value, sessions: dc.opencodeScan.value?.totalOldSessions || 0 }) }}
+        </div>
+        <div class="warnbox">{{ $t('diskclean.opencode_confirm_warn') }}</div>
+        <div class="dlg-actions">
+          <button class="btn" @click="showOpencodeConfirm = false">{{ $t('diskclean.cancel') }}</button>
+          <button class="btn primary" @click="runOpencodeClean">{{ $t('diskclean.opencode_clean') }}</button>
+        </div>
+      </div>
+    </div>
+
     <div class="hist" v-if="dc.history.value.length">
       <div class="label">{{ $t('diskclean.history') }}</div>
       <div v-for="(h, i) in dc.history.value.slice(-20).reverse()" :key="i" class="histline">
@@ -325,4 +392,15 @@ async function runClean() {
 .failline .path { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
 .hist { display: flex; flex-direction: column; gap: 4px; max-width: 1000px; }
 .histline { font-size: 12px; color: var(--tx3); }
+.oc { border: 1px solid var(--bd2); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-width: 1000px; }
+.ochead { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.octtl { font-size: 13px; font-weight: 700; color: var(--tx1); }
+.ocdesc { font-size: 12px; color: var(--tx3); margin-top: 2px; }
+.ocactions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ocdays { font-size: 12px; color: var(--tx2); display: flex; gap: 6px; align-items: center; }
+.ocdays input { width: 70px; background: var(--bg2); color: var(--tx1); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+.ocbody { display: flex; flex-direction: column; gap: 4px; }
+.ochint { font-size: 12px; color: var(--tx2); }
+.ocdir { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; font-size: 12px; color: var(--tx3); }
+.ocpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; }
 </style>

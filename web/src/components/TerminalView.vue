@@ -350,7 +350,7 @@ const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/release
 const UPGRADE_CHECK_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases/latest';
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
-const settingsTab = ref<'general' | 'active' | 'about'>('general');
+const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
 // 活动 Agent：只列出当前仍 running 的 agent 会话，供设置页查看并一键清理
 const activeAgents = computed(() => props.terminal.state.sessions.filter((s) => s.kind === 'agent' && s.state === 'running'));
 const clearingAgents = ref(false);
@@ -420,6 +420,20 @@ async function clearActiveAgents() {
   const ids = activeAgents.value.map((s) => s.id);
   for (const id of ids) props.terminal.killSession(id);
   clearingAgents.value = false;
+}
+// 退出：先杀掉所有 opencode（后端负责 agent 会话 + 系统 opencode 进程），再退出黑洞服务
+const quitting = ref(false);
+async function quitAll() {
+  try {
+    await ElMessageBox.confirm(
+      t('term.quit_confirm'),
+      t('term.quit_title'),
+      { type: 'warning', confirmButtonText: t('term.quit_confirm_btn'), cancelButtonText: t('common.cancel') },
+    );
+  } catch { return; }
+  quitting.value = true;
+  try { await fetch('/api/server/quit', { method: 'POST' }); } catch { /* 服务可能已退出 */ }
+  setTimeout(() => { quitting.value = false; }, 3000);
 }
 const firstRunHint = ref(false);
 const agentSecRef = ref<HTMLElement | null>(null);
@@ -603,8 +617,12 @@ async function restartBackend() {
   } finally { restarting.value = false; }
 }
 function onOpenSettings(e: Event) {
-  const firstRun = !!(e as CustomEvent).detail?.firstRun;
+  const detail = (e as CustomEvent).detail || {};
+  const firstRun = !!detail.firstRun;
   settingsOpen.value = true;
+  if (detail.tab === 'general' || detail.tab === 'active' || detail.tab === 'cleanup' || detail.tab === 'about') {
+    settingsTab.value = detail.tab;
+  }
   loadSettings();
   loadFileAssoc();
   firstRunHint.value = firstRun;
@@ -859,6 +877,7 @@ function onWelcomeAddDirectory() {
 }
 function onWelcomeOpenTool(id: ToolId) {
   if (id === 'nginx') { requestProxyTab('nginx'); return; }
+  if (id === 'disk-clean') { settingsTab.value = 'cleanup'; settingsOpen.value = true; loadSettings(); return; }
   if (id === 'notepad' || id === 'yaml' || id === 'translate' || id === 'markdown' || id === 'js' || id === 'base64') { requestToolTab(id); return; }
   requestTool(id);
   window.location.hash = '#mobile';
@@ -1784,6 +1803,7 @@ onBeforeUnmount(() => {
           <nav class="setnav">
             <button type="button" :class="{ on: settingsTab === 'general' }" @click="settingsTab = 'general'">{{ $t('term.settings') }}</button>
             <button type="button" :class="{ on: settingsTab === 'active' }" @click="settingsTab = 'active'">{{ $t('term.active_tab') }}<template v-if="activeAgents.length"> ({{ activeAgents.length }})</template></button>
+            <button type="button" :class="{ on: settingsTab === 'cleanup' }" @click="settingsTab = 'cleanup'">{{ $t('term.cleanup_tab') }}</button>
             <button type="button" :class="{ on: settingsTab === 'about' }" @click="settingsTab = 'about'">{{ $t('term.about.tab') }}</button>
           </nav>
           <div class="setbody">
@@ -1883,6 +1903,13 @@ onBeforeUnmount(() => {
           </div>
           </template>
           <template v-else-if="settingsTab === 'active'">
+            <div class="setsec quitsec">
+              <div class="quittitle">{{ $t('term.quit_title') }}</div>
+              <div class="cfghint">{{ $t('term.quit_hint') }}</div>
+              <el-button class="quitbtn" type="danger" size="large" :loading="quitting" @click="quitAll">
+                {{ quitting ? $t('term.quitting') : $t('term.quit_btn') }}
+              </el-button>
+            </div>
             <div class="setsec">
               <ActiveAgentsTable
                 :sessions="activeAgents"
@@ -1892,6 +1919,11 @@ onBeforeUnmount(() => {
                 @end="endActiveAgent"
                 @cleanup="clearActiveAgents"
               />
+            </div>
+          </template>
+          <template v-else-if="settingsTab === 'cleanup'">
+            <div class="cleanwrap">
+              <DiskCleanTool />
             </div>
           </template>
           <template v-else>
@@ -1999,7 +2031,6 @@ onBeforeUnmount(() => {
       <ToolDocPane v-if="activeDocTool" :key="activeDocTool" :tool="activeDocTool" />
       <TextToolBody v-else-if="activeToolName === 'translate'" />
       <Base64Tool v-else-if="activeToolName === 'base64'" />
-      <DiskCleanTool v-else-if="activeToolName === 'disk-clean'" />
       <PostmanTool v-else-if="activeToolName === 'postman'" />
       <NavicatTool v-else-if="activeToolName === 'navicat'" />
       <NginxTool v-else-if="activeToolName === 'nginx'" />
@@ -2327,6 +2358,10 @@ onBeforeUnmount(() => {
 .setnav button.on { background: var(--ac); color: var(--onac); }
 .setbody { flex: 1; min-width: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
 .setsec { display: flex; flex-direction: column; gap: 6px; }
+.quitsec { border: 1px solid var(--err); border-radius: 8px; padding: 14px 16px; background: color-mix(in srgb, var(--err) 6%, transparent); }
+.quittitle { font-size: 14px; font-weight: 700; color: var(--err); }
+.quitbtn { align-self: flex-start; margin-top: 8px; }
+.cleanwrap { display: flex; flex-direction: column; min-height: 560px; }
 .aboutval { font-size: 13px; font-weight: 400; color: var(--tx1); white-space: nowrap; word-break: keep-all; }
 .aboutrow { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .aboutk { color: var(--tx3); width: 74px; flex: none; }

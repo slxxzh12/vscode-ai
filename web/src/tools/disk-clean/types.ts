@@ -48,3 +48,30 @@ export interface DiskCleanResult {
   elevated?: boolean;
   error?: string;
 }
+
+export interface OpencodeScanDir {
+  path: string;
+  dbBytes: number;
+  logBytes: number;
+  cacheBytes: number;
+  sessions: number | null;
+  oldSessions: number | null;
+}
+
+export interface OpencodeScan {
+  days: number;
+  cutoffMs: number;
+  dirs: OpencodeScanDir[];
+  totalOldSessions: number;
+  totalDbBytes: number;
+  totalCacheBytes: number;
+}
+
+export interface OpencodeCleanResult {
+  status: 'running' | 'done' | 'error';
+  removedSessions?: number;
+  filesDeleted?: number;
+  bytes?: number;
+  dirs?: Array<{ path: string; sessions: number; dbBefore: number; dbAfter: number; files: number; fileBytes: number; vacuum: string }>;
+  error?: string;
+}

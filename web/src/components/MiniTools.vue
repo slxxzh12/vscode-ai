@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch } from 'vue';
 import { MINI_TOOLS, groupMiniTools, type ToolId } from '../tools/catalog';
-import { pendingTool, clearPendingTool, requestToolTab, requestProxyTab } from '../uiIntents';
+import { pendingTool, clearPendingTool, requestToolTab, requestProxyTab, requestSettingsTab } from '../uiIntents';
 
 const TOOLS = MINI_TOOLS;
 const GROUPS = groupMiniTools();
@@ -9,6 +9,7 @@ const GROUPS = groupMiniTools();
 function openTool(id: ToolId) {
   if (TOOLS.find((x) => x.id === id)?.disabled) return;
   if (id === 'nginx') { requestProxyTab('nginx'); return; }
+  if (id === 'disk-clean') { requestSettingsTab('cleanup'); return; }
   requestToolTab(id);
 }
 

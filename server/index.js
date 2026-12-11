@@ -19,6 +19,7 @@ import { createCodeGroups } from './code-groups.js';
 import { createCodePrefs } from './code-prefs.js';
 import { createDocUpdateStore, selectedDocDirs } from './doc-update-store.js';
 import { createUsDev } from './pipeline/us-dev.js';
+import { createPipelineRegistry } from './pipeline/pipeline-store.js';
 import { createPipelineMount } from './pipeline/pipeline-mount.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
 import { buildDocsAgentsSection } from './docs-agents.js';
@@ -87,6 +88,7 @@ import { createLlmRelayServer, DEFAULT_LLM_RELAY_PORT } from './llm-relay-server
 import { detectEmployeeId, resolveRelayModel } from './llm-config.js';
 import { portPaths, ensurePortDirs } from './port-paths.js';
 import { restartGuard, spawnRestart } from './port-restart.js';
+import { quitAfterKill, killAllAgents } from './quit.js';
 import { available as fileAssocAvailable, getState as getFileAssocState, loadPref as loadFileAssocPref, savePref as saveFileAssocPref, runAssoc as runFileAssoc } from './file-assoc.js';
 import { askPortConflict, pickSqliteFile } from './native-dialog.js';
 import { findPidsOnPort, killPids, isPortFree } from './port-conflict.js';
@@ -111,6 +113,7 @@ import { createDiskCleanCleaner } from './disk-clean/clean.js';
 import { createDiskCleanMount } from './disk-clean/mount.js';
 import { listCategories, resolveTargets } from './disk-clean/catalog.js';
 import { validateCustomDir } from './disk-clean/validate.js';
+import { discoverOpencodeDirs, scanOpencode, createOpencodeCleaner } from './disk-clean/opencode.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = createLogger('[server]');
@@ -526,14 +529,33 @@ function buildWorkspace({ paths, port }) {
   const codeGroups = createCodeGroups({ file: paths.codeGroupsFile, logger: log });
   const codePrefs = createCodePrefs({ file: paths.codePrefsFile, logger: log });
   const docUpdateStore = createDocUpdateStore({ file: paths.docUpdateFile, logger: log });
-  const usDev = createUsDev({
-    dir: path.join(paths.dir, 'pipeline'),
-    docsState: () => docUpdateStore.read(),
-    templateFile: path.join(__dirname, '..', 'config', 'pipeline', 'us-prompt-template.md'),
-    logger: log,
-    requireGate: true,
-    workflowSeedDir: WORKFLOW_SEED_DIR,
-  });
+  // 多流水线（多代码仓）：注册表 + 每仓一个 usDev 实例（各自目录/state）。
+  // 定时任务 auto_docs_update 每次 tick 会遍历所有流水线各跑一遍，pending 所在仓才会真正执行。
+  const pipelineDir = path.join(paths.dir, 'pipeline');
+  const pipelineRegistry = createPipelineRegistry({ dir: pipelineDir, logger: log });
+  const usDevCache = new Map();
+  function usDevFor(pipelineId) {
+    const key = pipelineId || 'default';
+    if (usDevCache.has(key)) return usDevCache.get(key);
+    const docsStateFor = () => {
+      const e = pipelineRegistry.get(key) || {};
+      const s = String(e.solutionDir || '').trim();
+      const c = String(e.codeDir || '').trim();
+      // 该仓配了独立目录就用它；否则回落到全局选中的文档/代码目录。
+      if (s || c) return { solution: { selected: !!s, path: s }, code: { selected: !!c, path: c } };
+      return docUpdateStore.read();
+    };
+    const fn = createUsDev({
+      dir: key === 'default' ? pipelineDir : path.join(pipelineDir, 'repos', key),
+      docsState: docsStateFor,
+      templateFile: path.join(__dirname, '..', 'config', 'pipeline', 'us-prompt-template.md'),
+      logger: log,
+      requireGate: true,
+      workflowSeedDir: WORKFLOW_SEED_DIR,
+    });
+    usDevCache.set(key, fn);
+    return fn;
+  }
   const composerPrefs = createComposerPrefs({ file: paths.composerPrefsFile, logger: log });
   const sessionProjects = createSessionProjects({ file: paths.sessionProjectsFile, logger: log });
   const windowState = createWindowState({ file: paths.windowStateFile, logger: log });
@@ -943,37 +965,56 @@ function buildWorkspace({ paths, port }) {
     }),
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
-    runUsDev: (ctx) => usDev({
-      ...ctx, scheduler, machineId: engine.pub.machineId,
-      // 按 US 编号匹配历史开发会话（session.name === US 编号且同一代码仓），取未在运行中的 agentSessionId 续接。
-      findSessionByUs: (us, cwd) => {
-        const norm = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').toLowerCase();
-        const target = norm(cwd);
-        const rows = (sessionLedger.read().sessions || [])
-          .filter((s) => s.name === String(us) && s.agentSessionId && (!cwd || norm(s.cwd) === target))
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        for (const row of rows) {
-          if (!findLiveByAgentSessionId(row.agentSessionId, row.id)) return row.agentSessionId;
+    runUsDev: async (ctx) => {
+      const base = {
+        ...ctx, scheduler, machineId: engine.pub.machineId,
+        // 按 US 编号匹配历史开发会话（session.name === US 编号且同一代码仓），取未在运行中的 agentSessionId 续接。
+        findSessionByUs: (us, cwd) => {
+          const norm = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').toLowerCase();
+          const target = norm(cwd);
+          const rows = (sessionLedger.read().sessions || [])
+            .filter((s) => s.name === String(us) && s.agentSessionId && (!cwd || norm(s.cwd) === target))
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          for (const row of rows) {
+            if (!findLiveByAgentSessionId(row.agentSessionId, row.id)) return row.agentSessionId;
+          }
+          return '';
+        },
+        // 代码分支用「文档提交人」：优先映射到协作成员工号，否则用 git 作者名。
+        resolveBranchUser: (name, email) => {
+          const n = String(name || '').trim();
+          const addr = String(email || '').trim();
+          const local = addr ? addr.split('@')[0] : '';
+          const key = (s) => String(s || '').trim().toLowerCase();
+          let members = [];
+          try { members = collabDb.listMembers(); } catch { members = []; }
+          const byEmp = members.find((m) => m.employeeId
+            && (key(m.employeeId) === key(n) || (local && key(m.employeeId) === key(local))));
+          if (byEmp) return String(byEmp.employeeId);
+          const byName = members.find((m) => m.username
+            && (key(m.username) === key(n) || (local && key(m.username) === key(local))));
+          if (byName && byName.employeeId) return String(byName.employeeId);
+          return n || local;
+        },
+      };
+      // 遍历所有流水线各跑一遍；已禁用/无方案的仓会自行 skipped，成本很低。
+      const data = pipelineRegistry.read();
+      const items = [];
+      const skipped = [];
+      let failed = 0;
+      for (const p of data.pipelines) {
+        try {
+          const r = await usDevFor(p.id)(base);
+          if (r && Array.isArray(r.items)) items.push(...r.items);
+          if (r && Number(r.failed)) failed += Number(r.failed);
+          if (r && r.skipped) skipped.push({ id: p.id, reason: r.skipped });
+        } catch (e) {
+          failed += 1;
+          skipped.push({ id: p.id, reason: String(e?.message || e) });
         }
-        return '';
-      },
-      // 代码分支用「文档提交人」：优先映射到协作成员工号，否则用 git 作者名。
-      resolveBranchUser: (name, email) => {
-        const n = String(name || '').trim();
-        const addr = String(email || '').trim();
-        const local = addr ? addr.split('@')[0] : '';
-        const key = (s) => String(s || '').trim().toLowerCase();
-        let members = [];
-        try { members = collabDb.listMembers(); } catch { members = []; }
-        const byEmp = members.find((m) => m.employeeId
-          && (key(m.employeeId) === key(n) || (local && key(m.employeeId) === key(local))));
-        if (byEmp) return String(byEmp.employeeId);
-        const byName = members.find((m) => m.username
-          && (key(m.username) === key(n) || (local && key(m.username) === key(local))));
-        if (byName && byName.employeeId) return String(byName.employeeId);
-        return n || local;
-      },
-    }),
+      }
+      return { items, failed, skipped };
+    },
     onJobEvent: (evt, payload) => {
       broadcastSched(evt === 'run-end' ? SchedulerS2C.SCHED_RUN_END : SchedulerS2C.SCHED_RUN_START, payload);
     },
@@ -1118,6 +1159,12 @@ function buildWorkspace({ paths, port }) {
     validateCustomDir,
     listCategories,
     forbiddenRoots: [APP_DIR, paths.dir, os.homedir(), process.env.SystemRoot || ''],
+    opencode: {
+      discover: () => discoverOpencodeDirs({ dataHome: dataHome() }),
+      scan: (opts) => scanOpencode(opts),
+      cleaner: createOpencodeCleaner({ jobsDir: path.join(paths.diskCleanDir, 'opencode-jobs') }),
+      killOpencode: () => killAllAgents({ sessionManager, logger: log }),
+    },
     logger: log,
   });
   const httpApi = createHttpApi({
@@ -1555,6 +1602,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: true, restarting: true }));
     setTimeout(() => process.exit(0), 300);
+    return;
+  }
+  if (url.pathname === '/api/server/quit' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, quitting: true }));
+    log.info('quit requested; killing all opencode processes then exiting');
+    setTimeout(() => quitAfterKill({ sessionManager: ws?.sessionManager, logger: log }), 150);
     return;
   }
   if (url.pathname === '/api/settings/language' && req.method === 'POST') {

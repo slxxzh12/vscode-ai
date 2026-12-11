@@ -42,7 +42,7 @@ import { openRestoredSession } from './sessionRestore';
 import { useLedgerSessions } from './ledgerSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen } from './scheduler/schedulerIntent';
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
@@ -242,6 +242,12 @@ watch(pendingToolTab, (id) => {
 watch(pendingProxyTab, (tab) => {
   if (!tab) return;
   rail.value = 'proxy';
+}, { immediate: true });
+// 磁盘清理磁贴等入口：直接打开设置弹窗的「清理」页签
+watch(pendingSettingsTab, (tab) => {
+  if (!tab) return;
+  clearPendingSettingsTab();
+  openAgentSettings(false, tab);
 }, { immediate: true });
 // 新窗口（新标签/新浏览器窗口）与刷新的区分：sessionStorage 每标签独立，刷新保留、新开为空 → 左侧默认「消息」子页
 const NEW_WINDOW = (() => {
@@ -988,10 +994,10 @@ async function processSessionParam() {
   rail.value = 'explorer';
   await openHistorySession(sid);
 }
-function openAgentSettings(firstRun = false) {
+function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanup' | 'about' | null = null) {
   // 设置弹窗在 TerminalView 内，仅在「目录/历史」视图挂载；其他页（通讯录/统计/定时任务）需先切回目录
   if (rail.value !== 'explorer') { rail.value = 'explorer'; }
-  setTimeout(() => window.dispatchEvent(new CustomEvent('df-open-agent-settings', { detail: { firstRun } })), 120);
+  setTimeout(() => window.dispatchEvent(new CustomEvent('df-open-agent-settings', { detail: { firstRun, tab } })), 120);
 }
 onMounted(async () => {
   loadVersion();
