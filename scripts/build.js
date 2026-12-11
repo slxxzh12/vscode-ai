@@ -27,7 +27,7 @@ const OUT_ROOT = path.join(ROOT, "dist-portable");
 // 产物命名对齐 opencode release 风格：<name>-<os>-<arch>
 const WIN_ARCH = process.arch; // x64 | arm64
 const { todayVersion } = require("../shared/version.cjs");
-const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs } = require("./launcher.js");
+const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat } = require("./launcher.js");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
 const APP_NAME = "vscode-ai-windows-" + WIN_ARCH + "-" + VERSION;
 const APP = path.join(OUT_ROOT, APP_NAME);
@@ -271,12 +271,8 @@ const bat = [
 ].join("\r\n");
 fs.writeFileSync(path.join(APP, "start.bat"), bat);
 
-const stopBat = [
-  "@echo off",
-  'wscript //nologo "%~dp0script\\stop-hidden.vbs"',
-  "",
-].join("\r\n");
-fs.writeFileSync(path.join(APP, "stop.bat"), stopBat);
+// stop.bat 自带停止逻辑：优先按 data/runtime-pid.txt 的 PID 直接强杀，再按端口查 PID 兜底
+fs.writeFileSync(path.join(APP, "stop.bat"), makeStopBat());
 
 const usage = [
   "vscode-ai（绿色免安装版 / windows-" + WIN_ARCH + "）",
@@ -284,7 +280,7 @@ const usage = [
   "",
   "启动：双击 start.bat（默认后台隐藏运行，无黑色控制台；可在设置面板取消隐藏，直接显示 Node.js 服务控制台）",
   "桌面图标：首次运行会在桌面创建「Void」快捷方式，之后双击桌面图标即可拉起服务",
-  "停止：双击 stop.bat（无黑框）",
+  "停止：双击 stop.bat（按 data\\runtime-pid.txt 的 PID 直接强杀服务进程，端口占用时按端口查 PID 兜底）",
   "",
   "端口：默认 " + CFG_PORT + "；被占用时弹窗询问：结束占用进程并重启 / 更换端口",
   "端口文件：data\\port.txt（单行端口号；改端口写这里，重启生效）",

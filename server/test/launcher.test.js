@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeLaunchSh, makeStartCommand } = require('../../scripts/launcher.js');
+const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat, makeLaunchSh, makeStartCommand } = require('../../scripts/launcher.js');
 
 test('launch.ps1 含 desired/running 双端口与 -Plan 钩子', () => {
   const ps = makeLaunchPs1({ port: 22222 });
@@ -108,6 +108,22 @@ test('node 以 Hidden 启动，且提供 -Stop 子命令', () => {
   assert.ok(!ps.includes('-WindowStyle Minimized'), '不再使用最小化黑框');
   assert.match(ps, /if \(\$Stop\) \{/);
   assert.match(ps, /Stop-Process/);
+});
+
+test('stop.bat 自带停止逻辑：按 runtime-pid.txt 的 PID 强杀，端口查 PID 兜底，taskkill /F /T', () => {
+  const bat = makeStopBat();
+  assert.match(bat, /@echo off/);
+  assert.match(bat, /set "DF_ROOT=%~dp0"/);
+  assert.match(bat, /powershell .*-EncodedCommand /);
+  const b64 = bat.match(/-EncodedCommand (\S+)/)[1];
+  const ps = Buffer.from(b64, 'base64').toString('utf16le');
+  assert.match(ps, /runtime-pid\.txt/, '读取启动时写入的 PID 文件');
+  assert.match(ps, /runtime-port\.txt/, '端口记录用于兜底查 PID');
+  assert.match(ps, /taskkill\.exe \/F \/T \/PID/, '强制杀整棵进程树');
+  assert.match(ps, /runtime\\node\.exe/, '按本包 runtime\\node.exe 识别进程');
+  assert.match(ps, /server\\\\index\\\.js/, '命令行匹配 server\\index.js（兼容 / 与 \\）');
+  assert.match(ps, /Get-NetTCPConnection/, '端口 -> PID 查询');
+  assert.match(ps, /未完全停止|已停止|未发现/, '输出停止结果');
 });
 
 test('launch.sh 含 desired 优先、nc 存活探测与 --plan 钩子', () => {

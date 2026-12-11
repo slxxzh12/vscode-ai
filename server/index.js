@@ -77,7 +77,7 @@ import { summarizeHistory, dayKey } from './history-stats.js';
 import { createInputStats } from './input-stats.js';
 import { installAgentAssetsAtStartup } from './agent-assets-install.js';
 import { dataHome, instanceName, instanceSeedDir, instanceFpRoot } from './data-home.js';
-import { APP_DIR, resolvePort, validPort, writePortFile, writeRuntimePort, readPortFile } from './port-file.js';
+import { APP_DIR, resolvePort, validPort, writePortFile, writeRuntimePort, writeRuntimePid, readPortFile } from './port-file.js';
 import { seedPlugins } from './relay-plugins.js';
 import { publicFingerprint } from './collaboration/identity.js';
 import { createVault } from './llm-vault.js';
@@ -2058,6 +2058,7 @@ function startListening(port = currentPort) {
     actualPort = actual;
     currentPort = actual;
     writeRuntimePort(actual);
+    writeRuntimePid(process.pid);
     // 端口可能因冲突弹窗变化：配置路径与数据目录一律按「实际端口」重算
     configFile = resolveActiveConfigFile(APP_DIR, actual);
     BOOT_CFG = loadDevflowConfig(configFile);

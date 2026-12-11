@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   validPort, readPortFile, writePortFile, resolvePort, DEFAULT_PORT,
+  writeRuntimePid, readRuntimePid,
 } from '../port-file.js';
 
 function tmpFile() { return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-port-')), 'port.txt'); }
@@ -48,4 +49,16 @@ test('resolvePort 优先级：env > 文件 > 默认', () => {
   assert.equal(resolvePort({ env: 'not-a-port', portFile: f }), 25000, 'env 非法则回落文件');
   assert.equal(resolvePort({ env: '', portFile: tmpFile() }), DEFAULT_PORT);
   assert.equal(DEFAULT_PORT, 22222);
+});
+
+test('writeRuntimePid 落盘并可读回；缺失/非法返回 null', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-pid-')), 'runtime-pid.txt');
+  assert.equal(readRuntimePid(f), null, '文件不存在返回 null');
+  writeRuntimePid(4321, f);
+  assert.equal(fs.readFileSync(f, 'utf8'), '4321');
+  assert.equal(readRuntimePid(f), 4321);
+  fs.writeFileSync(f, 'not-a-pid', 'utf8');
+  assert.equal(readRuntimePid(f), null);
+  fs.writeFileSync(f, '0', 'utf8');
+  assert.equal(readRuntimePid(f), null);
 });

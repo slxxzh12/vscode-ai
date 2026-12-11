@@ -105,24 +105,45 @@ function makeLaunchPs1({ port, opencodeDir = "" }) {
     "  exit 0",
     "}",
     "if ($Assoc) { Set-VoidAssoc $Assoc; exit 0 }",
-    "# 停止隐藏运行的实例：只结束监听本应用端口的 runtime\\node.exe / server\\index.js 进程",
+    "# 停止隐藏运行的实例：汇总本应用的 runtime\\node.exe / server\\index.js 进程（含两个端口）后杀整棵进程树",
     "if ($Stop) {",
-    "  $stopPort = $running",
-    "  if (-not (Test-Port $stopPort)) { $stopPort = $desired }",
-    "  $killed = $false",
+    "  $exeMatch = Join-Path $root 'runtime\\node.exe'",
+    "  $rootRe = [regex]::Escape($root)",
+    "  $found = New-Object 'System.Collections.Generic.HashSet[int]'",
+    "  function Test-Ours($exe, $cmd) {",
+    "    $cmdN = ([string]$cmd).Replace('/', '\\')",
+    "    if ($exe -and ($exe -ieq $exeMatch)) { return $true }",
+    "    if ($cmdN -match 'server\\\\index\\.js') {",
+    "      if ($cmdN -match $rootRe) { return $true }",
+    "      if ($exe -and ($exe -match $rootRe)) { return $true }",
+    "    }",
+    "    return $false",
+    "  }",
+    "  # 1) 按监听端口（running + desired）找；2) 全量扫描本包 runtime\\node.exe（覆盖端口记录过期/未监听的情况）",
     "  try {",
-    "    $conns = Get-NetTCPConnection -State Listen -LocalPort $stopPort -ErrorAction SilentlyContinue",
-    "    foreach ($c in @($conns)) {",
-    "      $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess) -ErrorAction SilentlyContinue",
-    "      if (-not $p) { continue }",
-    "      $exe = [string]$p.ExecutablePath",
-    "      $cmd = [string]$p.CommandLine",
-    "      $isOurs = ($exe -ieq (Join-Path $root 'runtime\\node.exe')) -or ($cmd -match 'server\\\\index\\.js')",
-    "      if ($isOurs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; $killed = $true }",
+    "    foreach ($pp in @($running, $desired)) {",
+    "      if (-not $pp) { continue }",
+    "      foreach ($c in @(Get-NetTCPConnection -State Listen -LocalPort $pp -ErrorAction SilentlyContinue)) {",
+    "        $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess) -ErrorAction SilentlyContinue",
+    "        if ($p -and (Test-Ours ([string]$p.ExecutablePath) ([string]$p.CommandLine))) { [void]$found.Add([int]$p.ProcessId) }",
+    "      }",
     "    }",
     "  } catch { }",
-    "  if ($killed) { Write-Output ('已停止 Void（端口 {0}）' -f $stopPort) }",
-    "  else { Write-Output ('未发现运行中的 Void（端口 {0}）' -f $stopPort) }",
+    "  try {",
+    "    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {",
+    "      if (Test-Ours ([string]$p.ExecutablePath) ([string]$p.CommandLine)) { [void]$found.Add([int]$p.ProcessId) }",
+    "    }",
+    "  } catch { }",
+    "  $pids = @($found)",
+    "  foreach ($procId in $pids) { try { & taskkill.exe /F /T /PID $procId 2>$null | Out-Null } catch { } }",
+    "  # 兜底：taskkill 不可用或未覆盖时再按 PID 强杀",
+    "  foreach ($procId in $pids) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }",
+    "  foreach ($pp in @($running, $desired)) { if ($pp -and (Test-Port $pp)) { Start-Sleep -Milliseconds 300 } }",
+    "  $still = $false",
+    "  foreach ($pp in @($running, $desired)) { if ($pp -and (Test-Port $pp)) { $still = $true } }",
+    "  if ($pids.Count -gt 0 -and -not $still) { Write-Output ('已停止 Void（端口 {0}）' -f $running) }",
+    "  elseif ($pids.Count -gt 0) { Write-Output ('已终止 Void 进程，端口 {0} 可能仍在释放' -f $running) }",
+    "  else { Write-Output ('未发现运行中的 Void（端口 {0}）' -f $running) }",
     "  exit 0",
     "}",
     "# 桌面快捷方式：只在当前版本不低于已指向版本时更新，避免旧包抢走新包的入口",
@@ -352,6 +373,42 @@ function makeStopVbs() {
   ].join("\r\n");
 }
 
+// 停止入口：stop.bat 自带逻辑（不依赖 VBS/launch.ps1）。先按 data/runtime-pid.txt 直接强杀，
+// 再按端口查询监听 PID，最后扫描本包 runtime\node.exe / server\index.js 进程，taskkill /F /T 杀整棵树。
+function makeStopBat() {
+  const ps = [
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$root=$env:DF_ROOT; if(-not $root){$root=(Get-Location).Path}; $root=([string]$root).TrimEnd('\\')",
+    "$exeMatch=Join-Path $root 'runtime\\node.exe'",
+    "$rootRe=[regex]::Escape($root)",
+    "$found=New-Object 'System.Collections.Generic.HashSet[int]'",
+    "$ports=New-Object 'System.Collections.Generic.HashSet[int]'",
+    "function Test-Ours([string]$exe,[string]$cmd){",
+    "  $cmdN=([string]$cmd).Replace('/','\\')",
+    "  if($exe -and ($exe -ieq $exeMatch)){return $true}",
+    "  if($cmdN -match 'server\\\\index\\.js'){ if(($cmdN -match $rootRe) -or ($exe -and ($exe -match $rootRe))){return $true} }",
+    "  return $false",
+    "}",
+    "function Test-Net([int]$p){ try{ $c=New-Object System.Net.Sockets.TcpClient; $r=$c.BeginConnect('127.0.0.1',$p,$null,$null); if(-not $r.AsyncWaitHandle.WaitOne(300)){$c.Close();return $false}; $c.EndConnect($r);$c.Close();return $true }catch{return $false} }",
+    "$pidFile=Join-Path $root 'data\\runtime-pid.txt'",
+    "if(Test-Path $pidFile){ $raw=((Get-Content -Raw $pidFile) -as [string]); if($raw){$raw=$raw.Trim()}; if($raw -match '^\\d+$'){ $rec=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$raw); if($rec -and (Test-Ours ([string]$rec.ExecutablePath) ([string]$rec.CommandLine))){[void]$found.Add([int]$raw)} } }",
+    "foreach($pf in @('data\\runtime-port.txt','data\\port.txt')){ $p=Join-Path $root $pf; if(Test-Path $p){ $t=((Get-Content -Raw $p) -as [string]); if($t){$t=$t.Trim()}; if($t -match '^\\d+$'){[void]$ports.Add([int]$t)} } }",
+    "foreach($pp in @($ports)){ foreach($c in @(Get-NetTCPConnection -State Listen -LocalPort $pp)){ $rec=Get-CimInstance Win32_Process -Filter ('ProcessId='+$c.OwningProcess); if($rec -and (Test-Ours ([string]$rec.ExecutablePath) ([string]$rec.CommandLine))){[void]$found.Add([int]$rec.ProcessId)} } }",
+    "foreach($rec in @(Get-CimInstance Win32_Process)){ if(Test-Ours ([string]$rec.ExecutablePath) ([string]$rec.CommandLine)){[void]$found.Add([int]$rec.ProcessId)} }",
+    "$count=0",
+    "for($i=0;$i -lt 2;$i++){ foreach($procId in @($found)){ & taskkill.exe /F /T /PID $procId *> $null; Stop-Process -Id $procId -Force; if($i -eq 0){$count++} }; Start-Sleep -Milliseconds 400; $alive=$false; foreach($pp in @($ports)){ if(Test-Net $pp){ $alive=$true; $o=@(Get-NetTCPConnection -State Listen -LocalPort $pp | Select-Object -First 1 -ExpandProperty OwningProcess); if($o){ $rec=Get-CimInstance Win32_Process -Filter ('ProcessId='+$o); if($rec -and (Test-Ours ([string]$rec.ExecutablePath) ([string]$rec.CommandLine))){[void]$found.Add([int]$o)} } } }; if(-not $alive){break} }",
+    "$still=$false; foreach($pp in @($ports)){ if(Test-Net $pp){$still=$true} }",
+    "if($still){ Write-Host ('未完全停止 Void（端口仍占用），请以管理员身份再运行 stop.bat') } elseif($found.Count -gt 0){ Write-Host ('已停止 Void（进程数 ' + $found.Count + '）') } else { Write-Host '未发现运行中的 Void' }",
+  ].join("\r\n");
+  const b64 = Buffer.from(ps, "utf16le").toString("base64");
+  return [
+    "@echo off",
+    'set "DF_ROOT=%~dp0"',
+    "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + b64,
+    "",
+  ].join("\r\n");
+}
+
 function makeStartCommand() {
   return [
     "#!/bin/bash",
@@ -361,4 +418,4 @@ function makeStartCommand() {
   ].join("\n");
 }
 
-module.exports = { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeLaunchSh, makeStartCommand };
+module.exports = { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat, makeLaunchSh, makeStartCommand };
