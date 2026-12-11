@@ -17,7 +17,7 @@ export const DEFAULT_AGENTS = [
 ];
 
 // 已下线的内置 agent：不再出现在默认列表里，并从既有活动配置中移除。
-const RETIRED_AGENT_IDS = new Set(['pi']);
+const RETIRED_AGENT_IDS = new Set(['pi', 'codeagent']);
 
 export function defaultConfigFile(baseDir) {
   return path.join(baseDir, 'config', 'devflow.xml');

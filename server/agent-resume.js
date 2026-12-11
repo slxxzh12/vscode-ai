@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,10 +24,10 @@ function opencodeBin(agent) {
   return (typeof agent.cmd === 'string' && agent.cmd.trim()) || 'opencode';
 }
 
-// 内建 Claude 适配器：claudecode 与 codeagentcli（旧名 codeagent）视为同一套（会话在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，
+// 内建 Claude 适配器：claudecode 与 codeagentcli 视为同一套（会话在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，
 // 续接用 `<cmd> --resume <id>`）。显式 resume="claude" 也启用，兼容改名的 Claude CLI。
-const CLAUDE_IDS = new Set(['claudecode', 'codeagentcli', 'codeagent']);
-const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli', 'codeagent', 'claude']);
+const CLAUDE_IDS = new Set(['claudecode', 'codeagentcli']);
+const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli', 'claude']);
 export function isClaudeAgent(agent) {
   if (!agent) return false;
   if (typeof agent.resume === 'string' && agent.resume.trim().toLowerCase() === 'claude') return true;
@@ -178,22 +179,12 @@ export function buildResumeCommand({ agent, agentSessionId } = {}) {
   return null;
 }
 
-// Claude 系（claudecode/codeagent）在「新建会话」时自己生成 agent 会话 id 并直接用
+// Claude 系（claudecode/codeagentcli）在「新建会话」时自己生成 agent 会话 id 并直接用
 // `<cmd> --session-id <id>` 启动，账本立即记下该 id，恢复时 `<cmd> --resume <id>` 精确续接，
 // 不再依赖事后扫描 ~/.claude/projects（扫描在会话日志不在预期目录时会失败）。
-// id 形如 `20261211-1131-33-333`（YYYYMMDD-HHmm-ss-SSS）；同一毫秒内多次创建时单调 +1ms 保证唯一。
-let lastAgentSessionMs = 0;
-const pad = (n, w) => String(n).padStart(w, '0');
-export function newAgentSessionId(now = Date.now()) {
-  let ms = Math.max(0, Math.floor(Number(now) || 0));
-  if (ms <= lastAgentSessionMs) ms = lastAgentSessionMs + 1;
-  lastAgentSessionMs = ms;
-  const d = new Date(ms);
-  const date = `${d.getFullYear()}${pad(d.getMonth() + 1, 2)}${pad(d.getDate(), 2)}`;
-  const hm = `${pad(d.getHours(), 2)}${pad(d.getMinutes(), 2)}`;
-  const ss = pad(d.getSeconds(), 2);
-  const frac = pad(d.getMilliseconds(), 3);
-  return `${date}-${hm}-${ss}-${frac}`;
+// 会话 id 必须是 UUID（Claude Code 的 --session-id 只接受 UUID，不能自己拼时间戳）。
+export function newAgentSessionId() {
+  return randomUUID();
 }
 
 // 新建 Agent 会话时注入终端的启动命令：Claude 系带 `--session-id <id>`（id 用于后续 --resume），

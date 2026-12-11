@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { opencodeConfigDir } from './llm-config.js';
 
-const CLAUDE_CMDS = new Set(['claudecode', 'claude', 'codeagentcli', 'codeagent']);
+const CLAUDE_CMDS = new Set(['claudecode', 'claude', 'codeagentcli']);
 
 function agentCmd(agent) {
   return path.basename(String(agent?.cmd || '')).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');

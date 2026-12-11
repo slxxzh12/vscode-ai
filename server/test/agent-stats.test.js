@@ -70,11 +70,11 @@ test('collectAgentStats 命令不存在返回 error', async () => {
   assert.equal(r.agent, 'definitely-not-a-cmd-xyz');
 });
 
-test('isClaudeFamily：claudecode/codeagentcli(旧 codeagent) 命中，其余不命中', () => {
+test('isClaudeFamily：claudecode/codeagentcli 命中，其余不命中', () => {
   assert.equal(isClaudeFamily('claudecode'), true);
   assert.equal(isClaudeFamily('codeagentcli'), true);
   assert.equal(isClaudeFamily('C:\\tools\\codeagentcli.cmd'), true);
-  assert.equal(isClaudeFamily('C:\\tools\\codeagent.cmd'), true);
+  assert.equal(isClaudeFamily('codeagent'), false);
   assert.equal(isClaudeFamily('opencode'), false);
   assert.equal(isClaudeFamily('nga'), false);
 });
@@ -166,11 +166,11 @@ test('collectAgentStats：claudecode 走本机日志解析，不启 CLI', async 
   assert.equal(r.output, 3);
 });
 
-test('probeAgentStats：claudecode 返回文件解析结果且 ok', async () => {
+test('probeAgentStats：codeagentcli 返回文件解析结果且 ok', async () => {
   const home = claudeHome({
     'a.jsonl': [JSON.stringify({ type: 'assistant', sessionId: 'a', usage: { input_tokens: 11, output_tokens: 4 } })],
   });
-  const r = await probeAgentStats({ cmd: 'codeagent', home });
+  const r = await probeAgentStats({ cmd: 'codeagentcli', home });
   assert.equal(r.ok, true);
   assert.equal(r.parsed.input, 11);
   assert.equal(r.parsed.output, 4);

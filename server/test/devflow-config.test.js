@@ -74,10 +74,11 @@ test('ensureConfigFile 缺失时生成默认，二次不覆盖', () => {
   assert.equal(ensureConfigFile(f), false);
 });
 
-test('默认 Agent 列表不再包含 pi 且按名称字母序', () => {
+test('默认 Agent 列表不再包含 pi 与 codeagent 且按名称字母序', () => {
   const names = DEFAULT_AGENTS.map((a) => a.name);
   assert.deepEqual(names, ['ClaudeCode', 'codeagentcli', 'nga', 'OpenCode']);
   assert.ok(!DEFAULT_AGENTS.some((a) => a.id === 'pi'));
+  assert.ok(!DEFAULT_AGENTS.some((a) => a.id === 'codeagent'));
 });
 
 test('ensureBuiltinAgents 把缺失的内置 agent 追加到 <agents>，保留其余内容', () => {
@@ -95,12 +96,14 @@ test('ensureBuiltinAgents 把缺失的内置 agent 追加到 <agents>，保留�
   assert.equal(ensureBuiltinAgents(f).length, 0, '二次调用不重复追加');
 });
 
-test('removeRetiredAgents 从活动配置中删除已下线的 pi', () => {
+test('removeRetiredAgents 从活动配置中删除已下线的 pi 与 codeagent', () => {
   const f = tmpFile();
-  fs.writeFileSync(f, `${SAMPLE.replace('</agents>', '    <agent id="pi" name="Pi" cmd="pi" resume="pi" />\n  </agents>')}`, 'utf8');
-  assert.deepEqual(removeRetiredAgents(f), ['pi']);
+  const seed = SAMPLE.replace('</agents>', '    <agent id="pi" name="Pi" cmd="pi" resume="pi" />\n    <agent id="codeagent" name="codeagent" cmd="codeagent" resume="claude" />\n  </agents>');
+  fs.writeFileSync(f, seed, 'utf8');
+  assert.deepEqual(removeRetiredAgents(f), ['pi', 'codeagent']);
   const xml = fs.readFileSync(f, 'utf8');
   assert.doesNotMatch(xml, /<agent id="pi"/);
+  assert.doesNotMatch(xml, /<agent id="codeagent"/);
   assert.ok(xml.includes('<agent id="opencode" name="OpenCode" cmd="opencode" />'), '其它 agent 保留');
   assert.deepEqual(removeRetiredAgents(f), [], '二次调用无改动');
 });

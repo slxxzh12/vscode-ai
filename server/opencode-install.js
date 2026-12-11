@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import yauzl from 'yauzl';
 import { resolveAgentBin } from './collaboration/agent-stats.js';
 
-export const KNOWN_AGENT_CMDS = ['opencode', 'claudecode', 'claude', 'nga', 'pi', 'codeagentcli', 'codeagent'];
+export const KNOWN_AGENT_CMDS = ['opencode', 'claudecode', 'claude', 'nga', 'pi', 'codeagentcli'];
 
 const execFileAsync = promisify(execFile);
 

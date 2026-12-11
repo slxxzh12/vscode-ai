@@ -421,7 +421,7 @@ function skillsSourceDirs(ws, sessionId) {
   return dirs;
 }
 
-// 安装目标：内置 opencode/Claude Code + devflow.xml 已配置的 agent（codeagent 等同属 Claude 系）
+// 安装目标：内置 opencode/Claude Code + devflow.xml 已配置的 agent（codeagentcli 等同属 Claude 系）
 function configuredSkillTargets() {
   return skillTargets(loadDevflowConfig(configFile).agents.list || []);
 }
@@ -741,7 +741,7 @@ function buildWorkspace({ paths, port }) {
     onCreated: (s) => {
       sessionProjects.record(s.id, s.projectId);
       if (s.kind === 'workflow') return;
-      // Claude 系（claudecode/codeagent）在创建时就定下 agent 会话 id 并拼好启动命令，
+      // Claude 系（claudecode/codeagentcli）在创建时就定下 agent 会话 id 并拼好启动命令，
       // 立即落账本 → 恢复时 --resume 一定带得上 id；随后前端按 launchCommand 启动。
       let agentSessionId = null;
       if (s.kind === 'agent') {
@@ -1292,7 +1292,7 @@ const server = http.createServer(async (req, res) => {
     const sourceDirs = skillsSourceDirs(ws, sessionId);
     const targets = configuredSkillTargets();
     const startup = url.searchParams.get('startup') === '1';
-    // 启动检测后自动补齐缺失技能（含 opencode、claudecode、codeagent 等已配置 agent）；
+    // 启动检测后自动补齐缺失技能（含 opencode、claudecode、codeagentcli 等已配置 agent）；
     // 只补缺失、不覆盖已有，安装结果记录到 <当前目录>/.opencode/skills-checked.json。
     let status = startup
       ? autoInstallMissingSkills({ sourceDirs, targets, logger: log }).status

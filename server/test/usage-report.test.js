@@ -309,13 +309,13 @@ test('reportNow：resolveAgent 提供时每次上报动态取默认 agent', asyn
     collect: async (args) => { seen.push(args); return { sessions: 1 }; },
   });
   await r.reportNow();
-  current = { cmd: 'codeagent', statsCmd: 'codeagent stats --days {days}' };
+  current = { cmd: 'codeagentcli', statsCmd: 'codeagentcli stats --days {days}' };
   await r.reportNow();
   assert.equal(seen.length, 2);
   assert.equal(seen[0].cmd, 'opencode');
   assert.equal(seen[0].statsCmd, 'opencode stats --days {days}');
-  assert.equal(seen[1].cmd, 'codeagent');
-  assert.equal(seen[1].statsCmd, 'codeagent stats --days {days}');
+  assert.equal(seen[1].cmd, 'codeagentcli');
+  assert.equal(seen[1].statsCmd, 'codeagentcli stats --days {days}');
 });
 
 test('reportNow：读 statsFile 解析上报，并触发一次后台刷新', async () => {

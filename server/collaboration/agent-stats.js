@@ -113,10 +113,10 @@ export function parseStatsCmd(template, days, { env = process.env, exists = fs.e
   return { bin: resolveAgentBin(tokens[0], { env, exists, appRoot }), args: tokens.slice(1) };
 }
 
-// —— Claude 系（claudecode / codeagentcli，旧名 codeagent）：不走 CLI，直接解析本机会话日志 ——
+// —— Claude 系（claudecode / codeagentcli）：不走 CLI，直接解析本机会话日志 ——
 // 参考 claude 的统计方式：会话日志在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，每行一条消息事件，
 // 助手消息带 message.usage.{input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens}。
-const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli', 'codeagent']);
+const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli']);
 
 export function isClaudeFamily(cmd) {
   return CLAUDE_CMDS.has(baseName(cmd));

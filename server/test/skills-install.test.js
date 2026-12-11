@@ -99,7 +99,7 @@ test('skillTargets 纳入配置 agent：opencode 系与 Claude 系按目录去�
     { id: 'opencode', cmd: 'opencode' },
     { id: 'nga', cmd: 'nga', resume: 'opencode' },
     { id: 'claudecode', cmd: 'claudecode' },
-    { id: 'codeagent', cmd: 'codeagent', resume: 'claude' },
+    { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' },
     { id: 'mine', cmd: 'mine', skillsDir: custom },
   ]);
   const dirs = targets.map((t) => path.resolve(t.dir));
