@@ -126,6 +126,13 @@ export function createDiskCleanMount({
       return;
     }
 
+    if (head === 'clean' && seg.length === 3 && seg[2] === 'cancel' && req.method === 'POST') {
+      const r = typeof cleaner.stop === 'function' ? cleaner.stop(seg[1]) : { error: 'unsupported' };
+      if (r.error) { sendJson(res, r.error === 'not_found' ? 404 : 400, r); return; }
+      sendJson(res, 200, r);
+      return;
+    }
+
     sendJson(res, 404, { error: 'not_found' });
   };
 }

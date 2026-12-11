@@ -120,6 +120,9 @@ export function createPipelineMount({
       if (url.pathname === '/api/pipeline/config' && req.method === 'POST') {
         const body = await readBody(req);
         // 活动流水线可同时更新名称/方案目录（存到注册表），其余字段落到该仓的 config。
+        if (body && body.solutionDir !== undefined && reg.findByDir(body.solutionDir, activeId())) {
+          return sendJson(res, 409, { error: 'duplicate-dir' });
+        }
         if (body && (body.name !== undefined || body.solutionDir !== undefined || body.codeDir !== undefined)) {
           reg.update(activeId(), { name: body.name, solutionDir: body.solutionDir, codeDir: body.codeDir });
         }
@@ -197,19 +200,26 @@ export function createPipelineMount({
       }
       if (url.pathname === '/api/pipeline/pipelines' && req.method === 'POST') {
         const body = await readBody(req);
+        if (body?.solutionDir !== undefined && reg.findByDir(body.solutionDir, null)) {
+          return sendJson(res, 409, { error: 'duplicate-dir' });
+        }
         const entry = reg.add({ name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
         return sendJson(res, 200, { ok: true, pipeline: entry, ...reg.read() });
       }
       if (url.pathname === '/api/pipeline/pipelines/update' && req.method === 'POST') {
         const body = await readBody(req);
-        const entry = reg.update(String(body?.id || ''), { name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        const id = String(body?.id || '');
+        if (body?.solutionDir !== undefined && reg.findByDir(body.solutionDir, id)) {
+          return sendJson(res, 409, { error: 'duplicate-dir' });
+        }
+        const entry = reg.update(id, { name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
         if (!entry) return sendJson(res, 404, { error: 'not-found' });
         return sendJson(res, 200, { ok: true, pipeline: entry, ...reg.read() });
       }
       if (url.pathname === '/api/pipeline/pipelines/remove' && req.method === 'POST') {
         const body = await readBody(req);
         const r = reg.remove(String(body?.id || ''));
-        if (!r.ok) return sendJson(res, r.error === 'last-one' ? 400 : 404, r);
+        if (!r.ok) return sendJson(res, (r.error === 'last-one' || r.error === 'default-protected') ? 400 : 404, r);
         watch.stop();
         const cfg = config.read();
         if (cfg.watch && cfg.autoDev) { await resetWatchBaseline(); watch.start(); }

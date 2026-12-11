@@ -61,6 +61,7 @@ export function createDiskCleanCleaner({
 
     const state = {
       dir, jobFile, startedAt: now(), elevated: job.elevated, childExit: null,
+      child: null, cancelled: false,
       categoryIds: job.categories.map((c) => c.id),
     };
     jobs.set(jobId, state);
@@ -69,9 +70,11 @@ export function createDiskCleanCleaner({
     if (job.elevated) {
       const launcher = `try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList @(${args.map(psQuote).join(',')}) } catch { exit 2 }`;
       const child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { windowsHide: true });
+      state.child = child;
       child.on?.('exit', (code) => { state.childExit = code; });
     } else {
       const child = spawnFn('powershell.exe', args, { windowsHide: true });
+      state.child = child;
       child.on?.('exit', (code) => { state.childExit = code; });
     }
     return { jobId };
@@ -99,7 +102,8 @@ export function createDiskCleanCleaner({
         return { ...result, jobId };
       }
     } catch { /* not ready */ }
-    // 清理进行中：返回 helper 每 5 秒写入的进度快照
+    if (state.cancelled) return { status: 'cancelled', jobId };
+    // 清理进行中：返回 helper 写入的进度快照
     try {
       const progress = JSON.parse(fs.readFileSync(path.join(state.dir, 'progress.json'), 'utf8'));
       return { ...progress, status: 'running', jobId, elevated: state.elevated, categoryIds: state.categoryIds };
@@ -112,5 +116,14 @@ export function createDiskCleanCleaner({
     return { status: 'running', jobId, elevated: state.elevated };
   }
 
-  return { start, get };
+  // 中途停止：结束 helper 子进程（非管理员路径可杀；管理员/UAC 提权进程无法可靠终止）。
+  function stop(jobId) {
+    const state = jobs.get(jobId);
+    if (!state) return { error: 'not_found' };
+    state.cancelled = true;
+    try { state.child?.kill?.(); } catch { /* ignore */ }
+    return { ok: true, elevated: Boolean(state.elevated) };
+  }
+
+  return { start, get, stop };
 }

@@ -353,6 +353,7 @@ const UPGRADE_CHECK_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/rel
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
 const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
+const cleanupTab = ref<'agent' | 'system'>('agent');   // 清理页两个子页签：Agent 清理 / 系统临时数据清理
 // 活动 Agent：只列出当前仍 running 的 agent 会话，供设置页查看并一键清理
 const activeAgents = computed(() => props.terminal.state.sessions.filter((s) => s.kind === 'agent' && s.state === 'running'));
 const clearingAgents = ref(false);
@@ -1914,13 +1915,6 @@ onBeforeUnmount(() => {
           </div>
           </template>
           <template v-else-if="settingsTab === 'active'">
-            <div class="setsec quitsec">
-              <div class="quittitle">{{ $t('term.quit_title') }}</div>
-              <div class="cfghint">{{ $t('term.quit_hint') }}</div>
-              <el-button class="quitbtn" type="danger" size="large" :loading="quitting" @click="quitAll">
-                {{ quitting ? $t('term.quitting') : $t('term.quit_btn') }}
-              </el-button>
-            </div>
             <div class="setsec">
               <ActiveAgentsTable
                 :sessions="activeAgents"
@@ -1931,12 +1925,27 @@ onBeforeUnmount(() => {
                 @cleanup="clearActiveAgents"
               />
             </div>
+            <div class="setsec quitsec">
+              <div class="quitinfo">
+                <div class="quittitle">{{ $t('term.quit_title') }}</div>
+                <div class="cfghint">{{ $t('term.quit_hint') }}</div>
+              </div>
+              <el-button class="quitbtn" type="danger" size="large" :loading="quitting" @click="quitAll">
+                {{ quitting ? $t('term.quitting') : $t('term.quit_btn') }}
+              </el-button>
+            </div>
           </template>
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
-              <DiskCleanTool />
-              <AgentCleanup />
-              <TempDirHint />
+              <div class="clean-tabs">
+                <button type="button" :class="{ on: cleanupTab === 'agent' }" @click="cleanupTab = 'agent'">{{ $t('diskclean.tab.agent') }}</button>
+                <button type="button" :class="{ on: cleanupTab === 'system' }" @click="cleanupTab = 'system'">{{ $t('diskclean.tab.system') }}</button>
+              </div>
+              <AgentCleanup v-show="cleanupTab === 'agent'" />
+              <div v-show="cleanupTab !== 'agent'">
+                <TempDirHint class="block-gap" />
+                <div class="clean-block"><DiskCleanTool /></div>
+              </div>
             </div>
           </template>
           <template v-else>
@@ -2373,8 +2382,15 @@ onBeforeUnmount(() => {
 .setsec { display: flex; flex-direction: column; gap: 6px; }
 .quitsec { border: 1px solid var(--err); border-radius: 8px; padding: 14px 16px; background: color-mix(in srgb, var(--err) 6%, transparent); }
 .quittitle { font-size: 14px; font-weight: 700; color: var(--err); }
-.quitbtn { align-self: flex-start; margin-top: 8px; }
-.cleanwrap { display: flex; flex-direction: column; }
+.quitinfo { display: flex; flex-direction: column; gap: 4px; }
+.quitbtn { margin-left: auto; }
+.cleanwrap { display: flex; flex-direction: column; gap: 10px; }
+.clean-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
+.clean-tabs button { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.clean-tabs button.on { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
+.clean-tabs button:hover:not(.on) { border-color: var(--ac2); color: var(--ac2); }
+.clean-block { border: 1px solid var(--bd2); border-radius: 8px; overflow: auto; }
+.block-gap { margin-bottom: 10px; }
 .aboutval { font-size: 13px; font-weight: 400; color: var(--tx1); white-space: nowrap; word-break: keep-all; }
 .aboutrow { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .aboutk { color: var(--tx3); width: 74px; flex: none; }

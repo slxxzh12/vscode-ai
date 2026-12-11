@@ -27,9 +27,9 @@ async function copyPrompt() {
 </template>
 
 <style scoped>
-.tdh { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--bd2); border-radius: 6px; padding: 10px 12px; }
-.tdh-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.tdh-title { font-size: 14px; font-weight: 700; color: var(--tx1); }
+.tdh { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--warn2); border-radius: 8px; padding: 14px 16px; background: color-mix(in srgb, var(--warn2) 8%, transparent); }
+.tdh-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tdh-title { font-size: 15px; font-weight: 700; color: var(--warn2); }
 .tdh-desc { font-size: 12px; color: var(--tx3); }
 .tdh-paths { display: flex; flex-wrap: wrap; gap: 8px; }
 .tdh-paths code { font-size: 12px; color: var(--tx2); background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-family: ui-monospace, Consolas, monospace; }

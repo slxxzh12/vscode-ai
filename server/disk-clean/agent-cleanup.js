@@ -190,10 +190,11 @@ export function createAgentCleaner({
     const jobFile = path.join(dir, 'job.json');
     const spec = { opencodeDirs: oc, claudeDirs: cl, cutoffMs: now() - ageDays * 86400000, vacuum: vacuum !== false };
     fs.writeFileSync(jobFile, JSON.stringify(spec, null, 2), 'utf8');
-    const state = { jobId, dir, startedAt: now(), childExit: null };
+    const state = { jobId, dir, startedAt: now(), childExit: null, child: null, cancelled: false };
     jobs.set(jobId, state);
     try {
       const child = spawnFn(nodePath, [workerPath, jobFile], { windowsHide: true, stdio: 'ignore' });
+      state.child = child;
       child.on?.('exit', (code) => { state.childExit = code; });
     } catch (e) {
       fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ status: 'error', error: String((e && e.message) || e) }), 'utf8');
@@ -208,6 +209,7 @@ export function createAgentCleaner({
       const result = JSON.parse(fs.readFileSync(path.join(state.dir, 'result.json'), 'utf8'));
       if (result.status !== 'running') return { ...result, jobId };
     } catch { /* not ready */ }
+    if (state.cancelled) return { status: 'cancelled', jobId };
     try {
       const progress = JSON.parse(fs.readFileSync(path.join(state.dir, 'progress.json'), 'utf8'));
       return { ...progress, status: 'running', jobId };
@@ -218,5 +220,14 @@ export function createAgentCleaner({
     return { status: 'running', jobId };
   }
 
-  return { start, get };
+  // 中途停止：结束清理 worker 子进程。
+  function stop(jobId) {
+    const state = jobs.get(jobId);
+    if (!state) return { error: 'not_found' };
+    state.cancelled = true;
+    try { state.child?.kill?.(); } catch { /* ignore */ }
+    return { ok: true };
+  }
+
+  return { start, get, stop };
 }

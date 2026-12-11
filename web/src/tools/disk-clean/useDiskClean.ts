@@ -20,6 +20,7 @@ export function useDiskClean() {
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  let currentJobId = '';
 
   function stopPolling() {
     stopped = true;
@@ -113,11 +114,15 @@ export function useDiskClean() {
           confirmed: [...confirmed.value],
         }),
       });
+      currentJobId = jobId;
+      // 每秒刷新一次清理进度
       const poll = async () => {
         if (stopped) return;
-        const st = await api<DiskCleanResult>(`/api/disk-clean/clean/${jobId}`);
-        result.value = st;
-        if (st.status === 'running') { timer = setTimeout(poll, 500); return; }
+        let st: DiskCleanResult | null = null;
+        try { st = await api<DiskCleanResult>(`/api/disk-clean/clean/${jobId}`); } catch { st = null; }
+        if (stopped) return;
+        if (st) result.value = st;
+        if (st && st.status === 'running') { timer = setTimeout(poll, 1000); return; }
         phase.value = 'done';
       };
       await poll();
@@ -126,6 +131,15 @@ export function useDiskClean() {
       error.value = String(e?.message || e);
       phase.value = 'error';
     }
+  }
+
+  // 停止清理（仅非管理员路径可可靠终止；管理员/UAC 进程可能已提权）
+  async function stop() {
+    if (!currentJobId) return;
+    try { await api(`/api/disk-clean/clean/${currentJobId}/cancel`, { method: 'POST', body: '{}' }); } catch { /* ignore */ }
+    stopPolling();
+    phase.value = 'done';
+    result.value = { ...(result.value || {}), status: 'cancelled' };
   }
 
   async function saveSettings(next: DiskSettings) {
@@ -138,6 +152,6 @@ export function useDiskClean() {
 
   return {
     phase, error, scan, selected, confirmed, permanent, settings, result, history,
-    busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, saveSettings,
+    busy, totals, canClean, loadBasics, analyze, toggle, toggleConfirm, blockedRisky, clean, stop, saveSettings,
   };
 }

@@ -9,6 +9,8 @@ const busy = ref(false);
 const error = ref('');
 const result = ref<AgentCleanResult | null>(null);
 const showConfirm = ref(false);
+const jobIdRef = ref('');
+let pollStopped = false;
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...init });
@@ -55,6 +57,7 @@ async function doClean() {
   showConfirm.value = false;
   busy.value = true;
   error.value = '';
+  pollStopped = false;
   result.value = { status: 'running' };
   try {
     try { await killAgents(); } catch { /* 没有运行中的 agent 也无妨 */ }
@@ -63,19 +66,29 @@ async function doClean() {
       method: 'POST',
       body: JSON.stringify({ days: Number(days.value) || 60, vacuum: true }),
     });
+    jobIdRef.value = jobId;
+    // 每秒刷新一次清理进度
     const poll = async (): Promise<void> => {
       const st = await api<AgentCleanResult>(`/api/disk-clean/agent/clean/${jobId}`);
       result.value = st;
-      if (st.status === 'running') { await sleep(900); return poll(); }
+      if (pollStopped) return;
+      if (st.status === 'running') { await sleep(1000); return poll(); }
     };
     await poll();
-    await doScan();
+    if (!pollStopped) await doScan();
   } catch (e: any) {
     error.value = String(e?.message || e);
     result.value = { status: 'error', error: error.value };
   } finally {
     busy.value = false;
   }
+}
+
+async function stopClean() {
+  pollStopped = true;
+  try { if (jobIdRef.value) await api(`/api/disk-clean/agent/clean/${jobIdRef.value}/cancel`, { method: 'POST', body: '{}' }); } catch { /* ignore */ }
+  result.value = { ...(result.value || {}), status: 'done' };
+  busy.value = false;
 }
 </script>
 
@@ -101,6 +114,7 @@ async function doClean() {
         <button class="btn primary" :disabled="busy || !scan?.tools.some(hasOld)" @click="openConfirm">
           {{ $t('diskclean.agent_clean') }}
         </button>
+        <button v-if="result?.status === 'running'" class="btn" @click="stopClean">{{ $t('diskclean.stop') }}</button>
       </div>
     </div>
 
@@ -160,6 +174,7 @@ async function doClean() {
 .btn { background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
 .btn:hover:not(:disabled) { border-color: var(--ac2); color: var(--ac2); }
 .btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { border-color: var(--ac2); color: var(--onac); }
 .btn:disabled { opacity: .5; cursor: default; }
 .err { color: var(--err); font-size: 12px; }
 .acbody { display: flex; flex-direction: column; gap: 10px; }

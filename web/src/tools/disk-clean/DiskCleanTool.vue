@@ -117,6 +117,11 @@ async function runClean() {
       <span v-if="dc.phase.value === 'scanning'" class="progress">{{ $t('diskclean.progress', { done: doneCats, total: totalCats }) }}</span>
     </div>
 
+    <div v-if="dc.phase.value === 'cleaning'" class="cleanbar">
+      <span>{{ $t('diskclean.cleaning_progress', { removed: dc.result.value?.removed || 0, size: formatBytes(dc.result.value?.bytes || 0) }) }}</span>
+      <button class="btn" @click="dc.stop()">{{ $t('diskclean.stop') }}</button>
+    </div>
+
     <div v-if="errorText" class="err">{{ errorText }}</div>
 
     <div class="groups">
@@ -243,8 +248,10 @@ async function runClean() {
 .btn { background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
 .btn:hover:not(:disabled) { border-color: var(--ac2); color: var(--ac2); }
 .btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { border-color: var(--ac2); color: var(--onac); }
 .btn:disabled { opacity: .5; cursor: default; }
 .progress { font-size: 12px; color: var(--tx3); }
+.cleanbar { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--tx2); }
 .err { color: var(--err); font-size: 12px; }
 .groups { display: flex; flex-direction: column; gap: 10px; max-width: 1000px; }
 .group { border: 1px solid var(--bd2); border-radius: 6px; overflow: hidden; }

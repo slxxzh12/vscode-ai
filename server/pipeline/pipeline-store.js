@@ -86,6 +86,13 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
   function get(id) {
     return read().pipelines.find((p) => p.id === id) || null;
   }
+  // 按文档仓目录查重（不区分大小写/尾分隔符）；exceptId 用于排除自身。
+  function findByDir(dir, exceptId = null) {
+    const d = String(dir || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+    if (!d) return null;
+    return read().pipelines.find((p) => p.id !== exceptId
+      && String(p.solutionDir || '').trim().replace(/[\\/]+$/, '').toLowerCase() === d) || null;
+  }
   function active() {
     const data = read();
     return data.pipelines.find((p) => p.id === data.activeId) || data.pipelines[0] || null;
@@ -93,7 +100,7 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
 
   function add({ name, solutionDir, codeDir } = {}) {
     const data = read();
-    const entry = normalizeEntry({ id: newId(), name: clean(name) || t('pipeline.new_name', { n: data.pipelines.length + 1 }), solutionDir, codeDir });
+    const entry = normalizeEntry({ id: newId(), name: clean(name) || t('pipeline.untitled'), solutionDir, codeDir });
     data.pipelines.push(entry);
     write(data);
     return entry;
@@ -112,6 +119,8 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
 
   function remove(id) {
     const data = read();
+    // 默认流水线不可删除；其余新增的都可删（默认始终保留，故不会删空）。
+    if (id === 'default') return { ok: false, error: 'default-protected' };
     if (data.pipelines.length <= 1) return { ok: false, error: 'last-one' };
     const idx = data.pipelines.findIndex((p) => p.id === id);
     if (idx < 0) return { ok: false, error: 'not-found' };
@@ -133,5 +142,5 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     return data.activeId;
   }
 
-  return { read, write, list, get, active, add, update, remove, setActive, configStore, stateStore };
+  return { read, write, list, get, findByDir, active, add, update, remove, setActive, configStore, stateStore };
 }

@@ -94,7 +94,7 @@ async function persistDocState() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(docState.value),
     });
   } catch { /* 离线时保留本地，下次修改再同步 */ }
-  // 同时把目录写回当前流水线（每仓独立配置）
+  // 同时把目录写回当前流水线（每仓独立配置）；文档仓重复则提示、不重复添加
   try {
     if (activePipelineId.value) {
       await updatePipeline(activePipelineId.value, {
@@ -102,7 +102,9 @@ async function persistDocState() {
         codeDir: docState.value.code?.path || '',
       });
     }
-  } catch { /* ignore */ }
+  } catch (e: any) {
+    if (String(e?.message || '') === 'duplicate-dir') docHint.value = t('pipeline.duplicate_hint');
+  }
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
@@ -281,7 +283,9 @@ async function addPipeline() {
     const j = await createPipeline({});
     await loadPipelines();
     if (j?.pipeline?.id) await switchPipeline(j.pipeline.id);
-  } catch { docError.value = t('pipeline.config_failed'); }
+  } catch (e: any) {
+    docError.value = String(e?.message || '') === 'duplicate-dir' ? t('pipeline.duplicate_hint') : t('pipeline.config_failed');
+  }
 }
 async function switchPipeline(id: string) {
   if (!id || id === activePipelineId.value) return;
@@ -301,7 +305,7 @@ async function switchPipeline(id: string) {
   } catch { docError.value = t('pipeline.config_failed'); }
 }
 async function removeActivePipeline() {
-  if (pipelines.value.length <= 1) return;
+  if (!activePipelineId.value || activePipelineId.value === 'default') return;
   try {
     await removePipeline(activePipelineId.value);
     await loadPipelines();
@@ -620,7 +624,7 @@ function remember(p: string) {
           <button v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activePipelineId }"
             :title="p.solutionDir || ''" @click="switchPipeline(p.id)">{{ p.name }}</button>
           <button class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
-          <button v-if="pipelines.length > 1" class="ptab pdel" :title="$t('pipeline.tab_remove')" @click="removeActivePipeline">×</button>
+          <button v-if="activePipelineId && activePipelineId !== 'default'" class="ptab pdel" :title="$t('pipeline.tab_remove')" @click="removeActivePipeline">×</button>
         </div>
         <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
         <div class="docrow">
