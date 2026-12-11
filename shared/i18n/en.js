@@ -2459,4 +2459,5 @@ export const messages = {
   'opencode.done': 'Installed: {path}',
   'opencode.done_hint': 'Added to PATH. opencode is available in new terminals or after restarting the app.',
   'opencode.failed': 'Install failed: {msg}',
+  'workflow.stepGuard': '[Global execution rule — must follow] This workflow runs step by step: before each step, confirm the input it needs already exists; if the input is missing, stop and wait for the user, never proceed without it; after producing the output of each step, self-check that it is fine before moving on; when there is ambiguity or a direction decision is needed, stop and ask one question at a time, never run all remaining steps in one go.',
 };

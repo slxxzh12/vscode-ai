@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SessionManager } from '../session-manager.js';
 import { WorkflowRunner } from '../workflow-runner.js';
 import { makeFakePtyFactory } from './helpers/fake-pty.js';
-import { STEP_GUARD } from '../workflow-guard.js';
+import { stepGuard } from '../workflow-guard.js';
 
 const WFS = [{
   id: 'w1', name: 'W1', steps: [
@@ -178,7 +178,7 @@ test('startGroup 展开分组并把完成指令追加到首个提示词', async 
   assert.equal(snap.steps[0].status, 'running');
   assert.equal(instances[0].pty.writes.length, 1);
   const write = instances[0].pty.writes[0];
-  assert.ok(write.startsWith(STEP_GUARD));
+  assert.ok(write.startsWith(stepGuard()));
   assert.ok(write.includes('p-a0'));
   assert.ok(write.includes(`DONE>DF_DONE:${res.run.runId}:0`));
   runner.stopAll();
@@ -194,10 +194,10 @@ test('第一步提示词前置分步确认约定，后续步骤不注入', async
   const runner = new WorkflowRunner({ sessionManager: sm, getWorkflows: () => W, doneMarker: (t) => `DONE>${t}` });
   const res = runner.startAll({ workflowId: 'g', sessionId: session.id });
   const { runId } = res.run;
-  assert.ok(instances[0].pty.writes[0].startsWith(STEP_GUARD));
+  assert.ok(instances[0].pty.writes[0].startsWith(stepGuard()));
   assert.ok(instances[0].pty.writes[0].includes('p0'));
   instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
-  assert.ok(!instances[0].pty.writes[1].startsWith(STEP_GUARD));
+  assert.ok(!instances[0].pty.writes[1].startsWith(stepGuard()));
   assert.ok(instances[0].pty.writes[1].startsWith('p1'));
   runner.stopAll();
 });

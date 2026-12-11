@@ -2459,4 +2459,5 @@ export const messages = {
   'opencode.done': '安装完成：{path}',
   'opencode.done_hint': '已加入 PATH；新开终端或重启软件后可直接使用 opencode。',
   'opencode.failed': '安装失败：{msg}',
+  'workflow.stepGuard': '【全局执行约定·必须遵守】本工作流逐步执行：每步开始前先确认该步所需输入已存在，缺输入就停下等用户提供，禁止未获输入自行推进；每步产出后先自检确认没问题再进入下一步；遇歧义或需定方向时停下，一次只问一个问题，不要一次把后续步骤全跑完。',
 };
