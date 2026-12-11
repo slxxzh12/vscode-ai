@@ -1511,6 +1511,7 @@ export const messages = {
   'term.prompts': '提示词',
   'term.wfrun.run': '执行',
   'term.wfrun.stop': '停止',
+  'term.wfmore': '更多操作',
   'term.pipeline.advance': '推进到下一步',
   'term.composer_placeholder': '输入内容，回车送入上方当前会话；Shift+Enter 换行',
   'term.pick_file': '📎 选择文件',

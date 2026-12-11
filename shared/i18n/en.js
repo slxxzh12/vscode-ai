@@ -1511,6 +1511,7 @@ export const messages = {
   'term.prompts': 'Prompts',
   'term.wfrun.run': 'Run',
   'term.wfrun.stop': 'Stop',
+  'term.wfmore': 'More actions',
   'term.pipeline.advance': 'Advance to next step',
   'term.composer_placeholder': 'Type here; Enter sends to the active session; Shift+Enter for newline',
   'term.pick_file': '📎 File',

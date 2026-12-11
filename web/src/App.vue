@@ -15,7 +15,8 @@ import { S2C } from '@devflow/shared';
 import { useTheme } from './theme';
 import { useI18n } from './i18n';
 import { elementLocale } from './element-locale';
-import { ElConfigProvider, ElMessageBox, ElMessage } from 'element-plus';
+import { ElConfigProvider } from 'element-plus';
+import { useServerQuit } from './useServerQuit';
 import { parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
 import AppMarketView from './components/AppMarketView.vue';
@@ -147,16 +148,8 @@ function maybeUpgradePopup() {
 const { theme, toggle } = useTheme();
 const { locale, setLocale, t } = useI18n();
 function toggleLang() { setLocale(locale.value === 'en' ? 'zh-CN' : 'en'); }
-// 关机：确认后终止所有 Agent 会话/进程并停止后端
-async function shutdownAll() {
-  try {
-    await ElMessageBox.confirm(t('app.shutdown_confirm'), t('app.shutdown_title'), {
-      type: 'warning', confirmButtonText: t('app.shutdown_ok'), cancelButtonText: t('common.cancel'),
-    });
-  } catch { return; }
-  try { await fetch('/api/server/quit', { method: 'POST' }); } catch { /* 忽略：服务可能已退出 */ }
-  try { ElMessage.success(t('app.shutdown_done')); } catch { /* ignore */ }
-}
+// 关机：与设置页「退出」同一流程——先确认，后端先结束所有 Agent/opencode 再退出服务
+const { quitting: shutdownQuitting, quitAll: shutdownAll } = useServerQuit();
 // 目录颜色：按项目根目录自动分配并持久化；不同目录优先用不同颜色，用户可改
 const DIR_COLORS_STORE = 'devflow-dir-colors';
 const COLOR_VALUE: Record<string, string> = {
@@ -1162,8 +1155,8 @@ onBeforeUnmount(() => {
         </select>
         <button class="lang-btn" :title="$t('lang.switch')" @click="toggleLang">{{ locale === 'en' ? $t('lang.zh_short') : $t('lang.en_short') }}</button>
         <button class="theme-btn" :title="theme === 'dark' ? $t('app.theme.to_light') : $t('app.theme.to_dark')" @click="toggle">{{ theme === 'dark' ? '☀' : '🌙' }}</button>
-        <button class="theme-btn power-btn" :title="$t('app.shutdown')" :aria-label="$t('app.shutdown')" @click="shutdownAll">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9" /><path d="M18.36 6.64a9 9 0 1 1-12.73 0" /></svg>
+        <button class="theme-btn power-btn" :class="{ quitting: shutdownQuitting }" :disabled="shutdownQuitting" :title="shutdownQuitting ? $t('term.quitting') : $t('app.shutdown')" :aria-label="$t('app.shutdown')" @click="shutdownAll">
+          <svg class="power-ico" :class="{ spin: shutdownQuitting }" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9" /><path d="M18.36 6.64a9 9 0 1 1-12.73 0" /></svg>
         </button>
       </div>
     </header>
@@ -1278,6 +1271,10 @@ onBeforeUnmount(() => {
 .theme-btn:hover { border-color: var(--ac2); }
 .power-btn { display: inline-flex; align-items: center; justify-content: center; }
 .power-btn:hover { border-color: var(--err); color: var(--err); }
+.power-btn:disabled { cursor: progress; opacity: .7; }
+.power-btn.quitting { border-color: var(--err); color: var(--err); }
+.power-ico.spin { animation: power-spin 1s linear infinite; }
+@keyframes power-spin { to { transform: rotate(360deg); } }
 .lang-btn { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; line-height: 1; }
 .lang-btn:hover { border-color: var(--ac2); }
 .color-sel { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-size: 12px; line-height: 1; }

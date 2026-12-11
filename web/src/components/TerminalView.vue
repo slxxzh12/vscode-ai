@@ -12,6 +12,7 @@ import FilePreview from './FilePreview.vue';
 import DocViewer from './DocViewer.vue';
 import ActiveAgentsTable from './ActiveAgentsTable.vue';
 import { ElMessageBox } from 'element-plus';
+import { useServerQuit } from '../useServerQuit';
 import ToolDocPane from '../tools/doc/ToolDocPane.vue';
 import PostmanTool from '../tools/postman/PostmanTool.vue';
 import NavicatTool from '../tools/navicat/NavicatTool.vue';
@@ -424,20 +425,8 @@ async function clearActiveAgents() {
   for (const id of ids) props.terminal.killSession(id);
   clearingAgents.value = false;
 }
-// 退出：先杀掉所有 opencode（后端负责 agent 会话 + 系统 opencode 进程），再退出黑洞服务
-const quitting = ref(false);
-async function quitAll() {
-  try {
-    await ElMessageBox.confirm(
-      t('term.quit_confirm'),
-      t('term.quit_title'),
-      { type: 'warning', confirmButtonText: t('term.quit_confirm_btn'), cancelButtonText: t('common.cancel') },
-    );
-  } catch { return; }
-  quitting.value = true;
-  try { await fetch('/api/server/quit', { method: 'POST' }); } catch { /* 服务可能已退出 */ }
-  setTimeout(() => { quitting.value = false; }, 3000);
-}
+// 退出：与右上角关机共用同一流程（先确认，后端先结束所有 Agent/opencode 再退出服务）
+const { quitting, quitAll } = useServerQuit();
 const firstRunHint = ref(false);
 const agentSecRef = ref<HTMLElement | null>(null);
 const upgradeSecRef = ref<HTMLElement | null>(null);
@@ -1247,6 +1236,10 @@ function clearWorkflowRun() {
   // 各步骤状态来自运行快照，清除后即恢复“等待”；同时把高亮阶段复位到第一步
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
+}
+// 执行按钮旁的「⋯」更多菜单：目前只放「清除执行状态」
+function onWorkflowMore(cmd: string) {
+  if (cmd === 'clear') clearWorkflowRun();
 }
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {
@@ -2132,7 +2125,14 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
           >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
-          <button v-if="wfDefs.length" class="wfbtn wfclear" :title="$t('wf.clear')" @mousedown.stop @click="clearWorkflowRun">🧹 {{ $t('wf.clear') }}</button>
+          <el-dropdown v-if="wfDefs.length" trigger="click" placement="bottom-start" class="wfmore" @command="onWorkflowMore">
+            <button class="wfbtn wfmore-btn" :title="$t('term.wfmore')" @mousedown.stop><span class="m-dots">⋯</span></button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="clear" :disabled="!wfRun">🧹 {{ $t('wf.clear') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
@@ -2489,6 +2489,11 @@ onBeforeUnmount(() => {
 .wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
 .chipbar .wfrun { flex: none; align-self: center; margin-left: 0; }
+/* 执行按钮旁的「⋯」更多菜单（清除执行状态等收进这里，默认不露出） */
+.chipbar .wfmore { flex: none; align-self: center; }
+.wfbtn.wfmore-btn { display: inline-flex; align-items: center; justify-content: center; color: var(--tx3); border: 1px solid var(--bd); background: var(--bg4); border-radius: 4px; padding: 2px 8px; line-height: 1; }
+.wfbtn.wfmore-btn:hover { color: var(--tx1); border-color: var(--ac2); }
+.m-dots { display: inline-block; letter-spacing: 1px; transform: translateY(-2px); }
 /* 阶段节点运行/完成状态（分组工作流） */
 .stage.running { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }
 .stage.done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
