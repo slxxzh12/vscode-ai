@@ -25,7 +25,6 @@ import { useLocalDrop, type LocalDropPayload } from './local/useLocalDrop';
 import { MAX_DROP_FILES } from './local/localHandles';
 import LocalDropOverlay from './local/LocalDropOverlay.vue';
 import LocalSidebar from './local/LocalSidebar.vue';
-import { startDesktopRemoteCoder } from './remote-coder/useDesktopRemoteCoder';
 import { useVersion } from './useVersion';
 import { useUpgrade, shouldPopup, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
 import { upgradeAsked } from './upgradePrefs';
@@ -50,9 +49,6 @@ import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
 
 const appRef = ref<HTMLDivElement | null>(null);
 const termViewRef = ref<InstanceType<typeof TerminalView> | null>(null);
-
-// 顶栏手机按钮：新标签页打开手机页（带上当前 access 参数，远端/手机可直接访问）
-let stopRemoteCoder: (() => void) | null = null;
 
 const terminal = useTerminal({});
 const center = useCenter();
@@ -1067,13 +1063,10 @@ onMounted(async () => {
   });
   terminal.connect();
   void processSessionParam();
-  stopRemoteCoder = startDesktopRemoteCoder();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
 });
 onBeforeUnmount(() => {
   if (upgradeTimer) { clearInterval(upgradeTimer); upgradeTimer = null; }
-  stopRemoteCoder?.();
-  stopRemoteCoder = null;
   stopOpencodePoll();
   window.removeEventListener('hashchange', applyHash);
   window.removeEventListener('df-open-history', onOpenHistory);

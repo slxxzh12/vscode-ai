@@ -45,13 +45,11 @@ import { isAdvanceArrowClickable } from './pipelineArrow';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
-import { captureToPngDataUrl } from '../snapshot';
 import { moveDateToEnd, withDateSuffix } from '../sessionName';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
-import { isAgentSession, phoneHintKey } from '../remote-coder/phoneMode';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
@@ -70,7 +68,6 @@ const props = defineProps<{
   locateQuery?: string;
   locateCaseSensitive?: boolean;
   visibleSessionIds?: string[] | null;   // 非 null 时只自动建这些会话的页签（刷新恢复最近 N 个）
-  phone?: boolean;                       // 手机页（/?phone=1）：不自动建会话、无会话显示空态
   projectFolderName?: string;            // 当前项目文件夹名：新建 Agent 时的默认会话名
 }>();
 const { theme, isDark } = useTheme();
@@ -171,19 +168,17 @@ function loadAgentSids() {
     agentSids.value = new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
   } catch { /* ignore */ }
 }
+// Agent 会话判定：kind 为 agent，或带 agentId（恢复的会话可能只留 agentId）
+function isAgentSession(session: { kind?: string; agentId?: string | null } | null | undefined): boolean {
+  return !!session && (session.kind === 'agent' || !!session.agentId);
+}
 const activeIsAgent = computed(() => {
   const sid = props.terminal.state.activeSessionId;
   if (!sid) return false;
   const session = props.terminal.state.sessions.find((s) => s.id === sid) || null;
-  // 手机端 localStorage 没有 agentSids：按会话自身 kind/agentId 判定，保证工作流面板能显示
-  if (props.phone) return isAgentSession(session);
   // 桌面端优先看本地标记；未标记的（从历史面板打开、刷新后漏标记等）按会话自身 kind/agentId 兜底
   return agentSids.value.has(sid) || isAgentSession(session);
 });
-// 手机模式：未选会话时的空态提示词条（桌面模式恒为 null）
-const phoneHint = computed(() => (props.phone
-  ? phoneHintKey({ sessions: props.terminal.state.sessions, activeSessionId: props.terminal.state.activeSessionId })
-  : null));
 const composerCollapsed = computed(() => composerMin.value);
 
 function sessionState(id: string) {
@@ -866,14 +861,12 @@ watch(() => props.projectId, (nid, oid) => {
   // 切换项目目录：不自动重启/重建固定 Agent 会话（由用户手动开启）
 });
 // —— 空白首页：无页签时显示欢迎页（不再自动强开 Agent）——
-const showWelcome = computed(() => !props.phone && props.center.visibleTabs.value.length === 0);
+const showWelcome = computed(() => props.center.visibleTabs.value.length === 0);
 function onWelcomeNewAgent() {
-  if (props.phone) return;
   if (!props.projectId) { window.dispatchEvent(new CustomEvent('df-add-folder')); return; }
   openNewAgent();   // 显式「新建 Agent」：弹框输入会话名（默认当前文件夹名），不复用已有会话
 }
 function onWelcomeAddDirectory() {
-  if (props.phone) return;
   window.dispatchEvent(new CustomEvent('df-add-folder-direct'));
 }
 function onWelcomeOpenTool(id: ToolId) {
@@ -912,19 +905,6 @@ function sendAgentText(text: string) {
     props.terminal.input('\r');
   }, 150);
 }
-// 手机模式：把当前选中的 Agent 会话绑定为「固定会话」，复用现有发送/工作流逻辑，且绝不新建会话
-watch(() => props.terminal.state.activeSessionId, (sid) => {
-  if (!props.phone) return;
-  if (!sid) { agentSid.value = null; return; }
-  const s = props.terminal.state.sessions.find((x) => x.id === sid) || null;
-  if (!isAgentSession(s)) { agentSid.value = null; return; }
-  agentSid.value = sid;
-  agentProjectId.value = s?.projectId ?? null;
-  agentAtStart.value = s?.agentId || agentId.value;
-  agentStarted.value = true;
-  agentCliReady.value = true;   // 会话里 CLI 已在运行，手机端不再注入启动命令
-}, { immediate: true });
-
 // 工作流定义来自 config/workflow.xml（GET /api/workflows-xml）；下面为兜底
 interface StageDef { id: string; label: string; prompts: string[]; group?: string; }
 interface WfDef { id: string; label: string; stages: StageDef[]; }
@@ -996,34 +976,6 @@ function onFillComposer(e: Event) {
   if (sid === props.terminal.state.activeSessionId) composerText.value = text;
 }
 
-// —— remote_coder：手机端发起发消息/截图 ——
-function onRemoteSend(e: Event) {
-  const text = (e as CustomEvent).detail?.text;
-  if (typeof text === 'string' && text.trim()) sendToActive(text);
-}
-async function onRemoteScreen() {
-  const el = hostRef.value;
-  if (!el) return;
-  try {
-    // 隐藏/最小化标签页 rAF 不触发：用定时器兜底 + 整体超时，避免无限等待
-    await new Promise<void>((r) => setTimeout(r, 50));
-    const dataUrl = await Promise.race([
-      captureToPngDataUrl(el),
-      new Promise<string>((_, rej) => setTimeout(() => rej(new Error('capture-timeout')), 10000)),
-    ]);
-    const res = await fetch('/api/remote-coder/screen', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dataUrl }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json().catch(() => ({}));
-    if (data.reason) console.warn('remote-coder commit failed:', data.reason);
-  } catch (e) {
-    console.warn('remote-coder capture failed:', (e as Error).message);
-  }
-}
-
 // 选文件：把路径（带引号）插到输入框，由所用 Agent 自行读取/识别
 function insertComposerPath(p: string) {
   composerText.value = appendText(composerText.value, `"${p}"`);
@@ -1072,9 +1024,9 @@ async function onComposerPaste(e: ClipboardEvent) {
 // —— 英文翻译模式的翻译/倒计时/自动发送逻辑见 useEnglishComposer ——
 
 // 底部框高度（可上下拖动）+ 最小化
-const COMPOSER_H_KEY = props.phone ? 'devflow-composer-h-phone' : 'devflow-composer-h';
-const composerH = ref(props.phone ? 200 : 240);
-const composerMin = ref(props.phone ? false : true);   // 手机首次进入即展开；桌面保持收起
+const COMPOSER_H_KEY = 'devflow-composer-h';
+const composerH = ref(240);
+const composerMin = ref(true);   // 桌面默认收起
 function loadComposerH() {
   try {
     const h = Number(localStorage.getItem(COMPOSER_H_KEY));
@@ -1367,7 +1319,7 @@ function sendToActive(text: string) {
   const t = text.trim();
   if (!t) return;
   const sid = props.terminal.state.activeSessionId;
-  if (!sid) { if (props.phone) return; sendToAgent(t); return; }   // 手机模式没有选中会话就不发；桌面回退：启动 Agent 会话再发送
+  if (!sid) { sendToAgent(t); return; }   // 没有选中会话：启动 Agent 会话再发送
   props.terminal.input(t);
   setTimeout(() => {
     if (props.terminal.state.activeSessionId !== sid) return;
@@ -1443,7 +1395,7 @@ async function submitComposer() {
   const text = composerText.value.trim() || 'ok';
   composerText.value = '';
   const active = activeSession();
-  if (!props.phone && needsAgentStart(active, agentSid.value, agentId.value)) {
+  if (needsAgentStart(active, agentSid.value, agentId.value)) {
     await startAgent();
     const target = activeSession();
     if (!target || needsSelectedAgentSession(target, agentId.value)) return;
@@ -1517,13 +1469,12 @@ function init() {
   });
   const dims = () => { const d = fit?.proposeDimensions(); return { cols: d?.cols || 80, rows: d?.rows || 24 }; };
   unsubList = props.terminal.on(S2C.SESSION_LIST, () => {
-    if (props.phone) return;   // 手机模式：不自动 adopt/新建会话，交给用户点页签
     if (autoTried || props.terminal.state.activeSessionId) return;
     autoTried = true;
     // 先确保历史消息加载完，用「最后一条用户消息」判断用户刚在哪个窗口聊天，
     // 避免多个恢复会话时按创建时间/日志输出误选到另一个窗口。
     void msgHistory.load().then(() => {
-      if (props.phone || props.terminal.state.activeSessionId) return;
+      if (props.terminal.state.activeSessionId) return;
       // 优先回到刷新前正在使用的会话，保证输入框里没发出去的草稿能对上号；
       // 否则只会按「最近发过消息」挑，非 agent 会话 / 多个 agent 会话时会打开别的会话，草稿就像丢了。
       const lastSid = getLastComposerSid();
@@ -1736,8 +1687,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onRefreshKey);
   window.addEventListener('df-open-agent-settings', onOpenSettings);
   window.addEventListener('df-fill-composer', onFillComposer);
-  window.addEventListener('df-remote-send', onRemoteSend);
-  window.addEventListener('df-remote-screen', onRemoteScreen);
   const fp = await nodeFp();
   cfgKey = `devflow-agent-cfg-${fp}`;
   agentSidsKey = `devflow-agent-sids-${fp}`;
@@ -1765,8 +1714,6 @@ onBeforeUnmount(() => {
   resizeObserver = null;
   window.removeEventListener('df-open-agent-settings', onOpenSettings);
   window.removeEventListener('df-fill-composer', onFillComposer);
-  window.removeEventListener('df-remote-send', onRemoteSend);
-  window.removeEventListener('df-remote-screen', onRemoteScreen);
   if (autoCompactTimer) { clearTimeout(autoCompactTimer); autoCompactTimer = null; }
   stopMemoryPolling();
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
@@ -2031,7 +1978,7 @@ onBeforeUnmount(() => {
         <span class="nm" :title="t.kind === 'file' ? t.path : (tabDisplayLabel(t) + ' — ' + $t('term.tab_rename'))">{{ tabDisplayLabel(t) }}</span>
         <span class="x" @click="onTabClose(t.id, $event)" @dblclick.stop>×</span>
       </div>
-      <button v-if="!phone" class="new" @click="openNew">{{ $t('term.new_session_btn') }}</button>
+      <button class="new" @click="openNew">{{ $t('term.new_session_btn') }}</button>
       <span v-if="terminal.state.status === 'reconnecting'" class="net">{{ $t('app.reconnecting') }}</span>
     </div>
 
@@ -2039,7 +1986,6 @@ onBeforeUnmount(() => {
 
     <div v-show="isSessionView" class="term-wrap">
       <div class="term-layer" ref="hostRef" />
-      <div v-if="phoneHint" class="phone-empty">{{ $t(phoneHint) }}</div>
       <button class="copyfloat" :disabled="!hasSelection" :title="$t('term.copy_sel')" @mousedown.stop @click="copySel">{{ copiedSel ? $t('term.copied') : $t('term.copy_sel') }}</button>
       <button class="refreshfloat" :title="$t('term.refresh_view')" @mousedown.stop @click="manualRefresh">↻</button>
     </div>
@@ -2085,7 +2031,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div v-if="isSessionView" class="composer" :class="{ light: !isDark, min: composerCollapsed, phone }" :style="{ height: (composerCollapsed ? 40 : composerH) + 'px' }">
+    <div v-if="isSessionView" class="composer" :class="{ light: !isDark, min: composerCollapsed }" :style="{ height: (composerCollapsed ? 40 : composerH) + 'px' }">
       <div class="cbar" @mousedown="onComposerDragDown">
         <div v-if="activeIsAgent" class="wfbtns" @mousedown.stop>
           <button v-for="w in wfDefs" :key="w.id" class="wfbtn" :class="{ on: wfKind === w.id }" @click="selectWf(w.id)">{{ w.label }}</button>
@@ -2342,26 +2288,6 @@ onBeforeUnmount(() => {
 .cact.cancel:hover { background: color-mix(in srgb, var(--err) 18%, transparent); }
 .cact.endtask { flex: 20; border-color: var(--warn2); color: var(--warn2); }
 .cact.endtask:hover { background: color-mix(in srgb, var(--warn2) 18%, transparent); }
-/* 手机页：工作流/提示条改为单行横向滚动，保证输入框与发送按钮始终有高度、不被挤出 */
-.composer.phone { padding: 0 8px 8px; gap: 4px; }
-.composer.phone:not(.min) { min-height: 148px; }
-.composer.phone .cbar { height: 30px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.composer.phone .cbar::-webkit-scrollbar { display: none; }
-.composer.phone .flowbar,
-.composer.phone .chipbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.composer.phone .flowbar::-webkit-scrollbar,
-.composer.phone .chipbar::-webkit-scrollbar { display: none; }
-.composer.phone .fgroup { flex: none; }
-.composer.phone .chipstage { flex: none; flex-wrap: nowrap; max-height: none; overflow: visible; }
-.composer.phone .chipextra { flex-wrap: nowrap; }
-.composer.phone .stage { font-size: 13px; padding: 4px 14px; }
-.composer.phone .chip { font-size: 12px; padding: 3px 12px; }
-.composer.phone .cwrap { min-height: 46px; }
-.composer.phone .cinput { padding: 30px 12px 8px 12px; font-size: 15px; }
-.composer.phone .cbtn { font-size: 13px; padding: 3px 10px; line-height: 20px; }
-.composer.phone .csend { min-width: 0; padding: 0 20px; font-size: 17px; }
-.composer.phone .cact { font-size: 14px; }
-.composer.phone .cagentacts { min-width: 72px; }
 .cfgpop { position: absolute; top: calc(100% + 4px); left: 10px; z-index: 60; width: 280px; background: var(--bg1); border: 1px solid var(--bd); border-radius: 6px; box-shadow: 0 8px 26px rgba(0,0,0,.35); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .cfgrow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); }
 .cfgrow span { width: 62px; flex: none; }
@@ -2471,7 +2397,6 @@ onBeforeUnmount(() => {
 .tool-layer { flex: 1; min-height: 0; overflow: hidden; }
 .local-layer { flex: 1; min-height: 0; overflow: hidden; }
 .local-empty { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--tx4); font-size: 13px; }
-.phone-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: var(--tx4); font-size: 13px; background: var(--bg3); z-index: 2; }
 .fgroup .gplay { background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 0 5px; cursor: pointer; font-size: 10px; line-height: 16px; }
 .fgroup .gplay.stop { color: var(--err); border-color: var(--err); }
 .stic { margin-left: 3px; font-size: 10px; }
