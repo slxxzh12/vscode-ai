@@ -51,6 +51,9 @@ function listMd(dir) {
       .sort((a, b) => prefixOf(a) - prefixOf(b) || a.localeCompare(b));
   } catch { return []; }
 }
+function listFiles(dir) {
+  try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name); } catch { return []; }
+}
 function listXml(dir) {
   try { return fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.xml')); } catch { return []; }
 }
@@ -111,13 +114,21 @@ export function readWorkflowsDir(dir, logger = null) {
     const wfDir = path.join(dir, wfName);
     const stages = [];
     // 2 级扁平结构：工作流目录下直接放 .md，每个文件视为一个阶段（group 为空）
+    const stageFiles = listFiles(wfDir);
     for (const fileName of listMd(wfDir)) {
       try {
-        const text = fs.readFileSync(path.join(wfDir, fileName), 'utf8').replace(/\s+$/, '');
+        let text = fs.readFileSync(path.join(wfDir, fileName), 'utf8').replace(/\s+$/, '');
         if (!text.trim()) continue;
+        const base = fileName.replace(/\.md$/i, '');
+        // 随附脚本：同目录下与提示词同名（去扩展名相同）的非 .md 文件（如 N_xxx.js/.ps1/.sh）。
+        // 把其绝对路径追加进提示词，Agent 可像 skill 脚本一样直接执行。
+        const scripts = stageFiles.filter((f) => f !== fileName && !/\.md$/i.test(f) && f.replace(/\.[^.]+$/, '') === base);
+        if (scripts.length) {
+          text += '\n\n> Bundled scripts (run as needed):\n' + scripts.map((s) => `> - ${path.join(wfDir, s)}`).join('\n');
+        }
         stages.push({
           id: fileName,
-          label: stripAllPrefixes(fileName.replace(/\.md$/i, '')),
+          label: stripAllPrefixes(base),
           group: '',
           prompts: [text],
         });

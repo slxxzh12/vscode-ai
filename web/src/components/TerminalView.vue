@@ -1236,7 +1236,7 @@ function stopWorkflowRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
   wfClearSession(props.terminal.state.activeSessionId);
 }
-// 一键清除：清空当前会话的工作流执行进度（若仍在运行，先中止）
+// 清理状态：清空当前会话的工作流执行进度并恢复到原始状态（若仍在运行，先中止）
 function clearWorkflowRun() {
   const sid = props.terminal.state.activeSessionId;
   if (!sid) return;
@@ -1244,6 +1244,9 @@ function clearWorkflowRun() {
     props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
   }
   wfClearSession(sid);
+  // 各步骤状态来自运行快照，清除后即恢复“等待”；同时把高亮阶段复位到第一步
+  const first = curWf.value.stages[0];
+  if (first) activeStage.value = first.id;
 }
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {

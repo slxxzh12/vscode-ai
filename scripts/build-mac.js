@@ -90,7 +90,7 @@ function copyServerTree(from, to) {
       copyServerTree(s, path.join(to, entry.name));
       continue;
     }
-    if (/\.(js|json|ps1)$/.test(entry.name)) fs.copyFileSync(s, path.join(to, entry.name));
+    if (/\.(js|mjs|json|ps1)$/.test(entry.name)) fs.copyFileSync(s, path.join(to, entry.name));
   }
 }
 
@@ -250,7 +250,7 @@ function buildArch(arch, nodeBin) {
     cpDir(path.join(ROOT, "demo_plugins"), path.join(APP, "demo_plugins"));
   }
   // 项目级技能与工作流随包发布（.opencode/skills、.opencode/workflows）；skills-checked.json 是本机运行态，不打包
-  for (const sub of ["skills", "workflows"]) {
+  for (const sub of ["skills", "workflows", "workflows_timer"]) {
     const from = path.join(ROOT, ".opencode", sub);
     if (fs.existsSync(from)) cpDir(from, path.join(APP, ".opencode", sub), (r) => r !== "skills-checked.json");
   }

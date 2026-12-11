@@ -9,6 +9,7 @@ import { fetchCodeRepo } from './code-repo-fetch.js';
 import { createSolutionWatch } from './solution-watch.js';
 import { docHeadOf, writeMonitorState } from './us-monitor-state.js';
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
+import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
 const JOB_RE = /^j_[A-Za-z0-9]+$/;
@@ -77,6 +78,27 @@ export function createPipelineMount({
   };
   const watch = createSolutionWatch({ configStore: config, stateStore: state, docsState: pipelineDocsState, scheduler, logger });
 
+  // 每个流水线一个「每 15 秒」检查任务：保存配置/开启监控时生成并持久化到定时任务；关闭时停用。
+  function checkTaskIdOf(id) { return 'pcheck_' + String(id || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40); }
+  function syncCheckTask(enabled) {
+    const store = scheduler?.store;
+    if (!store) return;
+    const id = activeId();
+    const entry = reg.get(id) || {};
+    const tid = checkTaskIdOf(id);
+    const input = {
+      name: t('pipeline.check_task_name', { name: entry.name || id }),
+      enabled: Boolean(enabled),
+      type: 'ai',
+      ai: { source: 'prompt', prompt: t('pipeline.check_task_prompt') },
+      schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } },
+      uniqueKey: 'pcheck:' + id,
+    };
+    if (!store.getTask(tid)) store.ensureTask(tid, input);
+    store.updateTask(tid, { enabled: input.enabled, name: input.name, ai: input.ai, schedule: input.schedule, uniqueKey: input.uniqueKey });
+    scheduler.engine?.refreshAll?.();
+  }
+
   async function resetWatchBaseline() {
     const ds = pipelineDocsState();
     const solutionDir = ds.solution?.selected ? String(ds.solution.path || '').trim() : '';
@@ -130,6 +152,7 @@ export function createPipelineMount({
         const next = config.write({ ...before, ...body });
         if (!before.autoDev && next.autoDev) await resetWatchBaseline();
         watch.sync();
+        syncCheckTask(Boolean(next.watch && next.autoDev));
         return sendJson(res, 200, next);
       }
       if (url.pathname === '/api/pipeline/prompt' && req.method === 'GET') {
@@ -160,6 +183,7 @@ export function createPipelineMount({
         if (body.enabled === false) {
           const next = config.write({ ...cfg, watch: false });
           watch.stop();
+          syncCheckTask(false);
           return sendJson(res, 200, { ...watch.status(), config: next });
         }
         // 启动监控：同时开启自动编码，并把当前已有方案记为基线（只处理之后新增/变更的方案）。
@@ -167,6 +191,7 @@ export function createPipelineMount({
         await resetWatchBaseline();
         watch.start();
         await watch.scan();
+        syncCheckTask(true);
         return sendJson(res, 200, { ...watch.status(), config: next });
       }
       if (url.pathname === '/api/pipeline/retry' && req.method === 'POST') {

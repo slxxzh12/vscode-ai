@@ -66,6 +66,7 @@ import { createScheduler } from './scheduler/index.js';
 import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
+import { syncTimerWorkflowTasks } from './workflow-timer-sync.js';
 import { localWorkflowDir, localWorkflowDirs, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
@@ -123,6 +124,8 @@ const upgradeChecker = createUpgradeChecker({ currentVersion: VERSION });
 let configFile = resolveActiveConfigFile(APP_DIR, resolvePort());
 // 包内自带的默认工作流目录（种子）：只读展示 / 恢复默认的来源，避免多处内联路径漂移
 const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
+// 定时工作流库的种子目录（与 workflows 并列，同样 2 级结构）
+const WORKFLOW_TIMER_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows_timer');
 let BOOT_CFG = loadDevflowConfig(configFile);
 const HOST = resolveBindHost({ masterOn: isInviteActive(loadInvite(portPaths(resolvePort()).inviteFile)), envHost: process.env.DEVFLOW_HOST });
 const PORT = resolvePort();
@@ -470,6 +473,9 @@ function buildWorkspace({ paths, port }) {
   const workflowStore = createWorkflowStore({ dir: paths.workflowsDir, configFile, seedDir: WORKFLOW_SEED_DIR, seedStore: workflowSeedStore, logger: log });
   workflowStore.migrateFromConfigXml();
   if (!workflowStore.readAll().length) workflowStore.writeAll(fallbackWorkflows());
+  // 额外的「定时工作流」目录：<数据目录>/workflows_timer，与 workflows 并列、同样 2 级结构；
+  // 启动时从包内 .opencode/workflows_timer 补齐（不存在则仅创建空目录，供用户自行放入工作流）。
+  const workflowTimerStore = createWorkflowStore({ dir: paths.workflowsTimerDir, seedDir: WORKFLOW_TIMER_SEED_DIR, logger: log });
   const projectsFile = process.env.DEVFLOW_PROJECTS || paths.projectsFile;
   ensureDefaults(projectsFile);
   const projects = new Projects({ projects: loadProjects(projectsFile), logger: log });
@@ -1021,6 +1027,12 @@ function buildWorkspace({ paths, port }) {
     },
   });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
+  // 启动默认加载：把 workflows_timer 里带【Every：…】的周期工作流同步成调度周期任务（不碰代码流水线）
+  try {
+    const syncTimer = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log });
+    if (syncTimer && (syncTimer.created || syncTimer.updated)) log.info(`timer workflows synced: +${syncTimer.created} ~${syncTimer.updated} skip ${syncTimer.skipped}`);
+    scheduler.engine?.refreshAll?.();
+  } catch (e) { log.warn?.('sync timer workflows failed', (e && e.message) || e); }
   // 任务队列「继续会话」：按作业记录的 agent 会话 ID 恢复/新建会话，并注入续会话命令。
   async function resumeJobSession(jobId) {
     const job = await scheduler.queue.getJob(jobId);

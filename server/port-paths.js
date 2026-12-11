@@ -18,6 +18,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
     projectsDataDir: path.join(dir, 'projects'),
     workflowsFile: path.join(dir, 'workflows.json'),
     workflowsDir: path.join(dir, 'workflows'),
+    workflowsTimerDir: path.join(dir, 'workflows_timer'),
     schedulerDir: path.join(dir, 'scheduler'),
     collabDir: path.join(dir, 'collab'),
     statsCacheDir: path.join(dir, 'cache', 'collaboration'),

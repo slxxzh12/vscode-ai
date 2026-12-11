@@ -251,6 +251,10 @@ export function createConsumer({
             durationMs: now() - startedAt,
             reason: shellRes.timedOut ? 'timeout' : 'shell-failed',
           };
+        } else if (task.noAi) {
+          // 纯命令任务：只执行命令，不把 stdout 再喂给 AI。
+          status = S.SUCCESS;
+          result = { exitCode: 0, shellExitCode: 0, reason: 'success', durationMs: now() - startedAt };
         } else {
           const prompt = stripAnsi(shellRes.stdout || '').trim();
           if (!prompt) {

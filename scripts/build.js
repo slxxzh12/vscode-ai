@@ -161,7 +161,7 @@ function copyServerTree(from, to, rel = "") {
     }
     // server/collaboration/*.json 是本机运行时身份/群数据（含 Ed25519 私钥），禁止入包。
     if (rel === "collaboration" && /\.json$/i.test(entry.name)) continue;
-    if (/\.(js|json|ps1)$/.test(entry.name))
+    if (/\.(js|mjs|json|ps1)$/.test(entry.name))
       fs.copyFileSync(s, path.join(to, entry.name));
   }
 }
@@ -182,7 +182,7 @@ if (fs.existsSync(path.join(ROOT, "demo_plugins"))) {
 }
 // 项目级技能/工作流/agents 随包发布（.opencode/skills、.opencode/workflows、.opencode/agents）；
 // skills-checked.json 是本机运行态，不打包
-for (const sub of ["skills", "workflows", "agents"]) {
+for (const sub of ["skills", "workflows", "workflows_timer", "agents"]) {
   const from = path.join(ROOT, ".opencode", sub);
   if (fs.existsSync(from)) {
     cpDir(from, path.join(APP, ".opencode", sub), (e) => e.name !== "skills-checked.json");

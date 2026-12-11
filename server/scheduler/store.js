@@ -121,6 +121,7 @@ export class SchedulerStore {
       filePath: toAbs(input.filePath, input.cwd),
       type: input.type,
       command: input.type === 'shell' ? input.command : undefined,
+      noAi: input.type === 'shell' ? input.noAi === true : undefined,
       ai: input.type === 'ai' ? { ...input.ai } : undefined,
       schedule: { ...input.schedule },
       approvalRequired: !!input.approvalRequired,

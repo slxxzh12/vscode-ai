@@ -56,7 +56,7 @@ export function createSolutionWatch({
       status.pending = pending.length;
       status.error = null;
       // 只扫描并标记 pending，不在这里入队：避免每 15s 往任务队列堆任务。
-      // 真正的执行由已有的定时任务 auto_docs_update（每分钟 tick）拉取 pending 处理。
+      // 真正的执行由已有的定时任务 auto_docs_update 拉取 pending 处理（原流水线逻辑，保持不动）。
       return { ...status };
     } catch (e) {
       status.error = String((e && e.message) || e);

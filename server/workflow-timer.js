@@ -1,0 +1,117 @@
+import { createHash } from 'node:crypto';
+import { readWorkflowsDir } from './workflow-store.js';
+import { parseTitleMarkers } from './scheduler/trace-id.js';
+
+// 定时工作流库（workflows_timer）：与 workflows 同样的 2 级结构，工作流「目录名」可带标记：
+//   【Timer：YYYYMMDDHHmm[ss]】 一次性到点执行（保留解析，执行接线暂缓）
+//   【Every：1h】/【Every：30m】/【Every：2h】/【Every：1d】 周期执行（映射成调度周期任务）
+// 全角冒号；时间按本地时间。展示名 label 保持原样（标题里就带日期/周期）。
+const UNIT_ALIAS = {
+  s: 'second', sec: 'second', second: 'second', seconds: 'second',
+  m: 'minute', min: 'minute', minute: 'minute', minutes: 'minute',
+  h: 'hour', hr: 'hour', hour: 'hour', hours: 'hour',
+  d: 'day', day: 'day', days: 'day',
+};
+
+const DAY_NUM = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
+// 【Weekly：Fri-1700】/【Weekly：5-17:00】/【Weekly：Fri@1700】 → { at:'17:00', weekdays:[5] }
+export function parseWeekly(label) {
+  const markers = [...String(label || '').matchAll(/【([^】]+)】/g)].map((m) => m[1].trim());
+  for (const m of markers) {
+    const w = /^Weekly\s*[:：]\s*([A-Za-z]{3}|\d)\s*[-@]?\s*(\d{1,2})[:：]?(\d{2})$/i.exec(m);
+    if (!w) continue;
+    let day;
+    if (/^\d$/.test(w[1])) day = Number(w[1]);
+    else day = DAY_NUM[w[1].toLowerCase().slice(0, 3)];
+    const hh = Number(w[2]); const mm = Number(w[3]);
+    if (!(day >= 1 && day <= 7) || hh > 23 || mm > 59) continue;
+    return { at: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'), weekdays: [day] };
+  }
+  return null;
+}
+
+// 【Monthly：1-0900】/【Monthly：1-09:00】 → { at:'09:00', day:1 }
+export function parseMonthly(label) {
+  const markers = [...String(label || '').matchAll(/【([^】]+)】/g)].map((m) => m[1].trim());
+  for (const m of markers) {
+    const mo = /^Monthly\s*[:：]\s*(\d{1,2})\s*[-@]?\s*(\d{1,2})[:：]?(\d{2})$/i.exec(m);
+    if (!mo) continue;
+    const day = Number(mo[1]); const hh = Number(mo[2]); const mm = Number(mo[3]);
+    if (!(day >= 1 && day <= 31) || hh > 23 || mm > 59) continue;
+    return { at: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'), day };
+  }
+  return null;
+}
+
+export function parseDaily(label) {
+  const markers = [...String(label || '').matchAll(/【([^】]+)】/g)].map((m) => m[1].trim());
+  for (const m of markers) {
+    const d = /^Daily\s*[:：]\s*(\d{1,2})[:：]?(\d{2})$/.exec(m);
+    if (!d) continue;
+    const hh = Number(d[1]); const mm = Number(d[2]);
+    if (hh > 23 || mm > 59) continue;
+    return { at: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') };
+  }
+  return null;
+}
+
+export function parseEvery(label) {
+  const markers = [...String(label || '').matchAll(/【([^】]+)】/g)].map((m) => m[1].trim());
+  for (const m of markers) {
+    const e = /^Every\s*[:：]\s*(\d+)\s*([A-Za-z]+)$/i.exec(m);
+    if (!e) continue;
+    const unit = UNIT_ALIAS[e[2].toLowerCase()];
+    if (!unit) continue;
+    return { every: Math.max(1, Number(e[1]) || 1), unit };
+  }
+  return null;
+}
+
+// markedOnly=true：只返回带【Timer/Every】标记的工作流（供界面展示用）；
+// 否则返回全部（供“别的工作流按名字调用”用——没标记的不显示、也不当定时任务）。
+export function readTimerWorkflows(dir, logger = null, { markedOnly = false } = {}) {
+  const list = readWorkflowsDir(dir, logger).map((w) => {
+    const label = w.label || w.id || '';
+    const { traceId, timerAt } = parseTitleMarkers(label);
+    return { ...w, traceId, timerAt, interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label) };
+  });
+  return markedOnly ? list.filter((w) => w.timerAt != null || w.interval || w.daily || w.weekly || w.monthly) : list;
+}
+
+export function timerWorkflowTaskId(wf) {
+  return 'wft_' + createHash('sha1').update(String((wf && wf.id) || '')).digest('hex').slice(0, 12);
+}
+
+// 周期工作流 → 调度任务输入（纯函数，便于单测）。仅处理 interval（Every）；无周期标记返回 null。
+export function timerWorkflowToTask(wf) {
+  if (!wf) return null;
+  let schedule = null;
+  if (wf.interval && wf.interval.every > 0 && wf.interval.unit) {
+    schedule = { mode: 'interval', interval: { every: wf.interval.every, unit: wf.interval.unit } };
+  } else if (wf.weekly && wf.weekly.at) {
+    schedule = { mode: 'daily', daily: { at: wf.weekly.at, weekdays: wf.weekly.weekdays } };
+  } else if (wf.monthly && wf.monthly.at) {
+    // 调度器无“每月”模式：映射为每天该时刻触发，由提示词判断“仅每月 day 号执行”
+    schedule = { mode: 'daily', daily: { at: wf.monthly.at, weekdays: [] } };
+  } else if (wf.daily && wf.daily.at) {
+    schedule = { mode: 'daily', daily: { at: wf.daily.at, weekdays: [] } };
+  }
+  if (!schedule) return null;
+  const prompt = (wf.stages || [])
+    .map((s) => (s.prompts || []).join('\n\n'))
+    .filter((x) => x && x.trim())
+    .join('\n\n');
+  if (!prompt.trim()) return null;
+  return {
+    id: timerWorkflowTaskId(wf),
+    input: {
+      name: wf.label || wf.id || 'timer workflow',
+      enabled: true,
+      type: 'ai',
+      ai: { source: 'prompt', prompt },
+      schedule,
+      uniqueKey: 'wftimer:' + wf.id,
+      once: false,
+    },
+  };
+}

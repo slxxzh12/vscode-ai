@@ -41,11 +41,19 @@ watch(pendingSchedulerOpen, (v) => {
 }, { immediate: true });
 const cleanupOpen = ref(false);
 const filteredTasks = computed(() => state.tasks);
+// 分组展示：周期性任务 / 一次性任务
+const taskGroups = computed(() => {
+  const all = filteredTasks.value || [];
+  return [
+    { key: 'recurring', title: t('sched.group.recurring'), tasks: all.filter((x) => !x.once) },
+    { key: 'once', title: t('sched.group.once'), tasks: all.filter((x) => x.once) },
+  ];
+});
 
 function emptyForm() {
   return {
     name: '', enabled: true, once: false, cwd: '', filePath: '', type: 'ai', command: '',
-    ai: { source: 'prompt', commandName: '', prompt: '' },
+    ai: { source: 'file', commandName: '', prompt: '' },
     schedule: { mode: 'interval', interval: { every: 30, unit: 'minute' }, daily: { at: '09:30', weekdays: [] } },
     approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, groupName: 'default',
   };
@@ -594,19 +602,10 @@ onBeforeUnmount(() => {
       <span class="title">{{ $t('sched.title') }}</span>
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
-      <select v-model="state.taskFilter" class="task-filter" :title="$t('sched.filter.label')" @change="sched.setTaskFilter(state.taskFilter)">
-        <option value="all">{{ $t('sched.filter.all') }}</option>
-        <option value="once">{{ $t('sched.filter.once') }}</option>
-        <option value="recurring">{{ $t('sched.filter.recurring') }}</option>
-      </select>
       <button @click="sched.refresh()">{{ $t('sched.refresh') }}</button>
       <button class="primary create-scheduled" @click="openCreate">{{ $t('sched.create_scheduled') }}</button>
       <button class="primary create-ai" @click="openChatCreate">{{ $t('sched.create_ai') }}</button>
-      <button @click="showImport = true">{{ $t('sched.import') }}</button>
-      <button @click="exportAllTasks">{{ $t('sched.export_all') }}</button>
-      <button @click="pickImportAll">{{ $t('sched.import_all') }}</button>
       <button @click="cleanupOpen = true">{{ $t('sched.cleanup.open') }}</button>
-      <input ref="importAllInput" class="hidden-file" type="file" accept="application/json,.json" @change="onImportAllFile" />
     </header>
 
     <div class="main-tabs">
@@ -637,7 +636,9 @@ onBeforeUnmount(() => {
           <button @click.stop="openCreate">{{ $t('sched.empty.create') }}</button>
         </div>
         <div v-else-if="!state.tasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
-        <div v-for="t in filteredTasks" :key="t.id" class="row" @click="openDetail(t)">
+        <template v-for="grp in taskGroups" :key="grp.key">
+          <div v-if="grp.tasks.length" class="task-group-head">{{ grp.title }}</div>
+          <div v-for="t in grp.tasks" :key="t.id" class="row" @click="openDetail(t)">
           <div class="rowmain">
             <div class="name">
               <span class="badge" :class="t.type"><span class="bi">{{ taskIcon(t) }}</span>{{ typeLabel(t.type) }}</span>
@@ -667,10 +668,10 @@ onBeforeUnmount(() => {
             <button @click.stop="openDetail(t)">{{ $t('sched.open_report') }}</button>
             <button @click.stop="openDetail(t)">{{ $t('sched.history') }}</button>
             <button @click.stop="openEdit(t)">{{ $t('sched.edit') }}</button>
-            <button @click.stop="exportTask(t)">{{ $t('sched.export') }}</button>
             <button @click.stop="remove(t)">{{ $t('sched.delete') }}</button>
           </div>
-        </div>
+          </div>
+        </template>
         <Pager
           v-if="state.taskTotal > 0"
           :total="state.taskTotal" :page="state.taskPage" :page-size="state.taskPageSize"
@@ -695,12 +696,12 @@ onBeforeUnmount(() => {
       <div class="modal">
         <h3>{{ editingId ? $t('sched.edit_task') : $t('sched.new_task') }}</h3>
         <label>{{ $t('sched.field.name') }} <input v-model="form.name" /></label>
-        <button class="pickfile" @click="pickCommandFile">{{ $t('sched.pick_file') }}</button>
+        <button v-if="editingId || form.type === 'shell' || (form.type === 'ai' && form.ai.source === 'file')" class="pickfile" @click="pickCommandFile">{{ $t('sched.pick_file') }}</button>
         <label v-if="pickedPath" class="inline">{{ $t('sched.field.file') }}
           <input class="fileinp" :value="pickedPath" readonly :title="pickedPath" />
         </label>
         <label>{{ $t('sched.field.cwd') }} <input v-model="form.cwd" :placeholder="$t('sched.field.cwd_placeholder')" /></label>
-        <label>{{ $t('sched.field.type') }}
+        <label v-if="editingId">{{ $t('sched.field.type') }}
           <select v-model="form.type">
             <option value="shell">{{ $t('sched.type.shell') }}</option>
             <option value="ai">{{ $t('sched.type.ai') }}</option>
@@ -716,7 +717,7 @@ onBeforeUnmount(() => {
           <div class="dim shell-hint">{{ $t('sched.docs.hint') }}</div>
         </template>
         <template v-else-if="form.type === 'ai'">
-          <label>{{ $t('sched.field.source') }}
+          <label v-if="editingId">{{ $t('sched.field.source') }}
             <select v-model="form.ai.source">
               <option value="command">{{ $t('sched.source.command') }}</option>
               <option value="prompt">{{ $t('sched.source.prompt') }}</option>
@@ -739,7 +740,7 @@ onBeforeUnmount(() => {
           </template>
           <div v-else class="dim">{{ $t('sched.source.file_hint') }}</div>
         </template>
-        <label>{{ $t('sched.field.mode') }}
+        <label v-if="editingId">{{ $t('sched.field.mode') }}
           <select v-model="form.schedule.mode">
             <option value="interval">{{ $t('sched.mode.interval') }}</option>
             <option value="daily">{{ $t('sched.mode.daily') }}</option>
@@ -768,15 +769,17 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <label class="inline"><input type="checkbox" v-model="form.approvalRequired" /> {{ $t('sched.field.approval_required') }}</label>
-        <label class="inline"><input type="checkbox" v-model="form.onlyLocal" /> {{ $t('sched.field.only_local') }}</label>
-        <label class="inline">{{ $t('sched.field.unique_key') }} <input v-model="form.uniqueKey" /></label>
-        <label class="inline">{{ $t('sched.field.weight') }} <input type="number" v-model.number="form.weight" class="num" /></label>
-        <label class="inline">{{ $t('sched.field.topic') }} <input :value="SCHED_QUEUE_TOPIC" disabled /></label>
-        <label class="inline">{{ $t('sched.field.partition') }} <input type="number" min="0" v-model.number="form.partitionId" class="num" :placeholder="$t('sched.field.partition')" /></label>
-        <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
-        <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" min="0" max="3600000" v-model.number="form.maxRunMilliSecond" class="num" /></label>
-        <div class="dim">{{ $t('sched.field.max_run_hint') }}</div>
+        <template v-if="editingId">
+          <label class="inline"><input type="checkbox" v-model="form.approvalRequired" /> {{ $t('sched.field.approval_required') }}</label>
+          <label class="inline"><input type="checkbox" v-model="form.onlyLocal" /> {{ $t('sched.field.only_local') }}</label>
+          <label class="inline">{{ $t('sched.field.unique_key') }} <input v-model="form.uniqueKey" /></label>
+          <label class="inline">{{ $t('sched.field.weight') }} <input type="number" v-model.number="form.weight" class="num" /></label>
+          <label class="inline">{{ $t('sched.field.topic') }} <input :value="SCHED_QUEUE_TOPIC" disabled /></label>
+          <label class="inline">{{ $t('sched.field.partition') }} <input type="number" min="0" v-model.number="form.partitionId" class="num" :placeholder="$t('sched.field.partition')" /></label>
+          <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
+          <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" min="0" max="3600000" v-model.number="form.maxRunMilliSecond" class="num" /></label>
+          <div class="dim">{{ $t('sched.field.max_run_hint') }}</div>
+        </template>
 
         <div class="modalacts">
           <button @click="showEditor = false">{{ $t('sched.cancel') }}</button>
@@ -956,6 +959,7 @@ onBeforeUnmount(() => {
 .nextline { color: var(--tx3); font-size: 12px; }
 .path { font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
 .dim { color: var(--tx5); font-size: 12px; }
+.task-group-head { padding: 8px 10px 4px; font-size: 12px; font-weight: 700; color: var(--tx2); border-top: 1px solid var(--bd2); background: var(--bg2); }
 .listhead { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px; color: var(--tx5); font-size: 11px; }
 .listhead .lh-main { flex: 1; }
 .listhead .lh-status { width: 72px; min-width: 72px; max-width: 72px; text-align: center; white-space: nowrap; }
