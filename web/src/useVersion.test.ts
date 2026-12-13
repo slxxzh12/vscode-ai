@@ -10,12 +10,20 @@ describe('useVersion', () => {
 
   it('loadVersion 拉取并缓存版本；已有值不再请求', async () => {
     let calls = 0;
-    vi.stubGlobal('fetch', vi.fn(async () => { calls += 1; return { ok: true, json: async () => ({ version: 'v20260101' }) }; }));
+    vi.stubGlobal('fetch', vi.fn(async () => { calls += 1; return { ok: true, json: async () => ({ version: 'v20260101', appDir: '/opt/devflow' }) }; }));
     const { useVersion, loadVersion } = await fresh();
     await loadVersion();
     expect(useVersion().version.value).toBe('v20260101');
+    expect(useVersion().appDir.value).toBe('/opt/devflow');
     await loadVersion();
     expect(calls).toBe(1);
+  });
+
+  it('appDir 缺失时保持空', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: 'v1' }) })));
+    const { useVersion, loadVersion } = await fresh();
+    await loadVersion();
+    expect(useVersion().appDir.value).toBe('');
   });
 
   it('非 2xx → 不设置版本', async () => {

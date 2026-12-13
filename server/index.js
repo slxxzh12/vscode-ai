@@ -1576,7 +1576,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/version' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ version: VERSION }));
+    res.end(JSON.stringify({ version: VERSION, appDir: APP_DIR }));
     return;
   }
   if (url.pathname === '/api/upgrade' && req.method === 'GET') {

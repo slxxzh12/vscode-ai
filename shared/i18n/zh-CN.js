@@ -1459,6 +1459,7 @@ export const messages = {
   'pc.add_prompt': '添加提示词',
   'pc.empty': '还没有工作流',
   'term.about.tab': '关于',
+  'term.about.program_path': '程序路径',
   'term.about.version': '版本',
   'term.about.download': '下载',
   'term.about.download_desktop': '桌面版（Windows）',

@@ -1459,6 +1459,7 @@ export const messages = {
   'pc.add_prompt': 'Add prompt',
   'pc.empty': 'No workflows yet',
   'term.about.tab': 'About',
+  'term.about.program_path': 'Program path',
   'term.about.version': 'Version',
   'term.about.download': 'Download',
   'term.about.download_desktop': 'Desktop (Windows)',

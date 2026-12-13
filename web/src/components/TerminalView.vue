@@ -439,7 +439,7 @@ async function installSkillsFromSettings() {
   if (!r) { skillsMsg.value = t('skills.install_failed', { msg: t('skills.install_request_failed') }); return; }
   skillsMsg.value = r.installed ? t('skills.install_done', { count: r.installed }) : t('skills.install_none');
 }
-const { version: appVersion } = useVersion();
+const { version: appVersion, appDir } = useVersion();
 const { upgrade: upgradeInfo, loading: upgradeLoading, checkNow } = useUpgrade();
 const checkOpen = ref(false);
 const checkResult = ref<typeof upgradeInfo.value>(null);
@@ -1902,6 +1902,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else>
             <div class="setsec">
+              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.program_path') }}</span><span class="aboutv" :title="appDir">{{ appDir || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.version') }}</span><span class="aboutv">{{ appVersion || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.author') }}</span><span class="aboutval">Samuel Tsang</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.software') }}</span><span class="aboutv">{{ $t('term.about.name_value') }}</span></div>
