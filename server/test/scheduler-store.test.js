@@ -14,7 +14,7 @@ function shellTask(over = {}) {
 test('validateTask 校验各字段', () => {
   assert.ok(validateTask(shellTask()).ok);
   assert.equal(validateTask({}).error, 'name required');
-  assert.equal(validateTask(shellTask({ type: 'x' })).error, 'type must be shell|ai|docs');
+  assert.equal(validateTask(shellTask({ type: 'x' })).error, 'type must be shell|ai|docs|codegen');
   assert.equal(validateTask(shellTask({ type: 'ai', ai: { source: 'command' } })).error, 'ai.commandName required');
   assert.equal(validateTask(shellTask({ schedule: { mode: 'daily', daily: { at: 'x' } } })).error, 'daily.at must be HH:MM');
   assert.equal(validateTask(shellTask({ schedule: { mode: 'interval', interval: { every: 0, unit: 'minute' } } })).error, 'interval.every must be > 0');
@@ -201,8 +201,8 @@ test('只允许 shell / ai，旧 script/workflow 任务启动时删除', () => {
   const store = new SchedulerStore({ dir });
   assert.deepEqual(store.listTasks().map((t) => t.id), ['t_keep']);
   assert.deepEqual(store.removedTaskIds, ['t_script', 't_wf']);
-  assert.equal(validateTask({ name: 'w', type: 'workflow', schedule }).error, 'type must be shell|ai|docs');
-  assert.equal(validateTask({ name: 's', type: 'script', schedule }).error, 'type must be shell|ai|docs');
+  assert.equal(validateTask({ name: 'w', type: 'workflow', schedule }).error, 'type must be shell|ai|docs|codegen');
+  assert.equal(validateTask({ name: 's', type: 'script', schedule }).error, 'type must be shell|ai|docs|codegen');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'tasks.json'), 'utf8')).map((t) => t.id), ['t_keep']);
 });
 
