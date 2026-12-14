@@ -29,11 +29,21 @@ function normPartitionId(v) {
   const n = Number(v);
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
+function normTaskLanguage(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const s = String(v).trim().toLowerCase();
+  if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_')) return 'zh-CN';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  return undefined;
+}
 
 export function validateTask(input) {
   const t = input || {};
   if (!t.name || typeof t.name !== 'string') return { error: 'name required' };
   if (!TYPES.has(t.type)) return { error: 'type must be shell|ai|docs|codegen' };
+  if (t.language !== undefined && t.language !== null && t.language !== '' && normTaskLanguage(t.language) === undefined) {
+    return { error: 'language invalid' };
+  }
   if (t.type === 'shell' && typeof t.command !== 'string') return { error: 'command required' };
   if (t.type === 'ai') {
     const ai = t.ai || {};
@@ -124,10 +134,17 @@ export class SchedulerStore {
       runCwd: input.runCwd || null,
       filePath: toAbs(input.filePath, input.cwd),
       type: input.type,
+      language: normTaskLanguage(input.language) || null,
       command: input.type === 'shell' ? input.command : undefined,
       noAi: input.type === 'shell' ? input.noAi === true : undefined,
       ai: input.type === 'ai' ? { ...input.ai } : undefined,
       codegen: input.type === 'codegen' ? { ...(input.codegen || {}) } : undefined,
+      workflowDir: input.workflowDir ? String(input.workflowDir) : null,
+      entryFile: input.entryFile ? String(input.entryFile) : null,
+      entryArgs: Array.isArray(input.entryArgs) ? input.entryArgs.map((x) => String(x)) : null,
+      timerTaskId: input.timerTaskId ? String(input.timerTaskId) : null,
+      lastSessionId: input.lastSessionId ? String(input.lastSessionId) : null,
+      cleanupKeep: Number.isInteger(input.cleanupKeep) && input.cleanupKeep >= 0 ? input.cleanupKeep : null,
       schedule: { ...input.schedule },
       approvalRequired: !!input.approvalRequired,
       onlyLocal: !!input.onlyLocal,
@@ -232,6 +249,7 @@ export class SchedulerStore {
     const v = validateTask(merged);
     if (v.error) return { error: v.error };
     merged.partitionId = normPartitionId(merged.partitionId);
+    merged.language = normTaskLanguage(merged.language) || null;
     if (Object.prototype.hasOwnProperty.call(patch, 'traceId')) {
       merged.traceId = patch.traceId ? String(patch.traceId).slice(0, 64) : (traceIdFromTitle(merged.name) || null);
     } else if (patch.name !== undefined) {

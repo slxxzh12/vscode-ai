@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readWorkflowsDir } from './workflow-store.js';
+import { readWorkflowsDir, normLang } from './workflow-store.js';
+import { getLocale } from './i18n.js';
 import { parseTitleMarkers } from './scheduler/trace-id.js';
 
 // 定时工作流库（workflows_timer）：与 workflows 同样的 2 级结构，工作流「目录名」可带标记：
@@ -71,8 +72,9 @@ export function parseEvery(label) {
 
 // markedOnly=true：只返回带【Timer/Every】标记的工作流（供界面展示用）；
 // 否则返回全部（供“别的工作流按名字调用”用——没标记的不显示、也不当定时任务）。
-export function readTimerWorkflows(dir, logger = null, { markedOnly = false } = {}) {
-  const list = readWorkflowsDir(dir, logger).map((w) => {
+export function readTimerWorkflows(dir, logger = null, { markedOnly = false, language = '' } = {}) {
+  const requested = normLang(language) || normLang(getLocale()) || 'zh-CN';
+  const list = readWorkflowsDir(dir, logger, { language: requested }).map((w) => {
     const label = w.label || w.id || '';
     const { traceId, timerAt } = parseTitleMarkers(label);
     const bundledScripts = [];
@@ -82,7 +84,12 @@ export function readTimerWorkflows(dir, logger = null, { markedOnly = false } = 
         if (!/\.md$/i.test(f) && /\.(js|mjs|cjs)$/i.test(f)) bundledScripts.push(path.join(wfDir, f));
       }
     } catch { /* ignore */ }
-    return { ...w, traceId, timerAt, bundledScripts, interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label) };
+    return {
+      ...w,
+      resolvedLanguage: normLang(w.language) || requested,
+      traceId, timerAt, bundledScripts,
+      interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label),
+    };
   });
   return markedOnly ? list.filter((w) => w.timerAt != null || w.interval || w.daily || w.weekly || w.monthly) : list;
 }
@@ -111,12 +118,14 @@ export function timerWorkflowToTask(wf) {
     .filter((x) => x && x.trim())
     .join('\n\n');
   if (!prompt.trim()) return null;
+  const language = wf.resolvedLanguage || normLang(wf.language) || '';
   return {
     id: timerWorkflowTaskId(wf),
     input: {
       name: wf.label || wf.id || 'timer workflow',
       enabled: true,
       type: 'ai',
+      ...(language ? { language } : {}),
       ai: { source: 'prompt', prompt },
       schedule,
       uniqueKey: 'wftimer:' + wf.id,

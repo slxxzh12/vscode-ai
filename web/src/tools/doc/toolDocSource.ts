@@ -13,6 +13,7 @@ export function toolDocSource(tool: FileTool): DocSource {
   }
   return {
     kind: 'tool',
+    scopeId: tool,
     async read(id) {
       const j = await jfetch(`${base}/file?id=${encodeURIComponent(id)}`);
       const leaf = id.slice(id.lastIndexOf('/') + 1);

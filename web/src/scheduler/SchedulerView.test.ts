@@ -28,7 +28,7 @@ describe('SchedulerView', () => {
     expect(w.find('.report-view').exists()).toBe(true);
   });
 
-  it('没有任务时显示空白提示，可直接新建', async () => {
+  it('没有任务时显示空白提示，可直接新建（打开一次性 AI 聊天）', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });
       if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
@@ -41,7 +41,7 @@ describe('SchedulerView', () => {
     expect(w.find('.blank-hint').exists()).toBe(true);
     await w.find('.blank button').trigger('click');
     await flushPromises();
-    expect(w.find('.modal').exists()).toBe(true);
+    expect(w.find('.chat-overlay').exists()).toBe(true);
   });
 
   it('编辑任务时可选类型：普通命令 / AI 命令 / 更新文档', async () => {

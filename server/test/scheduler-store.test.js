@@ -21,6 +21,18 @@ test('validateTask 校验各字段', () => {
   assert.ok(validateTask(shellTask({ type: 'ai', ai: { source: 'file' }, filePath: 'C:/x/run.md' })).ok);
   assert.equal(validateTask(shellTask({ type: 'ai', ai: { source: 'file' } })).error, 'ai.filePath required');
   assert.ok(validateTask({ name: 'docs', type: 'docs', schedule: { mode: 'interval', interval: { every: 1, unit: 'minute' } } }).ok);
+  assert.ok(validateTask(shellTask({ language: 'zh-CN' })).ok);
+  assert.equal(validateTask(shellTask({ language: 'fr' })).error, 'language invalid');
+});
+
+test('任务语言字段：默认继承为 null，可设置并归一化', () => {
+  const store = new SchedulerStore({ dir: tmpDir() });
+  const { task } = store.createTask(shellTask());
+  assert.equal(task.language, null);
+  const upd = store.updateTask(task.id, { language: 'en' }).task;
+  assert.equal(upd.language, 'en');
+  const cleared = store.updateTask(task.id, { language: null }).task;
+  assert.equal(cleared.language, null);
 });
 
 test('partitionId 校验与归一化', () => {

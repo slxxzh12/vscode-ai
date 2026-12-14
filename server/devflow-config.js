@@ -269,10 +269,13 @@ export function validateWorkflows(workflows) {
     const label = String(w && (w.label || w.id) || id).trim();
     const stages = Array.isArray(w && w.stages) ? w.stages : [];
     const prio = Number(w && w.priority);
+    const rawLang = String(w && w.language || '').trim().toLowerCase();
+    const language = !rawLang ? '' : (rawLang.startsWith('zh') ? 'zh-CN' : (rawLang.startsWith('en') ? 'en' : ''));
     return {
       id: id || `wf-${wi}`,
       label: label || id || `wf-${wi}`,
       ...(Number.isFinite(prio) && prio ? { priority: prio } : {}),
+      ...(language ? { language } : {}),
       stages: stages.map((s, si) => {
         const sid = String(s && s.id || `st-${si}`).trim();
         return {

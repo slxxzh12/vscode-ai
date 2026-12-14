@@ -1,4 +1,7 @@
+import path from 'node:path';
 import { readTimerWorkflows, timerWorkflowToTask, timerWorkflowTaskId } from './workflow-timer.js';
+import { normLang } from './workflow-store.js';
+import { tLang, getLocale } from './i18n.js';
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -8,15 +11,16 @@ const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // removeMissing=true 时，把「当前 workflows_timer 里已不存在」的定时任务定义从调度器里删掉
 // （按 uniqueKey 前缀 wftimer: 识别，只删本模块管理的任务，不碰用户自建任务）。
 // 这里只同步「任务定义」，作业仍由调度引擎按周期入队；本函数不直接执行任何任务。
-export function syncTimerWorkflowTasks({ dir, store, logger = console, port = '', removeMissing = false } = {}) {
+export function syncTimerWorkflowTasks({ dir, store, logger = console, port = '', removeMissing = false, language = '' } = {}) {
   if (!dir || !store) return { created: 0, updated: 0, skipped: 0, removed: 0 };
   let created = 0;
   let updated = 0;
   let skipped = 0;
   let removed = 0;
   let list = [];
+  const defaultLanguage = normLang(language) || normLang(getLocale()) || 'zh-CN';
   try {
-    list = readTimerWorkflows(dir, logger);
+    list = readTimerWorkflows(dir, logger, { language: defaultLanguage });
   } catch (e) {
     // 读取失败时绝不做删除（避免一时读不到就清空所有定时任务）。
     logger?.warn?.('timer workflow read failed', (e && e.message) || e);
@@ -25,6 +29,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
   const seen = new Set();
   for (const wf of list) {
     const key = 'wftimer:' + wf.id;
+    const taskLanguage = normLang(wf.resolvedLanguage) || normLang(wf.language) || defaultLanguage;
     // 带随附脚本的周期检查工作流：直接跑脚本（不喂 AI）。
     const script = Array.isArray(wf.bundledScripts) && wf.bundledScripts[0];
     if (script && (wf.interval || wf.daily || wf.weekly || wf.monthly)) {
@@ -38,8 +43,11 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       const quoted = `"${process.execPath}" "${script}"${port ? ` --port=${port}` : ''}`;
       const input = {
         name: wf.label || wf.id || 'timer check',
-        enabled: true, type: 'shell', noAi: true,
+        enabled: false, type: 'shell', noAi: true, language: taskLanguage,
         command: process.platform === 'win32' ? `& ${quoted}` : quoted,
+        workflowDir: path.join(dir, wf.id),
+        entryFile: script,
+        entryArgs: port ? [`--port=${port}`] : [],
         schedule, uniqueKey: key,
       };
       seen.add(key);
@@ -51,9 +59,11 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       } else {
         // 仅在有实际变化时写库：避免「定期重扫」每次都改任务导致引擎反复重排期、打乱周期节奏。
         const changed = existing.name !== input.name || existing.type !== 'shell' || existing.noAi !== true
-          || existing.command !== input.command || !sameJson(existing.schedule, input.schedule) || existing.uniqueKey !== input.uniqueKey;
+          || existing.language !== input.language
+          || existing.command !== input.command || !sameJson(existing.schedule, input.schedule) || existing.uniqueKey !== input.uniqueKey
+          || existing.workflowDir !== input.workflowDir || existing.entryFile !== input.entryFile || !sameJson(existing.entryArgs, input.entryArgs);
         if (changed) {
-          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey });
+          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, language: input.language, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey, workflowDir: input.workflowDir, entryFile: input.entryFile, entryArgs: input.entryArgs });
           updated += 1;
         }
       }
@@ -61,6 +71,21 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
     }
     const m = timerWorkflowToTask(wf);
     if (!m) { skipped += 1; continue; }
+    const wfDir = path.join(dir, wf.id);
+    m.input.workflowDir = wfDir;
+    m.input.enabled = false;
+    m.input.language = taskLanguage;
+    // 只生成一个引导词，指向共享提示词目录；不拷贝重复提示词。
+    const guide = [
+      tLang(taskLanguage, 'sched.timer_guide.title'),
+      '',
+      tLang(taskLanguage, 'sched.timer_guide.task', { name: wf.label || wf.id }),
+      tLang(taskLanguage, 'sched.timer_guide.dir', { dir: wfDir.replace(/\\/g, '/') }),
+      '',
+      tLang(taskLanguage, 'sched.timer_guide.body'),
+      '',
+    ].join('\n');
+    m.input.ai = { source: 'prompt', prompt: guide, workflowDir: wfDir, guide: true };
     seen.add(key);
     const existing = store.getTask(m.id);
     if (!existing) {
@@ -69,13 +94,17 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       else logger?.warn?.('timer workflow task create failed', (r && r.error) || 'unknown');
     } else {
       const changed = existing.name !== m.input.name || !sameJson(existing.ai, m.input.ai)
-        || !sameJson(existing.schedule, m.input.schedule) || existing.uniqueKey !== m.input.uniqueKey;
+        || existing.language !== m.input.language
+        || !sameJson(existing.schedule, m.input.schedule) || existing.uniqueKey !== m.input.uniqueKey
+        || existing.workflowDir !== m.input.workflowDir;
       if (changed) {
         store.updateTask(m.id, {
           name: m.input.name,
+          language: m.input.language,
           ai: m.input.ai,
           schedule: m.input.schedule,
           uniqueKey: m.input.uniqueKey,
+          workflowDir: m.input.workflowDir,
         });
         updated += 1;
       }

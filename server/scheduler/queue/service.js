@@ -32,8 +32,13 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
   return {
     task: {
       id: task.id, name: task.name, type: task.type, enabled: task.enabled !== false,
+      language: task.language || null,
       projectId: task.projectId || null, cwd: task.cwd || null, runCwd: task.runCwd || null, filePath: task.filePath || null,
       command: task.command, ai: task.ai,
+      workflowDir: task.workflowDir || null,
+      entryFile: task.entryFile || null,
+      entryArgs: Array.isArray(task.entryArgs) ? task.entryArgs : null,
+      timerTaskId: task.timerTaskId || null,
       // 消费端按快照执行：shell 的 noAi 决定是否把 stdout 再喂给 AI，
       // codegen 携带单 US 执行所需的 us/docsDir/codeDir 等，二者都必须进快照，否则会丢。
       noAi: task.type === 'shell' ? task.noAi === true : undefined,
@@ -248,7 +253,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   }
 
   async function getRetentionDays() {
-    return getDaysConfig('jobRetentionDays', 90);
+    return getDaysConfig('jobRetentionDays', 365);
   }
 
   async function setRetentionDays(days) {

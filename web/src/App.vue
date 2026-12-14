@@ -37,7 +37,7 @@ import { useOpencodeInstall } from './useOpencodeInstall';
 import { readMobileLanding, writeMobileLanding } from './mobileLanding';
 import { useSessionProjects } from './sessionProjects';
 import { fetchWindowState, planRestore, saveWindowState, flushWindowState, toSavedTabs, type HistoryTab, type Rail, type AllStyle } from './windowState';
-import { filterMessages, filterSessionsByProject, sessionOfActiveTab } from './msgFilter';
+import { filterMessages, filterSessionsByProject, sessionOfActiveTab, resolveProject } from './msgFilter';
 import { openRestoredSession } from './sessionRestore';
 import { useLedgerSessions } from './ledgerSessions';
 import type { SessionExtra } from './sessionTree';
@@ -257,7 +257,7 @@ const NEW_WINDOW = (() => {
     return true;
   } catch { return false; }
 })();
-const historyTab = ref<HistoryTab>('messages');
+const historyTab = ref<HistoryTab>('tree');
 type StatTab = 'code' | 'token' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('docs');
 
@@ -432,6 +432,7 @@ function openLiveSession(sid: string) {
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
 watch(() => terminal.state.sessions.map((s) => s.id).join(','), () => { void loadLedgerSessions(true); });
 const activeSessionTab = computed(() => sessionOfActiveTab(center.active.value));
+const activeSessionId = computed(() => terminal.state.activeSessionId || activeSessionTab.value?.sessionId || '');
 const visibleMessages = computed(() => filterMessages({
   messages: msgHistory.messages.value,
   filterOn: msgFilter.value,
@@ -441,6 +442,33 @@ const visibleMessages = computed(() => filterMessages({
   liveProjectBySession: liveProjectBySession.value,
   map: sessionProjectMap.value,
 }));
+function messageInCurrentContext(m: { sessionId?: string }) {
+  const sid = activeSessionId.value;
+  if (sid && m.sessionId === sid) return true;
+  if (!currentProject.value) return false;
+  return resolveProject(m as Parameters<typeof resolveProject>[0], liveProjectBySession.value, sessionProjectMap.value) === currentProject.value;
+}
+const currentContextHasMessages = computed(() => msgHistory.messages.value.some(messageInCurrentContext));
+let bootSideStateRestored = false;
+let bootSideDataReady = false;
+let bootSideResolved = false;
+function maybeResolveBootSideTab() {
+  if (bootSideResolved || !bootSideStateRestored || !bootSideDataReady) return;
+  bootSideResolved = true;
+  if (!currentContextHasMessages.value) historyTab.value = 'tree';
+}
+let lastSeenMessage = msgHistory.messages.value[0] || null;
+let messageSwitchReady = false;
+watch(() => msgHistory.messages.value[0], (first) => {
+  if (!messageSwitchReady || !first || first === lastSeenMessage) return;
+  lastSeenMessage = first;
+  const rest = msgHistory.messages.value.slice(1);
+  const sid = first.sessionId || '';
+  const firstForSession = sid
+    ? !rest.some((m) => m.sessionId === sid)
+    : !rest.some((m) => m.text === first.text);
+  if (firstForSession) historyTab.value = 'messages';
+});
 function currentWindowState() {
   return {
     rail: rail.value === 'mobile' ? undefined : (rail.value as Rail),
@@ -486,6 +514,8 @@ async function restoreWindowState(projectsReady: Promise<void>) {
     center.setActive(tab?.id ?? null);
   }
   windowRestored = true;
+  bootSideStateRestored = true;
+  maybeResolveBootSideTab();
   maybeApplyTabOrder();
   // 深链 #tools/<id> 优先于存档的激活页签
   const tool = hashToolOf();
@@ -521,7 +551,7 @@ watch(todayMsgCount, (n) => {
     if (n > 3) {
       localStorage.setItem(AUTO_SHOWN_KEY, k);
       rail.value = 'explorer';
-      historyTab.value = 'messages';
+      if (currentContextHasMessages.value) historyTab.value = 'messages';
     }
   } catch { /* ignore */ }
 });
@@ -908,10 +938,10 @@ async function addFolderDirect() {
     const r = await projectsApi.pickFolder();
     if (r.error) { alert(r.error === 'unsupported' ? t('top.pick_unsupported') : t('top.add_failed', { msg: r.message || r.error })); return; }
     if (!r.path) return;
-    const wasFirst = projects.value.length === 0;
     const { proj } = await addFolderOrFocus(r.path);
     if (proj?.id) selectProject(proj.id);
-    if (wasFirst && proj?.id) {
+    if (proj?.id) {
+      rail.value = 'explorer';
       historyTab.value = 'tree';
       await nextTick();
       window.dispatchEvent(new CustomEvent('df-refresh-tree'));
@@ -921,15 +951,15 @@ async function addFolderDirect() {
 async function confirmAddFolder() {
   const p = addPath.value.trim();
   if (!p) return;
-  const wasFirst = projects.value.length === 0;   // 添加前是否无项目：仅首次添加目录触发引导
   try {
     const { proj } = await addFolderOrFocus(p);
     if (proj?.id) selectProject(proj.id);
     addOpen.value = false;
-    if (wasFirst && proj?.id) {
+    if (proj?.id) {
+      rail.value = 'explorer';
       historyTab.value = 'tree';                  // 左侧切到「目录」页签（FileTree）
       await nextTick();                           // 等 currentProject 传导到 TerminalView 的 projectId
-      window.dispatchEvent(new CustomEvent('df-refresh-tree'));   // 首次添加目录后左侧目录树自动刷新
+      window.dispatchEvent(new CustomEvent('df-refresh-tree'));   // 添加目录后左侧目录树自动刷新
     }
   } catch (e) { alert(t('top.add_failed', { msg: (e as Error).message || String(e) })); }
 }
@@ -1044,10 +1074,16 @@ onMounted(async () => {
       openAgentSettings(needFirstRun);
     }
   });
-  void loadSessionProjects();
+  const sessionProjectsReady = loadSessionProjects();
   void loadLedgerSessions();
   processOpenParam();
-  msgHistory.load();
+  const historyReady = msgHistory.load();
+  void Promise.allSettled([sessionProjectsReady, historyReady]).then(() => {
+    lastSeenMessage = msgHistory.messages.value[0] || null;
+    messageSwitchReady = true;
+    bootSideDataReady = true;
+    maybeResolveBootSideTab();
+  });
   syncHash();
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('df-open-history', onOpenHistory);

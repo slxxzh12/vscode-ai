@@ -13,6 +13,7 @@ export interface SchedulerTask {
   projectId: string | null;
   cwd: string | null;
   type: 'shell' | 'ai';
+  language?: string | null;
   filePath?: string | null;
   command?: string;
   ai?: { source: 'command' | 'prompt' | 'file'; commandName?: string; prompt?: string };

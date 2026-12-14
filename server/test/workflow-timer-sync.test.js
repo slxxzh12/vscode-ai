@@ -39,6 +39,7 @@ test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重�
   const t = store.listTasks()[0];
   assert.equal(t.type, 'shell');
   assert.equal(t.noAi, true);
+  assert.equal(t.enabled, false);
   assert.match(t.command, /check\.js/);
   // Windows 经 powershell -Command 执行，带引号的可执行路径必须以 `&` 调用运算符开头，
   // 否则路径含中文/全角字符时会被解析成裸字符串而报 ParserError。
@@ -67,4 +68,32 @@ test('removeMissing：工作流消失则对应定时任务删除，其余保留�
   assert.ok(keys.some((k) => k === 'wftimer:400_乙【Every：1m】'));
   assert.ok(keys.some((k) => k === 'user:manual'));
   assert.ok(!keys.some((k) => k === 'wftimer:200_甲【Every：15s】'));
+});
+
+test('Every 的 AI 工作流：只生成引导词 + 指向提示词目录（不拷贝），默认停用', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-ai-'));
+  const dir = mkWorkflow(root, '400_统计【Every：1m】', null);
+  const store = memStore();
+  const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'zh-CN' });
+  assert.equal(r.created, 1);
+  const t = store.listTasks()[0];
+  assert.equal(t.type, 'ai');
+  assert.equal(t.enabled, false);
+  assert.equal(t.language, 'zh-CN');
+  assert.equal(t.ai.guide, true);
+  assert.ok(String(t.ai.prompt).includes('引导'));
+  assert.equal(t.workflowDir, dir);
+  assert.equal(t.ai.workflowDir, dir);
+});
+
+test('定时任务语言跟随默认语言，可生成英文引导词', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-ai-en-'));
+  const dir = mkWorkflow(root, '500_Stats【Every：1m】', null);
+  const store = memStore();
+  const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'en' });
+  assert.equal(r.created, 1);
+  const t = store.listTasks()[0];
+  assert.equal(t.language, 'en');
+  assert.equal(t.workflowDir, dir);
+  assert.ok(String(t.ai.prompt).includes('Guide'));
 });

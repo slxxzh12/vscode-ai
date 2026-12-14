@@ -56,3 +56,67 @@ test('manualRun 遇到活跃作业返回 active-job', async () => {
   assert.deepEqual(r, { error: 'active-job' });
   assert.equal(q.enq.length, 0);
 });
+
+test('到点不直接执行：生成一次性任务（带文件指针）并入队', async () => {
+  const tasks = [];
+  const store = {
+    listTasks: () => tasks,
+    getTask: (id) => tasks.find((x) => x.id === id) || null,
+    createTask: (input) => { const task = { ...input, id: `one_${tasks.length}` }; tasks.push(task); return { task }; },
+    updateTask: (id, patch) => { const t = tasks.find((x) => x.id === id); if (t) Object.assign(t, patch); return t ? { task: t } : { error: 'not-found' }; },
+    deleteTask: (id) => { const i = tasks.findIndex((x) => x.id === id); if (i >= 0) tasks.splice(i, 1); return { ok: true }; },
+  };
+  tasks.push({
+    id: 't1', name: '定时', enabled: true, type: 'ai',
+    ai: { source: 'prompt', prompt: 'p' }, workflowDir: 'D:/wf/400_x', entryFile: '', entryArgs: null,
+    lastSessionId: 'ses_prev',
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  });
+  const enq = [];
+  const queue = { listJobs: async () => [], enqueueTask: async (task) => { enq.push(task); return { job: { jobId: 'j1' } }; } };
+  let t = 0;
+  const e = createEngine({ store, queue, now: () => t });
+  e.start();
+  t = 3600000;
+  await e.tick();
+  assert.equal(enq.length, 1);
+  assert.notEqual(enq[0].id, 't1', '不应直接执行周期任务本身');
+  assert.equal(enq[0].once, true);
+  assert.equal(enq[0].enabled, false);
+  assert.equal(enq[0].workflowDir, 'D:/wf/400_x');
+  assert.equal(enq[0].uniqueKey, 'timer:t1');
+  assert.equal(enq[0].timerTaskId, 't1', '一次性任务应记录派生它的定时任务');
+  assert.equal(enq[0].ai.sessionId, 'ses_prev', '应复用定时任务最近一次 session');
+  assert.ok(store.getTask('t1').lastOneOffTaskId, '周期任务应记录最近一次性任务 id');
+  e.stopAll();
+});
+
+test('秒级任务按映射默认只保留 1 个实例（旧的删除并清作业）', async () => {
+  const tasks = [];
+  const deleted = [];
+  const purged = [];
+  const store = {
+    listTasks: () => tasks,
+    getTask: (id) => tasks.find((x) => x.id === id) || null,
+    createTask: (input) => { const task = { ...input, id: `one_${tasks.length}` }; tasks.push(task); return { task }; },
+    updateTask: (id, patch) => { const t = tasks.find((x) => x.id === id); if (t) Object.assign(t, patch); return t ? { task: t } : { error: 'not-found' }; },
+    deleteTask: (id) => { deleted.push(id); const i = tasks.findIndex((x) => x.id === id); if (i >= 0) tasks.splice(i, 1); return { ok: true }; },
+  };
+  tasks.push({ id: 't1', name: 's', enabled: true, type: 'ai', ai: { source: 'prompt', prompt: 'p' }, schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } } });
+  const enq = [];
+  const queue = {
+    listJobs: async () => [],
+    enqueueTask: async (task) => { enq.push(task); return { job: { jobId: `j${enq.length}` } }; },
+    purgeTaskJobs: async (id) => { purged.push(id); },
+  };
+  let t = 0;
+  const e = createEngine({ store, queue, now: () => t });
+  e.start();
+  t = 15000; await e.tick();
+  t = 30000; await e.tick();
+  const oneOffs = tasks.filter((x) => x.id !== 't1');
+  assert.equal(oneOffs.length, 1, '秒级默认只保留最新 1 个实例');
+  assert.ok(deleted.length >= 1, '旧实例任务被删除');
+  assert.ok(purged.length >= 1, '旧实例作业被清理');
+  e.stopAll();
+});

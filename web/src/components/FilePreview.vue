@@ -13,6 +13,7 @@ const api = useProjects();
 
 const source = computed<DocSource>(() => ({
   kind: 'project',
+  scopeId: props.projectId,
   async read(p): Promise<DocReadResult> {
     const f = await api.text(props.projectId, p);
     return { name: f.name || props.name, content: f.content, size: f.size, mtime: f.mtime, abs: f.abs, binary: f.binary };

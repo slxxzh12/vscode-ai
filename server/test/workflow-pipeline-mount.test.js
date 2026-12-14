@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWorkflowPipelineMount } from '../workflow-pipeline/mount.js';
 import { createStateStore } from '../workflow-pipeline/state.js';
+import { hashPartition } from '../scheduler/queue/partition.js';
 
 function fakeRes() {
   const r = { code: 0, body: null };
@@ -23,6 +24,11 @@ function req(method, url, body) {
 
 test('GET state 与 POST run 入队 codegen', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  fs.writeFileSync(path.join(srcWf, '200_编码实现.md'), '# code\n');
   const state = createStateStore({ file: path.join(dir, 'state-repo_a.json') });
   state.write({ solutionDir: dir, baseline: [], revs: {}, items: { US1: { status: 'pending' } } });
   let enqueued = null;
@@ -32,7 +38,7 @@ test('GET state 与 POST run 入队 codegen', async () => {
       logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
       runDirFor: () => dir, reportPath: () => path.join(dir, 'r.md'), reportFileFor: () => 'r.md',
     },
-    queue: { enqueueTask: async (task) => { enqueued = task; return { job: { jobId: 'j_1' } }; }, listJobs: async () => [] },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task) => { enqueued = task; return { job: { jobId: 'j_1' } }; }, listJobs: async () => [] },
     engine: { refreshAll() {}, manualRun: async () => {} },
   };
   const registry = {
@@ -42,7 +48,7 @@ test('GET state 与 POST run 入队 codegen', async () => {
     configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
     add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
   };
-  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir: dir, resolveBranchUser: () => 'u' });
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
   const res = fakeRes();
   await mount(req('GET', '/api/pipeline/state'), res);
   assert.equal(res.code, 200);
@@ -52,4 +58,36 @@ test('GET state 与 POST run 入队 codegen', async () => {
   assert.equal(res2.code, 200);
   assert.equal(enqueued.type, 'codegen');
   assert.equal(enqueued.codegen.us, 'US1');
+  assert.ok(enqueued.codegen.subtaskDir, 'codegen.subtaskDir 应有值');
+  assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '100_任务提示词.md')));
+  const normCode = path.resolve(dir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}`, 16), '同仓应按代码仓路径固定分区');
+  assert.equal(enqueued.uniqueKey, `${normCode}#US1`, '同一方案稳定一个 uniqueKey');
+});
+
+test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp2-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  const scheduler = {
+    store: {
+      getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
+      logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+    },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async () => ({ error: 'unique-conflict' }), listJobs: async () => [] },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: dir }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: dir }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: dir }),
+    configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us: 'US_DUP', head: '' }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.deduped, true);
 });

@@ -8,6 +8,7 @@ export interface Workflow {
   id: string;
   label: string;
   priority?: number;
+  language?: string;
   stages: WorkflowStage[];
 }
 export interface ModelIssue {
@@ -93,7 +94,7 @@ export function duplicateStage(s: WorkflowStage): WorkflowStage {
 
 export function duplicateWorkflow(w: Workflow, suffix = ''): Workflow {
   const tail = suffix ? ` ${suffix}` : '';
-  return { id: uid('wf'), label: `${w.label}${tail}`, stages: (w.stages || []).map(duplicateStage) };
+  return { id: uid('wf'), label: `${w.label}${tail}`, ...(w.language ? { language: w.language } : {}), stages: (w.stages || []).map(duplicateStage) };
 }
 
 export function sanitizeModel(model: Workflow[]): Workflow[] {
@@ -103,6 +104,7 @@ export function sanitizeModel(model: Workflow[]): Workflow[] {
       id: w.id,
       label: w.label,
       ...(Number.isFinite(prio) && prio ? { priority: prio } : {}),
+      ...(w.language ? { language: w.language } : {}),
       stages: (w.stages || []).map((st) => ({
         id: st.id,
         label: st.label,

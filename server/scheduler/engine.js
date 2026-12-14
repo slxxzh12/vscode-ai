@@ -2,6 +2,9 @@ import { computeNextRun } from './schedule.js';
 
 const TICK_MS = 1000;
 
+// 频率 → 默认保留实例数（任务未单独设 cleanupKeep 时生效）；未列出的单位=0（按保留期清理，不主动删）。
+export const DEFAULT_KEEP_BY_UNIT = { second: 1, minute: 1 };
+
 export function createEngine({ store, queue, logger = console, now = () => Date.now(), tickMs = TICK_MS, onStop = null, createMachineId = null } = {}) {
   const nextAt = new Map();
   const listeners = new Set();
@@ -27,6 +30,54 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
       const rows = await queue.listJobs({ taskIds: [taskId], status: [0, 3, 4], limit: 1 });
       return Array.isArray(rows) && rows.length > 0;
     } catch { return false; }
+  }
+
+  // 频率 → 默认保留实例数（任务未单独设 cleanupKeep 时生效）；0/缺省 = 按保留期清理，不主动删。
+  async function spawnOneOff(task, at) {
+    const ids = Array.isArray(task.oneOffTaskIds)
+      ? task.oneOffTaskIds.map(String)
+      : (task.lastOneOffTaskId ? [String(task.lastOneOffTaskId)] : []);
+    const lastId = ids[0] || '';
+    if (lastId && await hasActiveJob(lastId)) return null;
+    if (typeof store.createTask !== 'function') {
+      // 兼容无 createTask 的轻量 store：直接入队（旧行为）。
+      return queue.enqueueTask(task, { trigger: 'schedule', scheduledAt: at, createMachineId });
+    }
+    const ai = task.ai && typeof task.ai === 'object' ? { ...task.ai } : task.ai;
+    if (ai && task.lastSessionId) ai.sessionId = String(task.lastSessionId);
+    const input = {
+      name: task.name, projectId: task.projectId || null, cwd: task.cwd || null, runCwd: task.runCwd || null,
+      filePath: task.filePath || null, type: task.type, language: task.language || null, command: task.command, noAi: task.noAi,
+      ai, codegen: task.codegen,
+      workflowDir: task.workflowDir || null, entryFile: task.entryFile || null, entryArgs: task.entryArgs || null,
+      schedule: task.schedule, once: true, enabled: false,
+      uniqueKey: `timer:${task.id}`, partitionId: task.partitionId,
+      maxRunMilliSecond: task.maxRunMilliSecond, groupName: task.groupName,
+      timerTaskId: task.id,
+    };
+    const r = store.createTask(input, {});
+    if (r.error) {
+      if (r.error !== 'dir-taken') logger.warn?.('spawn one-off failed', r.error);
+      return null;
+    }
+    // 保留条数：任务 cleanupKeep > 频率映射 > 0（按保留期）。
+    const unit = task.schedule && task.schedule.interval && task.schedule.interval.unit;
+    const keep = Number.isInteger(task.cleanupKeep) ? task.cleanupKeep : (DEFAULT_KEEP_BY_UNIT[unit] || 0);
+    const nextIds = [r.task.id, ...ids];
+    const removed = [];
+    if (keep > 0 && nextIds.length > keep) removed.push(...nextIds.splice(keep));
+    if (nextIds.length > 200) nextIds.length = 200;
+    try { store.updateTask?.(task.id, { lastOneOffTaskId: r.task.id, oneOffTaskIds: nextIds }); } catch { /* ignore */ }
+    for (const id of removed) {
+      try { store.deleteTask?.(id); } catch { /* ignore */ }
+      try { await queue.purgeTaskJobs?.(id); } catch { /* ignore */ }
+    }
+    try {
+      const enq = await queue.enqueueTask(r.task, { trigger: 'schedule', scheduledAt: at, createMachineId });
+      if (enq && enq.error && enq.error !== 'unique-conflict') logger.warn?.('enqueue one-off failed', enq.error);
+      if (enq && enq.error === 'unique-conflict') { try { store.deleteTask?.(r.task.id); } catch { /* ignore */ } }
+      return enq;
+    } catch (e) { logger.error('enqueue one-off failed', e); return null; }
   }
 
   async function tick() {
@@ -64,10 +115,7 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
         if (nextAt.get(task.id) > t) continue;
         scheduleTask(task, t);
         if (await hasActiveJob(task.id)) continue;
-        try {
-          const r = await queue.enqueueTask(task, { trigger: 'schedule', scheduledAt: t, createMachineId });
-          if (r && r.error && r.error !== 'unique-conflict') logger.warn?.('scheduler enqueue failed', r.error);
-        } catch (e) { logger.error('scheduler enqueue failed', e); }
+        await spawnOneOff(task, t);
       }
     } finally { ticking = false; }
   }

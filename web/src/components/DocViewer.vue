@@ -2,7 +2,8 @@
 import { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { EditorView, basicSetup } from 'codemirror';
 import { Decoration, type DecorationSet } from '@codemirror/view';
-import { StateEffect, StateField } from '@codemirror/state';
+import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { undo, redo, historyField } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { useTheme } from '../theme';
 import { cmLangFor } from '../cmLang';
@@ -13,6 +14,8 @@ import { t, locale } from '../i18n';
 import { isMarkdownFile, renderMarkdown, printMarkdown, collectAssetRefs } from '../markdown';
 import { enhanceMarkdown, disposeMarkdown } from '../markdown-enhance';
 import { useDocSync } from '../md-sync/useDocSync';
+import { readScrollState, saveScrollState } from '../md-sync/scrollMemory';
+import { readEditorHistory, saveEditorHistory } from '../md-sync/editorHistory';
 import { makeReadAsset } from '../markdownAssets';
 import { splitMarkdownDeck, maskFrontmatter, type MarkdownSlide } from '../markdownSlides';
 import { buildCoverHtml } from '@devflow/shared/markdown-cover';
@@ -142,6 +145,38 @@ const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle');
 const saveMsg = ref('');
 let disposed = false;
 
+function scrollKeyOf(source: DocSource, path: string) {
+  return `${source.kind}:${source.scopeId || ''}:${path}`;
+}
+const scrollKey = computed(() => scrollKeyOf(props.source, props.path));
+let restorePreviewPending = false;
+function savePreviewScroll() {
+  const el = mdScrollRef.value;
+  if (!el) return;
+  saveScrollState(scrollKey.value, { previewTop: el.scrollTop });
+}
+function saveEditorScroll() {
+  const el = view?.scrollDOM;
+  if (!el) return;
+  saveScrollState(scrollKey.value, { editorTop: el.scrollTop });
+}
+function persistScrollNow() {
+  savePreviewScroll();
+  saveEditorScroll();
+}
+function restorePreviewScroll() {
+  const scroller = mdScrollRef.value;
+  if (!scroller) return;
+  restorePreviewPending = false;
+  const top = readScrollState(scrollKey.value).previewTop;
+  scroller.scrollTop = top;
+  if (top > 0) {
+    requestAnimationFrame(() => {
+      if (!disposed && mdScrollRef.value === scroller) scroller.scrollTop = top;
+    });
+  }
+}
+
 // —— 分栏编辑：预览 + 源码并排，双向联动 ——
 const mdScrollRef = ref<HTMLDivElement | null>(null);
 const bodyRef = ref<HTMLDivElement | null>(null);
@@ -149,6 +184,26 @@ const splitRatio = ref(0.5);
 const syncAutoScroll = ref(true);
 let splitDragging = false;
 let splitPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+let historySaveTimer: ReturnType<typeof setTimeout> | null = null;
+function saveCurrentEditorState() {
+  if (historySaveTimer) { clearTimeout(historySaveTimer); historySaveTimer = null; }
+  if (!view) return;
+  try {
+    const json = view.state.toJSON({ history: historyField }) as unknown as { doc: string; selection?: unknown; history?: unknown };
+    saveEditorHistory(scrollKey.value, json);
+  } catch { /* 序列化失败仅丢失本次撤销历史 */ }
+}
+function scheduleSaveEditorState() {
+  if (historySaveTimer) clearTimeout(historySaveTimer);
+  historySaveTimer = setTimeout(() => {
+    historySaveTimer = null;
+    if (!view) return;
+    try {
+      const json = view.state.toJSON({ history: historyField }) as unknown as { doc: string; selection?: unknown; history?: unknown };
+      saveEditorHistory(scrollKey.value, json);
+    } catch { /* ignore */ }
+  }, 300);
+}
 const docSync = useDocSync({
   preview: () => mdScrollRef.value,
   view: () => view,
@@ -272,10 +327,27 @@ function saveNow() {
   flush();
 }
 function onGlobalKey(e: KeyboardEvent) {
-  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
-  if (status.value !== 'ok' || !showEditor.value || isBinary.value) return;
-  e.preventDefault();
-  saveNow();
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod) return;
+  const key = e.key.toLowerCase();
+  if (key === 's') {
+    if (status.value !== 'ok' || !showEditor.value || isBinary.value) return;
+    e.preventDefault();
+    saveNow();
+    return;
+  }
+  if (!view || !showEditor.value || isBinary.value) return;
+  if (key !== 'z' && key !== 'y') return;
+  if (view.hasFocus) return;   // 编辑器聚焦时交给 CodeMirror 自身快捷键
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
+  if (key === 'y' || (key === 'z' && e.shiftKey)) {
+    e.preventDefault();
+    redo(view);
+  } else if (key === 'z' && !e.shiftKey) {
+    e.preventDefault();
+    undo(view);
+  }
 }
 
 // —— 保存到特性对应的方案目录（仅项目来源；读取 docs/version/features.md） ——
@@ -362,29 +434,54 @@ function docChanged() {
 function mountEditor(doc: string) {
   if (!editorHost.value || view) return;
   const lang = cmLangFor(props.name, doc);
-  view = new EditorView({
-    doc,
-    extensions: [
-      basicSetup,
-      ...(isDark.value ? [oneDark] : []),
-      EditorView.lineWrapping,
-      locateHighlightField,
-      ...(lang ? [lang] : []),
-      EditorView.updateListener.of((u) => {
-        if (u.docChanged) docChanged();
-        if (u.selectionSet && viewMode.value === 'split') docSync.onEditorSelection(u.state.selection.main.head);
-        if (u.selectionSet && b64Open.value) refreshB64Encode();
-      }),
-    ],
-    parent: editorHost.value,
-  });
+  const savedTop = readScrollState(scrollKey.value).editorTop;
+  const extensions = [
+    basicSetup,
+    ...(isDark.value ? [oneDark] : []),
+    EditorView.lineWrapping,
+    locateHighlightField,
+    ...(lang ? [lang] : []),
+    EditorView.updateListener.of((u) => {
+      if (u.docChanged) docChanged();
+      if (u.docChanged || u.selectionSet) scheduleSaveEditorState();
+      if (u.selectionSet && viewMode.value === 'split') docSync.onEditorSelection(u.state.selection.main.head);
+      if (u.selectionSet && b64Open.value) refreshB64Encode();
+    }),
+  ];
+  let state: EditorState | null = null;
+  const savedHistory = readEditorHistory(scrollKey.value);
+  if (savedHistory && savedHistory.doc === doc && savedHistory.selection) {
+    try {
+      state = EditorState.fromJSON(
+        { doc: savedHistory.doc, selection: savedHistory.selection, ...(savedHistory.history !== undefined ? { history: savedHistory.history } : {}) },
+        { extensions },
+        { history: historyField },
+      );
+    } catch { state = null; }
+  }
+  if (!state) state = EditorState.create({ doc, extensions });
+  view = new EditorView({ state, parent: editorHost.value });
+  view.scrollDOM.addEventListener('scroll', saveEditorScroll, { passive: true });
+  if (savedTop > 0) {
+    view.scrollDOM.scrollTop = savedTop;
+    requestAnimationFrame(() => {
+      if (!disposed && view) view.scrollDOM.scrollTop = savedTop;
+    });
+  }
   docSync.attachEditor(view);
+}
+function destroyEditor() {
+  if (!view) return;
+  saveCurrentEditorState();
+  saveEditorScroll();
+  view.scrollDOM.removeEventListener('scroll', saveEditorScroll);
+  view.destroy();
+  view = null;
 }
 watch(isDark, () => {
   if (!view) return;
   const doc = view.state.doc.toString();
-  view.destroy();
-  view = null;
+  destroyEditor();
   mountEditor(doc);
   requestMeasure();
 });
@@ -397,6 +494,7 @@ async function load(keepMode = false) {
   fmtMsg.value = '';
   runMsg.value = '';
   isBinary.value = false;
+  restorePreviewPending = true;
   resetB64Panel();
   closeDetail();
   closeDiff();
@@ -437,7 +535,7 @@ async function reload() {
     if (dirty.value) { setToolMsg(t('fp.save_failed', { msg: saveMsg.value }), false); return; }
   }
   reloadToken.value++;
-  if (view) { view.destroy(); view = null; }
+  destroyEditor();
   await load(true);
 }
 
@@ -552,6 +650,10 @@ async function applyPreview() {
   } finally {
     if (seq === previewSeq) previewPending.value = false;
   }
+  if (seq !== previewSeq) return;
+  await nextTick();
+  if (seq !== previewSeq) return;
+  if (restorePreviewPending) restorePreviewScroll();
 }
 
 function ensurePpt(): PptPresenter {
@@ -660,6 +762,7 @@ async function applyLocate() {
   view.dispatch({
     selection: { anchor: sel.from, head: sel.to },
     effects: setLocateHighlight.of(ranges),
+    annotations: Transaction.addToHistory.of(false),
     scrollIntoView: true,
   });
   view.focus();
@@ -1021,7 +1124,15 @@ async function formatDoc() {
   }
 }
 
-watch(() => [props.source, props.path], () => { closePpt(false); void load(); }, { immediate: true });
+watch([() => props.source, () => props.path], ([ns, np], [os, op]) => {
+  if (os && op && (os !== ns || op !== np)) {
+    const oldKey = scrollKeyOf(os, op);
+    if (mdScrollRef.value) saveScrollState(oldKey, { previewTop: mdScrollRef.value.scrollTop });
+    if (view?.scrollDOM) saveScrollState(oldKey, { editorTop: view.scrollDOM.scrollTop });
+  }
+  closePpt(false);
+  void load();
+}, { immediate: true });
 watch(viewMode, (m) => {
   applyPreview();
   if (m === 'code' || m === 'split') {
@@ -1038,8 +1149,14 @@ watch(viewMode, (m) => {
 });
 watch([status, viewMode], applyPreview);
 
+watch(mdScrollRef, (el, old) => {
+  if (old) old.removeEventListener('scroll', savePreviewScroll);
+  if (el) el.addEventListener('scroll', savePreviewScroll, { passive: true });
+});
+
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('beforeunload', saveCurrentEditorState);
   nextTick(() => mdBodyRef.value?.addEventListener('df-edit-flowchart', onEditFlowchart));
   loadDiffH();
   void loadFeatures();
@@ -1047,17 +1164,21 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  persistScrollNow();
+  mdScrollRef.value?.removeEventListener('scroll', savePreviewScroll);
   if (ppt) { ppt.destroy(); ppt = null; }
   docSync.dispose();
   onSplitDragUp();
   if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
   window.removeEventListener('keydown', onGlobalKey);
+  window.removeEventListener('beforeunload', saveCurrentEditorState);
+  if (historySaveTimer) { clearTimeout(historySaveTimer); historySaveTimer = null; }
   mdBodyRef.value?.removeEventListener('df-edit-flowchart', onEditFlowchart);
   unbindTools?.();
   if (fmtTimer) clearTimeout(fmtTimer);
   if (runTimer) clearTimeout(runTimer);
   flush();
-  if (view) { view.destroy(); view = null; }
+  destroyEditor();
 });
 </script>
 
@@ -1366,6 +1487,8 @@ onBeforeUnmount(() => {
 .editor { flex: 1; min-height: 0; overflow: auto; }
 .editor :deep(.cm-editor) { height: 100%; font-size: 12.5px; }
 .editor :deep(.cm-editor.cm-focused) { outline: none; }
+.editor :deep(.cm-selectionBackground),
+.editor :deep(.cm-content ::selection) { background: color-mix(in srgb, var(--ac) 45%, transparent) !important; }
 .editor :deep(.df-locate-hit) { background: rgba(255, 214, 10, .5); border-radius: 2px; }
 .note { color: var(--tx3); padding: 16px; }
 .note.err { color: var(--errtx); }

@@ -146,9 +146,9 @@ test('任务最长执行 1 小时：默认 1 小时，超过截断', async () =>
   await driver.close();
 });
 
-test('保留天数：默认 90，0 合法，非法拒绝', async () => {
+test('保留天数：默认 365，0 合法，非法拒绝', async () => {
   const { svc, driver } = await setup();
-  assert.equal(await svc.getRetentionDays(), 90);
+  assert.equal(await svc.getRetentionDays(), 365);
   assert.deepEqual(await svc.setRetentionDays(0), { ok: true, days: 0 });
   assert.equal(await svc.getRetentionDays(), 0);
   assert.equal((await svc.setRetentionDays(-1)).error, 'invalid-days');

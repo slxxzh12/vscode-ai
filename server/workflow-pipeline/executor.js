@@ -5,6 +5,7 @@ import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
+import { findCodegenWorkflow } from './subtask.js';
 
 function commitMessageFor(us) {
   const scope = String(us).split(/[-/]/)[0] || 'codegen';
@@ -36,7 +37,7 @@ export function createCodegenExecutor({
   git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidatePregate,
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
 } = {}) {
-  return async function runCodegen({ task, job, runner, logPath, remaining }) {
+  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, opencodeDataDir }) {
     const c = task.codegen || {};
     const { id, us, docsDir, codeDir } = c;
     const base = c.base || 'master';
@@ -80,17 +81,33 @@ export function createCodegenExecutor({
     const prep = await git.prepareWorkOnBase(codeDir, { base });
     if (prep.error) return fail(prep.error);
 
-    // 4) AI 前 3 步
-    const ctxText = `本次方案：${us}\n文档仓：${docsDir}\n代码仓：${codeDir}`;
+    // 4) AI 前 3 步（优先用入队时生成的子工作流快照）
     const script = path.join(appDir, 'server', 'run-workflow-steps.mjs');
+    const subtaskDir = String(c.subtaskDir || '').trim();
+    const useSubtask = !!subtaskDir && fs.existsSync(subtaskDir);
+    const codegenWf = useSubtask ? null : findCodegenWorkflow(workflowsDir);
+    const ctxText = `本次方案：${us}\n文档仓：${docsDir}\n代码仓：${codeDir}`;
+    const baseArgs = useSubtask
+      ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, '--until=提交代码']
+      : (codegenWf
+          ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, '--until=提交代码']
+          : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码']);
     const spec = {
       bin: process.execPath,
       args: [
-        script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码',
-        `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`, `--context=${ctxText}`,
+        ...baseArgs,
+        `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
+        `--cwd=${codeDir}`,
+        ...(useSubtask ? [] : [`--context=${ctxText}`]),
         ...(c.agent ? [`--agent-args=run --agent ${c.agent} {prompt}`] : []),
       ],
       cwd: codeDir,
+      // 让 run-workflow-steps 用「已解析的 agent 可执行文件」而不是写死的 opencode，
+      // 避免本机默认 agent 为 nga/自定义时 spawn opencode ENOENT。
+      env: {
+        ...(aiBin ? { DEVFLOW_CODEGEN_AGENT: String(aiBin) } : {}),
+        ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+      },
     };
     const ai = await runner.run({ runId: job.jobId, spec, logPath, timeoutMs: remaining() });
     if (ai.spawnError || ai.timedOut || ai.exitCode !== 0) {

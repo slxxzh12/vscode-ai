@@ -52,10 +52,10 @@ const taskGroups = computed(() => {
 
 function emptyForm() {
   return {
-    name: '', enabled: true, once: false, cwd: '', filePath: '', type: 'ai', command: '',
+    name: '', enabled: true, once: false, cwd: '', filePath: '', type: 'ai', language: '', command: '',
     ai: { source: 'file', commandName: '', prompt: '' },
     schedule: { mode: 'interval', interval: { every: 30, unit: 'minute' }, daily: { at: '09:30', weekdays: [] } },
-    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, groupName: 'default',
+    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, groupName: 'default', cleanupKeep: 0,
   };
 }
 function taskIcon(t: TaskView): string {
@@ -81,9 +81,13 @@ async function openEdit(task: TaskView) {
   pickedPath.value = task.filePath || '';
   form.value = JSON.parse(JSON.stringify({
     name: task.name, enabled: task.enabled, once: !!task.once, cwd: task.cwd || '', filePath: task.filePath || '', type: task.type,
+    language: task.language || '',
     command: task.command || '', ai: task.ai || { source: 'command', commandName: '', prompt: '' }, schedule: task.schedule,
     approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal, uniqueKey: task.uniqueKey || '',
     weight: task.weight || 0, partitionId: task.partitionId ?? null, maxRunMilliSecond: task.maxRunMilliSecond || 0, groupName: task.groupName || 'default',
+    cleanupKeep: Number.isInteger((task as any).cleanupKeep)
+      ? (task as any).cleanupKeep
+      : (((task.schedule as any)?.interval?.unit === 'second' || (task.schedule as any)?.interval?.unit === 'minute') ? 1 : 0),
   }));
   showEditor.value = true;
   if (task.type !== 'ai' || task.ai?.source !== 'prompt') return;
@@ -175,6 +179,9 @@ async function save() {
   if (body.partitionId === '' || body.partitionId == null || !Number.isInteger(Number(body.partitionId))) body.partitionId = null;
   else body.partitionId = Number(body.partitionId);
   if (!body.maxRunMilliSecond) body.maxRunMilliSecond = null;
+  if (!body.language) body.language = null;
+  if (body.cleanupKeep === '' || body.cleanupKeep == null || !Number.isInteger(Number(body.cleanupKeep))) body.cleanupKeep = null;
+  else body.cleanupKeep = Number(body.cleanupKeep);
   if (body.once) body.enabled = false;
   else body.once = false;
   try {
@@ -207,6 +214,7 @@ function exportTask(task: TaskView) {
     once: !!task.once,
     schedule: task.schedule,
   };
+  if (task.language) data.language = task.language;
   if (task.type === 'shell') data.command = task.command;
   if (task.type === 'ai') {
     data.ai = { ...(task.ai || {}) };
@@ -310,11 +318,15 @@ function latestSessionOf(task: TaskView): { jobId: string; sessionId: string } |
     const sid = jobSessionOf(job);
     if (sid) return { jobId: job.jobId, sessionId: sid };
   }
+  // 定时任务本身不直接执行（派生一次性副本），作业不在本任务下；用绑定回来的最近 session。
+  const last = String((task as any).lastSessionId || '');
+  if (last) return { jobId: '', sessionId: last };
   return null;
 }
 async function openTaskSession(task: TaskView) {
   const hit = latestSessionOf(task);
   if (!hit) return;
+  if (!hit.jobId) { if (hit.sessionId) props.onOpenSession?.(hit.sessionId); return; }
   try {
     const r = await fetch(`/api/scheduler/jobs/${encodeURIComponent(hit.jobId)}/resume`, { method: 'POST' }).then((x) => x.json());
     if (r && r.ok && r.sessionId) props.onOpenSession?.(r.sessionId);
@@ -389,28 +401,7 @@ const chatProcess = computed(() => formatNgaEvents(chatLog.value));
 const DEFAULT_SCHEDULE = { mode: 'interval' as const, interval: { every: 1, unit: 'day' as const }, daily: { at: '09:30', weekdays: [] as number[] } };
 
 function chatScheduleBody() {
-  if (chatScheduleMode.value === 'daily') {
-    return {
-      enabled: true,
-      once: false,
-      schedule: {
-        mode: 'daily' as const,
-        interval: { every: 1, unit: 'day' as const },
-        daily: { at: chatAt.value || '09:30', weekdays: [] as number[] },
-      },
-    };
-  }
-  if (chatScheduleMode.value === 'interval') {
-    return {
-      enabled: true,
-      once: false,
-      schedule: {
-        mode: 'interval' as const,
-        interval: { every: Math.max(1, Number(chatEvery.value) || 1), unit: chatUnit.value },
-        daily: { at: '09:30', weekdays: [] as number[] },
-      },
-    };
-  }
+  // 周期任务只由扫描 workflows_timer 生成；界面新建只允许一次性任务。
   return { enabled: false, once: true, schedule: DEFAULT_SCHEDULE };
 }
 
@@ -437,6 +428,24 @@ function resetChat() {
 function openChatCreate() {
   resetChat();
   chatOpen.value = true;
+}
+async function reloadTasks() {
+  state.error = '';
+  try {
+    let dir = '';
+    const picked = await sched.pickFolder().catch(() => null);
+    if (picked && picked.error) {
+      if (picked.error !== 'unsupported') { state.error = pickErrorText(picked); return; }
+      // 不支持选择目录（如非 Windows）：回退为默认 workflows_timer 目录重扫。
+    } else if (picked && picked.cancelled) {
+      return;
+    } else if (picked && picked.path) {
+      dir = String(picked.path);
+    }
+    const q = dir ? `?dir=${encodeURIComponent(dir)}` : '';
+    await fetch(`/api/scheduler/tasks/reload${q}`, { method: 'POST' });
+    await sched.refresh();
+  } catch (e: any) { state.error = String(e?.message || e); }
 }
 async function pickChatFile() {
   state.error = '';
@@ -603,7 +612,7 @@ onBeforeUnmount(() => {
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
       <button @click="sched.refresh()">{{ $t('sched.refresh') }}</button>
-      <button class="primary create-scheduled" @click="openCreate">{{ $t('sched.create_scheduled') }}</button>
+      <button @click="reloadTasks">{{ $t('sched.reload') }}</button>
       <button class="primary create-ai" @click="openChatCreate">{{ $t('sched.create_ai') }}</button>
       <button @click="cleanupOpen = true">{{ $t('sched.cleanup.open') }}</button>
     </header>
@@ -633,7 +642,7 @@ onBeforeUnmount(() => {
           <div class="blank-icon">📅</div>
           <div class="blank-title">{{ $t('sched.empty.title') }}</div>
           <div class="blank-hint">{{ $t('sched.empty.hint') }}</div>
-          <button @click.stop="openCreate">{{ $t('sched.empty.create') }}</button>
+          <button @click.stop="openChatCreate">{{ $t('sched.empty.create') }}</button>
         </div>
         <div v-else-if="!state.tasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
         <template v-for="grp in taskGroups" :key="grp.key">
@@ -708,6 +717,13 @@ onBeforeUnmount(() => {
             <option value="docs">{{ $t('sched.type.docs') }}</option>
           </select>
         </label>
+        <label>{{ $t('sched.field.language') }}
+          <select v-model="form.language">
+            <option value="">{{ $t('sched.language.default') }}</option>
+            <option value="zh-CN">{{ $t('sched.language.zh') }}</option>
+            <option value="en">{{ $t('sched.language.en') }}</option>
+          </select>
+        </label>
         <label class="inline"><input type="checkbox" v-model="form.once" /> {{ $t('sched.field.once') }}</label>
         <template v-if="form.type === 'shell'">
           <label>{{ $t('sched.field.command') }} <CodeEditor v-model="form.command" class="sched-edit" language="cmd.sh" /></label>
@@ -779,6 +795,10 @@ onBeforeUnmount(() => {
           <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
           <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" min="0" max="3600000" v-model.number="form.maxRunMilliSecond" class="num" /></label>
           <div class="dim">{{ $t('sched.field.max_run_hint') }}</div>
+          <label class="inline">{{ $t('sched.field.cleanup_keep') }}
+            <el-input-number v-model="form.cleanupKeep" :min="0" :max="999" :step="1" size="small" controls-position="right" />
+          </label>
+          <div class="dim">{{ $t('sched.field.cleanup_keep_hint') }}</div>
         </template>
 
         <div class="modalacts">
@@ -815,27 +835,6 @@ onBeforeUnmount(() => {
         </header>
         <div ref="chatBodyRef" class="chat-body" :class="{ resizing: chatResizing, 'hide-left': chatHideLeft }">
           <section class="chat-left" :style="{ width: chatLeftW + '%' }">
-            <div class="chat-schedule">
-              <span class="cs-label">{{ $t('sched.chat.schedule') }}</span>
-              <select v-model="chatScheduleMode">
-                <option value="once">{{ $t('sched.chat.once') }}</option>
-                <option value="interval">{{ $t('sched.mode.interval') }}</option>
-                <option value="daily">{{ $t('sched.mode.daily') }}</option>
-              </select>
-              <template v-if="chatScheduleMode === 'interval'">
-                <span>{{ $t('sched.field.every') }}</span>
-                <input v-model.number="chatEvery" class="cs-num" type="number" min="1" />
-                <select v-model="chatUnit">
-                  <option value="minute">{{ $t('sched.unit.minute') }}</option>
-                  <option value="hour">{{ $t('sched.unit.hour') }}</option>
-                  <option value="day">{{ $t('sched.unit.day') }}</option>
-                </select>
-              </template>
-              <template v-else-if="chatScheduleMode === 'daily'">
-                <span>{{ $t('sched.field.at') }}</span>
-                <input v-model="chatAt" class="cs-time" type="time" />
-              </template>
-            </div>
             <div class="chat-messages">
               <div v-for="(m, i) in chatMessages" :key="i" class="chat-msg" :class="m.role">
                 <div class="bubble">{{ m.text }}</div>

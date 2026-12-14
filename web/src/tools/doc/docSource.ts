@@ -15,6 +15,8 @@ export interface MarkdownAssetRef { rel: string; suffix: string }
 
 export interface DocSource {
   kind: 'project' | 'tool' | 'local';
+  // 同一 kind 下区分不同来源（项目 id / 工具名 / 本地作用域），用于页签切换时记忆滚动位置
+  scopeId?: string;
   read(path: string): Promise<DocReadResult>;
   write(path: string, content: string): Promise<void>;
   create?(path: string, content: string): Promise<void>;

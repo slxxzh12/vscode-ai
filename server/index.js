@@ -72,7 +72,7 @@ import { localWorkflowDir, localWorkflowDirs, mergeLocalWorkflows, resolveWorkfl
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
-import { setLocale, t } from './i18n.js';
+import { setLocale, getLocale, t } from './i18n.js';
 import { isPeerRequest, resolveInviteDaysAllowForever, resolveBindHost, hostRestartNeeded, rotatingPassword, verifyRotatingPassword } from './remote-gate.js';
 import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory } from './message-history.js';
@@ -325,15 +325,16 @@ const broadcastNginx = (ev) => {
 // ---- 由档案路径构建所有数据模块（不监听端口、不建 gateway）----
 // 项目级工作流：会话目录与服务启动目录下，同时读取 .opencode/workflows 与 .void/workflows
 // （.opencode 优先、打包只带它），合并进系统默认（同名以本地为准），本地优先排在最前；只读、不写盘。
-function workflowsForSession(ws, sessionId, logger = console) {
-  const base = ws?.workflowStore?.readAll() || [];
+function workflowsForSession(ws, sessionId, logger = console, language = '') {
+  const opts = language ? { language } : {};
+  const base = ws?.workflowStore?.readAll(opts) || [];
   const dirs = [];
   if (sessionId) {
     const session = ws?.sessionManager?.get(sessionId);
     if (session && session.cwd) dirs.push(...localWorkflowDirs(session.cwd));
   }
   dirs.push(...localWorkflowDirs(process.cwd()));
-  return mergeLocalWorkflows(base, dirs, logger);
+  return mergeLocalWorkflows(base, dirs, logger, opts);
 }
 
 // 工作流目录展示：优先用户项目内的 .opencode/workflows（打包后即包内工作目录），没有再回落到数据目录
@@ -980,9 +981,11 @@ function buildWorkspace({ paths, port }) {
   // 定时任务来源：workflows_timer 里的【Every/Daily/Weekly/Monthly】工作流 → 调度任务定义。
   // 启动先同步一次，之后定期重扫：新增/更新/删除（工作流被删则对应定时任务也消失）。
   // 这里只维护「任务定义」，到点由调度引擎把作业加入任务队列执行，不在此直接跑工作流。
-  const resyncTimerWorkflowTasks = (force = false) => {
+  const resyncTimerWorkflowTasks = (force = false, dirOverride = '') => {
     try {
-      const r = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log, port, removeMissing: true });
+      const dir = dirOverride ? String(dirOverride) : paths.workflowsTimerDir;
+      // 默认目录重扫时移除已消失工作流的任务；指定外部目录时只加/更新，不误删其它来源。
+      const r = syncTimerWorkflowTasks({ dir, store: scheduler.store, logger: log, port, language: getLocale(), removeMissing: !dirOverride });
       const changed = !!(r && (r.created || r.updated || r.removed));
       if (changed) {
         log.info(`timer workflows resynced: +${r.created} ~${r.updated} -${r.removed} skip ${r.skipped}`);
@@ -990,7 +993,8 @@ function buildWorkspace({ paths, port }) {
       }
       // 仅在真变化或启动时重排期，避免周期重扫反复重置 nextAt 打乱节奏。
       if (changed || force) scheduler.engine?.refreshAll?.();
-    } catch (e) { log.warn?.('resync timer workflows failed', (e && e.message) || e); }
+      return r;
+    } catch (e) { log.warn?.('resync timer workflows failed', (e && e.message) || e); return { error: String((e && e.message) || e) }; }
   };
   resyncTimerWorkflowTasks(true);
   setInterval(() => resyncTimerWorkflowTasks(false), 30 * 1000).unref?.();
@@ -1176,7 +1180,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1317,10 +1321,11 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/workflows-xml' && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId') || '';
     const local = url.searchParams.get('local') === '1';
+    const language = url.searchParams.get('lang') || '';
     const localDir = local ? localWorkflowRoot(ws, sessionId) : '';
     const workflows = local
-      ? (localDir ? readWorkflowsDir(localDir, log) : [])
-      : (ws ? workflowsForSession(ws, sessionId, log) : []);
+      ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}) : [])
+      : (ws ? workflowsForSession(ws, sessionId, log, language) : []);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ workflows }));
     return;
@@ -1836,6 +1841,33 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (url.pathname === '/api/workflows-language' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      const local = body.local === true;
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
+      const store = editorWorkflowStore(ws, sessionId, local) || ws?.workflowStore || null;
+      if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
+      if (!workflowId) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'workflowId required' })); return; }
+      const language = typeof body.language === 'string' ? body.language : '';
+      let result;
+      try { result = store.setLanguage(workflowId, language); }
+      catch (e) {
+        const code = String((e && e.message) || 'set-language-failed');
+        res.writeHead(code === 'not-found' ? 404 : 500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: code }));
+        return;
+      }
+      for (const conn of (gateway?.conns || [])) conn.send({ type: S2C.CONFIG_CHANGED });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, ...result, workflows: store.readAll() }));
+    });
+    return;
+  }
   if (url.pathname === '/api/workflows' && req.method === 'POST') {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -1980,6 +2012,15 @@ const server = http.createServer(async (req, res) => {
     catch (e) { out = { ok: false, error: String((e && e.message) || e) }; }
     res.writeHead(out.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(out));
+    return;
+  }
+  if (url.pathname === '/api/scheduler/tasks/reload' && req.method === 'POST') {
+    // 通过目录重新扫描加载定时任务：?dir=<目录> 指定来源；不传则用默认 workflows_timer 目录。
+    const dir = url.searchParams.get('dir') || '';
+    let out = null;
+    try { out = ws.resyncTimerWorkflowTasks?.(true, dir) || null; } catch { /* ignore */ }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, ...(out || {}) }));
     return;
   }
   if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname.startsWith('/api/scheduler/queue')) {

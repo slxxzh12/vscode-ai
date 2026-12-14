@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { listAiCommands } from './ai-commands.js';
+import { createAiWorkflow, pruneAiWorkflows } from './ai-workflow.js';
 import { pickFile, pickFolder as defaultPickFolder } from '../native-dialog.js';
 
 export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}) }) {
@@ -42,7 +44,12 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
       if (p === '/api/scheduler/tasks' && req.method === 'GET') {
         const filter = String(url.searchParams.get('filter') || 'all');
         const pageSize = normPageSize(url.searchParams.get('pageSize'));
-        let all = store.listTasks();
+        // 定时任务列表只展示「周期任务」（来自 workflows_timer 扫描）；
+        // 一次性任务（含周期任务派生的执行副本、一次性 AI 等）不进这里，去「任务队列」看执行。
+        let all = store.listTasks().filter((t) => !t.once);
+        if (url.searchParams.get('source') === 'timer') {
+          all = all.filter((t) => typeof t.uniqueKey === 'string' && t.uniqueKey.startsWith('wftimer:'));
+        }
         if (filter === 'once') all = all.filter((t) => !!t.once);
         else if (filter === 'recurring') all = all.filter((t) => !t.once);
         const total = all.length;
@@ -57,7 +64,20 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
       }
       if (p === '/api/scheduler/tasks' && req.method === 'POST') {
         const meta = operatorOf(req);
-        const r = store.createTask(await readBody(req), meta);
+        const input = await readBody(req);
+        // 一次性 AI 任务：先把提示词写成一份真实工作流（<数据目录>/workflows_ai_subtask/...），
+        // 执行时由 consumer 用 run-workflow-steps.mjs 跑这份工作流。
+        if (input && input.once === true && input.type === 'ai'
+          && input.ai && input.ai.source === 'prompt'
+          && typeof input.ai.prompt === 'string' && input.ai.prompt.trim()) {
+          try {
+            const dataDir = path.dirname(store.dir);
+            const wf = createAiWorkflow({ dataDir, prompt: input.ai.prompt });
+            if (wf.dir) input.ai = { ...input.ai, workflowDir: wf.dir };
+            pruneAiWorkflows({ dataDir });
+          } catch { /* 生成失败则退回内联提示词 */ }
+        }
+        const r = store.createTask(input, meta);
         if (r.error) return sendJson(res, 400, { error: r.error });
         await savePrompt(r.task, meta);
         engine.reschedule(r.task);

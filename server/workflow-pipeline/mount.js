@@ -6,6 +6,8 @@ import { fetchCodeRepo } from '../pipeline/code-repo-fetch.js';
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
 import { writeOffset, commitOffset } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
+import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
+import { hashPartition } from '../scheduler/queue/partition.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -43,6 +45,8 @@ export function createWorkflowPipelineMount({
     write: (c) => registry.configStore(activeId()).write(c),
   };
 
+  const subtaskRoot = workflowsDir ? path.join(path.dirname(workflowsDir), 'workflows_timer_subtask') : '';
+
   function ensureCodegenTask(id, c) {
     const store = scheduler.store;
     const tid = checkTaskId(id);
@@ -52,9 +56,11 @@ export function createWorkflowPipelineMount({
       codegen: {
         id, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
         base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
+        subtaskDir: c.subtaskDir || '',
       },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
       uniqueKey: c.uniqueKey,
+      partitionId: Number.isInteger(c.partitionId) ? c.partitionId : undefined,
       maxRunMilliSecond: 60 * 60 * 1000,
     };
     if (store.getTask(tid)) store.updateTask(tid, input);
@@ -75,17 +81,30 @@ export function createWorkflowPipelineMount({
       return { ok: true, baseline: true };
     }
     if (!us || !docsDir || !codeDir) return { error: 'bad-args' };
+    const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
+    const sub = createSubtaskWorkflow({
+      subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+    });
+    if (sub.error) return { error: sub.error, message: sub.message };
+    // 同仓串行：分区按「代码仓路径」固定，跨仓不同分区可并行；同一方案稳定一个 uniqueKey 去重。
+    const normPath = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const partitionCount = await scheduler.queue.partitionCount();
+    const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
+    const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
     const task = ensureCodegenTask(id, {
       us, docsDir, codeDir,
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
-      uniqueKey: `${docsDir}#${us}`,
+      uniqueKey, partitionId, subtaskDir: sub.dir,
     });
-    const enq = await scheduler.queue.enqueueTask(task, { trigger: 'pipeline' });
+    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'pipeline' });
+    const deduped = !!(enq && enq.error === 'unique-conflict');
+    if (enq && enq.error && !deduped) return { error: enq.error };
     if (head && docsDir) {
       writeOffset(docsDir, head);
       await commitOffset(docsDir, { message: `chore(monitor): offset ${String(head).slice(0, 7)}` }).catch(() => {});
     }
-    return { ok: true, job: enq && enq.job ? enq.job.jobId : null };
+    try { pruneSubtasks({ subtaskRoot }); } catch (e) { logger?.warn?.('subtask prune failed', (e && e.message) || e); }
+    return { ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId };
   }
 
   async function mount(req, res) {

@@ -135,6 +135,45 @@ test('updatePrompt 覆盖指定提示词文件', () => {
   assert.equal(store.updatePrompt(w.id, stageId, 0, '   ').status, 'empty');
 });
 
+test('工作流语言：按语言子目录读取提示词，支持元数据覆盖与回退根目录', () => {
+  const dir = tmp();
+  const wfDir = path.join(dir, '100_Lang');
+  fs.mkdirSync(path.join(wfDir, 'zh-CN'), { recursive: true });
+  fs.mkdirSync(path.join(wfDir, 'en'), { recursive: true });
+  fs.writeFileSync(path.join(wfDir, 'zh-CN', '100_步骤.md'), '中文提示', 'utf8');
+  fs.writeFileSync(path.join(wfDir, 'en', '100_Step.md'), 'English prompt', 'utf8');
+  // 指定请求语言时读取对应语言目录
+  const zh = readWorkflowsDir(dir, null, { language: 'zh-CN' });
+  assert.equal(zh[0].stages[0].prompts[0], '中文提示');
+  const en = readWorkflowsDir(dir, null, { language: 'en' });
+  assert.equal(en[0].stages[0].prompts[0], 'English prompt');
+  // 工作流元数据可覆盖默认语言
+  fs.writeFileSync(path.join(wfDir, '.workflow.json'), JSON.stringify({ language: 'en' }), 'utf8');
+  const over = readWorkflowsDir(dir, null, { language: 'zh-CN' });
+  assert.equal(over[0].language, 'en');
+  assert.equal(over[0].stages[0].prompts[0], 'English prompt');
+  // 语言目录缺失时回退根目录
+  const store = createWorkflowStore({ dir: tmp() });
+  store.writeAll([{ id: 'root', label: 'Root', stages: [{ id: 's', label: 'S', group: '', prompts: ['root prompt'] }] }]);
+  assert.equal(store.readAll({ language: 'en' })[0].stages[0].prompts[0], 'root prompt');
+});
+
+test('setLanguage 写入 .workflow.json，writeAll 按语言落语言子目录', () => {
+  const dir = tmp();
+  const store = createWorkflowStore({ dir });
+  const out = store.writeAll([wf('w', 'W')])[0];
+  store.setLanguage(out.id, 'en');
+  assert.equal(store.languageOf(out.id), 'en');
+  assert.equal(store.readAll({ language: 'zh-CN' })[0].language, 'en');
+  const saved = store.writeAll([{ id: out.id, label: 'W', language: 'en', stages: [{ id: 's', label: 'S', group: '', prompts: ['hello'] }] }])[0];
+  assert.equal(saved.language, 'en');
+  const wfDir = path.join(dir, out.id);
+  assert.ok(fs.existsSync(path.join(wfDir, 'en')));
+  assert.deepEqual(store.readAll({ language: 'zh-CN' })[0].stages.map((s) => s.prompts[0]), ['hello']);
+  store.setLanguage(out.id, '');
+  assert.equal(store.languageOf(out.id), '');
+});
+
 test('migrateFromConfigXml 拆分 <workflows> 并从配置移除该段', () => {
   const dir = tmp();
   const cfg = path.join(tmp(), 'devflow.xml');
@@ -280,4 +319,16 @@ test('seed:false 不把默认工作流复制进目标目录（编辑器操作 .v
   const dir = tmp();
   createWorkflowStore({ dir, seedDir: seed, seed: false });
   assert.deepEqual(createWorkflowStore({ dir }).readAll().map((w) => w.label), []);
+});
+
+test('migrateOldLayout 保留 <工作流>/<子流>/*.md（不压平、不删除）', () => {
+  const dir = tmp();
+  const sub = path.join(dir, '200_W', '300_子流');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, '100_a.md'), 'a', 'utf8');
+  createWorkflowStore({ dir });
+  const wfDir = path.join(dir, '200_W');
+  assert.ok(dirs(wfDir).includes('300_子流'), '子工作流目录应保留');
+  assert.ok(fs.existsSync(path.join(sub, '100_a.md')), '子工作流步骤应保留');
+  assert.deepEqual(files(wfDir), [], '不应生成压平文件');
 });

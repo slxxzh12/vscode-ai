@@ -2,11 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { buildSpawnSpec } from '../runner.js';
 import { updateGitDirs } from '../../git-update.js';
+import { AGENT_ENV } from '../../agent-env.js';
 import { writeRunContext, ensureReport, writeRunResult, stripAnsi, archiveReport } from '../report.js';
 import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES } from '@devflow/shared/scheduler';
-import { t } from '../../i18n.js';
+import { tLang } from '../../i18n.js';
+
+// server/run-workflow-steps.mjs（本文件位于 server/scheduler/queue/）。
+const RUN_WORKFLOW_STEPS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'run-workflow-steps.mjs');
 
 function readReport(store, reportFile) {
   if (!reportFile) return '';
@@ -19,9 +24,9 @@ function writePromptFile(promptPath, text) {
   return promptPath;
 }
 
-function promptWithOutput(text, ctx) {
+function promptWithOutput(text, ctx, language = '') {
   const base = String(text ?? '').trim();
-  const hint = t('sched.prompt.output_hint', {
+  const hint = tLang(language, 'sched.prompt.output_hint', {
     outputDir: ctx.outputDir,
     reportPath: ctx.reportPath,
     resultPath: ctx.resultPath,
@@ -261,10 +266,10 @@ export function createConsumer({
             status = S.FAILED;
             result = { exitCode: 0, shellExitCode: 0, error: 'empty-output', durationMs: now() - startedAt, reason: 'empty-output' };
           } else {
-            const promptFile = writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx));
+            const promptFile = writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language));
             const aiRes = await runner.run({
               runId: job.jobId,
-              spec: buildSpawnSpec({ type: 'ai', ai: { source: 'prompt' } }, {
+              spec: buildSpawnSpec({ type: 'ai', language: task.language, ai: { source: 'prompt' } }, {
                 cwd, aiPrompt: prompt, aiBin, opencodeDataDir,
                 runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
               }),
@@ -301,11 +306,66 @@ export function createConsumer({
             ...((r && r.result) || {}),
           };
         }
+      } else if (task.ai && task.ai.workflowDir && fs.existsSync(task.ai.workflowDir)) {
+        // 一次性 AI 任务：只带「引导词 + 提示词目录指针」。
+        // 先执行引导词（若配置），再按共享提示词目录从前到后执行；不拷贝共享提示词。
+        const wfDir = String(task.ai.workflowDir);
+        const guide = task.ai.guide ? String(task.ai.prompt || '').trim() : '';
+        let gateOk = true;
+        if (guide) {
+          const bootFile = writePromptFile(ctx.promptPath, promptWithOutput(guide, ctx, task.language));
+          const bootRes = await runner.run({
+            runId: job.jobId,
+            spec: buildSpawnSpec(task, { cwd, aiPrompt: guide, aiBin, opencodeDataDir, runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: bootFile, jsonFormat: true }),
+            logPath,
+            timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
+            onData: captureSessionId,
+          });
+          if (bootRes.spawnError || bootRes.timedOut || bootRes.exitCode !== 0) {
+            gateOk = false;
+            status = S.FAILED;
+            result = {
+              exitCode: bootRes.exitCode ?? null,
+              aiExitCode: bootRes.exitCode ?? null,
+              error: bootRes.error || (bootRes.timedOut ? 'timeout' : 'bootstrap-failed'),
+              durationMs: bootRes.durationMs ?? (now() - startedAt),
+              reason: bootRes.timedOut ? 'timeout' : 'bootstrap-failed',
+            };
+          }
+        }
+        if (gateOk) {
+          const wfEnv = {
+            ...AGENT_ENV,
+            ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
+            ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
+            ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
+            DEVFLOW_CODEGEN_AGENT: aiBin,
+            DEVFLOW_CODEGEN_ARGS: 'run --format json {prompt}',
+          };
+          const wfArgs = [RUN_WORKFLOW_STEPS, `--dir=${path.dirname(wfDir)}`, `--workflow=${path.basename(wfDir)}`, `--cwd=${cwd}`];
+          if (task.language) wfArgs.push(`--language=${task.language}`);
+          if (ngaSessionId) wfArgs.push(`--session=${ngaSessionId}`);
+          const wfRes = await runner.run({
+            runId: job.jobId,
+            spec: { bin: process.execPath, args: wfArgs, cwd, env: wfEnv },
+            logPath,
+            timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
+            onData: captureSessionId,
+          });
+          status = wfRes.spawnError || wfRes.timedOut || wfRes.exitCode !== 0 ? S.FAILED : S.SUCCESS;
+          result = {
+            exitCode: wfRes.exitCode ?? null,
+            aiExitCode: wfRes.exitCode ?? null,
+            error: wfRes.error || (wfRes.timedOut ? 'timeout' : null),
+            durationMs: wfRes.durationMs ?? (now() - startedAt),
+            reason: wfRes.timedOut ? 'timeout' : (wfRes.exitCode === 0 ? 'success' : 'failed'),
+          };
+        }
       } else {
         let prompt = null;
         if (task.ai?.source === 'command') prompt = aiPromptLoader(task.ai.commandName) || '';
         else prompt = task.ai?.prompt || '';
-        const promptFile = task.ai?.source === 'prompt' ? writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx)) : null;
+        const promptFile = task.ai?.source === 'prompt' ? writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language)) : null;
         const aiRes = await runner.run({
           runId: job.jobId,
           spec: buildSpawnSpec(task, {
@@ -336,6 +396,10 @@ export function createConsumer({
     // 一次性任务：本次执行完成后打完成标记，清理期按当前保留天数计算（成功/失败/中止都算）。
     if (task.once) {
       try { store.updateTask(task.id, { completedAt: now(), deleteAfter: null }); } catch { /* ignore */ }
+      // 把本次会话绑定回派生它的定时任务；下次到点派生的一次性任务复用最近 session。
+      if (task.timerTaskId && ngaSessionId) {
+        try { store.updateTask(task.timerTaskId, { lastSessionId: ngaSessionId }); } catch { /* ignore */ }
+      }
     }
 
     const cur = queue.getJob ? await queue.getJob(job.jobId).catch(() => null) : null;

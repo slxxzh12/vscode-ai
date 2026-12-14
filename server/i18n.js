@@ -8,3 +8,6 @@ export function setLocale(x) {
 }
 export function getLocale() { return currentLocale; }
 export function t(key, params) { return translate(currentLocale, key, params); }
+export function tLang(locale, key, params) {
+  return translate(normalizeLocale(locale || currentLocale), key, params);
+}

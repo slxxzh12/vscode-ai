@@ -14,8 +14,8 @@ function arg(name, def = '') {
 }
 
 // 纯计算：按 until 截止、注入 context，返回 [{ stage, prompt }]。
-export function buildSteps(dir, workflow, { until = '', context = '' } = {}) {
-  const all = readWorkflowsDir(dir, console);
+export function buildSteps(dir, workflow, { until = '', context = '', language = '' } = {}) {
+  const all = readWorkflowsDir(dir, console, language ? { language } : {});
   const wf = all.find((w) => w.id === workflow || w.label === workflow)
     || all.find((w) => String(w.id).includes(workflow) || String(w.label).includes(workflow));
   if (!wf) return [];
@@ -39,11 +39,13 @@ if (isMain) {
   const cwd = arg('cwd') || dir;
   const until = arg('until');
   const context = arg('context');
+  const language = arg('language');
   const agent = arg('agent') || process.env.DEVFLOW_CODEGEN_AGENT || 'opencode';
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
+  const session = arg('session');
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
-  const steps = buildSteps(dir, workflow, { until, context });
+  const steps = buildSteps(dir, workflow, { until, context, language });
   if (!steps.length) { console.error('工作流没有可执行提示词：', workflow); process.exit(2); }
 
   console.log(`[run-workflow] ${workflow} 共 ${steps.length} 步，agent=${agent}`);
@@ -52,6 +54,7 @@ if (isMain) {
     const step = steps[i];
     console.log(`[run-workflow] (${i + 1}/${steps.length}) ${step.stage}`);
     const args = baseArgs.map((a) => (a === '{prompt}' ? step.prompt : a.replace(/\{prompt\}/g, step.prompt)));
+    if (session) args.splice(1, 0, '--session', session);
     const r = spawnSync(agent, args, { cwd, stdio: 'inherit', windowsHide: true });
     if (r.error) { console.error('[run-workflow] 启动 Agent 失败：', r.error.message); process.exit(3); }
     if (r.status !== 0) { console.error(`[run-workflow] 第 ${i + 1} 步失败（exit ${r.status}），停止`); process.exit(r.status || 1); }

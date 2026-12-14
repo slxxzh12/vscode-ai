@@ -69,6 +69,7 @@ export function localRootDocSource(): DocSource {
   const { root, activePath } = useLocalSources();
   rootSource = {
     kind: 'local',
+    scopeId: 'root',
     async read(path) {
       const r = root.value;
       const rel = path || activePath.value;
@@ -124,6 +125,7 @@ export function localFileDocSource(key: string): DocSource {
   const { files } = useLocalSources();
   const src: DocSource = {
     kind: 'local',
+    scopeId: `file:${key}`,
     async read(path) {
       const entry = files.value.get(key);
       if (!entry) throw new Error(t('local.read_failed', { msg: path }));

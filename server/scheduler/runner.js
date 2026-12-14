@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { wrapCmdBin } from '../win-spawn.js';
 import { AGENT_ENV } from '../agent-env.js';
-import { t } from '../i18n.js';
+import { tLang } from '../i18n.js';
 
 export function resolveCwd(task, projectRoot, fallback) {
   return task.cwd || projectRoot || fallback;
@@ -53,7 +53,7 @@ export function buildSpawnSpec(task, { cwd, aiBin = 'opencode', aiPrompt = null,
       return withContext({ bin: aiBin, args, cwd, env: ocEnv });
     }
     if (task.ai && task.ai.source === 'prompt' && promptFilePath) {
-      return withContext({ bin: aiBin, args: ['run', ...agentArgs, ...sessionArgs, t('sched.ai.prompt_file_message'), '--file', promptFilePath, ...jsonArgs], cwd, env: ocEnv });
+      return withContext({ bin: aiBin, args: ['run', ...agentArgs, ...sessionArgs, tLang(task.language, 'sched.ai.prompt_file_message'), '--file', promptFilePath, ...jsonArgs], cwd, env: ocEnv });
     }
     return withContext({ bin: aiBin, args: ['run', ...agentArgs, ...sessionArgs, stripFrontmatter(aiPrompt ?? ''), ...jsonArgs], cwd, env: ocEnv });
   }

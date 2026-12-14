@@ -29,7 +29,7 @@ import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
 import { nodeFp } from '../nodeKey';
 import { useMessageHistory } from '../useMessageHistory';
-import { t } from '../i18n';
+import { t, locale } from '../i18n';
 import { useVersion } from '../useVersion';
 import { useSkillsInstall } from '../useSkillsInstall';
 import { useUpgrade, refreshUpgrade, clearUpgrade } from '../useUpgrade';
@@ -1189,10 +1189,7 @@ function clearWorkflowRun() {
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
 }
-// 执行按钮旁的「⋯」更多菜单：目前只放「清除执行状态」
-function onWorkflowMore(cmd: string) {
-  if (cmd === 'clear') clearWorkflowRun();
-}
+// 执行完成后提供「清理」按钮（见模板 clear-run），直接在运行条上清除执行状态。
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {
   if (!r || r.workflowId !== wfKind.value) return;
@@ -1290,17 +1287,22 @@ async function reloadWorkflowsFromFiles() {
 async function loadWorkflows() {
   try {
     const sid = props.terminal.state.activeSessionId;
-    const url = sid ? `/api/workflows-xml?sessionId=${encodeURIComponent(sid)}` : '/api/workflows-xml';
+    const q = [`lang=${encodeURIComponent(locale.value)}`];
+    if (sid) q.unshift(`sessionId=${encodeURIComponent(sid)}`);
+    const url = `/api/workflows-xml?${q.join('&')}`;
     const r = await fetch(url).then((x) => x.json());
     if (Array.isArray(r?.workflows) && r.workflows.length) {
       wfDefs.value = r.workflows;
       if (!r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
+    } else {
+      wfDefs.value = buildFallbackWf();
     }
   } catch { /* 用兜底 */ }
   // 默认选中当前工作流首阶段，展示其常用语
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
 }
+watch(locale, () => { void loadWorkflows(); });
 async function sendToAgent(text: string) {
   const t = text.trim();
   if (!t) return;
@@ -2072,14 +2074,13 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="wfAllRunning ? stopWorkflowRun() : startWorkflowRun()"
           >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
-          <el-dropdown v-if="wfDefs.length" trigger="click" placement="bottom-start" class="wfmore" @command="onWorkflowMore">
-            <button class="wfbtn wfmore-btn" :title="$t('term.wfmore')" @mousedown.stop><span class="m-dots">⋯</span></button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="clear" :disabled="!wfRun">🧹 {{ $t('wf.clear') }}</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <button
+            v-if="wfRun && !wfAllRunning"
+            class="wfbtn clear-run"
+            :title="$t('wf.clear')"
+            @mousedown.stop
+            @click="clearWorkflowRun"
+          >🧹 {{ $t('wf.clear') }}</button>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
@@ -2147,6 +2148,14 @@ onBeforeUnmount(() => {
               @click="onChipClick(c)"
             ><span class="cdot" />{{ chipText(c.text) }}</button>
           </div>
+          <button
+            v-if="wfDefs.length"
+            class="wfbtn clearfmt"
+            :disabled="!wfRun"
+            :title="$t('term.clear_format')"
+            @mousedown.stop
+            @click="clearWorkflowRun"
+          >{{ $t('term.clear_format') }}</button>
         </div>
         <div class="cwrap">
           <div class="cinputwrap">
@@ -2344,7 +2353,7 @@ onBeforeUnmount(() => {
 .aboutrow.wechat { align-items: flex-start; }
 .aboutcol { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
 .wxqr { width: 104px; height: 104px; border: 1px solid var(--bd); border-radius: 6px; background: #fff; display: block; }
-.license { margin: 0; padding: 10px 12px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; color: var(--tx2); font-size: 11px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+.license { margin: 0; padding: 10px 12px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; color: var(--tx2); font-size: 11px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
 .licnote { color: var(--warn2); font-size: 12px; line-height: 1.6; }
 .settitle { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--tx2); }
 .agentrow { display: flex; align-items: center; gap: 8px; }
@@ -2419,6 +2428,10 @@ onBeforeUnmount(() => {
 .chipbar .wfmore { flex: none; align-self: center; }
 .wfbtn.wfmore-btn { display: inline-flex; align-items: center; justify-content: center; color: var(--tx3); border: 1px solid var(--bd); background: var(--bg4); border-radius: 4px; padding: 2px 8px; line-height: 1; }
 .wfbtn.wfmore-btn:hover { color: var(--tx1); border-color: var(--ac2); }
+.chipbar .clearfmt { flex: none; align-self: center; }
+.wfbtn.clearfmt { display: inline-flex; align-items: center; color: var(--tx3); border: 1px solid var(--bd); background: var(--bg4); border-radius: 4px; padding: 2px 9px; line-height: 1; }
+.wfbtn.clearfmt:hover:not(:disabled) { color: var(--tx1); border-color: var(--ac2); }
+.wfbtn.clearfmt:disabled { opacity: .5; cursor: default; }
 .m-dots { display: inline-block; letter-spacing: 1px; transform: translateY(-2px); }
 /* 阶段节点运行/完成状态（分组工作流） */
 .stage.running { border-color: var(--ac2); animation: pipenode-pulse 1.1s ease-in-out infinite; }

@@ -2,9 +2,61 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflowsXml, sortWorkflows } from '@devflow/shared/workflow-xml';
 import { validateWorkflows } from './devflow-config.js';
+import { getLocale } from './i18n.js';
 
 const PREFIX_RE = /^(\d+)_/;
 const MD_EXT = '.md';
+const WORKFLOW_META_FILE = '.workflow.json';
+
+export function normLang(value) {
+  const s = String(value == null ? '' : value).trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_')) return 'zh-CN';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  return '';
+}
+
+function isLangDirName(name) {
+  return !!normLang(name);
+}
+
+function readWorkflowMeta(wfDir) {
+  try {
+    const raw = fs.readFileSync(path.join(wfDir, WORKFLOW_META_FILE), 'utf8');
+    const o = JSON.parse(raw);
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  } catch { return {}; }
+}
+
+function writeWorkflowMeta(wfDir, meta) {
+  const file = path.join(wfDir, WORKFLOW_META_FILE);
+  const keys = Object.keys(meta || {}).filter((k) => meta[k] !== undefined && meta[k] !== null && meta[k] !== '');
+  if (!keys.length) {
+    try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
+    return;
+  }
+  try { fs.writeFileSync(file, JSON.stringify(meta, null, 2) + '\n', 'utf8'); } catch { /* ignore */ }
+}
+
+function resolveLangDir(wfDir, lang) {
+  if (!lang) return '';
+  const dirs = listDirs(wfDir);
+  const exact = dirs.find((n) => normLang(n) === lang && n === lang)
+    || dirs.find((n) => normLang(n) === lang);
+  return exact ? path.join(wfDir, exact) : '';
+}
+
+function pickPromptDir(wfDir, effectiveLang) {
+  const langDir = resolveLangDir(wfDir, effectiveLang);
+  if (langDir && listMd(langDir).length) return langDir;
+  if (listMd(wfDir).length) return wfDir;
+  for (const lang of ['zh-CN', 'en']) {
+    if (lang === effectiveLang) continue;
+    const other = resolveLangDir(wfDir, lang);
+    if (other && listMd(other).length) return other;
+  }
+  return wfDir;
+}
 
 function prefixOf(name) {
   const m = String(name || '').match(PREFIX_RE);
@@ -53,6 +105,13 @@ function listMd(dir) {
 }
 function listFiles(dir) {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name); } catch { return []; }
+}
+// 目录里是否直接放着 .md：用于区分「子工作流模板」（<工作流>/<子流>/*.md，保留不压平）
+// 与旧 4 级「小组/阶段/*.md」（阶段目录也直接放 .md，但仍需压平）。
+function hasDirectMd(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).some((e) => e.isFile() && e.name.toLowerCase().endsWith(MD_EXT));
+  } catch { return false; }
 }
 function listXml(dir) {
   try { return fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.xml')); } catch { return []; }
@@ -108,23 +167,39 @@ function copyTree(from, to) {
 // 工作流文件夹名（含数字前缀）就是 id，显示名称去掉前缀；同一层按数字前缀升序。
 // 只读扫描，不做 seed / 迁移 / 写盘；同时兼容尚未迁移的旧多级目录。
 // 用于当前项目目录下的 `.opencode/workflows/` 等外部只读来源。
-export function readWorkflowsDir(dir, logger = null) {
+export function readWorkflowsDir(dir, logger = null, options = {}) {
   const out = [];
+  const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
   for (const wfName of listDirs(dir)) {
     const wfDir = path.join(dir, wfName);
+    const meta = readWorkflowMeta(wfDir);
+    const configuredLang = normLang(meta.language);
+    const effectiveLang = configuredLang || requestedLang;
+    const promptDir = pickPromptDir(wfDir, effectiveLang);
     const stages = [];
-    // 2 级扁平结构：工作流目录下直接放 .md，每个文件视为一个阶段（group 为空）
-    const stageFiles = listFiles(wfDir);
-    for (const fileName of listMd(wfDir)) {
+    // 2 级扁平结构：工作流目录（或语言子目录）下直接放 .md，每个文件视为一个阶段（group 为空）
+    const stageFiles = Array.from(new Set([
+      ...listFiles(promptDir),
+      ...(promptDir !== wfDir ? listFiles(wfDir) : []),
+    ]));
+    for (const fileName of listMd(promptDir)) {
       try {
-        let text = fs.readFileSync(path.join(wfDir, fileName), 'utf8').replace(/\s+$/, '');
+        let text = fs.readFileSync(path.join(promptDir, fileName), 'utf8').replace(/\s+$/, '');
         if (!text.trim()) continue;
         const base = fileName.replace(/\.md$/i, '');
         // 随附脚本：同目录下与提示词同名（去扩展名相同）的非 .md 文件（如 N_xxx.js/.ps1/.sh）。
         // 把其绝对路径追加进提示词，Agent 可像 skill 脚本一样直接执行。
         const scripts = stageFiles.filter((f) => f !== fileName && !/\.md$/i.test(f) && f.replace(/\.[^.]+$/, '') === base);
         if (scripts.length) {
-          text += '\n\n> Bundled scripts (run as needed):\n' + scripts.map((s) => `> - ${path.join(wfDir, s)}`).join('\n');
+          const scriptDirs = promptDir === wfDir ? [promptDir] : [promptDir, wfDir];
+          const paths = [];
+          for (const s of scripts) {
+            const abs = scriptDirs.map((d) => path.join(d, s)).find((p) => fs.existsSync(p));
+            if (abs) paths.push(abs);
+          }
+          if (paths.length) {
+            text += '\n\n> Bundled scripts (run as needed):\n' + paths.map((p) => `> - ${p}`).join('\n');
+          }
         }
         stages.push({
           id: fileName,
@@ -136,8 +211,9 @@ export function readWorkflowsDir(dir, logger = null) {
         logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
       }
     }
-    // 兼容旧的四级结构：工作流/小组/阶段/技能.md
+    // 兼容旧的四级结构：工作流/小组/阶段/技能.md（语言子目录不是小组）
     for (const groupName of listDirs(wfDir)) {
+      if (isLangDirName(groupName)) continue;
       const groupDir = path.join(wfDir, groupName);
       for (const stageName of listDirs(groupDir)) {
         const stageDir = path.join(groupDir, stageName);
@@ -158,7 +234,13 @@ export function readWorkflowsDir(dir, logger = null) {
         });
       }
     }
-    out.push({ id: wfName, label: stripPrefix(wfName), priority: -prefixOf(wfName), stages });
+    out.push({
+      id: wfName,
+      label: stripPrefix(wfName),
+      priority: -prefixOf(wfName),
+      ...(configuredLang ? { language: configuredLang } : {}),
+      stages,
+    });
   }
   return sortWorkflows(out);
 }
@@ -267,6 +349,8 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
           const abs = path.join(current, entry.name);
           if (entry.isDirectory()) {
             if (entry.name === '.' || entry.name === '..') continue;
+            // 直接子目录里直接放 .md 的视为「子工作流模板」(<工作流>/<子流>/*.md)，保留不压平。
+            if (relParts.length === 0 && hasDirectMd(abs)) continue;
             walk(abs, [...relParts, entry.name]);
             continue;
           }
@@ -285,17 +369,18 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
       };
       walk(wfDir, []);
       for (const groupName of listDirs(wfDir)) {
+        if (hasDirectMd(path.join(wfDir, groupName))) continue;
         try { fs.rmSync(path.join(wfDir, groupName), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
   }
 
-  function readAll() {
-    return readWorkflowsDir(dir, logger);
+  function readAll(options = {}) {
+    return readWorkflowsDir(dir, logger, options);
   }
 
-  // 写盘只保留 2 级：<工作流目录>/<数字前缀_提示词>.md。
-  // 一个阶段的多个提示词会拆成多个文件（每个提示词一个文件）。
+  // 写盘只保留 2 级：<工作流目录>/<语言?>/<数字前缀_提示词>.md。
+  // 指定了工作流语言时提示词落语言子目录；默认语言继承时落根目录（兼容旧数据）。
   function writeAll(list) {
     const clean = validateWorkflows(list);
     const existingWf = new Set(listDirs(dir));
@@ -304,6 +389,9 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
       const wfName = folderName(wf.id, wf.label, wantedWf);
       const wfDir = path.join(dir, wfName);
       fs.mkdirSync(wfDir, { recursive: true });
+      const lang = normLang(wf.language);
+      const promptDir = lang ? path.join(wfDir, lang) : wfDir;
+      fs.mkdirSync(promptDir, { recursive: true });
       const usedFiles = new Set();
       let next = 100;
       for (const stage of wf.stages || []) {
@@ -315,16 +403,24 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
           const suffix = prompts.length > 1 ? `_${index + 1}` : '';
           const fileName = uniqueFileName(`${next}_${label}${suffix}${MD_EXT}`, usedFiles);
           next += 100;
-          fs.writeFileSync(path.join(wfDir, fileName), `${prompt.replace(/\s+$/, '')}\n`, 'utf8');
+          fs.writeFileSync(path.join(promptDir, fileName), `${prompt.replace(/\s+$/, '')}\n`, 'utf8');
         });
       }
-      for (const fileName of listMd(wfDir)) {
+      for (const fileName of listMd(promptDir)) {
         if (!usedFiles.has(fileName)) {
-          try { fs.rmSync(path.join(wfDir, fileName), { force: true }); } catch { /* ignore */ }
+          try { fs.rmSync(path.join(promptDir, fileName), { force: true }); } catch { /* ignore */ }
         }
       }
+      if (lang) writeWorkflowMeta(wfDir, { ...readWorkflowMeta(wfDir), language: lang });
+      else {
+        const meta = readWorkflowMeta(wfDir);
+        delete meta.language;
+        writeWorkflowMeta(wfDir, meta);
+      }
       // 2 级结构下工作流目录里不应再有子目录；旧目录内容已由 migrateOldLayout 压平。
+      // 语言子目录与仍直接放 md 的子目录保留。
       for (const dirName of listDirs(wfDir)) {
+        if (hasDirectMd(path.join(wfDir, dirName))) continue;
         try { fs.rmSync(path.join(wfDir, dirName), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
@@ -358,24 +454,35 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
         path: `${wfName}/${fileName}`,
         abs: absPath(`${wfName}/${fileName}`),
       }));
-      const groupDirs = listDirs(wfDir).map((groupName) => ({
-        name: groupName,
-        type: 'dir',
-        path: `${wfName}/${groupName}`,
-        abs: absPath(`${wfName}/${groupName}`),
-        children: listDirs(path.join(wfDir, groupName)).map((stageName) => ({
-          name: stageName,
-          type: 'dir',
-          path: `${wfName}/${groupName}/${stageName}`,
-          abs: absPath(`${wfName}/${groupName}/${stageName}`),
-          children: listMd(path.join(wfDir, groupName, stageName)).map((fileName) => ({
+      const groupDirs = listDirs(wfDir).map((groupName) => {
+        const groupDir = path.join(wfDir, groupName);
+        const children = hasDirectMd(groupDir)
+          ? listMd(groupDir).map((fileName) => ({
             name: fileName,
             type: 'file',
-            path: `${wfName}/${groupName}/${stageName}/${fileName}`,
-            abs: absPath(`${wfName}/${groupName}/${stageName}/${fileName}`),
-          })),
-        })),
-      }));
+            path: `${wfName}/${groupName}/${fileName}`,
+            abs: absPath(`${wfName}/${groupName}/${fileName}`),
+          }))
+          : listDirs(groupDir).map((stageName) => ({
+            name: stageName,
+            type: 'dir',
+            path: `${wfName}/${groupName}/${stageName}`,
+            abs: absPath(`${wfName}/${groupName}/${stageName}`),
+            children: listMd(path.join(groupDir, stageName)).map((fileName) => ({
+              name: fileName,
+              type: 'file',
+              path: `${wfName}/${groupName}/${stageName}/${fileName}`,
+              abs: absPath(`${wfName}/${groupName}/${stageName}/${fileName}`),
+            })),
+          }));
+        return {
+          name: groupName,
+          type: 'dir',
+          path: `${wfName}/${groupName}`,
+          abs: absPath(`${wfName}/${groupName}`),
+          children,
+        };
+      });
       return {
         name: wfName,
         type: 'dir',
@@ -421,11 +528,20 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     }
     if (!id || id === '.' || id === '..' || path.basename(id) !== id) return null;
     if (!id.toLowerCase().endsWith(MD_EXT)) return null;
-    const file = path.join(wfDir, id);
-    try {
-      if (!fs.statSync(file).isFile()) return null;
-    } catch { return null; }
-    return { wfName, dir: wfDir, file, flat: true };
+    const meta = readWorkflowMeta(wfDir);
+    const effectiveLang = normLang(meta.language) || normLang(getLocale()) || 'zh-CN';
+    const candidates = [
+      resolveLangDir(wfDir, effectiveLang),
+      wfDir,
+      ...listDirs(wfDir).filter((n) => isLangDirName(n)).map((n) => path.join(wfDir, n)),
+    ].filter(Boolean);
+    for (const d of candidates) {
+      const file = path.join(d, id);
+      try {
+        if (fs.statSync(file).isFile()) return { wfName, dir: d, file, flat: true };
+      } catch { /* next */ }
+    }
+    return null;
   }
 
   // 在指定阶段追加一个提示词文件（<下一个前缀>_<摘要>.md），同目录内按 trim 去重。
@@ -486,6 +602,25 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     return { from: fromRel, to: toRel };
   }
 
+  function setLanguage(workflowId, language) {
+    const localName = listDirs(dir).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
+    if (!localName) throw new Error('not-found');
+    const wfDir = path.join(dir, localName);
+    const next = normLang(language);
+    const meta = readWorkflowMeta(wfDir);
+    if (next) meta.language = next;
+    else delete meta.language;
+    writeWorkflowMeta(wfDir, meta);
+    seedStore?.update?.(readAll());
+    return { workflowId: localName, language: next };
+  }
+
+  function languageOf(workflowId) {
+    const localName = listDirs(dir).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
+    if (!localName) return '';
+    return normLang(readWorkflowMeta(path.join(dir, localName)).language);
+  }
+
   function migrateXmlFiles() {
     if (listDirs(dir).length) return false;
     const files = listXml(dir);
@@ -521,5 +656,5 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   migrateXmlFiles();
   migrateOldLayout();
 
-  return { readAll, writeAll, tree, readFile, deleteFile, moveFile, addPrompt, updatePrompt, absPath, restoreFromSeed, overwriteAllFromSeed, migrateFromConfigXml, dir };
+  return { readAll, writeAll, tree, readFile, deleteFile, moveFile, addPrompt, updatePrompt, absPath, restoreFromSeed, overwriteAllFromSeed, migrateFromConfigXml, setLanguage, languageOf, dir };
 }

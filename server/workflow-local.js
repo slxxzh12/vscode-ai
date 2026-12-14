@@ -20,7 +20,7 @@ export function localWorkflowDirs(baseDir) {
   ];
 }
 
-export function readLocalWorkflows(dirs = [], logger = null) {
+export function readLocalWorkflows(dirs = [], logger = null, options = {}) {
   const out = [];
   const seen = new Set();
   for (const dir of Array.isArray(dirs) ? dirs : []) {
@@ -28,7 +28,7 @@ export function readLocalWorkflows(dirs = [], logger = null) {
     let st = null;
     try { st = fs.statSync(dir); } catch { continue; }
     if (!st.isDirectory()) continue;
-    for (const w of readWorkflowsDir(dir, logger)) {
+    for (const w of readWorkflowsDir(dir, logger, options)) {
       const key = String(w.label || w.id).trim();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -38,8 +38,8 @@ export function readLocalWorkflows(dirs = [], logger = null) {
   return out;
 }
 
-export function mergeLocalWorkflows(base = [], dirs = [], logger = null) {
-  const local = readLocalWorkflows(dirs, logger);
+export function mergeLocalWorkflows(base = [], dirs = [], logger = null, options = {}) {
+  const local = readLocalWorkflows(dirs, logger, options);
   if (!local.length) return base;
   return preferLocalFirst(sortWorkflows(mergeWorkflowList(base, local)), local);
 }

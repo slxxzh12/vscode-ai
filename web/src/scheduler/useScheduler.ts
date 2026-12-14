@@ -54,6 +54,7 @@ export function useScheduler(terminal?: TerminalLike) {
       q.set('page', String(state.taskPage));
       q.set('pageSize', String(state.taskPageSize));
       q.set('filter', state.taskFilter);
+      q.set('source', 'timer');
       const d = await api('GET', `/api/scheduler/tasks?${q}`);
       state.tasks = d.tasks || [];
       state.taskTotal = typeof d.total === 'number' ? d.total : state.tasks.length;

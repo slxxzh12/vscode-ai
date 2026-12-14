@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
-import { pickDeepestByOffset, containsOffset } from './pickByOffset';
+import { pickDeepestByOffset, pickNearestByOffset, containsOffset, sourceRangeFromSelection } from './pickByOffset';
 
 function root(html: string): HTMLElement {
   const el = document.createElement('div');
@@ -36,5 +36,50 @@ describe('source offset sync', () => {
   it('忽略非法偏移属性', () => {
     const el = root('<p data-src-from="x" data-src-to="y">a</p>');
     expect(pickDeepestByOffset(el, 1)).toBeNull();
+  });
+
+  it('pickNearestByOffset 在空白间隙取紧随其后的块，末尾取最后一块', () => {
+    const el = root(
+      '<p data-src-from="0" data-src-to="5">a</p>' +
+        '<p data-src-from="10" data-src-to="15">b</p>',
+    );
+    expect(pickNearestByOffset(el, 7)?.textContent).toBe('b');
+    expect(pickNearestByOffset(el, 15)?.textContent).toBe('b');
+  });
+
+  it('sourceRangeFromSelection 把预览文本选区映射为源码范围', () => {
+    const el = root(
+      '<p data-src-from="0" data-src-to="6">hello</p>' +
+        '<p data-src-from="6" data-src-to="12">world</p>',
+    );
+    document.body.appendChild(el);
+    const r = document.createRange();
+    r.setStart(el.children[0].firstChild!, 1);
+    r.setEnd(el.children[1].firstChild!, 3);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    const mapped = sourceRangeFromSelection(el, sel);
+    expect(mapped).not.toBeNull();
+    expect(mapped!.from).toBe(0);
+    expect(mapped!.to).toBe(12);
+    expect(mapped!.el).toBe(el.children[0]);
+    sel.removeAllRanges();
+    el.remove();
+  });
+
+  it('sourceRangeFromSelection 单块部分选中也返回整块范围', () => {
+    const el = root('<p data-src-from="2" data-src-to="9">hello</p>');
+    document.body.appendChild(el);
+    const r = document.createRange();
+    r.setStart(el.children[0].firstChild!, 1);
+    r.setEnd(el.children[0].firstChild!, 3);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    const mapped = sourceRangeFromSelection(el, sel);
+    expect(mapped).toMatchObject({ from: 2, to: 9 });
+    sel.removeAllRanges();
+    el.remove();
   });
 });

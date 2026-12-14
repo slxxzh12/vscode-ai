@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SchedulerStore } from '../scheduler/store.js';
 import { createConsumer } from '../scheduler/queue/consumer.js';
+import { createAiWorkflow } from '../scheduler/ai-workflow.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'qcons-')); }
 
@@ -98,4 +99,112 @@ test('AI 命令通过回调回写最终状态与结果', async () => {
   assert.equal(callbackStatus, 1);
   assert.ok(callbackResult.includes('ai report'));
   assert.equal(completed, null);
+});
+
+test('一次性 AI 任务：执行数据库记录的临时工作流目录（不扫描）', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const wf = createAiWorkflow({ dataDir: path.dirname(store.dir), prompt: '写一段说明' });
+  const task = store.createTask({
+    name: 'once-ai', type: 'ai',
+    ai: { source: 'prompt', prompt: '写一段说明', workflowDir: wf.dir },
+    once: true, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  let completed = null;
+  const queue = {
+    claim: async () => ({ jobId: 'j9', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed = { id, ...r }; },
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'j9', status: 3, result: null }),
+  };
+  const specs = [];
+  const runner = {
+    run: async ({ spec }) => { specs.push(spec); return { exitCode: 0, timedOut: false, durationMs: 2, stdout: '' }; },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(specs.length, 1);
+  assert.equal(specs[0].bin, process.execPath);
+  assert.ok(String(specs[0].args[0]).endsWith('run-workflow-steps.mjs'));
+  assert.ok(specs[0].args.includes(`--dir=${path.dirname(wf.dir)}`));
+  assert.ok(specs[0].args.includes(`--workflow=${path.basename(wf.dir)}`));
+  assert.equal(specs[0].env.DEVFLOW_CODEGEN_AGENT, 'opencode');
+  assert.ok(fs.existsSync(path.join(wf.dir, '100_提示词.md')), '工作流文件应保留');
+  assert.equal(completed.status, 1);
+});
+
+test('一次性任务把最近一次 session 绑定回衍生它的定时任务', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const timer = store.createTask({
+    name: 'timer', type: 'ai', ai: { source: 'prompt', prompt: 'p' },
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const task = store.createTask({
+    name: 'one', type: 'ai', ai: { source: 'prompt', prompt: 'p' }, once: true, timerTaskId: timer.id,
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  const queue = {
+    claim: async () => ({ jobId: 'jb', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async () => {},
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jb', status: 3, result: null }),
+  };
+  const runner = {
+    run: async ({ onData }) => { onData?.('{"type":"text","sessionID":"ses_bound"}\n'); return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' }; },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(store.getTask(timer.id).lastSessionId, 'ses_bound');
+});
+
+test('定时任务一次性副本：先跑引导词，再按编号从前到后、用 sessionId 续跑提示词', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const wfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wfg-'));
+  fs.writeFileSync(path.join(wfDir, '100_a.md'), 'a');
+  fs.writeFileSync(path.join(wfDir, '200_b.md'), 'b');
+  const task = store.createTask({
+    name: 't', type: 'ai',
+    ai: { source: 'prompt', prompt: '引导内容', workflowDir: wfDir, guide: true },
+    once: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  const queue = {
+    claim: async () => ({ jobId: 'jg', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async () => {},
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jg', status: 3, result: null }),
+  };
+  const specs = [];
+  const runner = {
+    run: async ({ spec, onData }) => {
+      specs.push(spec);
+      if (specs.length === 1) onData?.('{"type":"text","sessionID":"ses_g"}\n');
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+    },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(specs.length, 2, '先引导词再工作流');
+  assert.ok(specs[0].args.includes('--file'), '第一步是引导词');
+  assert.ok(String(specs[1].args[0]).endsWith('run-workflow-steps.mjs'));
+  assert.ok(specs[1].args.includes('--session=ses_g'), '按引导得到的 sessionId 续跑');
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
-import { t } from '../i18n';
+import { t, locale } from '../i18n';
 import type { Workflow } from '../workflowModel';
 import WorkflowPreviewTab from './WorkflowPreviewTab.vue';
 import WorkflowFilesTab from './WorkflowFilesTab.vue';
@@ -206,6 +206,28 @@ async function openPromptsDir() {
   }
 }
 
+async function onLanguageChange(e: Event) {
+  const language = (e.target as HTMLSelectElement).value;
+  if (!currentId.value) return;
+  msg.value = '';
+  try {
+    const res = await fetch('/api/workflows-language', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workflowId: currentId.value, language, local: true, ...sessionParams() }),
+    });
+    const j: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || j.message || `HTTP ${res.status}`);
+    if (Array.isArray(j.workflows)) model.value = JSON.parse(JSON.stringify(j.workflows));
+    reloadToken.value += 1;
+    emit('saved');
+    msg.value = t('wfe.language_saved');
+  } catch (e: any) {
+    msg.value = t('wfe.failed', { msg: String(e?.message || e) });
+    await refreshModel();
+  }
+}
+
 function close() { emit('close'); }
 function toggleDir() { dirOpen.value = !dirOpen.value; }
 function onDirDeleted() { void refreshFromFiles(); }
@@ -258,6 +280,15 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
           </div>
           <template v-else>
             <div class="wepathbar">
+              <div class="welangrow">
+                <span class="wepathlabel">{{ $t('wfe.language') }}</span>
+                <select class="welangsel" :value="current?.language || ''" :disabled="!current" @change="onLanguageChange">
+                  <option value="">{{ $t('wfe.language_default') }} ({{ locale }})</option>
+                  <option value="zh-CN">{{ $t('wfe.language_zh') }}</option>
+                  <option value="en">{{ $t('wfe.language_en') }}</option>
+                </select>
+                <span class="wepathhint">{{ $t('wfe.language_hint') }}</span>
+              </div>
               <div class="wepathlabel">{{ $t('wfe.prompts_dir') }}</div>
               <button v-if="promptsDir" class="wepath" :title="$t('wfe.open_dir_hint')" @click="openPromptsDir">{{ promptsDir }}</button>
               <span v-else class="wepath empty">{{ promptsLoading ? $t('wfe.loading') : $t('wfe.prompts_dir_empty') }}</span>
@@ -319,6 +350,9 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
 .wedirx:hover { color: var(--tx1); }
 .wepathbar { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
 .wepathlabel { font-size: 11px; text-transform: uppercase; color: var(--ac2); }
+.welangrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.welangsel { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; font-size: 12px; font-family: inherit; }
+.welangsel:disabled { opacity: .5; }
 .wepath { align-self: flex-start; max-width: 100%; background: none; border: none; padding: 0; color: var(--ac2); font: 12px ui-monospace, Consolas, monospace; text-align: left; word-break: break-all; cursor: pointer; }
 .wepath:hover { text-decoration: underline; }
 .wepath.empty { color: var(--tx6); cursor: default; }
