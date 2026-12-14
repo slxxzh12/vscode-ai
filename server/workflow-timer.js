@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { readWorkflowsDir } from './workflow-store.js';
 import { parseTitleMarkers } from './scheduler/trace-id.js';
 
@@ -73,7 +75,14 @@ export function readTimerWorkflows(dir, logger = null, { markedOnly = false } = 
   const list = readWorkflowsDir(dir, logger).map((w) => {
     const label = w.label || w.id || '';
     const { traceId, timerAt } = parseTitleMarkers(label);
-    return { ...w, traceId, timerAt, interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label) };
+    const bundledScripts = [];
+    try {
+      const wfDir = path.join(dir, w.id);
+      for (const f of fs.readdirSync(wfDir)) {
+        if (!/\.md$/i.test(f) && /\.(js|mjs|cjs)$/i.test(f)) bundledScripts.push(path.join(wfDir, f));
+      }
+    } catch { /* ignore */ }
+    return { ...w, traceId, timerAt, bundledScripts, interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label) };
   });
   return markedOnly ? list.filter((w) => w.timerAt != null || w.interval || w.daily || w.weekly || w.monthly) : list;
 }
