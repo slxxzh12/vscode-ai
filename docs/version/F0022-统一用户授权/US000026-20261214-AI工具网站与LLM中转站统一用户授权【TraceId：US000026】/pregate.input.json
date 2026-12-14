@@ -1,0 +1,48 @@
+{
+  "requiredSkills": [
+    "doc_write_plan",
+    "plan-design-review"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-14T17:05:07",
+      "evidence": "337a1704577931855eb7037907e12c02eac0791e19fadaadf2c1c947022b01e3",
+      "note": "需求设计通过：背景/范围(含不做)/约束/成功标准/已确认决策(employeeId、两处通用、立即重发、合并页、明文secret、不含remote-users) 齐备；0 未决问题"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-14T17:05:07",
+      "evidence": "a86ac654beb7b65e71f91246ccf44cbd286737ea71bfa00cbbf40467eb414f90",
+      "note": "方案文档齐全：方案设计.md、验收清单.md、api.yaml、安全设计.md、UI设计.md；含 Mermaid 流程/时序；验收与设计一一对应；0 缺项"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-14T17:05:07",
+      "evidence": "1c473d91ba158c830c0cd73a1f4b1324dc6a5da8e3806ed589bbd84bfe4e50f9",
+      "note": "CEO review：价值与范围清晰、方案 A 当选并记录取舍；补充/修正 must-fix：下线重复管理端点、exp 合并规则、迁移签发范围、清空旧密钥；0 blocking/must-fix 遗留"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-14T17:05:07",
+      "evidence": "0cac12912d61f9cd1a2d34faf578938ac99d7ce52ea42ca3bd46d7ce32b15c46",
+      "note": "Eng review：统一 auth 模块/缓存/迁移幂等/边界错误码/测试与发布路径可执行；0 blocking/must-fix 遗留"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-14T17:05:07",
+      "evidence": "2fcd44cc551de183dc4a2592a7b151ce602ff88aeb905b6325a39ea5a3951c95",
+      "note": "Design review：用户授权页布局/Element Plus 组件/状态/交互/响应式/可访问性/i18n 齐全；0 blocking/must-fix 遗留"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}
