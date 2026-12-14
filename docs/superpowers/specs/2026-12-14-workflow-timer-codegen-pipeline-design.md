@@ -153,8 +153,8 @@ POST /api/pipeline/run {id, us, head}     ← 服务端“加任务 API”
 
 - `GET/POST /api/pipeline/config` — `autoDev/autoMerge/baseBranch/agent/workflow/deliveryFrom/gateCheck`。
 - `GET /api/pipeline/state` — 新 state store，字段同上。
-- `GET /api/pipeline/watch` — 反映 `200` 任务状态：`{running:<task.enabled>, lastScanAt, pending, solutionDir, error}`（无服务端 `setInterval`）。
-- `POST /api/pipeline/watch {enabled}` — 开/关该仓 `200` 检查任务（`syncCheckTask` 改 `shell,noAi`）。
+- `GET /api/pipeline/watch` — 反映该仓监控状态：`{running:<config.watch && config.autoDev>, lastScanAt, pending, solutionDir, error}`（无服务端 `setInterval`）。
+- `POST /api/pipeline/watch {enabled}` — 开/关该仓 `config.watch`（全局 `200` 检查任务常驻，脚本按各仓 `config.watch` 过滤）。
 - `POST /api/pipeline/retry {us}` — 置 pending + 入队。
 - `GET /api/pipeline/logs?jobId&us&file` — 读 `codegen` 作业日志。
 - `GET/POST /api/pipeline/pipelines*`、`/active`、`/defaults`、`/code-repo/fetch` — 保留。
