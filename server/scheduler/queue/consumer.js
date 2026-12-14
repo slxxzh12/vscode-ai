@@ -111,7 +111,7 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
-  aiBin = 'opencode', opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null,
+  aiBin = 'opencode', opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null,
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
   const loops = new Map();
@@ -282,6 +282,24 @@ export function createConsumer({
               reason: aiRes.timedOut ? 'timeout' : (aiRes.exitCode === 0 ? 'success' : 'failed'),
             };
           }
+        }
+      } else if (task.type === 'codegen') {
+        if (typeof runCodegen !== 'function') {
+          status = S.FAILED;
+          result = { exitCode: null, error: 'no-codegen', durationMs: now() - startedAt, reason: 'failed' };
+        } else {
+          const r = await runCodegen({
+            task, job, run, ctx, runner, aiBin, opencodeDataDir,
+            logPath, deadline, remaining, now, logger,
+          });
+          status = r && r.ok ? S.SUCCESS : S.FAILED;
+          result = {
+            exitCode: r && r.ok ? 0 : 1,
+            error: (r && r.error) || null,
+            durationMs: now() - startedAt,
+            reason: r && r.ok ? 'success' : 'failed',
+            ...((r && r.result) || {}),
+          };
         }
       } else {
         let prompt = null;
