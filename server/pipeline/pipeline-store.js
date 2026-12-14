@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createUsConfigStore } from './us-config.js';
-import { createUsStateStore } from './us-state.js';
 import { t } from '../i18n.js';
 
 // 多流水线（多代码仓）注册表：列表 + 活动流水线，配置文件 <dir>/pipelines.json。
@@ -26,18 +25,11 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
   }
 
   const configStores = new Map();
-  const stateStores = new Map();
   function configStore(id) {
     const p = storePaths(id).config;
     const key = p || id;
     if (!configStores.has(key)) configStores.set(key, createUsConfigStore({ file: p, logger }));
     return configStores.get(key);
-  }
-  function stateStore(id) {
-    const p = storePaths(id).state;
-    const key = p || id;
-    if (!stateStores.has(key)) stateStores.set(key, createUsStateStore({ file: p, logger }));
-    return stateStores.get(key);
   }
 
   function normalizeEntry(v) {
@@ -142,5 +134,5 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     return data.activeId;
   }
 
-  return { read, write, list, get, findByDir, active, add, update, remove, setActive, configStore, stateStore };
+  return { read, write, list, get, findByDir, active, add, update, remove, setActive, configStore };
 }
