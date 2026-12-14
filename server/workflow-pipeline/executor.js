@@ -88,7 +88,7 @@ export function createCodegenExecutor({
       args: [
         script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码',
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`, `--context=${ctxText}`,
-        ...(c.agent ? [`--agent=${c.agent}`] : []),
+        ...(c.agent ? [`--agent-args=run --agent ${c.agent} {prompt}`] : []),
       ],
       cwd: codeDir,
     };

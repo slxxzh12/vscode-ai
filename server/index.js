@@ -557,7 +557,7 @@ function buildWorkspace({ paths, port }) {
   };
   const runCodegen = createCodegenExecutor({
     appDir: path.join(__dirname, '..'),
-    workflowsDir: paths.workflowsDir,
+    workflowsDir: paths.workflowsTimerDir,
     stateFor: wpStateFor,
     resolveBranchUser,
     logger: log,
@@ -979,7 +979,7 @@ function buildWorkspace({ paths, port }) {
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
   // 启动默认加载：把 workflows_timer 里带【Every：…】的周期工作流同步成调度周期任务（不碰代码流水线）
   try {
-    const syncTimer = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log });
+    const syncTimer = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log, port });
     if (syncTimer && (syncTimer.created || syncTimer.updated)) log.info(`timer workflows synced: +${syncTimer.created} ~${syncTimer.updated} skip ${syncTimer.skipped}`);
     scheduler.engine?.refreshAll?.();
   } catch (e) { log.warn?.('sync timer workflows failed', (e && e.message) || e); }
@@ -1045,7 +1045,7 @@ function buildWorkspace({ paths, port }) {
     registry: pipelineRegistry,
     scheduler,
     stateFor: wpStateFor,
-    workflowsDir: paths.workflowsDir,
+    workflowsDir: paths.workflowsTimerDir,
     resolveBranchUser,
     logger: log,
   });

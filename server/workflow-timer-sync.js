@@ -3,7 +3,7 @@ import { readTimerWorkflows, timerWorkflowToTask, timerWorkflowTaskId } from './
 // 把 workflows_timer 里带【Every：…】的周期工作流同步成调度器的周期 AI 任务：
 // - 用稳定 task id（按工作流 id 哈希）；不存在则建、存在则刷新提示词/周期（保留用户启停）。
 // 只处理周期；一次性 Timer 暂不在此接线。失败不应影响启动（调用方需 try/catch）。
-export function syncTimerWorkflowTasks({ dir, store, logger = console } = {}) {
+export function syncTimerWorkflowTasks({ dir, store, logger = console, port = '' } = {}) {
   if (!dir || !store) return { created: 0, updated: 0, skipped: 0 };
   let created = 0;
   let updated = 0;
@@ -21,7 +21,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console } = {}) {
       const input = {
         name: wf.label || wf.id || 'timer check',
         enabled: true, type: 'shell', noAi: true,
-        command: `"${process.execPath}" "${script}"`,
+        command: `"${process.execPath}" "${script}"${port ? ` --port=${port}` : ''}`,
         schedule, uniqueKey: 'wftimer:' + wf.id,
       };
       const existing = store.getTask(id);
