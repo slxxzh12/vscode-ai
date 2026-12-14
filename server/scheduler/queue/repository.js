@@ -144,6 +144,15 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return r.changes;
   }
 
+  // 按作业自带的 cleanTime 清理：只删已结束（成功/失败）且到期（cleanTime<now）的作业。
+  async function deleteExpiredByCleanTime({ topic, now }) {
+    const r = await driver.run(
+      'DELETE FROM t_sched_job WHERE topic=? AND status IN (1,2) AND cleanTime IS NOT NULL AND cleanTime>0 AND cleanTime<?',
+      [topic, Number(now)],
+    );
+    return r.changes;
+  }
+
   async function countFinished({ topic, before }) {
     const rows = await driver.query(
       'SELECT COUNT(*) AS n FROM t_sched_job WHERE topic=? AND status IN (1,2) AND lastUpdateTime<?',
@@ -313,7 +322,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
     periodStats, reclassify, backfillCategories,
-    deleteFinished, deleteExpired, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
+    deleteFinished, deleteExpired, deleteExpiredByCleanTime, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
     markStaleWorkers, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,

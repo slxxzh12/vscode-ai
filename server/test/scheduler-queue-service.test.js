@@ -92,6 +92,40 @@ test('traceId 默认取标题 【...】 编号，取不到回退 UUID', async ()
   await driver.close();
 });
 
+test('入队写入 cleanTime：秒级 +1h、分钟级 +1天、小时级 +30天、天级 +90天', async () => {
+  const { svc, driver } = await setup();
+  const sec = (await svc.enqueueTask({ ...task, id: 's1', schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } } })).job;
+  assert.equal(sec.cleanTime, 1000 + 3600000);
+  const min = (await svc.enqueueTask({ ...task, id: 'm1', schedule: { mode: 'interval', interval: { every: 1, unit: 'minute' } } })).job;
+  assert.equal(min.cleanTime, 1000 + 86400000);
+  const hour = (await svc.enqueueTask({ ...task, id: 'h1' })).job; // 基准 task 是每 1 小时
+  assert.equal(hour.cleanTime, 1000 + 30 * 86400000);
+  const day = (await svc.enqueueTask({ ...task, id: 'd1', schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } } })).job;
+  assert.equal(day.cleanTime, 1000 + 90 * 86400000);
+  const daily = (await svc.enqueueTask({ ...task, id: 'dl1', schedule: { mode: 'daily', daily: { at: '09:00', weekdays: [] } } })).job;
+  assert.equal(daily.cleanTime, 1000 + 90 * 86400000);
+  // 未结束的不清理
+  assert.equal(await svc.cleanupByCleanTime({ at: 1000 + 4000000 }), 0);
+  // 结束后到点才清理
+  await svc.complete(sec.jobId, { status: 1, runtime: 1, workIP: 'w', result: {} });
+  assert.ok((await svc.cleanupByCleanTime({ at: 1000 + 3600000 + 1 })) >= 1);
+  assert.ok(await svc.get(hour.jobId));
+  await driver.close();
+});
+
+test('快照保留 shell.noAi 与 codegen 配置（消费端据此跳过 AI / 执行代码生成）', async () => {
+  const { svc, driver } = await setup();
+  const shellNoAi = (await svc.enqueueTask({ ...task, noAi: true })).job;
+  assert.equal(JSON.parse(shellNoAi.paramStr).task.noAi, true);
+  const codegen = { us: 'US1', docsDir: 'D:/docs', codeDir: 'D:/code', base: 'master', autoMerge: true };
+  const cgJob = (await svc.enqueueTask({ ...task, id: 'cg1', type: 'codegen', codegen })).job;
+  assert.deepEqual(JSON.parse(cgJob.paramStr).task.codegen, codegen);
+  const aiSnap = JSON.parse((await svc.enqueueTask({ ...task, id: 'ai1', type: 'ai', ai: { source: 'prompt', prompt: 'x' } })).job.paramStr);
+  assert.equal(aiSnap.task.noAi, undefined);
+  assert.equal(aiSnap.task.codegen, undefined);
+  await driver.close();
+});
+
 test('同一 traceId 的 AI 任务入队时续接上次 session', async () => {
   const { svc, driver } = await setup();
   const aiTask = { ...task, id: 'ai1', type: 'ai', name: '任务【T-9】', ai: { source: 'prompt', prompt: 'x' } };

@@ -5,21 +5,66 @@ import os from 'node:os';
 import path from 'node:path';
 import { syncTimerWorkflowTasks } from '../workflow-timer-sync.js';
 
-test('带 bundled .js 的 Every 工作流 → shell,noAi 任务', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
-  const wf = path.join(root, '200_检查【Every：15s】');
-  fs.mkdirSync(wf, { recursive: true });
-  fs.writeFileSync(path.join(wf, '100_检查.md'), 'check');
-  fs.writeFileSync(path.join(wf, '100_检查.js'), 'console.log(1)');
-  const created = {};
-  const store = {
-    getTask: () => null,
-    ensureTask: (id, input) => { created[id] = input; return {}; },
-    updateTask: () => {},
+function memStore() {
+  const tasks = new Map();
+  return {
+    tasks,
+    getTask: (id) => tasks.get(id) || null,
+    ensureTask: (id, input) => {
+      if (tasks.has(id)) return { task: tasks.get(id), created: false };
+      const t = { id, ...input };
+      tasks.set(id, t);
+      return { task: t, created: true };
+    },
+    updateTask: (id, patch) => { const t = { ...tasks.get(id), ...patch }; tasks.set(id, t); return { task: t }; },
+    listTasks: () => [...tasks.values()],
+    deleteTask: (id) => { const t = tasks.get(id); tasks.delete(id); return { ok: true, task: t }; },
   };
-  syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
-  const t = Object.values(created)[0];
+}
+
+function mkWorkflow(root, name, js = 'check.js') {
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '100_检查.md'), 'check');
+  if (js) fs.writeFileSync(path.join(dir, js), 'console.log(1)');
+  return dir;
+}
+
+test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重扫不重复更新', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
+  mkWorkflow(root, '200_检查【Every：15s】');
+  const store = memStore();
+  const r1 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(r1.created, 1);
+  const t = store.listTasks()[0];
   assert.equal(t.type, 'shell');
   assert.equal(t.noAi, true);
-  assert.match(t.command, /100_检查\.js/);
+  assert.match(t.command, /check\.js/);
+  // Windows 经 powershell -Command 执行，带引号的可执行路径必须以 `&` 调用运算符开头，
+  // 否则路径含中文/全角字符时会被解析成裸字符串而报 ParserError。
+  if (process.platform === 'win32') assert.match(t.command, /^& "/);
+  // 同一内容再次重扫：不应被算作“更新”（避免定期重扫反复触发引擎重排期）。
+  const r2 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(r2.created, 0);
+  assert.equal(r2.updated, 0);
+});
+
+test('removeMissing：工作流消失则对应定时任务删除，其余保留、非本模块任务不动', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
+  const dirA = mkWorkflow(root, '200_甲【Every：15s】');
+  mkWorkflow(root, '400_乙【Every：1m】');
+  const store = memStore();
+  // 一条非本模块管理的任务，删除时必须保留。
+  store.ensureTask('manual_1', { name: 'manual', uniqueKey: 'user:manual' });
+  syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(store.listTasks().length, 3);
+
+  fs.rmSync(dirA, { recursive: true, force: true });
+  const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, removeMissing: true });
+  assert.equal(r.removed, 1);
+  assert.equal(store.listTasks().length, 2);
+  const keys = store.listTasks().map((x) => x.uniqueKey);
+  assert.ok(keys.some((k) => k === 'wftimer:400_乙【Every：1m】'));
+  assert.ok(keys.some((k) => k === 'user:manual'));
+  assert.ok(!keys.some((k) => k === 'wftimer:200_甲【Every：15s】'));
 });

@@ -977,12 +977,23 @@ function buildWorkspace({ paths, port }) {
     },
   });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
-  // 启动默认加载：把 workflows_timer 里带【Every：…】的周期工作流同步成调度周期任务（不碰代码流水线）
-  try {
-    const syncTimer = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log, port });
-    if (syncTimer && (syncTimer.created || syncTimer.updated)) log.info(`timer workflows synced: +${syncTimer.created} ~${syncTimer.updated} skip ${syncTimer.skipped}`);
-    scheduler.engine?.refreshAll?.();
-  } catch (e) { log.warn?.('sync timer workflows failed', (e && e.message) || e); }
+  // 定时任务来源：workflows_timer 里的【Every/Daily/Weekly/Monthly】工作流 → 调度任务定义。
+  // 启动先同步一次，之后定期重扫：新增/更新/删除（工作流被删则对应定时任务也消失）。
+  // 这里只维护「任务定义」，到点由调度引擎把作业加入任务队列执行，不在此直接跑工作流。
+  const resyncTimerWorkflowTasks = (force = false) => {
+    try {
+      const r = syncTimerWorkflowTasks({ dir: paths.workflowsTimerDir, store: scheduler.store, logger: log, port, removeMissing: true });
+      const changed = !!(r && (r.created || r.updated || r.removed));
+      if (changed) {
+        log.info(`timer workflows resynced: +${r.created} ~${r.updated} -${r.removed} skip ${r.skipped}`);
+        broadcastSched(SchedulerS2C.SCHED_TASKS_CHANGED, { reason: 'timer-resync' });
+      }
+      // 仅在真变化或启动时重排期，避免周期重扫反复重置 nextAt 打乱节奏。
+      if (changed || force) scheduler.engine?.refreshAll?.();
+    } catch (e) { log.warn?.('resync timer workflows failed', (e && e.message) || e); }
+  };
+  resyncTimerWorkflowTasks(true);
+  setInterval(() => resyncTimerWorkflowTasks(false), 30 * 1000).unref?.();
   // 任务队列「继续会话」：按作业记录的 agent 会话 ID 恢复/新建会话，并注入续会话命令。
   async function resumeJobSession(jobId) {
     const job = await scheduler.queue.getJob(jobId);

@@ -1,16 +1,30 @@
 import { readTimerWorkflows, timerWorkflowToTask, timerWorkflowTaskId } from './workflow-timer.js';
 
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 // 把 workflows_timer 里带【Every：…】的周期工作流同步成调度器的周期 AI 任务：
 // - 用稳定 task id（按工作流 id 哈希）；不存在则建、存在则刷新提示词/周期（保留用户启停）。
 // 只处理周期；一次性 Timer 暂不在此接线。失败不应影响启动（调用方需 try/catch）。
-export function syncTimerWorkflowTasks({ dir, store, logger = console, port = '' } = {}) {
-  if (!dir || !store) return { created: 0, updated: 0, skipped: 0 };
+// removeMissing=true 时，把「当前 workflows_timer 里已不存在」的定时任务定义从调度器里删掉
+// （按 uniqueKey 前缀 wftimer: 识别，只删本模块管理的任务，不碰用户自建任务）。
+// 这里只同步「任务定义」，作业仍由调度引擎按周期入队；本函数不直接执行任何任务。
+export function syncTimerWorkflowTasks({ dir, store, logger = console, port = '', removeMissing = false } = {}) {
+  if (!dir || !store) return { created: 0, updated: 0, skipped: 0, removed: 0 };
   let created = 0;
   let updated = 0;
   let skipped = 0;
+  let removed = 0;
   let list = [];
-  try { list = readTimerWorkflows(dir, logger); } catch (e) { logger?.warn?.('timer workflow read failed', (e && e.message) || e); return { created, updated, skipped }; }
+  try {
+    list = readTimerWorkflows(dir, logger);
+  } catch (e) {
+    // 读取失败时绝不做删除（避免一时读不到就清空所有定时任务）。
+    logger?.warn?.('timer workflow read failed', (e && e.message) || e);
+    return { created, updated, skipped, removed };
+  }
+  const seen = new Set();
   for (const wf of list) {
+    const key = 'wftimer:' + wf.id;
     // 带随附脚本的周期检查工作流：直接跑脚本（不喂 AI）。
     const script = Array.isArray(wf.bundledScripts) && wf.bundledScripts[0];
     if (script && (wf.interval || wf.daily || wf.weekly || wf.monthly)) {
@@ -18,39 +32,63 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       const schedule = wf.interval
         ? { mode: 'interval', interval: { every: wf.interval.every, unit: wf.interval.unit } }
         : { mode: 'daily', daily: { at: (wf.daily || wf.weekly || wf.monthly).at, weekdays: (wf.weekly && wf.weekly.weekdays) || [] } };
+      // Windows 下 shell 任务经 `powershell -Command` 执行：命令若以带引号的可执行路径开头，
+      // 缺少调用运算符 `&` 会被解析成裸字符串表达式（ParserError UnexpectedToken）。
+      // 路径含中文/全角字符（如工作流目录名）时更必现，故统一加 `&`；POSIX 的 sh 不能用。
+      const quoted = `"${process.execPath}" "${script}"${port ? ` --port=${port}` : ''}`;
       const input = {
         name: wf.label || wf.id || 'timer check',
         enabled: true, type: 'shell', noAi: true,
-        command: `"${process.execPath}" "${script}"${port ? ` --port=${port}` : ''}`,
-        schedule, uniqueKey: 'wftimer:' + wf.id,
+        command: process.platform === 'win32' ? `& ${quoted}` : quoted,
+        schedule, uniqueKey: key,
       };
+      seen.add(key);
       const existing = store.getTask(id);
       if (!existing) {
         const r = store.ensureTask(id, input);
         if (r && !r.error) created += 1;
         else logger?.warn?.('timer check task create failed', (r && r.error) || 'unknown');
       } else {
-        store.updateTask(id, { name: input.name, type: 'shell', noAi: true, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey });
-        updated += 1;
+        // 仅在有实际变化时写库：避免「定期重扫」每次都改任务导致引擎反复重排期、打乱周期节奏。
+        const changed = existing.name !== input.name || existing.type !== 'shell' || existing.noAi !== true
+          || existing.command !== input.command || !sameJson(existing.schedule, input.schedule) || existing.uniqueKey !== input.uniqueKey;
+        if (changed) {
+          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey });
+          updated += 1;
+        }
       }
       continue;
     }
     const m = timerWorkflowToTask(wf);
     if (!m) { skipped += 1; continue; }
+    seen.add(key);
     const existing = store.getTask(m.id);
     if (!existing) {
       const r = store.ensureTask(m.id, m.input);
       if (r && !r.error) created += 1;
       else logger?.warn?.('timer workflow task create failed', (r && r.error) || 'unknown');
     } else {
-      store.updateTask(m.id, {
-        name: m.input.name,
-        ai: m.input.ai,
-        schedule: m.input.schedule,
-        uniqueKey: m.input.uniqueKey,
-      });
-      updated += 1;
+      const changed = existing.name !== m.input.name || !sameJson(existing.ai, m.input.ai)
+        || !sameJson(existing.schedule, m.input.schedule) || existing.uniqueKey !== m.input.uniqueKey;
+      if (changed) {
+        store.updateTask(m.id, {
+          name: m.input.name,
+          ai: m.input.ai,
+          schedule: m.input.schedule,
+          uniqueKey: m.input.uniqueKey,
+        });
+        updated += 1;
+      }
     }
   }
-  return { created, updated, skipped };
+  if (removeMissing) {
+    const tasks = typeof store.listTasks === 'function' ? store.listTasks() : [];
+    for (const tk of tasks) {
+      const uk = String(tk.uniqueKey || '');
+      if (!uk.startsWith('wftimer:') || seen.has(uk)) continue;
+      const r = store.deleteTask(tk.id);
+      if (r && !r.error) removed += 1;
+    }
+  }
+  return { created, updated, skipped, removed };
 }

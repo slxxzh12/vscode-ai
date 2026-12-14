@@ -11,12 +11,33 @@ function maxRunFor(task) {
   return clampMaxRun(task.maxRunMilliSecond);
 }
 
+// 任务清理窗口（按调度粒度）：秒级(S级) +1 小时；分钟级 +1 天；天级及以上(每天/每周/每月、Every:Nd) +90 天；其它 +30 天。
+const CLEAN_HOUR_MS = 60 * 60 * 1000;
+const CLEAN_DAY_MS = 24 * 60 * 60 * 1000;
+export function cleanWindowMs(task) {
+  const sch = task && task.schedule;
+  if (!sch) return 30 * CLEAN_DAY_MS;
+  if (sch.mode === 'interval' && sch.interval) {
+    const unit = String(sch.interval.unit || '');
+    if (unit === 'second') return CLEAN_HOUR_MS;
+    if (unit === 'minute') return CLEAN_DAY_MS;
+    if (unit === 'day') return 90 * CLEAN_DAY_MS;
+    return 30 * CLEAN_DAY_MS; // hour 及其它
+  }
+  // daily/weekly/monthly 等按天/周/月的调度
+  return 90 * CLEAN_DAY_MS;
+}
+
 export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
   return {
     task: {
       id: task.id, name: task.name, type: task.type, enabled: task.enabled !== false,
       projectId: task.projectId || null, cwd: task.cwd || null, runCwd: task.runCwd || null, filePath: task.filePath || null,
       command: task.command, ai: task.ai,
+      // 消费端按快照执行：shell 的 noAi 决定是否把 stdout 再喂给 AI，
+      // codegen 携带单 US 执行所需的 us/docsDir/codeDir 等，二者都必须进快照，否则会丢。
+      noAi: task.type === 'shell' ? task.noAi === true : undefined,
+      codegen: task.type === 'codegen' ? { ...(task.codegen || {}) } : undefined,
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
       uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
@@ -97,6 +118,8 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       lastUpdateTime: at,
       createMachineId: createMachineId || null,
       onlyLocal: task.onlyLocal ? 1 : 0,
+      // 到期清理时间（点）：到点且已结束的作业会被清理，避免大量历史作业拖累调度。
+      cleanTime: at + cleanWindowMs(effectiveTask),
     };
     const r = await repo.insertJob(job);
     if (r.error) return { error: r.error };
@@ -178,6 +201,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       lastUpdateTime: at,
       startTime: at,
       category: classify(at),
+      cleanTime: at + 30 * CLEAN_DAY_MS,
       createMachineId: job.createMachineId || null,
       onlyLocal: 0,
     };
@@ -249,6 +273,11 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   async function cleanupExpired({ before }) {
     return repo.deleteExpired({ topic, before });
+  }
+
+  // 按每条作业自带的 cleanTime 清理：到点且状态为已结束（成功/失败）的作业删除。
+  async function cleanupByCleanTime({ at } = {}) {
+    return repo.deleteExpiredByCleanTime({ topic, now: at == null ? now() : at });
   }
 
   async function setJobPriority(jobId, weight) {
@@ -341,6 +370,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, complete,
     retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, failRunningByWorker, recoverRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
+    cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,
     setPartitionCount, rehash, applyCallback, recordPrompt, getLatestPrompt, getPromptByHash, listPrompts, deleteTaskPrompts,
     getJob: (id) => repo.getJob(id),

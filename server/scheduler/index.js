@@ -82,14 +82,23 @@ export function createScheduler({
     }
 
     if (role !== 'master') return;
+    // 按每条作业自带的 cleanTime 清理：到点（S级秒级任务 +1h、其它 +30d）且已结束的作业删除，
+    // 避免历史作业过多拖累调度。每小时扫描一次。
+    try {
+      const deleted = await queue.cleanupByCleanTime({ at });
+      if (deleted) logger?.info?.(`scheduler expired jobs cleaned ${deleted} (cleanTime)`);
+    } catch (e) {
+      logger?.warn?.('cleanup expired jobs failed', (e && e.message) || e);
+    }
+    // 兼容历史作业（无 cleanTime）：仍按 jobRetentionDays 兜底清理。
     try {
       const days = await queue.getRetentionDays();
       if (days > 0) {
-        const deleted = await queue.cleanupExpired({ before: at - days * 86400000 });
-        if (deleted) logger?.info?.(`scheduler expired jobs cleaned ${deleted} (retention ${days}d)`);
+        const legacy = await queue.cleanupExpired({ before: at - days * 86400000 });
+        if (legacy) logger?.info?.(`scheduler legacy jobs cleaned ${legacy} (retention ${days}d)`);
       }
     } catch (e) {
-      logger?.warn?.('cleanup expired jobs failed', (e && e.message) || e);
+      logger?.warn?.('cleanup legacy jobs failed', (e && e.message) || e);
     }
   }
 
@@ -117,7 +126,7 @@ export function createScheduler({
       await queue.recordPrompt(task.id, prompt, defaultOperator || {}).catch(() => {});
     }
     if (!cleanupTimer) {
-      cleanupTimer = setInterval(() => { void cleanupExpiredOnce(); }, 6 * 60 * 60 * 1000);
+      cleanupTimer = setInterval(() => { void cleanupExpiredOnce(); }, 60 * 60 * 1000);
       cleanupTimer.unref?.();
     }
     for (const id of store.removedTaskIds) await queue.purgeTaskJobs(id);
