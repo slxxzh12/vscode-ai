@@ -5,7 +5,7 @@ import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManife
 import { traceIdFromTitle, parseTitleMarkers } from './trace-id.js';
 import { MAX_RUN_MS } from './limits.js';
 
-const TYPES = new Set(['shell', 'ai', 'docs']);
+const TYPES = new Set(['shell', 'ai', 'docs', 'codegen']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
 const WEEKDAYS = new Set([1, 2, 3, 4, 5, 6, 7]);
 
@@ -33,7 +33,7 @@ function normPartitionId(v) {
 export function validateTask(input) {
   const t = input || {};
   if (!t.name || typeof t.name !== 'string') return { error: 'name required' };
-  if (!TYPES.has(t.type)) return { error: 'type must be shell|ai|docs' };
+  if (!TYPES.has(t.type)) return { error: 'type must be shell|ai|docs|codegen' };
   if (t.type === 'shell' && typeof t.command !== 'string') return { error: 'command required' };
   if (t.type === 'ai') {
     const ai = t.ai || {};
@@ -41,6 +41,10 @@ export function validateTask(input) {
     if (ai.source === 'command' && !ai.commandName) return { error: 'ai.commandName required' };
     if (ai.source === 'prompt' && typeof ai.prompt !== 'string') return { error: 'ai.prompt required' };
     if (ai.source === 'file' && !t.filePath) return { error: 'ai.filePath required' };
+  }
+  if (t.type === 'codegen') {
+    const c = t.codegen || {};
+    if (!c.us || !c.docsDir || !c.codeDir) return { error: 'codegen args required' };
   }
   const sc = t.schedule || {};
   if (sc.mode !== 'interval' && sc.mode !== 'daily') return { error: 'schedule.mode must be interval|daily' };
@@ -123,6 +127,7 @@ export class SchedulerStore {
       command: input.type === 'shell' ? input.command : undefined,
       noAi: input.type === 'shell' ? input.noAi === true : undefined,
       ai: input.type === 'ai' ? { ...input.ai } : undefined,
+      codegen: input.type === 'codegen' ? { ...(input.codegen || {}) } : undefined,
       schedule: { ...input.schedule },
       approvalRequired: !!input.approvalRequired,
       onlyLocal: !!input.onlyLocal,
