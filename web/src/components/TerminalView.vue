@@ -344,8 +344,6 @@ const agentAtStart = ref('opencode');   // 启动固定会话时所用的 agent 
 // 关于页只给发布目录，不指向具体版本的压缩包
 const RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
 const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/releases';
-// 自动检查升级会访问的接口地址（与 server/upgrade.js 的 UPGRADE_API_URL 一致），需在界面上明示
-const UPGRADE_CHECK_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases/latest';
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
 const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
@@ -1807,7 +1805,6 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="startupAvailable" class="cfghint">{{ $t('term.startup_hide_hint') }}</div>
             <div class="cfghint">{{ $t('term.upgrade_auto_hint') }}</div>
-            <div class="cfghint">{{ $t('term.upgrade_endpoint') }} <a class="aboutv link" :href="UPGRADE_CHECK_URL" target="_blank" rel="noopener">{{ UPGRADE_CHECK_URL }}</a></div>
             <div v-if="startupMsg" class="cfghint warn">{{ startupMsg }}</div>
           </div>
           <div class="setsec">

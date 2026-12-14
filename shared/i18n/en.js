@@ -1178,7 +1178,6 @@ export const messages = {
   'term.startup_hide_hint': 'When unchecked, the next start or restart shows the Node.js service console window directly; when checked, it runs hidden in the background.',
   'term.upgrade_auto': 'Check for updates automatically',
   'term.upgrade_auto_hint': 'On by default; you confirm it in Settings before the first online check. When unchecked the app stops checking automatically (manual "Check for updates" still works).',
-  'term.upgrade_endpoint': 'Endpoint:',
   'term.startup_save_failed': 'Failed to save startup setting: {msg}',
   'term.active_tab': 'Active',
   'term.active_title': 'Active agents',

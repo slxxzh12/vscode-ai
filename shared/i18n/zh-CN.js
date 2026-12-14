@@ -1178,7 +1178,6 @@ export const messages = {
   'term.startup_hide_hint': '取消勾选后，下次启动或重启会直接显示 Node.js 服务控制台窗口；勾选则后台隐藏运行。',
   'term.upgrade_auto': '自动检查升级',
   'term.upgrade_auto_hint': '默认开启；首次联网检测前会先让你确认。取消后不再自动检查最新版本（手动「检查更新」仍可用）。',
-  'term.upgrade_endpoint': '检测地址：',
   'term.startup_save_failed': '保存启动设置失败：{msg}',
   'term.active_tab': '活动',
   'term.active_title': '活动 Agent',
