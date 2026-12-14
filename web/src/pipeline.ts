@@ -13,8 +13,6 @@ async function api(method: string, path: string, body?: unknown) {
 
 export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gateCheck?: boolean }
 
-export interface PipelinePrompt { template: string; isDefault: boolean }
-
 export interface PipelineEntry { id: string; name: string; solutionDir: string; codeDir: string; config: PipelineConfig }
 export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }
 
@@ -41,18 +39,6 @@ export function loadPipelineConfig(): Promise<PipelineConfig> {
 
 export function savePipelineConfig(input: Partial<PipelineConfig>): Promise<PipelineConfig> {
   return api('POST', '/api/pipeline/config', input);
-}
-
-export function loadPipelinePrompt(): Promise<PipelinePrompt> {
-  return api('GET', '/api/pipeline/prompt');
-}
-
-export function savePipelinePrompt(template: string): Promise<PipelinePrompt> {
-  return api('POST', '/api/pipeline/prompt', { template });
-}
-
-export function resetPipelinePrompt(): Promise<PipelinePrompt> {
-  return api('POST', '/api/pipeline/prompt/reset');
 }
 
 export function retryPipelineUs(us: string): Promise<{ ok: boolean }> {
