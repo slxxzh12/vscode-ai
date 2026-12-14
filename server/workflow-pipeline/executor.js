@@ -1,0 +1,135 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { runGitRaw } from '../git-log.js';
+import * as defaultGit from '../pipeline/us-git.js';
+import { mergeUsBranch } from '../pipeline/us-merge.js';
+import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
+import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
+
+function commitMessageFor(us) {
+  const scope = String(us).split(/[-/]/)[0] || 'codegen';
+  return `feat(${scope}): ${us}`;
+}
+
+function writeDoneMarker(docsDir, us, item) {
+  const lines = [
+    '# void.done - plan progress marker (auto-generated, do not edit)',
+    `us=${us}`,
+    `status=${item.status || ''}`,
+    `commit=${item.commit || ''}`,
+    `branch=${item.branch || ''}`,
+    `mergeStatus=${item.mergeStatus || ''}`,
+    `prUrl=${item.prUrl || ''}`,
+    `error=${item.error || ''}`,
+    `updatedAt=${new Date().toISOString()}`,
+  ];
+  try {
+    const dir = path.join(docsDir, us);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'void.done'), lines.join('\n') + '\n', 'utf8');
+  } catch { /* best-effort */ }
+}
+
+// 单 US 执行器：AI 跑 300 工作流前三步 + 确定性 commit/push/PR/合并。
+export function createCodegenExecutor({
+  appDir, workflowsDir, stateFor, logger = console, resolveBranchUser = () => '',
+  git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidatePregate,
+  docAuthorOf = defaultDocAuthorOf, now = Date.now,
+} = {}) {
+  return async function runCodegen({ task, job, runner, logPath, remaining }) {
+    const c = task.codegen || {};
+    const { id, us, docsDir, codeDir } = c;
+    const base = c.base || 'master';
+    const state = stateFor(id);
+    const st = state.read();
+    const item = { ...(st.items[us] || {}), status: 'running', attempts: (Number(st.items[us]?.attempts) || 0) + 1, lastJobId: job.jobId, lastRunAt: now() };
+    st.items[us] = item;
+    state.write(st);
+
+    const fail = (error, extra = {}) => {
+      const cur = state.read();
+      cur.items[us] = { ...(cur.items[us] || item), status: 'failed', error, finishedAt: now(), ...extra };
+      state.write(cur);
+      writeDoneMarker(docsDir, us, cur.items[us]);
+      return { ok: false, error, result: cur.items[us] };
+    };
+
+    // 1) 门禁（可关）
+    if (c.gateCheck) {
+      const gate = await validatePregate(path.join(docsDir, us));
+      if (!gate.ok) {
+        try {
+          const f = path.join(docsDir, us, 'doc-gate-failed.json');
+          fs.mkdirSync(path.dirname(f), { recursive: true });
+          fs.writeFileSync(f, JSON.stringify({ us, reason: gate.reason || 'gate_failed', checkedAt: new Date(now()).toISOString() }, null, 2));
+          await runGitRaw(['-C', docsDir, 'add', '--', `${us}/doc-gate-failed.json`], { timeout: 15000 });
+          await runGitRaw(['-C', docsDir, 'commit', '-m', `chore(doc-gate): ${us} generation failed`, '--', `${us}/doc-gate-failed.json`], { timeout: 30000 });
+        } catch { /* best-effort */ }
+        return fail(`doc-gate:${gate.reason || 'gate_failed'}`, { gateBlocked: true });
+      }
+    }
+
+    // 2) 作者 → 分支用户
+    const author = await docAuthorOf(docsDir, us);
+    const c2 = state.read();
+    c2.items[us] = { ...(c2.items[us] || item), docAuthor: author.name || null };
+    state.write(c2);
+    const branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
+
+    // 3) 基准分支
+    const prep = await git.prepareWorkOnBase(codeDir, { base });
+    if (prep.error) return fail(prep.error);
+
+    // 4) AI 前 3 步
+    const ctxText = `本次方案：${us}\n文档仓：${docsDir}\n代码仓：${codeDir}`;
+    const script = path.join(appDir, 'server', 'run-workflow-steps.mjs');
+    const spec = {
+      bin: process.execPath,
+      args: [
+        script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码',
+        `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`, `--context=${ctxText}`,
+        ...(c.agent ? [`--agent=${c.agent}`] : []),
+      ],
+      cwd: codeDir,
+    };
+    const ai = await runner.run({ runId: job.jobId, spec, logPath, timeoutMs: remaining() });
+    if (ai.spawnError || ai.timedOut || ai.exitCode !== 0) {
+      return fail(ai.timedOut ? 'timeout' : 'ai-failed');
+    }
+
+    // 5) 确定性收尾
+    const committed = await git.commitAll(codeDir, commitMessageFor(us));
+    if (committed.error) return fail(committed.error);
+    const user = branchUser || (git.getGitUserName ? await git.getGitUserName(codeDir) : '') || '';
+    if (!user) return fail('missing-user-name');
+    const pushed = await git.pushToUserBranch(codeDir, prep.workBranch, user);
+    if (pushed.error) return fail(pushed.error);
+    const branch = pushed.target;
+    const autoMerge = c.autoMerge !== false;
+    const m = await merge({ codeDir, branch, us, base, autoMerge, logger });
+    let mergeStatus = null;
+    let statusOk = true;
+    if (m.ok) mergeStatus = m.merged ? 'merged' : 'opened';
+    else if (autoMerge) statusOk = false;
+    else mergeStatus = 'opened';
+
+    const fin = state.read();
+    const done = {
+      ...(fin.items[us] || item),
+      status: statusOk ? 'success' : 'failed',
+      commit: committed.commit || null,
+      branch,
+      prUrl: m.url || null,
+      mergeStatus,
+      mergeProvider: m.provider || null,
+      error: statusOk ? null : (m.error || 'merge-failed'),
+      finishedAt: now(),
+    };
+    fin.items[us] = done;
+    state.write(fin);
+    writeDoneMarker(docsDir, us, done);
+    return statusOk
+      ? { ok: true, result: { commit: done.commit, branch, prUrl: done.prUrl, mergeStatus } }
+      : { ok: false, error: done.error, result: done };
+  };
+}
