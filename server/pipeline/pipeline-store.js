@@ -111,15 +111,14 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
 
   function remove(id) {
     const data = read();
-    // 默认流水线不可删除；其余新增的都可删（默认始终保留，故不会删空）。
-    if (id === 'default') return { ok: false, error: 'default-protected' };
+    // 任意流水线都可删（含默认仓），但至少要保留一条，不能删空。
     if (data.pipelines.length <= 1) return { ok: false, error: 'last-one' };
     const idx = data.pipelines.findIndex((p) => p.id === id);
     if (idx < 0) return { ok: false, error: 'not-found' };
     data.pipelines.splice(idx, 1);
     if (data.activeId === id) data.activeId = data.pipelines[0].id;
     write(data);
-    // 清掉该仓的独立配置目录（default 不动，避免误删旧数据）
+    // 清掉该仓的独立配置目录（default 的 <dir>/config.json 属旧数据，保留不动）
     if (id !== 'default' && dir) {
       try { fs.rmSync(path.join(dir, 'repos', id), { recursive: true, force: true }); } catch { /* ignore */ }
     }

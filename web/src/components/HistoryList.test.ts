@@ -376,11 +376,15 @@ describe('HistoryList', () => {
     expect(w.findAll('.tnode')).toHaveLength(5);
   });
 
-  it('全部会话树视图不截断，超过 50 个会话也全部展示', async () => {
+  it('全部会话树视图按 50 分页，点「更多」后展示全部会话', async () => {
     const messages = Array.from({ length: 60 }, (_, i) => ({
       text: `m${i}`, ts: i + 1, sessionId: `s${i}`, tabName: `会话${i}`,
     }));
     const w = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages });
+    await w.vm.$nextTick();
+    expect(w.findAll('.tnode')).toHaveLength(50);
+    expect(w.find('.more').exists()).toBe(true);
+    await w.find('.more').trigger('click');
     await w.vm.$nextTick();
     expect(w.findAll('.tnode')).toHaveLength(60);
     expect(w.find('.more').exists()).toBe(false);

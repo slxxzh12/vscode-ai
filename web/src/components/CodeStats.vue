@@ -6,6 +6,7 @@ import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
+import { ElMessageBox } from 'element-plus';
 import { loadPipelineConfig, savePipelineConfig, fetchCodeRepo, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline } from '../pipeline';
 import { detectDocDefaults } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
@@ -224,7 +225,7 @@ async function loadWatch() {
   } catch { /* ignore */ }
 }
 // —— 多流水线（多代码仓）页签：加载 / 新建 / 切换 / 删除 ——
-async function loadPipelines() {
+async function loadPipelines(migrate = true) {
   try {
     const r = await listPipelines();
     pipelines.value = (r.pipelines || []).map((p) => ({ id: p.id, name: p.name, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '' }));
@@ -233,7 +234,7 @@ async function loadPipelines() {
     const act = pipelines.value.find((p) => p.id === activePipelineId.value);
     const sol = docState.value.solution?.path || '';
     const cod = docState.value.code?.path || '';
-    if (act && !act.solutionDir && !act.codeDir && (sol || cod)) {
+    if (migrate && act && !act.solutionDir && !act.codeDir && (sol || cod)) {
       try { await updatePipeline(act.id, { solutionDir: sol, codeDir: cod }); act.solutionDir = sol; act.codeDir = cod; } catch { /* ignore */ }
     }
   } catch { /* 忽略 */ }
@@ -247,30 +248,43 @@ async function addPipeline() {
     docError.value = String(e?.message || '') === 'duplicate-dir' ? t('pipeline.duplicate_hint') : t('pipeline.config_failed');
   }
 }
+function applyPipelineDirs(entry?: { solutionDir?: string; codeDir?: string }) {
+  docState.value.solution.path = entry?.solutionDir || '';
+  docState.value.solution.selected = !!entry?.solutionDir;
+  docState.value.code.path = entry?.codeDir || '';
+  docState.value.code.selected = !!entry?.codeDir;
+}
 async function switchPipeline(id: string) {
   if (!id || id === activePipelineId.value) return;
   try {
     await setActivePipeline(id, { enabled: watchOn.value });
     activePipelineId.value = id;
     // 载入该仓自己的文档/代码目录（空则清空，避免把上一个仓的目录串过来）
-    const entry = pipelines.value.find((p) => p.id === id);
-    if (entry) {
-      docState.value.solution.path = entry.solutionDir || '';
-      docState.value.solution.selected = !!entry.solutionDir;
-      docState.value.code.path = entry.codeDir || '';
-      docState.value.code.selected = !!entry.codeDir;
-    }
+    applyPipelineDirs(pipelines.value.find((p) => p.id === id));
     await loadAutoDev();
     await loadWatch();
   } catch { docError.value = t('pipeline.config_failed'); }
 }
-async function removeActivePipeline() {
-  if (!activePipelineId.value || activePipelineId.value === 'default') return;
+async function removePipelineById(id: string) {
+  if (!id || pipelines.value.length <= 1) return;
+  const name = pipelines.value.find((p) => p.id === id)?.name || id;
   try {
-    await removePipeline(activePipelineId.value);
-    await loadPipelines();
-    await loadAutoDev();
-    await loadWatch();
+    await ElMessageBox.confirm(
+      t('pipeline.remove_confirm', { name }),
+      t('pipeline.remove_title'),
+      { type: 'warning', confirmButtonText: t('common.ok'), cancelButtonText: t('common.cancel') },
+    );
+  } catch { return; }   // 取消删除
+  const wasActive = id === activePipelineId.value;
+  try {
+    await removePipeline(id);
+    // 删除不走「首扫迁移」，避免把上一个仓的目录串进新的活动仓
+    await loadPipelines(false);
+    if (wasActive) {
+      applyPipelineDirs(pipelines.value.find((p) => p.id === activePipelineId.value));
+      await loadAutoDev();
+      await loadWatch();
+    }
   } catch { docError.value = t('pipeline.config_failed'); }
 }
 async function toggleWatch() {
@@ -581,10 +595,11 @@ function remember(p: string) {
       <div class="docmain">
       <div class="docwrap">
         <div class="pipeline-tabs">
-          <button v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activePipelineId }"
-            :title="p.solutionDir || ''" @click="switchPipeline(p.id)">{{ p.name }}</button>
-          <button class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
-          <button v-if="activePipelineId && activePipelineId !== 'default'" class="ptab pdel" :title="$t('pipeline.tab_remove')" @click="removeActivePipeline">×</button>
+          <div v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activePipelineId, hasx: pipelines.length > 1 }">
+            <button type="button" class="ptab-name" :title="p.solutionDir || ''" @click="switchPipeline(p.id)">{{ p.name }}</button>
+            <button v-if="pipelines.length > 1" type="button" class="ptab-x" :title="$t('pipeline.tab_remove')" @click="removePipelineById(p.id)">×</button>
+          </div>
+          <button type="button" class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
         </div>
         <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
         <div class="docrow">
@@ -769,10 +784,14 @@ function remember(p: string) {
 .tabs :deep(.el-tab-pane) { height: 100%; }
 .docwrap { padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
 .pipeline-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
-.ptab { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx3); border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.ptab { position: relative; display: inline-flex; align-items: center; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx3); border-radius: 4px; padding: 4px 10px; font-size: 12px; }
+.ptab.hasx { padding-right: 20px; }
 .ptab.on { background: var(--acc, #2563eb); border-color: var(--acc, #2563eb); color: #fff; }
-.ptab.padd { font-weight: 700; }
-.ptab.pdel { margin-left: auto; }
+.ptab-name { background: none; border: none; color: inherit; padding: 0; font-size: 12px; cursor: pointer; font-family: inherit; }
+.ptab-x { position: absolute; top: 0; right: 0; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: inherit; padding: 0; font-size: 12px; line-height: 1; cursor: pointer; opacity: .6; border-radius: 0 4px 0 4px; }
+.ptab-x:hover { opacity: 1; background: rgba(0, 0, 0, .15); }
+.ptab.on .ptab-x:hover { background: rgba(255, 255, 255, .25); }
+.ptab.padd { padding: 4px 10px; font-weight: 700; cursor: pointer; }
 .ptab:hover { border-color: var(--acc, #2563eb); }
 .dochint { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .dochint.warn { color: var(--warn); }

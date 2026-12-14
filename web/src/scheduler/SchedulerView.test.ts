@@ -44,15 +44,11 @@ describe('SchedulerView', () => {
     expect(w.find('.modal').exists()).toBe(true);
   });
 
-  it('类型支持普通命令、AI 命令和更新文档，普通命令提示会交给 AI', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });
-      if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
-      return ok({});
-    }));
+  it('编辑任务时可选类型：普通命令 / AI 命令 / 更新文档', async () => {
+    // 用 beforeEach 的 t1（shell）任务：新建任务已精简、不再显示类型选择，编辑时才展示。
     const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
     await flushPromises();
-    await w.find('.blank button').trigger('click');
+    await w.findAll('.row .acts button')[4].trigger('click'); // edit
     await flushPromises();
     const typeSelect = w.find('.modal').findAll('select')[0];
     const values = typeSelect.findAll('option').map((o) => o.attributes('value'));

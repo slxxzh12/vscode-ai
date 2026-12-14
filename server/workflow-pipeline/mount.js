@@ -187,7 +187,7 @@ export function createWorkflowPipelineMount({
       if (p === '/api/pipeline/pipelines/remove' && req.method === 'POST') {
         const body = await readBody(req);
         const r = registry.remove(String(body?.id || ''));
-        if (!r.ok) return sendJson(res, (r.error === 'last-one' || r.error === 'default-protected') ? 400 : 404, r);
+        if (!r.ok) return sendJson(res, r.error === 'last-one' ? 400 : 404, r);
         return sendJson(res, 200, { ok: true, ...registry.read() });
       }
       if (p === '/api/pipeline/active' && req.method === 'POST') {

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
+import { ElMessageBox } from 'element-plus';
 import { mountC } from '../test-utils';
 import CodeStats from './CodeStats.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
@@ -36,7 +37,7 @@ function mockFetch() {
   return fn;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('CodeStats 代码生成流水线', () => {
   it('docs 页签在右侧栏渲染自动提交任务，底部不再有旧列表', async () => {
@@ -56,6 +57,44 @@ describe('CodeStats 代码生成流水线', () => {
     expect(list.text()).not.toContain('US000002');
 
     expect(w.find('.autotasks').exists()).toBe(false);
+
+    w.unmount();
+  });
+
+  it('每个流水线页签都能单独删除（含默认仓）', async () => {
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/pipelines/remove')) return ok({ ok: true, activeId: 'default' });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({
+        activeId: 'default',
+        pipelines: [
+          { id: 'default', name: '默认', solutionDir: 'D:/sol', codeDir: '' },
+          { id: 'repo_a', name: 'A', solutionDir: 'D:/a', codeDir: '' },
+        ],
+      });
+      if (u.startsWith('/api/pipeline/state')) return ok({ solutionDir: 'D:/sol', revs: {}, baseline: [], items: {} });
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/doc-update')) return ok({});
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
+
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises();
+    await flushPromises();
+
+    const xs = w.findAll('.ptab-x');
+    expect(xs.length).toBe(2);
+
+    await xs[1].trigger('click');
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const call = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/pipelines/remove'));
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ id: 'repo_a' });
 
     w.unmount();
   });
