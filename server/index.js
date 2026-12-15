@@ -109,6 +109,7 @@ import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
 import { createAiSite } from './ai-site/index.js';
+import { createAuth, createAuthMount } from './auth/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
 import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
 import { createDiskCleanMount } from './disk-clean/system-mount.js';
@@ -1089,8 +1090,35 @@ function buildWorkspace({ paths, port }) {
   const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log });
   const proxyMount = createProxyMount({ store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log });
   const reportMount = createReportMount({ store: proxyStore, logger: log });
+  const llmVault = createVault({ file: path.join(paths.dir, 'llm.vault.json') });
+  // 统一用户授权（AI 工具网站 + LLM 中转站共用）
+  const auth = createAuth({
+    dir: paths.authDir,
+    logger: log,
+    legacyAiSiteFile: path.join(paths.aiSiteDir, 'users.json'),
+    legacyLlmFile: path.join(paths.dir, 'llm.vault.json'),
+    getLegacyLlmTokens: () => {
+      try {
+        if (!llmVault.status().unlocked) return null;
+        const d = llmVault.getData();
+        return { tokens: Array.isArray(d.tokens) ? d.tokens : [] };
+      } catch { return null; }
+    },
+    stripLegacyLlm: () => {
+      try {
+        if (!llmVault.status().unlocked) return;
+        const d = llmVault.getData();
+        if (!('jwtSecret' in d) && !(Array.isArray(d.tokens) && d.tokens.length)) return;
+        llmVault.update((x) => { delete x.jwtSecret; x.tokens = []; });
+      } catch (e) { log.warn?.('auth strip legacy vault failed', (e && e.message) || e); }
+    },
+  });
+  // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
+  try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
+  const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log });
   const aiSite = createAiSite({
     dir: paths.aiSiteDir,
+    auth,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
     webDist: path.join(APP_DIR, 'web', 'dist'),
     logger: log,
@@ -1170,9 +1198,8 @@ function buildWorkspace({ paths, port }) {
     startupAvailable: () => process.platform === 'win32' && fs.existsSync(path.join(APP_DIR, 'start.bat')),
     sessionManager, sessionLedger, postmanHistory, notepadStore, fileStores,
   });
-  const llmVault = createVault({ file: path.join(paths.dir, 'llm.vault.json') });
   seedPlugins(paths.relayPluginsDir, path.join(__dirname, '..', 'config', 'relay-plugins'));
-  const llmMount = createLlmMount({ vault: llmVault, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, relayTestsDir: path.join(paths.downloadsDir, 'relay-tests') });
+  const llmMount = createLlmMount({ vault: llmVault, auth, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, relayTestsDir: path.join(paths.downloadsDir, 'relay-tests') });
   const translateMount = createTranslateMount({
     translator: createTranslator({ provider: defaultProviderResolver() }),
     catalog: defaultCatalog(),
@@ -1180,7 +1207,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -2000,6 +2027,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/opencode/')) { await ws.opencodeMount(req, res, url); return; }
+  if (url.pathname.startsWith('/api/auth')) { await ws.authMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/llm')) { await ws.llmMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/translate')) { await ws.translateMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/collab')) { await ws.collabMount(req, res); return; }

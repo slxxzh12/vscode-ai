@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 
 const MODES = ['port', 'path'];
 const RESERVED_PREFIXES = ['/api', '/ws'];
@@ -47,16 +46,13 @@ export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false,
     }
   }
 
-  let sessionSecret = String(input?.sessionSecret ?? prev.sessionSecret ?? '').trim();
-  if (!sessionSecret) sessionSecret = crypto.randomBytes(24).toString('hex');
-
   const pathPrefix = normalizePrefix(input?.pathPrefix ?? prev.pathPrefix);
   if (mode === 'path') {
     if (RESERVED_PREFIXES.some((p) => pathPrefix === p || pathPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
     if (isPrefixTaken(pathPrefix)) throw err('bad-request', 'prefix conflict');
   }
 
-  return { pluginRoot, pluginRootDefault, mode, listenHost, listenPort, pathPrefix, requireAuth, enabled, sessionSecret };
+  return { pluginRoot, pluginRootDefault, mode, listenHost, listenPort, pathPrefix, requireAuth, enabled };
 }
 
 export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, defaultPluginRoot = '' } = {}) {

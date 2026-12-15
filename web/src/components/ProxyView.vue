@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue';
 import { useLlm, type LlmStatus, type LlmToken, type LlmPluginEntry } from '../useLlm';
+import { useAuth, type AuthUser } from '../auth/useAuth';
 import ChangePassphraseDialog from './ChangePassphraseDialog.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import ModelSetupCard from './ModelSetupCard.vue';
 import { t } from '../i18n';
+import { requestProxyTab } from '../uiIntents';
 
 const api = useLlm();
+const authApi = useAuth();
 const st = ref<LlmStatus | null>(null);
 const tokens = ref<LlmToken[]>([]);
+const authUsers = ref<AuthUser[]>([]);
 const pluginList = ref<LlmPluginEntry[]>([]);
 const pluginDir = ref('');
 const pluginTemplate = ref('');
@@ -16,12 +20,7 @@ const exampleCopied = ref(false);
 let exampleTimer: ReturnType<typeof setTimeout> | null = null;
 const pass = ref('');
 const changeOpen = ref(false);
-const needSecretOpen = ref(false);
 const resetOpen = ref(false);
-const regenOpen = ref(false);
-const secret = ref('');
-const employeeId = ref('');
-const days = ref(30);
 const err = ref('');
 const expanded = ref<string | null>(null);
 const rowKeys = ref<string[]>([]);
@@ -62,13 +61,30 @@ async function copyCurl() {
   } catch { /* ignore */ }
 }
 
+async function loadAuthTokens() {
+  const out: LlmToken[] = [];
+  const res = await authApi.list();
+  authUsers.value = Array.isArray(res.users) ? res.users : [];
+  for (const u of authUsers.value) {
+    if (!u.hasToken) continue;
+    try {
+      const tr = await authApi.tokens(u.id);
+      for (const tk of tr.tokens || []) {
+        if (tk.revoked) continue;
+        out.push({ id: tk.id, employeeId: tk.employeeId, jwt: tk.jwt, iat: tk.iat, exp: tk.exp, jti: tk.jti, revoked: tk.revoked });
+      }
+    } catch { /* ignore per-user token fetch failure */ }
+  }
+  tokens.value = out;
+}
+
 async function refresh() {
   try {
     st.value = await api.status();
     if (st.value.vault.unlocked && !st.value.enabled) {
       try { await api.setEnabled(true); st.value.enabled = true; } catch { /* ignore */ }
     }
-    tokens.value = st.value.vault.unlocked ? (await api.tokens()).tokens : [];
+    await loadAuthTokens();
     if (st.value.vault.unlocked) {
       const pl = await api.plugins();
       pluginList.value = pl.entries;
@@ -103,17 +119,7 @@ async function doResetVault() {
   resetOpen.value = false;
   await run(() => api.vaultReset());
 }
-const saveSecret = () => run(async () => { await api.setSecret(secret.value); secret.value = ''; });
-function genRandomSecret() {
-  const arr = new Uint8Array(32);
-  crypto.getRandomValues(arr);
-  secret.value = Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-function regenerateSecret() { regenOpen.value = true; }
-async function doRegenerateSecret() {
-  regenOpen.value = false;
-  await run(() => api.regenerateSecret());
-}
+function openAuth() { requestProxyTab('auth'); }
 const reloadPlugins = () => run(() => api.reloadPlugins());
 const openPluginsDir = () => run(() => api.revealPlugins());
 const createExample = () => run(() => api.createPluginExample());
@@ -126,15 +132,6 @@ async function copyExample() {
     exampleTimer = setTimeout(() => { exampleCopied.value = false; }, 1500);
   } catch { /* ignore */ }
 }
-function issue() {
-  if (!st.value?.hasSecret) { needSecretOpen.value = true; return; }
-  return run(() => api.issue(employeeId.value, Number(days.value)));
-}
-function onGenerateSecret() {
-  needSecretOpen.value = false;
-  return run(() => api.regenerateSecret());
-}
-const revoke = (id: string) => run(() => api.revoke(id));
 function selectedProviders() {
   const out: { id: string; models: string[] }[] = [];
   for (const p of st.value?.providers || []) {
@@ -243,17 +240,6 @@ async function copyConfig() {
     <ChangePassphraseDialog :open="changeOpen" @confirm="onChangeConfirm" @cancel="changeOpen = false" />
 
     <ConfirmDialog
-      :open="needSecretOpen"
-      :title="$t('llm.secret.need_title')"
-      :message="$t('llm.secret.need_msg')"
-      :confirm-text="$t('llm.secret.regenerate')"
-      :cancel-text="$t('common.cancel')"
-      type="warning"
-      @confirm="onGenerateSecret"
-      @cancel="needSecretOpen = false"
-    />
-
-    <ConfirmDialog
       :open="resetOpen"
       :title="$t('llm.vault.reset')"
       :message="$t('llm.vault.reset_confirm')"
@@ -262,19 +248,6 @@ async function copyConfig() {
       type="danger"
       @confirm="doResetVault"
       @cancel="resetOpen = false"
-    />
-
-    <ConfirmDialog
-      :open="regenOpen"
-      :title="$t('llm.secret.regenerate')"
-      :message="$t('llm.secret.regenerate_prompt')"
-      :confirm-text="$t('common.ok')"
-      :cancel-text="$t('common.cancel')"
-      type="danger"
-      require-text="REGENERATE"
-      placeholder="REGENERATE"
-      @confirm="doRegenerateSecret"
-      @cancel="regenOpen = false"
     />
 
     <ModelSetupCard @saved="refresh" />
@@ -344,32 +317,17 @@ async function copyConfig() {
     </section>
 
     <section v-if="st?.vault.unlocked" class="card">
-      <div class="ch">{{ $t('llm.token.title') }}</div>
-
-      <div class="ch">{{ $t('llm.secret.title') }}
-        <span class="badge" :class="{ ok: st?.hasSecret }">{{ st?.hasSecret ? $t('llm.secret.configured') : $t('llm.secret.not_set') }}</span>
+      <div class="ch">{{ $t('llm.token.title') }}
+        <span class="row">
+          <button class="ghost" data-action="open-auth" @click="openAuth">{{ $t('auth.open') }}</button>
+        </span>
       </div>
-      <div class="muted">{{ $t('llm.secret.hint') }}</div>
-      <div v-if="!st?.hasSecret" class="row">
-        <input v-model="secret" :placeholder="$t('llm.secret.placeholder')" />
-        <button @click="saveSecret">{{ $t('llm.secret.set') }}</button>
-        <button class="ghost" @click="genRandomSecret">{{ $t('llm.secret.random') }}</button>
-      </div>
-      <div v-else class="row">
-        <button class="danger" @click="regenerateSecret">{{ $t('llm.secret.regenerate') }}</button>
-      </div>
-
-      <div class="row">
-        <input v-model="employeeId" :placeholder="$t('llm.token.employee')" />
-        <input v-model.number="days" type="number" min="1" class="days" :placeholder="$t('llm.token.days')" />
-        <button @click="issue">{{ $t('llm.token.issue') }}</button>
-      </div>
+      <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
       <div v-if="!tokens.length" class="muted">{{ $t('llm.token.none') }}</div>
       <div v-for="tk in tokens" :key="tk.id" class="tok">
         <div class="trow trow-click" @click="toggleToken(tk)">
           <b>{{ tk.employeeId }}</b>
-          <span class="muted">{{ new Date(tk.exp * 1000).toLocaleDateString() }}{{ tk.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
-          <button class="ghost" :disabled="tk.revoked" @click.stop="revoke(tk.id)">×</button>
+          <span class="muted">{{ tk.exp > 0 ? new Date(tk.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}{{ tk.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
         </div>
         <div v-if="expanded === tk.id" class="tok-body">
           <div class="row">

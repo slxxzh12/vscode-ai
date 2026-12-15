@@ -1,0 +1,416 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { t } from '../i18n';
+import { copyText } from '../clipboard';
+import { useAuth, type AuthToken, type AuthUser } from './useAuth';
+
+const api = useAuth();
+const users = ref<AuthUser[]>([]);
+const loading = ref(false);
+const q = ref('');
+const migratedNotice = ref(false);
+const page = ref(1);
+const pageSize = 20;
+
+const formOpen = ref(false);
+const editingId = ref('');
+const saving = ref(false);
+const form = ref({
+  employeeId: '',
+  username: '',
+  name: '',
+  enabled: true,
+  expiresAt: defaultDateStr(),
+});
+
+const tokenOpen = ref(false);
+const tokenTitle = ref('');
+const tokenValue = ref('');
+const tokenCopied = ref(false);
+
+function ymd(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function defaultDateStr(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 30);
+  return ymd(d);
+}
+function expToDateStr(exp: number): string {
+  return exp > 0 ? ymd(new Date(exp * 1000)) : '';
+}
+function dateToExpiresAt(value: string): number {
+  if (!value) return 0;
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y) return 0;
+  return new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999).getTime();
+}
+function isExpired(u: AuthUser): boolean {
+  return Number(u.exp) > 0 && Date.now() >= Number(u.exp) * 1000;
+}
+function fmtTime(ms: number): string {
+  return ms > 0 ? new Date(ms).toLocaleString() : '-';
+}
+function fmtExp(exp: number): string {
+  return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
+}
+function errText(e: any): string {
+  const m = String((e && e.message) || e || '');
+  const k = `auth.error.${m}`;
+  const v = t(k);
+  return v === k ? m : v;
+}
+
+const filtered = computed(() => {
+  const kw = q.value.trim().toLowerCase();
+  if (!kw) return users.value;
+  return users.value.filter((u) => [u.employeeId, u.username, u.name]
+    .filter(Boolean)
+    .some((v) => String(v).toLowerCase().includes(kw)));
+});
+const paged = computed(() => {
+  const start = (page.value - 1) * pageSize;
+  return filtered.value.slice(start, start + pageSize);
+});
+
+async function load() {
+  loading.value = true;
+  try {
+    const res = await api.list();
+    users.value = Array.isArray(res.users) ? res.users : [];
+    if (res.migrated) migratedNotice.value = true;
+    if (page.value > 1 && (page.value - 1) * pageSize >= filtered.value.length) page.value = 1;
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
+
+function openAdd() {
+  editingId.value = '';
+  form.value = { employeeId: '', username: '', name: '', enabled: true, expiresAt: defaultDateStr() };
+  formOpen.value = true;
+}
+function openEdit(row: AuthUser) {
+  editingId.value = row.id;
+  form.value = {
+    employeeId: row.employeeId,
+    username: row.username || '',
+    name: row.name || '',
+    enabled: row.enabled,
+    expiresAt: expToDateStr(row.exp) || defaultDateStr(),
+  };
+  formOpen.value = true;
+}
+function showToken(title: string, jwt: string) {
+  tokenTitle.value = title;
+  tokenValue.value = jwt;
+  tokenCopied.value = false;
+  tokenOpen.value = true;
+}
+async function copyCurrentToken() {
+  if (!tokenValue.value) return;
+  await copyText(tokenValue.value);
+  tokenCopied.value = true;
+  ElMessage.success(t('auth.token.copied'));
+}
+
+async function submitForm() {
+  const f = form.value;
+  const employeeId = f.employeeId.trim();
+  if (!employeeId) {
+    ElMessage.warning(t('auth.form.required_employee'));
+    return;
+  }
+  saving.value = true;
+  try {
+    const expiresAt = dateToExpiresAt(f.expiresAt);
+    if (editingId.value) {
+      await api.update(editingId.value, {
+        username: f.username.trim(),
+        name: f.name.trim(),
+        enabled: f.enabled,
+        expiresAt,
+      });
+      ElMessage.success(t('auth.updated'));
+      formOpen.value = false;
+      await load();
+    } else {
+      const res = await api.create({
+        employeeId,
+        username: f.username.trim() || undefined,
+        name: f.name.trim() || undefined,
+        enabled: f.enabled,
+        expiresAt,
+      });
+      formOpen.value = false;
+      ElMessage.success(t('auth.created'));
+      await load();
+      if (res.token?.jwt) showToken(t('auth.token.title'), res.token.jwt);
+    }
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function toggleEnabled(row: AuthUser, value: boolean) {
+  try {
+    await api.update(row.id, { enabled: value });
+    await load();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
+async function toggleRevoke(row: AuthUser) {
+  const revoked = !row.revoked;
+  try {
+    await ElMessageBox.confirm(
+      revoked ? t('auth.revoke_confirm') : t('auth.restore_confirm'),
+      row.employeeId,
+      { type: 'warning' },
+    );
+  } catch { return; }
+  try {
+    await api.revoke(row.id, revoked);
+    ElMessage.success(revoked ? t('auth.action.revoke') : t('auth.action.restore'));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
+async function reissue(row: AuthUser) {
+  try {
+    await ElMessageBox.confirm(t('auth.reissue_confirm'), row.employeeId, { type: 'warning' });
+  } catch { return; }
+  try {
+    const res = await api.reissue(row.id, { revokeOld: true });
+    ElMessage.success(t('auth.reissued'));
+    await load();
+    if (res.token?.jwt) showToken(t('auth.token.title'), res.token.jwt);
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
+async function viewToken(row: AuthUser) {
+  try {
+    const res = await api.tokens(row.id);
+    const active = (res.tokens || []).find((x: AuthToken) => !x.revoked);
+    if (!active?.jwt) {
+      ElMessage.warning(t('auth.no_token'));
+      return;
+    }
+    showToken(`${row.employeeId} · ${t('auth.token.title')}`, active.jwt);
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
+async function remove(row: AuthUser) {
+  try {
+    await ElMessageBox.confirm(t('auth.delete_confirm'), row.employeeId, { type: 'warning' });
+  } catch { return; }
+  try {
+    await api.remove(row.id);
+    ElMessage.success(t('auth.deleted'));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
+async function rotateSecret() {
+  try {
+    await ElMessageBox.confirm(t('auth.rotate_confirm_msg'), t('auth.rotate_confirm_title'), { type: 'warning' });
+  } catch { return; }
+  try {
+    const res = await api.rotateSecret(true);
+    ElMessage.success(t('auth.rotate_done', { n: (res.reissued || []).length }));
+    await load();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+</script>
+
+<template>
+  <div class="authview">
+    <el-alert
+      v-if="migratedNotice"
+      type="warning"
+      show-icon
+      :closable="true"
+      :title="$t('auth.migrated_notice')"
+      class="notice"
+      @close="migratedNotice = false"
+    />
+
+    <div class="toolbar">
+      <div class="title">{{ $t('auth.title') }}</div>
+      <div class="tools">
+        <el-input
+          v-model="q"
+          :placeholder="$t('auth.search_ph')"
+          clearable
+          size="small"
+          class="search"
+        />
+        <el-button size="small" :loading="loading" @click="load">{{ $t('auth.refresh') }}</el-button>
+        <el-button size="small" type="primary" data-action="add-auth-user" @click="openAdd">
+          {{ $t('auth.add') }}
+        </el-button>
+        <el-button size="small" type="danger" data-action="rotate-secret" @click="rotateSecret">
+          {{ $t('auth.rotate_secret') }}
+        </el-button>
+      </div>
+    </div>
+
+    <div class="tablewrap">
+      <el-table v-loading="loading" :data="paged" size="small" :empty-text="$t('auth.empty')" height="100%">
+        <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" min-width="130" />
+        <el-table-column :label="$t('auth.col.user')" min-width="150">
+          <template #default="{ row }">
+            <span>{{ row.username || '-' }}</span>
+            <span v-if="row.name" class="muted"> · {{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.status')" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.revoked" type="danger" size="small">{{ $t('auth.status.revoked') }}</el-tag>
+            <el-tag v-else-if="isExpired(row)" type="warning" size="small">{{ $t('auth.status.expired') }}</el-tag>
+            <el-tag v-else-if="!row.enabled" type="info" size="small">{{ $t('auth.status.disabled') }}</el-tag>
+            <el-tag v-else type="success" size="small">{{ $t('auth.status.enabled') }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.expires')" min-width="170">
+          <template #default="{ row }">
+            <el-tooltip :content="fmtExp(row.exp)" placement="top">
+              <span :class="{ dim: isExpired(row) }">{{ fmtExp(row.exp) }}</span>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.last_login')" min-width="150">
+          <template #default="{ row }">
+            <span class="muted">{{ fmtTime(row.lastLoginAt) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.uses')" min-width="120" align="center">
+          <template #default="{ row }">
+            <span>{{ row.uses }}</span>
+            <span class="muted"> / {{ fmtTime(row.lastRunAt) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.actions')" min-width="360">
+          <template #default="{ row }">
+            <div class="actions">
+              <el-button link size="small" type="primary" data-action="edit-auth-user" @click="openEdit(row)">
+                {{ $t('auth.action.edit') }}
+              </el-button>
+              <el-switch
+                :model-value="row.enabled"
+                size="small"
+                @change="(v: any) => toggleEnabled(row, !!v)"
+              />
+              <el-button link size="small" :type="row.revoked ? 'success' : 'warning'" data-action="revoke-auth-user" @click="toggleRevoke(row)">
+                {{ row.revoked ? $t('auth.action.restore') : $t('auth.action.revoke') }}
+              </el-button>
+              <el-button link size="small" type="primary" data-action="reissue-auth-token" @click="reissue(row)">
+                {{ $t('auth.action.reissue') }}
+              </el-button>
+              <el-button link size="small" type="primary" data-action="copy-auth-token" @click="viewToken(row)">
+                {{ $t('auth.action.copy_token') }}
+              </el-button>
+              <el-button link size="small" type="danger" data-action="delete-auth-user" @click="remove(row)">
+                {{ $t('auth.action.delete') }}
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="pageSize"
+        :total="filtered.length"
+        small
+        background
+        layout="total, prev, pager, next"
+      />
+    </div>
+
+    <el-dialog
+      v-model="formOpen"
+      :title="editingId ? $t('auth.dialog.edit_title') : $t('auth.dialog.add_title')"
+      width="460px"
+      class="authdialog"
+    >
+      <el-form label-position="top">
+        <el-form-item :label="$t('auth.form.employee_id')" required>
+          <el-input v-model="form.employeeId" :disabled="!!editingId" data-field="employee-id" />
+        </el-form-item>
+        <el-form-item :label="$t('auth.form.username')">
+          <el-input v-model="form.username" data-field="username" />
+        </el-form-item>
+        <el-form-item :label="$t('auth.form.name')">
+          <el-input v-model="form.name" data-field="name" />
+        </el-form-item>
+        <el-form-item :label="$t('auth.form.enabled')">
+          <el-switch v-model="form.enabled" data-field="enabled" />
+        </el-form-item>
+        <el-form-item :label="$t('auth.form.expires')">
+          <el-date-picker
+            v-model="form.expiresAt"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+            data-field="expires"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="formOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button size="small" type="primary" :loading="saving" data-action="submit-auth-user" @click="submitForm">
+          {{ $t('common.ok') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="tokenOpen" :title="tokenTitle" width="560px" class="authdialog">
+      <div class="token-hint">{{ $t('auth.token.hint') }}</div>
+      <el-input v-model="tokenValue" type="textarea" :rows="3" readonly class="tokenbox" data-field="token-value" />
+      <template #footer>
+        <el-button size="small" type="primary" data-action="copy-token-value" @click="copyCurrentToken">
+          {{ tokenCopied ? $t('auth.token.copied') : $t('auth.token.copy') }}
+        </el-button>
+        <el-button size="small" @click="tokenOpen = false">{{ $t('auth.token.close') }}</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.authview { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; box-sizing: border-box; }
+.notice { flex: none; }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
+.title { font-weight: 700; font-size: 16px; color: var(--tx1); flex: 1; min-width: 120px; }
+.tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search { width: 220px; }
+.tablewrap { flex: 1; min-height: 0; }
+.muted { color: var(--tx4); font-size: 12px; }
+.dim { color: var(--tx4); }
+.actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pager { flex: none; display: flex; justify-content: flex-end; }
+.token-hint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; line-height: 1.6; }
+.tokenbox :deep(textarea) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.authdialog { max-width: 92vw; }
+</style>

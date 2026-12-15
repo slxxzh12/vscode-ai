@@ -7,7 +7,7 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 function sendErr(res, code) {
-  const status = code === 'not-found' ? 404 : code === 'duplicate-username' ? 409 : 400;
+  const status = code === 'not-found' ? 404 : code === 'duplicate-employee' ? 409 : 400;
   sendJson(res, status, { error: code || 'bad-request' });
 }
 function readBody(req) {
@@ -19,7 +19,7 @@ function readBody(req) {
   });
 }
 
-export function createAiSiteMount({ configStore, users, apply, status, pluginsRoot, runner }) {
+export function createAiSiteMount({ configStore, apply, status, pluginsRoot, runner }) {
   return async function mount(req, res, url) {
     const seg = url.pathname.replace(/^\/api\/ai-site\/?/, '').split('/').filter(Boolean);
     const head = seg[0] || '';
@@ -33,6 +33,10 @@ export function createAiSiteMount({ configStore, users, apply, status, pluginsRo
     } catch { body = {}; }
 
     try {
+      // 统一用户授权后，旧用户/吊销管理端点下线（统一走 /api/auth/*）
+      if (head === 'users' || head === 'revoke') {
+        return sendJson(res, 410, { error: 'gone' });
+      }
       if (head === 'config' && !seg[1]) {
         if (method === 'GET') return sendJson(res, 200, { config: configStore.get(), status: status() });
         if (method === 'POST') {
@@ -104,19 +108,6 @@ export function createAiSiteMount({ configStore, users, apply, status, pluginsRo
             ? sendJson(res, 200, { ok: true })
             : sendJson(res, 409, { error: 'not-running' });
         }
-      }
-      if (head === 'users' && !seg[1]) {
-        if (method === 'GET') return sendJson(res, 200, { items: users.list(), blacklist: users.blacklist() });
-        if (method === 'POST') return sendJson(res, 200, { ok: true, item: users.create(body) });
-        if (method === 'PATCH') return sendJson(res, 200, { ok: true, item: users.update(String(body.id || ''), body) });
-        if (method === 'DELETE') {
-          const id = String(url.searchParams.get('id') || '');
-          return sendJson(res, 200, { ok: users.remove(id) });
-        }
-      }
-      if (head === 'revoke' && method === 'POST') {
-        const out = users.revoke(String(body.username || ''), body.revoked !== false);
-        return sendJson(res, 200, { ok: true, ...out });
       }
       return sendJson(res, 404, { error: 'not-found' });
     } catch (e) {

@@ -1,0 +1,55 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
+import { mountC } from '../test-utils';
+import AuthUsersView from './AuthUsersView.vue';
+
+function okJson(body: unknown) { return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response); }
+
+const USER = {
+  id: 'u1', employeeId: 'E1001', username: 'alice', name: 'Alice', enabled: true,
+  exp: Math.floor(Date.now() / 1000) + 86400, revoked: false, createdAt: 1, updatedAt: 1,
+  lastLoginAt: 0, uses: 2, lastRunAt: 0, hasToken: true,
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  vi.restoreAllMocks();
+  fetchMock = vi.fn((u: string, opt?: RequestInit) => {
+    const s = String(u);
+    if (s === '/api/auth/users' && opt?.method === 'POST') {
+      return okJson({ ok: true, user: USER, token: { id: 't1', employeeId: 'E1001', jti: 'j', iat: 1, exp: USER.exp, revoked: false, jwt: 'a.b.c', lastUsedAt: 0, uses: 0 } });
+    }
+    if (s === '/api/auth/users') return okJson({ users: [USER], migrated: true });
+    if (s === '/api/auth/users/u1/token') return okJson({ ok: true, tokens: [{ id: 't1', employeeId: 'E1001', jti: 'j', iat: 1, exp: USER.exp, revoked: false, jwt: 'a.b.c', lastUsedAt: 0, uses: 0 }] });
+    return okJson({ ok: true });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+describe('AuthUsersView', () => {
+  it('展示用户、迁移提示与 token 复制入口', async () => {
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.text()).toContain('E1001');
+    expect(w.text()).toContain('alice');
+    expect(w.find('.notice').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('新增用户 POST /api/auth/users，并展示新 token 弹窗', async () => {
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="add-auth-user"]').trigger('click');
+    await flushPromises();
+    await w.find('[data-field="employee-id"]').setValue('E1001');
+    await w.find('[data-action="submit-auth-user"]').trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/auth/users' && (c[1] as RequestInit)?.method === 'POST');
+    expect(post).toBeTruthy();
+    expect(JSON.parse(String((post![1] as RequestInit).body)).employeeId).toBe('E1001');
+    expect(w.find('[data-field="token-value"]').exists()).toBe(true);
+    w.unmount();
+  });
+});

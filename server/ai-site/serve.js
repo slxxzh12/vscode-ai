@@ -47,24 +47,25 @@ function clientIp(req) {
   return String(ip).replace(/^::ffff:/, '');
 }
 
-export function createAiSiteServe({ getConfig, users, runner, logger = console, webDist = '' }) {
+export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '' }) {
+  function cookieSecret() {
+    return auth.getSecret();
+  }
   function authUser(req) {
     const cfg = getConfig();
-    if (!cfg.requireAuth) return { id: '', username: 'anonymous' };
+    if (!cfg.requireAuth) return { id: '', employeeId: '', username: 'anonymous' };
     const raw = parseCookies(req)[COOKIE];
     if (!raw) return null;
     const dot = raw.lastIndexOf('.');
     if (dot <= 0) return null;
     const userId = raw.slice(0, dot);
     const sig = raw.slice(dot + 1);
-    const expect = sign(cfg.sessionSecret, userId);
+    const expect = sign(cookieSecret(), userId);
     if (sig.length !== expect.length) return null;
-    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
-    const u = users.get(userId);
-    if (!u || !u.enabled) return null;
-    if (users.isExpired && users.isExpired(u)) return null;
-    if (users.isRevoked && users.isRevoked(u.username)) return null;
-    return u;
+    try {
+      if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+    } catch { return null; }
+    return auth.getActiveUser(userId);
   }
 
   async function handle(req, res, url, { base = '' } = {}) {
@@ -89,9 +90,9 @@ export function createAiSiteServe({ getConfig, users, runner, logger = console, 
       let body = '';
       try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad-request' }); }
       const form = new URLSearchParams(body);
-      const u = users.findByJwt(form.get('token') || '');
+      const u = auth.verify(form.get('token') || '');
       if (!u) return sendHtml(res, 401, loginPage({ base, error: true }));
-      res.writeHead(302, { 'Set-Cookie': cookieFor(cfg.sessionSecret, u.id, base), Location: `${base}/` });
+      res.writeHead(302, { 'Set-Cookie': cookieFor(cookieSecret(), u.id, base), Location: `${base}/` });
       res.end();
       return;
     }
@@ -104,9 +105,9 @@ export function createAiSiteServe({ getConfig, users, runner, logger = console, 
     if (cfg.requireAuth) {
       const access = url.searchParams.get('access');
       if (access) {
-        const u = users.findByToken(access);
+        const u = auth.verify(access);
         if (u) {
-          res.writeHead(302, { 'Set-Cookie': cookieFor(cfg.sessionSecret, u.id, base), Location: `${base}/` });
+          res.writeHead(302, { 'Set-Cookie': cookieFor(cookieSecret(), u.id, base), Location: `${base}/` });
           res.end();
           return;
         }
@@ -162,13 +163,13 @@ export function createAiSiteServe({ getConfig, users, runner, logger = console, 
         run = runner.createRun({
           pluginName: plugin.name, pluginTitle: plugin.title, pluginDir: plugin.dir,
           workflowPath: path.join(plugin.dir, plugin.workflow),
-          values: clean, user: user.username || user.id || 'anonymous', ip: clientIp(req),
+          values: clean, user: user.username || user.employeeId || user.id || 'anonymous', ip: clientIp(req),
         });
       } catch (e) {
         logger?.warn?.('ai-site run failed', (e && e.message) || e);
         return sendJson(res, 500, { error: 'run-failed' });
       }
-      if (user.id) users.recordUse(user.id);
+      if (user.employeeId) auth.recordUse(user.employeeId);
       return sendJson(res, 200, { runId: run.id });
     }
 
