@@ -471,6 +471,7 @@ const assocPrompted = ref(true);
 const assocExts = ref<{ ext: string; isDefault: boolean; enabled: boolean }[]>([]);
 const assocMsg = ref('');
 const assocLoadedSel = ref('');   // 已保存的逐扩展勾选（用于判断脏值）
+const assocLoadedOnce = ref(false);
 const startupAvailable = ref(false);
 const hideServerBg = ref(true);
 const startupMsg = ref('');
@@ -495,6 +496,7 @@ async function registerVoid() {
 }
 async function loadFileAssoc() {
   const r = await getFileAssoc();
+  assocLoadedOnce.value = true;
   if (!r) { assocAvailable.value = false; return; }
   assocAvailable.value = r.available;
   assocPrompted.value = r.prompted;
@@ -553,6 +555,7 @@ function persistPort(p: number) {
 async function confirmSettings() {
   portMsg.value = '';
   assocMsg.value = '';
+  if (!assocLoadedOnce.value) await loadFileAssoc();
   const sel = assocExts.value.filter((x) => x.enabled).map((x) => x.ext);
   const assocDirty = assocEnabled.value !== assocLoaded.value || sel.join(',') !== assocLoadedSel.value;
   if (assocAvailable.value && (!assocPrompted.value || assocDirty)) {

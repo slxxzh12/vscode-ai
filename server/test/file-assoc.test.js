@@ -124,3 +124,10 @@ test('runAssoc：调 launch.ps1 -Assoc <action> 且分离进程', () => {
   assert.equal(calls[0].opts.detached, true);
   assert.deepEqual(calls[1], { unref: true });
 });
+
+test('runAssoc：传入当前端口时带 -AssocPort，关联到当前服务数据目录', () => {
+  const calls = [];
+  const fakeSpawn = (bin, args, opts) => { calls.push({ bin, args, opts }); return { unref() {} }; };
+  runAssoc(path.join('C:', 'app'), 'apply', { spawnFn: fakeSpawn, platform: 'win32', port: 33333 });
+  assert.deepEqual(calls[0].args.slice(-4), ['-Assoc', 'apply', '-AssocPort', '33333']);
+});

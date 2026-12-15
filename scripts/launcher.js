@@ -11,7 +11,7 @@ function makeLaunchPs1({ port, opencodeDir = "" }) {
       ]
     : [];
   return [
-    "param([switch]$NoBrowser, [switch]$NoShortcut, [switch]$Plan, [switch]$NoPrompt, [switch]$Stop, [Parameter(Position=0)][string]$Open = '', [string]$Assoc = '')",
+    "param([switch]$NoBrowser, [switch]$NoShortcut, [switch]$Plan, [switch]$NoPrompt, [switch]$Stop, [Parameter(Position=0)][string]$Open = '', [string]$Assoc = '', [string]$AssocPort = '')",
     "$ErrorActionPreference = 'SilentlyContinue'",
     "$scriptDir = $PSScriptRoot",
     "if (-not $scriptDir) { $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }",
@@ -35,10 +35,12 @@ function makeLaunchPs1({ port, opencodeDir = "" }) {
     "function Set-VoidAssoc([string]$action) {",
     "  $cu = [Microsoft.Win32.Registry]::CurrentUser",
     "  $all = @('.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl')",
+    "  $prefPath = $assocPref",
+    "  if ($AssocPort -match '^\\d+$') { $prefPath = Join-Path (Join-Path $dh ('ports\\' + [int]$AssocPort)) 'file-assoc.json' }",
     "  $sel = @()",
     "  if ($action -ne 'remove') {",
     "    $sel = @($all | Where-Object { $_ -ne '.txt' })",
-    "    try { if ($assocPref -and (Test-Path $assocPref)) { $p = Get-Content -Raw $assocPref | ConvertFrom-Json; if ($p.PSObject.Properties.Name -contains 'selected' -and $null -ne $p.selected) { $sel = @($p.selected) } } } catch { }",
+    "    try { if ($prefPath -and (Test-Path $prefPath)) { $p = Get-Content -Raw $prefPath | ConvertFrom-Json; if ($p.PSObject.Properties.Name -contains 'selected' -and $null -ne $p.selected) { $sel = @($p.selected) } } } catch { }",
     "  }",
     "  $prog = $cu.CreateSubKey('Software\\Classes\\Void')",
     "  $prog.SetValue('', 'Void')",

@@ -1722,7 +1722,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const next = saveFileAssocPref(ws?.paths?.dir, { enabled: !!body.enabled, prompted: true, selected: body.selected });
-      runFileAssoc(APP_DIR, next.enabled ? 'apply' : 'remove');
+      runFileAssoc(APP_DIR, next.enabled ? 'apply' : 'remove', { port: currentPort });
       const st = await getFileAssocState({ appDir: APP_DIR });
       const extensions = st.extensions.map((x) => ({ ext: x.ext, isDefault: x.isDefault, enabled: next.selected.includes(x.ext) }));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -2233,7 +2233,7 @@ function startListening(port = currentPort) {
 
     try {
       const pref = loadFileAssocPref(portPaths(actual).dir);
-      if (pref.enabled && fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply');
+      if (pref.enabled && fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });
     } catch { /* ignore */ }
 
     if (NODE) {   // 逃生通道：沿用 nodes/<name> 机制，不进端口数据目录

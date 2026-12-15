@@ -125,10 +125,13 @@ export async function getState({ appDir = APP_DIR, platform = process.platform, 
   return { available: true, extensions: EXTENSIONS.map((ext) => ({ ext, isDefault: defaults[ext] === true })) };
 }
 
-export function runAssoc(appDir, action, { spawnFn = spawn, platform = process.platform } = {}) {
+export function runAssoc(appDir, action, { spawnFn = spawn, platform = process.platform, port = null } = {}) {
   if (platform !== 'win32') return false;
   const script = path.join(appDir, 'script', 'launch.ps1');
-  const child = spawnFn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Assoc', action], { cwd: appDir, detached: true, stdio: 'ignore', windowsHide: true });
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Assoc', action];
+  const p = Number(port);
+  if (Number.isInteger(p) && p >= 1 && p <= 65535) args.push('-AssocPort', String(p));
+  const child = spawnFn('powershell.exe', args, { cwd: appDir, detached: true, stdio: 'ignore', windowsHide: true });
   if (child && typeof child.unref === 'function') child.unref();
   return true;
 }

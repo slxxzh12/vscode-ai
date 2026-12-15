@@ -70,6 +70,8 @@ test('launch.ps1 含 -Assoc 子命令与启动自查，且不再有 WScript 首�
   assert.match(ps, /'\.txt'/, '扩展名含 .txt');
   assert.match(ps, /\$p\.selected/, '按偏好里的 selected 逐扩展设置/移除');
   assert.match(ps, /Where-Object \{ \$_ -ne '\.txt' \}/, '无偏好时默认不关联 .txt');
+  assert.match(ps, /\[string\]\$AssocPort = ''/, '支持 -AssocPort 关联当前服务端口');
+  assert.match(ps, /\[int\]\$AssocPort/, '按当前端口读取端口数据目录的文件关联偏好');
   assert.ok(!ps.includes('assoc-prompted'), '移除了旧的首启 WScript 关联弹窗');
   assert.match(ps, /DeleteSubKeyTree/, '删 UserChoice 才能成为默认程序');
   assert.match(ps, /UserChoiceLatest/, '新版 Windows 还需删 UserChoiceLatest');
