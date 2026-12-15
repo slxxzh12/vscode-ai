@@ -127,7 +127,8 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         break;
       case C2S.RESTORE: {
         const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
-        const r = restoreSessionById ? await restoreSessionById(msg.sessionId, { name: msg.name }) : null;
+        const agent = typeof msg.agent === 'string' ? msg.agent.trim() : '';
+        const r = restoreSessionById ? await restoreSessionById(msg.sessionId, { name: msg.name, ...(agent ? { agent } : {}) }) : null;
         if (!r || !r.ok) {
           conn.send({ type: S2C.ERROR, code: 'restore-failed', message: (r && r.reason) || 'not-found', ...(requestId ? { requestId } : {}) });
           break;

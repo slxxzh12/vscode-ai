@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionManager } from '../session-manager.js';
 import { makeFakePtyFactory } from './helpers/fake-pty.js';
-import { restoreSessions, restoreRecord, restoreSession } from '../session-restore.js';
+import { restoreSessions, restoreRecord, restoreSession, restoreAgentSession } from '../session-restore.js';
 
 function makeLedger(sessions, logs = {}) {
   return { read: () => ({ sessions }), readLog: (id) => logs[id] ?? null };
@@ -246,4 +246,54 @@ test('restoreSession：任务队列 draft 走统一恢复，codeagentcli 与 cla
   assert.equal(upserts.some((u) => u.id === 's_job' && u.agentSessionId === 'u9'), true);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(instances[0].pty.writes.includes('codeagentcli --resume u9\r'), true);
+});
+
+test('restoreAgentSession：按 agent+外部会话 ID 查信息并续接恢复（无账本记录）', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async (opts) => makeFakePtyFactory(instances)(opts) });
+  const upserts = [];
+  const ledger = { read: () => ({ sessions: [] }), readLog: () => null, upsert: (e) => upserts.push(e) };
+  const seenInfo = [];
+  const out = await restoreAgentSession({
+    ledger, sessionManager: sm,
+    agents: [{ id: 'nga', cmd: 'nga', resume: 'opencode' }],
+    agentId: 'nga', agentSessionId: 'ses_ext1',
+    resolveInfo: async (q) => { seenInfo.push(q); return { cwd: process.cwd(), name: '外部会话', projectId: 'p1', env: { XDG_DATA_HOME: 'C:/port-data/opencode-data' } }; },
+    resumeDelayMs: 0, exists: () => true, now: () => 12345,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.resumed, true);
+  assert.equal(seenInfo[0].agent.id, 'nga');
+  assert.equal(seenInfo[0].agentSessionId, 'ses_ext1');
+  assert.equal(upserts.some((u) => u.agentSessionId === 'ses_ext1' && u.name === '外部会话' && u.projectId === 'p1'), true);
+  assert.deepEqual(instances[0].env, { XDG_DATA_HOME: 'C:/port-data/opencode-data' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(instances[0].pty.writes.includes('nga --session ses_ext1\r'), true);
+});
+
+test('restoreAgentSession：agent 不存在 / cwd 缺失返回明确 reason', async () => {
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory([])({ cwd: process.cwd() }) });
+  const ledger = { read: () => ({ sessions: [] }), readLog: () => null, upsert: () => {} };
+  const badAgent = await restoreAgentSession({ ledger, sessionManager: sm, agents: [], agentId: 'nope', agentSessionId: 'ses_1' });
+  assert.deepEqual(badAgent, { ok: false, reason: 'bad-agent' });
+  const noCwd = await restoreAgentSession({
+    ledger, sessionManager: sm, agents: [{ id: 'nga', cmd: 'nga', resume: 'opencode' }],
+    agentId: 'nga', agentSessionId: 'ses_1', resolveInfo: async () => null, exists: () => true,
+  });
+  assert.deepEqual(noCwd, { ok: false, reason: 'cwd-missing' });
+});
+
+test('restoreAgentSession：账本已有同 agentSessionId 记录时复用其 devflow 会话', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const existing = rec('s_exist', { agentSessionId: 'ses_dup' });
+  const ledger = makeLedger([existing]);
+  const out = await restoreAgentSession({
+    ledger, sessionManager: sm,
+    agents: [{ id: 'opencode', cmd: 'opencode' }],
+    agentId: 'opencode', agentSessionId: 'ses_dup', resumeDelayMs: 0, exists: () => true,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.session.id, 's_exist');
+  assert.equal(out.resumed, true);
 });

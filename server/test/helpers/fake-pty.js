@@ -15,9 +15,9 @@ export function makeFakePty() {
 }
 export function makeFakePtyFactory(collector) {
   const instances = collector || [];
-  return ({ cwd, cols, rows }) => {
+  return ({ cwd, cols, rows, env }) => {
     const p = makeFakePty();
-    instances.push({ pty: p, cwd, cols, rows });
+    instances.push({ pty: p, cwd, cols, rows, env });
     return p;
   };
 }

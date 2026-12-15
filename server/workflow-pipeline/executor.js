@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { exec } from 'node:child_process';
 import { runGitRaw } from '../git-log.js';
 import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
+import { discoverAgentSessionId } from '../agent-resume.js';
+import { withAgentEnv } from '../agent-env.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
 import { findCodegenWorkflow } from './subtask.js';
 
@@ -36,6 +39,7 @@ export function createCodegenExecutor({
   appDir, workflowsDir, stateFor, logger = console, resolveBranchUser = () => '',
   git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidatePregate,
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
+  resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
   return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, opencodeDataDir }) {
     const c = task.codegen || {};
@@ -54,6 +58,7 @@ export function createCodegenExecutor({
       writeDoneMarker(docsDir, us, cur.items[us]);
       return { ok: false, error, result: cur.items[us] };
     };
+    let discoveredSessionId = '';
 
     // 1) 门禁（可关）
     if (c.gateCheck) {
@@ -92,6 +97,50 @@ export function createCodegenExecutor({
       : (codegenWf
           ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, '--until=提交代码']
           : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码']);
+    const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent() : null) || null; } catch { return null; } })();
+    const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
+    const launchAt = now();
+    try {
+      agentRegistry?.recordLaunch?.({
+        source: 'codegen', jobId: job.jobId, us,
+        agentId: agentConfig?.id || '', agentCmd: agentConfig?.cmd || '', profile: c.agent || '',
+        cwd: codeDir, env: agentEnv, name: us, startedAt: launchAt,
+      });
+    } catch { /* best-effort */ }
+    let discoveryBusy = false;
+    const runDiscovery = async () => {
+      if (!agentRegistry || !agentConfig) return discoveredSessionId;
+      if (discoveryBusy) return discoveredSessionId;
+      discoveryBusy = true;
+      try {
+        const sid = await discover({
+          agent: agentConfig, cwd: codeDir, since: launchAt, exclude: null,
+          run: (command, { cwd, timeoutMs = 20000 } = {}) => new Promise((resolve) => {
+            try {
+              exec(command, {
+                cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+                env: withAgentEnv({ ...process.env, ...agentEnv }),
+              }, (err, stdout) => resolve(err && !stdout ? null : String(stdout || '')));
+            } catch { resolve(null); }
+          }),
+        });
+        if (!sid) return discoveredSessionId;
+        discoveredSessionId = sid;
+        agentRegistry.attachSession?.(job.jobId, sid, {
+          source: 'codegen', agentId: agentConfig.id || '', agentCmd: agentConfig.cmd || '',
+          cwd: codeDir, env: agentEnv, name: us, us,
+        });
+        return sid;
+      } catch { return discoveredSessionId; } finally { discoveryBusy = false; }
+    };
+    const discoveryTimers = [];
+    if (agentRegistry && agentConfig) {
+      for (const ms of [15000, 60000, 300000]) {
+        const t = setTimeout(() => { void runDiscovery(); }, ms);
+        t.unref?.();
+        discoveryTimers.push(t);
+      }
+    }
     const spec = {
       bin: process.execPath,
       args: [
@@ -109,9 +158,18 @@ export function createCodegenExecutor({
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
       },
     };
-    const ai = await runner.run({ runId: job.jobId, spec, logPath, timeoutMs: remaining() });
+    let ai;
+    try {
+      ai = await runner.run({ runId: job.jobId, spec, logPath, timeoutMs: remaining() });
+    } finally {
+      for (const t of discoveryTimers) clearTimeout(t);
+    }
+    await runDiscovery();
     if (ai.spawnError || ai.timedOut || ai.exitCode !== 0) {
-      return fail(ai.timedOut ? 'timeout' : 'ai-failed');
+      const sessionInfo = discoveredSessionId
+        ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' }
+        : {};
+      return fail(ai.timedOut ? 'timeout' : 'ai-failed', sessionInfo);
     }
 
     // 5) 确定性收尾
@@ -146,7 +204,13 @@ export function createCodegenExecutor({
     state.write(fin);
     writeDoneMarker(docsDir, us, done);
     return statusOk
-      ? { ok: true, result: { commit: done.commit, branch, prUrl: done.prUrl, mergeStatus } }
+      ? {
+        ok: true,
+        result: {
+          commit: done.commit, branch, prUrl: done.prUrl, mergeStatus,
+          ...(discoveredSessionId ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' } : {}),
+        },
+      }
       : { ok: false, error: done.error, result: done };
   };
 }

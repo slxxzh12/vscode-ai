@@ -140,6 +140,16 @@ describe('useTerminal', () => {
     expect(s?.recreated).toBe(true);
   });
 
+  it('restoreSession 透传 agent 类型（按 agent 会话 ID 恢复）', async () => {
+    hook.term.connect();
+    const ws = hook.sockets[0];
+    ws.emitOpen();
+    const p = hook.term.restoreSession('ses_abc', { agent: 'nga' });
+    expect(ws.sent.at(-1)).toMatchObject({ type: C2S.RESTORE, sessionId: 'ses_abc', agent: 'nga' });
+    ws.emitMessage({ type: S2C.SESSION_CREATED, requestId: (ws.sent.at(-1) as any).requestId, session: { id: 's_new', name: 'ses_abc', projectId: null, state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null, restored: true, kind: 'agent', resumed: true } });
+    expect((await p)?.id).toBe('s_new');
+  });
+
   it('restoreSession 收 restore-failed 返回 null', async () => {
     hook.term.connect();
     const ws = hook.sockets[0];

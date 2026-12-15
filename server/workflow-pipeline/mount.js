@@ -8,6 +8,7 @@ import { writeOffset, commitOffset } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
 import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
+import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -35,6 +36,12 @@ function readBody(req, limit = 1024 * 1024) {
 
 function checkTaskId(id) { return 'wpc_' + String(id || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40); }
 
+// 任务名带上方案名（US 目录名最后一级，含编号与名称），便于在任务队列里区分不同方案。
+function codegenTaskName(id, us) {
+  const seg = String(us || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
+  return seg ? t('pipeline.codegen_task_name_us', { id, us: seg }) : t('pipeline.codegen_task_name', { id });
+}
+
 export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console,
@@ -51,7 +58,7 @@ export function createWorkflowPipelineMount({
     const store = scheduler.store;
     const tid = checkTaskId(id);
     const input = {
-      name: t('pipeline.codegen_task_name', { id }),
+      name: codegenTaskName(id, c.us),
       enabled: true, once: true, type: 'codegen',
       codegen: {
         id, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
@@ -96,15 +103,28 @@ export function createWorkflowPipelineMount({
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
       uniqueKey, partitionId, subtaskDir: sub.dir,
     });
-    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'pipeline' });
+    // 方案标题里的【Timer：YYYYMMDDHHmm[ss]】作为延迟入队时间：到点前作业不被领取。
+    const timerAt = Number(parseTitleMarkers(us).timerAt) > 0 ? Number(parseTitleMarkers(us).timerAt) : 0;
+    const delayed = timerAt > Date.now();
+    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, {
+      trigger: 'pipeline',
+      ...(delayed ? { scheduledAt: timerAt, notBefore: timerAt } : {}),
+    });
     const deduped = !!(enq && enq.error === 'unique-conflict');
     if (enq && enq.error && !deduped) return { error: enq.error };
+    // 任务标题里的 Timer 也会被任务定义解析出 timerAt；这里已由 pipeline 直接入队，清掉避免调度引擎重复入队。
+    if (timerAt) {
+      try { scheduler.store?.updateTask?.(checkTaskId(id), { timerAt: null }); } catch { /* ignore */ }
+    }
     if (head && docsDir) {
       writeOffset(docsDir, head);
       await commitOffset(docsDir, { message: `chore(monitor): offset ${String(head).slice(0, 7)}` }).catch(() => {});
     }
     try { pruneSubtasks({ subtaskRoot }); } catch (e) { logger?.warn?.('subtask prune failed', (e && e.message) || e); }
-    return { ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId };
+    return {
+      ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId,
+      ...(delayed ? { delayed: true, timerAt } : {}),
+    };
   }
 
   async function mount(req, res) {

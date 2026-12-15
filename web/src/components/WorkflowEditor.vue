@@ -39,7 +39,7 @@ watch(model, () => {
 
 async function load() {
   try {
-    const r = await fetch(withSession('/api/workflows-xml?local=1')).then((x) => x.json());
+    const r = await fetch(withSession(`/api/workflows-xml?local=1&lang=${encodeURIComponent(locale.value)}`)).then((x) => x.json());
     const next = Array.isArray(r?.workflows) ? r.workflows : [];
     // 内容没变化就不替换 model 引用：否则 2s 轮询 / 「从文件刷新」每次都会换新数组，
     // 触发预览 watch(current) 反复把阶段重置到第一个，看起来像死循环闪动。
@@ -72,6 +72,7 @@ async function loadPromptsDir() {
 }
 watch([currentId, reloadToken], () => { void loadPromptsDir(); });
 watch(sessionId, () => { void refreshModel(); void loadPromptsDir(); });
+watch(locale, () => { void refreshModel(); void loadPromptsDir(); });
 
 // 默认（种子）工作流目录：与当前工作流无关，独立加载，currentId 为空时也能展示
 async function loadSeedDir() {

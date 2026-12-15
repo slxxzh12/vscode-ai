@@ -18,3 +18,11 @@ export function parseSessionParam(search: string): string | null {
   const v = q.get('sessionid') || q.get('sessionId');
   return v ? v.trim() : null;
 }
+
+// agent 会话恢复深链的 agent 类型：?agent=<agentId>（兼容 agentId 写法），配合 sessionid 恢复外部 agent 会话。
+export function parseAgentParam(search: string): string | null {
+  const s = search.startsWith('?') ? search.slice(1) : search;
+  const q = new URLSearchParams(s);
+  const v = q.get('agent') || q.get('agentId');
+  return v ? v.trim() : null;
+}

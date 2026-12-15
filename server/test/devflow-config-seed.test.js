@@ -11,7 +11,7 @@ setLocale('zh-CN');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = path.join(ROOT, '.opencode', 'workflows');
-const DEV_STAGES = ['基础环境检查', '读取需求与方案', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并'];
+const DEV_STAGES = ['基础环境检查', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并'];
 
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));

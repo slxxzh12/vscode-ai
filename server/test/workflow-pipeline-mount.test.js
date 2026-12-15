@@ -32,13 +32,14 @@ test('GET state 与 POST run 入队 codegen', async () => {
   const state = createStateStore({ file: path.join(dir, 'state-repo_a.json') });
   state.write({ solutionDir: dir, baseline: [], revs: {}, items: { US1: { status: 'pending' } } });
   let enqueued = null;
+  let enqueuedOpts = null;
   const scheduler = {
     store: {
       getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
       logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
       runDirFor: () => dir, reportPath: () => path.join(dir, 'r.md'), reportFileFor: () => 'r.md',
     },
-    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task) => { enqueued = task; return { job: { jobId: 'j_1' } }; }, listJobs: async () => [] },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task, opts) => { enqueued = task; enqueuedOpts = opts; return { job: { jobId: 'j_1' } }; }, listJobs: async () => [] },
     engine: { refreshAll() {}, manualRun: async () => {} },
   };
   const registry = {
@@ -58,11 +59,49 @@ test('GET state 与 POST run 入队 codegen', async () => {
   assert.equal(res2.code, 200);
   assert.equal(enqueued.type, 'codegen');
   assert.equal(enqueued.codegen.us, 'US1');
+  assert.ok(enqueued.name.includes('US1'), '任务名应带上方案名');
   assert.ok(enqueued.codegen.subtaskDir, 'codegen.subtaskDir 应有值');
   assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '100_任务提示词.md')));
   const normCode = path.resolve(dir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}`, 16), '同仓应按代码仓路径固定分区');
   assert.equal(enqueued.uniqueKey, `${normCode}#US1`, '同一方案稳定一个 uniqueKey');
+  assert.equal(enqueuedOpts.notBefore, undefined, '无 Timer 不延迟');
+});
+
+test('POST run：标题带 Timer 时按 notBefore 延迟入队，并清理任务定义 timerAt', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-timer-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  let enqueued = null;
+  let enqueuedOpts = null;
+  const updates = [];
+  const scheduler = {
+    store: {
+      getTask: () => null, ensureTask: () => ({}), updateTask: (id, patch) => updates.push({ id, patch }),
+      logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+    },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task, opts) => { enqueued = task; enqueuedOpts = opts; return { job: { jobId: 'j_timer' } }; }, listJobs: async () => [] },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: dir }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: dir }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: dir }),
+    configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
+  const us = 'F0022-统一用户授权/US000026-20261214-方案【Timer：209912312359】';
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us, head: '' }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.delayed, true);
+  const expected = new Date(2099, 11, 31, 23, 59, 0, 0).getTime();
+  assert.equal(enqueuedOpts.notBefore, expected);
+  assert.equal(enqueuedOpts.scheduledAt, expected);
+  assert.ok(enqueued.name.includes('方案【Timer：209912312359】'));
+  assert.ok(updates.some((u) => u.id === 'wpc_repo_a' && u.patch.timerAt === null), '应清任务定义上的 timerAt 避免重复入队');
 });
 
 test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', async () => {

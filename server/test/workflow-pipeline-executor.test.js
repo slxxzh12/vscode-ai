@@ -105,3 +105,49 @@ test('executor 无 subtaskDir 回退全局 300 且带 --context', async () => {
   assert.equal(captured.args.find((a) => a.startsWith('--workflow=')), '--workflow=300_代码生成工作流');
   assert.ok(captured.args.some((a) => a.startsWith('--context=')));
 });
+
+test('executor 启动时记录 Agent 元数据并在发现会话 ID 后挂账', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd4-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc4-'));
+  const us = 'US000005-20260105-v';
+  fs.mkdirSync(path.join(docs, us), { recursive: true });
+  const file = path.join(docs, 'state.json');
+  const state = createStateStore({ file });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  const launched = [];
+  const attached = [];
+  const registry = {
+    recordLaunch: (e) => launched.push(e),
+    attachSession: (jobId, sid, extra) => attached.push({ jobId, sid, extra }),
+  };
+  let discoverArgs = null;
+  const exec = createCodegenExecutor({
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows_timer'), stateFor: () => state,
+    resolveBranchUser: () => 'u', now: () => 1000, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
+    validatePregate: async () => ({ ok: true }),
+    git: { prepareWorkOnBase: async () => ({ workBranch: 'master' }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
+    merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
+    resolveAgent: () => ({ id: 'nga', cmd: 'nga', resume: 'opencode' }),
+    agentRegistry: registry,
+    discover: async (args) => { discoverArgs = args; return 'ses_codegen_1'; },
+  });
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false, agent: 'developer' } },
+    job: { jobId: 'j_4' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+    opencodeDataDir: 'D:/port/opencode-data',
+  });
+  assert.equal(r.ok, true);
+  assert.equal(launched.length, 1);
+  assert.equal(launched[0].jobId, 'j_4');
+  assert.equal(launched[0].agentId, 'nga');
+  assert.equal(launched[0].cwd, code);
+  assert.deepEqual(launched[0].env, { XDG_DATA_HOME: 'D:/port/opencode-data' });
+  assert.equal(discoverArgs.cwd, code);
+  assert.equal(attached.length, 1);
+  assert.equal(attached[0].sid, 'ses_codegen_1');
+  assert.deepEqual(attached[0].extra.env, { XDG_DATA_HOME: 'D:/port/opencode-data' });
+  assert.equal(r.result.agentSessionId, 'ses_codegen_1');
+  assert.equal(r.result.agentId, 'nga');
+});

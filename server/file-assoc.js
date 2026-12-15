@@ -10,10 +10,10 @@ import { restartGuard } from './port-restart.js';
 // 顺序即 UI 展示顺序：pdf/txt 置顶
 export const EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl'];
 
-// 偏好版本：rev<2 的旧偏好自动补上新增的默认扩展名 .csv
-const ASSOC_REV = 2;
+// 偏好版本：rev<2 自动补 .csv；rev<3 从旧默认里移除 .txt
+const ASSOC_REV = 3;
 
-// 默认勾选：除 .txt 外全部
+// 默认勾选：除 .txt 外全部（markdown/pdf 等默认关联，txt 默认不关联）
 export const DEFAULT_SELECTED = EXTENSIONS.filter((e) => e !== '.txt');
 
 // selected 归一化：去未知、去重、保序；非数组（缺省）视为默认勾选
@@ -26,9 +26,11 @@ function normSelected(raw) {
 }
 
 function migrateSelected(raw, rev) {
-  const out = normSelected(raw);
-  if ((Number(rev) || 1) < ASSOC_REV && !out.includes('.csv')) {
-    out.push('.csv');
+  let out = normSelected(raw);
+  const r = Number(rev) || 1;
+  if (r < 3) {
+    if (r < 2 && !out.includes('.csv')) out.push('.csv');
+    out = out.filter((e) => e !== '.txt');
     out.sort((a, b) => EXTENSIONS.indexOf(a) - EXTENSIONS.indexOf(b));
   }
   return out;

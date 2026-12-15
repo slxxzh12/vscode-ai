@@ -46,8 +46,9 @@ describe('JobsView', () => {
       if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
       return ok({ workers: [] });
     }));
-    const onOpenSession = vi.fn();
-    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    const openWin: any = { location: { href: '' }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => openWin);
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.find('.running-spinner').exists()).toBe(false);
     expect(w.findAll('.job-qicon.is-running').length).toBeGreaterThan(0);
@@ -56,6 +57,32 @@ describe('JobsView', () => {
     expect(w.text()).toContain('5');
     await w.find('.sess-open').trigger('click');
     await flushPromises();
-    expect(onOpenSession).toHaveBeenCalledWith('s1');
+    expect(openSpy).toHaveBeenCalled();
+    expect(openWin.location.href).toContain('sessionid=s1');
+    openSpy.mockRestore();
+  });
+
+  it('作业记录了 agent + 会话 ID 时，点击直接新窗口打开深链', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_codegen', status: 1, partitionId: 0, createTime: 20, lastUpdateTime: 20,
+          result: JSON.stringify({ agentSessionId: 'ses_codegen', agentId: 'nga' }),
+          paramStr: '{"task":{"name":"代码生成：default"}}',
+        }], summary: { queued: 0, running: 0, pending: 0, success: 1, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null as any);
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('.sess-open').trigger('click');
+    await flushPromises();
+    expect(openSpy).toHaveBeenCalled();
+    const url = String(openSpy.mock.calls[0][0]);
+    expect(url).toContain('sessionid=ses_codegen');
+    expect(url).toContain('agent=nga');
+    openSpy.mockRestore();
   });
 });

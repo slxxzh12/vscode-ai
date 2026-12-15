@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { buildResumeCommand } from './agent-resume.js';
 
 // 账本 updatedAt 只在创建/退出/发现 agent 会话时更新；用户持续聊天时不变。
@@ -26,7 +27,7 @@ export async function restoreRecord({
     kind: rec.kind, agentId: rec.agentId, agentCmd: rec.agentCmd,
     cols: rec.cols, rows: rec.rows, createdAt: rec.createdAt,
     lastActiveAt: lastActiveAtOf(rec, ledger),
-    replay: replay || null,
+    replay: replay || null, env: rec.env || null,
   });
   sessionManager.markRestored(session.id);
   const agent = rec.kind === 'agent' ? (agents.find((a) => a.id === rec.agentId) || null) : null;
@@ -83,6 +84,58 @@ export async function restoreSession({
   } catch (e) {
     return { ok: false, reason: (e && e.message) || 'restore-failed' };
   }
+}
+
+// 按「agent 类型 + agent 会话 ID」恢复会话（用于 URL 深链、任务队列等没有 devflow 会话 ID 的场景）。
+// 优先复用账本里同一 agentSessionId 的记录；否则用 resolveInfo 补齐 cwd/标题后建 draft 走统一恢复。
+export async function restoreAgentSession({
+  ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
+  isAgentSessionIdTaken = () => false, findOwner = null, discover = null,
+  agentId, agentSessionId, name = '', cwd = '', projectId = null,
+  resolveInfo = null, restoreById = null, newId = null, now = Date.now,
+} = {}) {
+  const sid = String(agentSessionId || '').trim();
+  if (!sid) return { ok: false, reason: 'no-session' };
+  const agent = (agents || []).find((a) => a && a.id === agentId) || null;
+  if (!agent) return { ok: false, reason: 'bad-agent' };
+  const rows = ledger?.read?.().sessions || [];
+  const existing = rows.find((r) => r && r.id && r.agentSessionId === sid);
+  if (existing) {
+    if (typeof restoreById === 'function') return restoreById(existing.id, { name: name || existing.name });
+    return restoreSession({
+      ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+      isAgentSessionIdTaken, findOwner, discover, id: existing.id, name: name || existing.name, rec: existing,
+    });
+  }
+  if (typeof findOwner === 'function') {
+    const owner = findOwner(sid, '');
+    if (owner) return { ok: true, session: owner, redirected: true, resumed: true };
+  }
+  let info = {};
+  if ((!cwd || !name) && typeof resolveInfo === 'function') {
+    try { info = (await resolveInfo({ agent, agentSessionId: sid })) || {}; } catch { info = {}; }
+  }
+  const finalCwd = String(cwd || info.cwd || '').trim();
+  if (!finalCwd || !exists(finalCwd)) return { ok: false, reason: 'cwd-missing' };
+  const finalName = String(name || info.name || '').trim() || sid;
+  const finalProjectId = projectId ?? info.projectId ?? null;
+  const id = typeof newId === 'function' ? newId() : `s_${crypto.randomBytes(4).toString('hex')}`;
+  const ts = now();
+  const draft = {
+    id, name: finalName, projectId: finalProjectId, cwd: finalCwd, kind: 'agent',
+    agentId: agent.id, agentCmd: agent.cmd || 'opencode',
+    createdAt: ts, updatedAt: ts, state: 'running', agentSessionId: sid,
+    ...(info.env ? { env: info.env } : {}),
+  };
+  const r = await restoreSession({
+    ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+    isAgentSessionIdTaken, findOwner, discover, id, name: finalName, draft, projectId: finalProjectId,
+  });
+  if (!r || !r.ok) {
+    try { ledger?.upsert?.({ id, state: 'exited', updatedAt: now() }); } catch { /* best-effort */ }
+    return r || { ok: false, reason: 'restore-failed' };
+  }
+  return r;
 }
 
 // 启动时最多自动恢复的会话数（按最近活跃时间取最新，默认 5）。其余标记为 exited，

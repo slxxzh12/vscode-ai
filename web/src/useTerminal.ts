@@ -243,9 +243,9 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
       if (state.activeSessionId === id) state.activeSessionId = null;
     },
     switchTo(id: string) { state.activeSessionId = id; send(C2S.START, { sessionId: id }); },
-    restoreSession(id: string, opts: { name?: string } = {}) {
+    restoreSession(id: string, opts: { name?: string; agent?: string } = {}) {
       const requestId = `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-      send(C2S.RESTORE, { sessionId: id, name: opts.name, requestId });
+      send(C2S.RESTORE, { sessionId: id, name: opts.name, ...(opts.agent ? { agent: opts.agent } : {}), requestId });
       return new Promise<SessionSummary | null>((resolve) => { restorePending.set(requestId, resolve); });
     },
     createSession(input: { projectId?: string | null; cols?: number; rows?: number; kind?: 'agent' | 'shell'; agentId?: string | null; agentCmd?: string | null }) {

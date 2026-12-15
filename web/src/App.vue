@@ -17,7 +17,7 @@ import { useI18n } from './i18n';
 import { elementLocale } from './element-locale';
 import { ElConfigProvider } from 'element-plus';
 import { useServerQuit } from './useServerQuit';
-import { parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
+import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
 import AppMarketView from './components/AppMarketView.vue';
 import { useLocalSources } from './local/useLocalSources';
@@ -398,7 +398,7 @@ const historySessionExtras = computed(() => filterSessionsByProject(
   liveProjectBySession.value,
   sessionProjectMap.value,
 ));
-async function openHistorySession(sid: string, name?: string): Promise<{ id: string } | null> {
+async function openHistorySession(sid: string, name?: string, agent?: string): Promise<{ id: string } | null> {
   // 会话已作为中心页签打开：只选中该页签，不再向服务端 RESTORE（避免重复重建/回放终端）。
   if (center.hasSession(sid)) {
     center.activateSession(sid);
@@ -406,7 +406,7 @@ async function openHistorySession(sid: string, name?: string): Promise<{ id: str
     return { id: sid };
   }
   return openRestoredSession(sid, {
-    restore: (id) => terminal.restoreSession(id, { name }),
+    restore: (id) => terminal.restoreSession(id, { name, agent }),
     activate: (id) => center.activateSession(id),
     error: () => terminal.state.error,
     onFailed: (reason) => alert(t('hist.tree.restore_failed', { reason })),
@@ -455,13 +455,17 @@ let bootSideResolved = false;
 function maybeResolveBootSideTab() {
   if (bootSideResolved || !bootSideStateRestored || !bootSideDataReady) return;
   bootSideResolved = true;
-  if (!currentContextHasMessages.value) historyTab.value = 'tree';
+  if (hashHistoryTabOf()) return;
+  // 进入时：只有聊天记录为空才默认展示「目录」，其余情况展示「消息」
+  historyTab.value = msgHistory.messages.value.length ? 'messages' : 'tree';
 }
 let lastSeenMessage = msgHistory.messages.value[0] || null;
 let messageSwitchReady = false;
 watch(() => msgHistory.messages.value[0], (first) => {
   if (!messageSwitchReady || !first || first === lastSeenMessage) return;
   lastSeenMessage = first;
+  // 只有「当前展示目录」且用户发出该会话的第一条消息时才跳到消息页签；其他情况不跳转
+  if (rail.value !== 'explorer' || historyTab.value !== 'tree') return;
   const rest = msgHistory.messages.value.slice(1);
   const sid = first.sessionId || '';
   const firstForSession = sid
@@ -533,28 +537,8 @@ watch(center.activeId, (id) => {
   saveRecentTabs(recentTabs);
 });
 function persistWindowState() { if (windowRestored) void flushWindowState(currentWindowState()); }
-// 当天输入超过 3 条消息时，主动展示一次历史消息；当天已展示过则不再主动，仅用户点击才展示
-const AUTO_SHOWN_KEY = 'devflow-history-auto-shown';
-const SETTINGS_AUTO_KEY = 'devflow-settings-autoshown';   // 首启设置框只自动弹一次
-function ymd(ts: number) {
-  const d = new Date(ts); const p = (x: number) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-const todayMsgCount = computed(() => {
-  const k = ymd(Date.now());
-  return msgHistory.messages.value.filter((m) => m.ts && ymd(m.ts) === k).length;
-});
-watch(todayMsgCount, (n) => {
-  try {
-    const k = ymd(Date.now());
-    if (localStorage.getItem(AUTO_SHOWN_KEY) === k) return;
-    if (n > 3) {
-      localStorage.setItem(AUTO_SHOWN_KEY, k);
-      rail.value = 'explorer';
-      if (currentContextHasMessages.value) historyTab.value = 'messages';
-    }
-  } catch { /* ignore */ }
-});
+// 首启设置框只自动弹一次
+const SETTINGS_AUTO_KEY = 'devflow-settings-autoshown';
 function onOpenHistory(e: Event) {
   const d = (e as CustomEvent).detail || {};
   rail.value = 'explorer';
@@ -1012,16 +996,20 @@ async function processVoidProject() {
   await nextTick();
   requestStartAgent();
 }
-// 会话恢复深链：?sessionid=<会话ID>，打开后直接恢复并激活该会话。
+// 会话恢复深链：?sessionid=<会话ID>[&agent=<agentId>]，打开后直接恢复并激活该会话；
+// 传 agent 时 sessionid 是外部 agent 会话 ID（如 ses_xxx），由服务端按 agent 类型续接。
 async function processSessionParam() {
   const sid = parseSessionParam(window.location.search);
   if (!sid) return;
+  const agent = parseAgentParam(window.location.search) || undefined;
   const u = new URL(window.location.href);
   u.searchParams.delete('sessionid');
   u.searchParams.delete('sessionId');
+  u.searchParams.delete('agent');
+  u.searchParams.delete('agentId');
   window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   rail.value = 'explorer';
-  await openHistorySession(sid);
+  await openHistorySession(sid, undefined, agent);
 }
 function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanup' | 'about' | null = null) {
   // 设置弹窗在 TerminalView 内，仅在「目录/历史」视图挂载；其他页（通讯录/统计/定时任务）需先切回目录

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
+import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
 
 describe('parseOpenParam', () => {
   it('解析并解码 open 参数', () => {
@@ -35,5 +35,18 @@ describe('parseSessionParam', () => {
     expect(parseSessionParam('')).toBeNull();
     expect(parseSessionParam('?open=x')).toBeNull();
     expect(parseSessionParam('?sessionid=')).toBeNull();
+  });
+});
+
+describe('parseAgentParam', () => {
+  it('解析 agent 参数并兼容 agentId', () => {
+    expect(parseAgentParam('?sessionid=ses_1&agent=nga')).toBe('nga');
+    expect(parseAgentParam('?agentId=opencode')).toBe('opencode');
+    expect(parseAgentParam('?agent=%20nga%20')).toBe('nga');
+  });
+  it('无 agent 参数返回 null', () => {
+    expect(parseAgentParam('')).toBeNull();
+    expect(parseAgentParam('?sessionid=ses_1')).toBeNull();
+    expect(parseAgentParam('?agent=')).toBeNull();
   });
 });

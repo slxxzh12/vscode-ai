@@ -6,7 +6,7 @@ import path from 'node:path';
 import { EXTENSIONS, prefFile, loadPref, savePref, available, parseDefaults, getState, runAssoc } from '../file-assoc.js';
 
 const ALL = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl'];
-const DEFAULT_SEL = ALL.filter((e) => e !== '.txt');   // 默认勾选：除 .txt 外全部
+const DEFAULT_SEL = ALL.filter((e) => e !== '.txt');   // 默认勾选：除 .txt 外全部（markdown 等默认挂上）
 
 function tmpApp({ withBat = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-assoc-'));
@@ -33,13 +33,20 @@ test('loadPref：端口目录缺省时从包内 data/ 迁移旧偏好（selected
   assert.equal(fs.existsSync(prefFile(dir)), true, '迁移后写入端口数据目录');
 });
 
-test('旧偏好（无 rev）自动补 .csv；rev=2 后尊重用户勾选', () => {
+test('旧偏好（无 rev）自动补 .csv 并移除 .txt；rev=3 后尊重用户勾选', () => {
   const dir = tmpApp();
-  fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, selected: ['.md'] }), 'utf8');
+  fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, selected: ['.md', '.txt'] }), 'utf8');
   assert.deepEqual(loadPref(dir).selected, ['.md', '.csv']);
-  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 2);
-  savePref(dir, { enabled: true, prompted: true, selected: ['.md'] });
-  assert.deepEqual(loadPref(dir).selected, ['.md']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 3);
+  savePref(dir, { enabled: true, prompted: true, selected: ['.md', '.txt'] });
+  assert.deepEqual(loadPref(dir).selected, ['.md', '.txt'], 'rev=3 用户显式勾选 .txt 时尊重');
+});
+
+test('rev=2 旧偏好迁移：默认移除 .txt，保留 markdown 等其它勾选', () => {
+  const dir = tmpApp();
+  fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, rev: 2, selected: ['.pdf', '.txt', '.md', '.markdown'] }), 'utf8');
+  assert.deepEqual(loadPref(dir).selected, ['.pdf', '.md', '.markdown']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 3);
 });
 
 test('loadPref：端口目录已有偏好时不读旧路径', () => {

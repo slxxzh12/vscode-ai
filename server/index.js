@@ -30,7 +30,9 @@ import { createWindowState } from './window-state.js';
 import { createStartupPrefs } from './startup-prefs.js';
 import { createCurrentProjectStore } from './current-project.js';
 import { createSessionLedger } from './session-ledger.js';
-import { restoreSessions, restoreSession } from './session-restore.js';
+import { restoreSessions, restoreSession, restoreAgentSession } from './session-restore.js';
+import { resolveAgentSessionInfo } from './agent-session-info.js';
+import { createAgentSessionRegistry } from './agent-session-registry.js';
 import { discoverAgentSessionId, isClaudeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
@@ -557,11 +559,17 @@ function buildWorkspace({ paths, port }) {
     if (byName && byName.employeeId) return String(byName.employeeId);
     return n || local;
   };
+  const agentSessionRegistry = createAgentSessionRegistry({ file: path.join(paths.dir, 'agent-sessions.json'), logger: log });
   const runCodegen = createCodegenExecutor({
     appDir: path.join(__dirname, '..'),
     workflowsDir: paths.workflowsTimerDir,
     stateFor: wpStateFor,
     resolveBranchUser,
+    resolveAgent: () => {
+      const cfg = loadDevflowConfig(configFile);
+      return (cfg.agents.list || []).find((x) => x.id === cfg.agents.default) || null;
+    },
+    agentRegistry: agentSessionRegistry,
     logger: log,
   });
   const composerPrefs = createComposerPrefs({ file: paths.composerPrefsFile, logger: log });
@@ -825,7 +833,47 @@ function buildWorkspace({ paths, port }) {
     const sinceActive = Math.max(Number(rec.updatedAt) || 0, Number(rec.createdAt) || 0);
     return await discoverAgentSessionId({ agent, cwd: rec.cwd, since: rec.createdAt, sinceActive, exclude });
   }
-  async function restoreSessionById(id, { name, draft } = {}) {
+  // URL 深链按「agent 类型 + agent 会话 ID」恢复：优先查我们自己启动时记录的信息，
+  // 没有再去 opencode/nga 会话库找，找到后回写到自己的记录里，后续不再依赖外部存储格式。
+  function resolveAgentSessionInfoForUrl({ agent, agentSessionId }) {
+    const agentId = agent?.id || '';
+    const own = agentSessionRegistry.find(agentSessionId, { agentId });
+    if (own && own.cwd) {
+      return {
+        cwd: own.cwd, name: own.name || '', projectId: own.projectId || null,
+        ...(own.env && Object.keys(own.env).length ? { env: own.env } : {}),
+      };
+    }
+    const info = resolveAgentSessionInfo({
+      agent, agentSessionId, portDataDir: paths.dir, projects: projects.listProjects(),
+    });
+    if (!info) return null;
+    const out = {
+      cwd: info.cwd, name: info.title || '', projectId: info.projectId || null,
+      ...(info.xdgDataHome ? { env: { XDG_DATA_HOME: info.xdgDataHome } } : {}),
+    };
+    try {
+      agentSessionRegistry.recordSession(agentSessionId, {
+        source: 'resolved', agentId, cwd: out.cwd, name: out.name, projectId: out.projectId,
+        ...(out.env ? { env: out.env } : {}), startedAt: Date.now(),
+      });
+    } catch { /* best-effort */ }
+    return out;
+  }
+  async function restoreSessionById(id, { name, draft, agent } = {}) {
+    const agentId = typeof agent === 'string' ? agent.trim() : '';
+    if (agentId) {
+      const rows = sessionLedger.read().sessions || [];
+      // 传了 agent 且 id 不是已有 devflow 会话：把 id 当作外部 agent 会话 ID 直接续接恢复。
+      if (!rows.some((r) => r.id === id)) {
+        return restoreAgentSession({
+          ledger: sessionLedger, sessionManager, agents: agentList(), logger: log,
+          agentId, agentSessionId: id, name,
+          isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
+          resolveInfo: resolveAgentSessionInfoForUrl,
+        });
+      }
+    }
     return restoreSession({
       ledger: sessionLedger, sessionManager, agents: agentList(), logger: log,
       id, name, draft, projectId: sessionProjects.read()[id] || null,

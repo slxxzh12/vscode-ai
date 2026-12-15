@@ -3,8 +3,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { mountC } from '../test-utils';
 import WorkflowEditor from './WorkflowEditor.vue';
+import { locale } from '../i18n';
 
 function okJson(body: unknown) { return { ok: true, json: async () => body }; }
+const xmlUrl = (sid?: string) => {
+  const base = `/api/workflows-xml?local=1&lang=${encodeURIComponent(locale.value)}`;
+  return sid ? `${base}&sessionId=${encodeURIComponent(sid)}` : base;
+};
 afterEach(() => vi.unstubAllGlobals());
 
 describe('WorkflowEditor', () => {
@@ -25,7 +30,7 @@ describe('WorkflowEditor', () => {
       if (String(url).startsWith('/api/workflows-tree')) {
         return okJson({ root: 'C:/wf', tree: [{ name: 'W1', type: 'dir', path: '100_W/W1', abs: 'C:/wf/100_W/W1' }] });
       }
-      if (String(url) === '/api/workflows-xml?local=1') {
+      if (String(url) === xmlUrl()) {
         return okJson({ workflows: [{ id: 'w1', label: 'W1', stages: [] }] });
       }
       return okJson({ ok: true });
@@ -47,7 +52,7 @@ describe('WorkflowEditor', () => {
       if (String(url).startsWith('/api/workflows-tree')) {
         return okJson({ root: 'C:/wf', tree: [{ name: 'W1', type: 'dir', path: '100_W/W1', abs: 'C:/wf/100_W/W1' }] });
       }
-      if (String(url) === '/api/workflows-xml?local=1') {
+      if (String(url) === xmlUrl()) {
         return okJson({ workflows: [{ id: 'w1', label: 'W1', stages: [] }] });
       }
       return okJson({ ok: true });
@@ -74,10 +79,10 @@ describe('WorkflowEditor', () => {
     }));
     const w = mountC(WorkflowEditor);
     await flushPromises();
-    const before = calls.filter((u) => u === '/api/workflows-xml?local=1').length;
+    const before = calls.filter((u) => u === xmlUrl()).length;
     await w.find('.wrefresh').trigger('click');
     await flushPromises();
-    expect(calls.filter((u) => u === '/api/workflows-xml?local=1').length).toBe(before + 1);
+    expect(calls.filter((u) => u === xmlUrl()).length).toBe(before + 1);
   });
 
   it('轮询自动刷新工作流列表', async () => {
@@ -104,7 +109,7 @@ describe('WorkflowEditor', () => {
       if (String(url).startsWith('/api/workflows-tree')) {
         return okJson({ root: 'C:/wf', seedDir: 'C:/app/config/workflows', tree: [{ name: 'W1', type: 'dir', path: '100_W/W1', abs: 'C:/wf/100_W/W1' }] });
       }
-      if (String(url) === '/api/workflows-xml?local=1') {
+      if (String(url) === xmlUrl()) {
         return okJson({ workflows: [{ id: 'w1', label: 'W1', stages: [] }] });
       }
       return okJson({ ok: true });
@@ -151,7 +156,7 @@ describe('WorkflowEditor', () => {
           tree: initialized ? [{ name: '示例工作流', type: 'dir', path: '100_示例工作流', abs: 'C:/p/.void/workflows/100_示例工作流' }] : [],
         });
       }
-      if (String(url) === '/api/workflows-xml?local=1') {
+      if (String(url) === xmlUrl()) {
         return okJson({ workflows: initialized ? [{ id: '100_示例工作流', label: '示例工作流', stages: [] }] : [] });
       }
       return okJson({ ok: true });
@@ -185,7 +190,7 @@ describe('WorkflowEditor', () => {
     const w = mountC(WorkflowEditor, { props: { sessionId: 's1' } });
     await flushPromises();
     await flushPromises();
-    expect(calls.some((c) => c.url === '/api/workflows-xml?local=1&sessionId=s1')).toBe(true);
+    expect(calls.some((c) => c.url === xmlUrl('s1'))).toBe(true);
     expect(calls.some((c) => c.url === '/api/workflows-tree?local=1&sessionId=s1')).toBe(true);
     await w.find('.weinit').trigger('click');
     await flushPromises();

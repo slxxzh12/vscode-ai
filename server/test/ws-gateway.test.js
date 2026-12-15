@@ -220,6 +220,23 @@ test('restore：透传 name，recreated 时响应带标记', async () => {
   }
 });
 
+test('restore：透传 agent（按 agent 会话 ID 直接恢复）', async () => {
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory([])({ cwd: process.cwd() }) });
+  const seen = [];
+  const session = await sm.create({ id: 's_agent1', name: '会话', kind: 'agent', agentId: 'nga' });
+  session.resumed = true;
+  const t = await startTestServer({ sessionManager: sm, restoreSessionById: async (id, opts) => { seen.push({ id, opts }); return { ok: true, session }; } });
+  try {
+    const c = await t.connect();
+    c.send(C2S.RESTORE, { sessionId: 'ses_ext', agent: 'nga' });
+    const created = await c.wait((m) => m.type === S2C.SESSION_CREATED);
+    assert.deepEqual(seen, [{ id: 'ses_ext', opts: { name: undefined, agent: 'nga' } }]);
+    assert.equal(created.session.id, 's_agent1');
+  } finally {
+    await t.stop();
+  }
+});
+
 test('restore：未注入 restoreSessionById 时回 error', async () => {
   const { t } = await makeHarness();
   try {

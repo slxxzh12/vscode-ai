@@ -84,16 +84,19 @@ async function saveRetention() {
   }
 }
 async function openExecution(job: Job) {
+  const direct = directSessionUrl(job);
+  if (direct) { window.open(direct, '_blank', 'noopener'); return; }
   const sid = sessionIdOf(job);
   if (!sid) { alert(t('jobs.session.preparing')); return; }
+  const win = window.open('', '_blank');
   resuming.value = true;
   try {
     const r = await jobs.resume(job.jobId);
-    if (!r || !r.ok || !r.sessionId) { alert(t('jobs.resume.failed')); return; }
+    if (!r || !r.ok || !r.sessionId) { win?.close(); alert(t('jobs.resume.failed')); return; }
     try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
-    detail.value = null;
-    props.onOpenSession?.(r.sessionId);
-  } catch { alert(t('jobs.resume.failed')); }
+    const url = sessionDeepLink(String(r.sessionId));
+    if (win) win.location.href = url; else window.open(url, '_blank', 'noopener');
+  } catch { win?.close(); alert(t('jobs.resume.failed')); }
   finally { resuming.value = false; }
 }
 
@@ -104,9 +107,24 @@ function devflowSessionIdOf(job: Job): string {
   const s = String(r.sessionId || p.sessionId || '');
   return /^s_/.test(s) ? s : '';
 }
-// 用 devflow 会话 id 拼可直接恢复会话的深链（?sessionid=）。
-function sessionDeepLink(sid: string): string {
-  return `${location.origin}${location.pathname}?sessionid=${encodeURIComponent(sid)}`;
+// 用会话 id（可带 agent 类型）拼可直接恢复会话的深链。
+function sessionDeepLink(sid: string, agent?: string): string {
+  const q = new URLSearchParams({ sessionid: sid });
+  if (agent) q.set('agent', agent);
+  return `${location.origin}${location.pathname}?${q.toString()}`;
+}
+// 能直接拼出深链的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
+function directSessionUrl(job: Job): string {
+  const s = devflowSessionIdOf(job);
+  if (s) return sessionDeepLink(s);
+  const r = resultOf(job);
+  const agent = String(r.agentId || '').trim();
+  const agentSid = String(r.agentSessionId || r.ngaSessionId || '').trim();
+  if (agent && agentSid) return sessionDeepLink(agentSid, agent);
+  return '';
+}
+function sessionUrlOf(job: Job): string {
+  return directSessionUrl(job);
 }
 // 直接拿到 s_；若作业只有 ses_(nga/id)，通过 resume 续接得到一个 devflow 会话再返回其 id。
 async function resolveSessionId(job: Job): Promise<string> {
@@ -115,12 +133,14 @@ async function resolveSessionId(job: Job): Promise<string> {
   const r = await jobs.resume(job.jobId);
   return r && r.ok && r.sessionId ? String(r.sessionId) : '';
 }
-// 复制「?sessionid=」会话链接（无 s_ 时先 resume 获取）。
+// 复制会话链接（有直接可拼的 URL 时不再 resume）。
 async function copySessionLink(job: Job) {
   try {
-    const sid = await resolveSessionId(job);
-    if (!sid) { alert(t('jobs.session.copy_fail')); return; }
-    const ok = await copyText(sessionDeepLink(sid));
+    const direct = directSessionUrl(job);
+    const sid = direct ? '' : await resolveSessionId(job);
+    const url = direct || (sid ? sessionDeepLink(sid) : '');
+    if (!url) { alert(t('jobs.session.copy_fail')); return; }
+    const ok = await copyText(url);
     alert(ok ? t('jobs.session.copy_ok') : t('jobs.session.copy_fail'));
   } catch { alert(t('jobs.session.copy_fail')); }
 }
@@ -185,7 +205,7 @@ function executorOf(job: Job): string {
 function sessionIdOf(job: Job): string {
   const r = resultOf(job);
   const p = paramOf(job);
-  return String(r.sessionId || r.ngaSessionId || p.sessionId || '');
+  return String(r.sessionId || r.agentSessionId || r.ngaSessionId || p.sessionId || '');
 }
 function userOf(job: Job): string {
   return executorOf(job);
@@ -410,8 +430,8 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <button v-if="sessionIdOf(detail)" class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click="copySessionLink(detail)">🔗</button>
         <span v-if="!sessionIdOf(detail)" class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
       </div>
-      <div v-if="devflowSessionIdOf(detail)" class="session-url">
-        <a :href="sessionDeepLink(devflowSessionIdOf(detail))" target="_blank" rel="noopener">{{ sessionDeepLink(devflowSessionIdOf(detail)) }}</a>
+      <div v-if="sessionUrlOf(detail)" class="session-url">
+        <a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a>
       </div>
       <div>{{ $t('jobs.col.ip') }}: {{ detail.createIP || '—' }}</div>
       <div>parentJobId: {{ detail.parentJobId || '—' }}</div>

@@ -916,6 +916,7 @@ export const messages = {
   'pipeline.check_task_name': 'Pipeline check: {name} (every 15s)',
   'pipeline.check_task_prompt': 'Check the docs repo docs/version for new/changed solutions (US); if none, stop; otherwise add/run a coding task via the code-generation workflow (codegen -> self-test).',
   'pipeline.codegen_task_name': 'Codegen: {id}',
+  'pipeline.codegen_task_name_us': 'Codegen: {us} ({id})',
   'pipeline.target_branch': 'Target branch',
   'pipeline.target_branch_ph': 'master by default',
   'pipeline.target_branch_hint': 'Before coding, the agent switches to the user branch and pulls the latest code of this target branch; defaults to master.',

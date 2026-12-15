@@ -916,6 +916,7 @@ export const messages = {
   'pipeline.check_task_name': '代码流水线检查：{name}（每15秒）',
   'pipeline.check_task_prompt': '检查文档仓 docs/version 是否有新增或变更的方案（US）；没有就结束；有则按代码生成工作流（编码生成 → 自测）加/跑编码任务。',
   'pipeline.codegen_task_name': '代码生成：{id}',
+  'pipeline.codegen_task_name_us': '代码生成：{us}（{id}）',
   'pipeline.target_branch': '目标分支',
   'pipeline.target_branch_ph': '默认 master',
   'pipeline.target_branch_hint': '编码前会切到用户分支并拉取该目标分支的最新代码；默认 master。',
