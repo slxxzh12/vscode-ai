@@ -1,0 +1,220 @@
+openapi: 3.0.3
+info:
+  title: Pipeline Detection Start Date & State APIs
+  version: 1.0.0
+  description: 代码生成流水线按检测开始时间扫描未完成方案相关的接口变更（F0024 / US000029）。
+paths:
+  /api/pipeline/config:
+    get:
+      summary: 读取活动流水线配置
+      responses:
+        '200':
+          description: 配置对象（含 detectStartDate）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineConfig'
+    post:
+      summary: 保存活动流水线配置（字段合并）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineConfigPatch'
+      responses:
+        '200':
+          description: 归一化后的完整配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineConfig'
+  /api/pipeline/watch:
+    post:
+      summary: 开始/停止监控
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: true 开始监控（同时置 autoDev=true）；false 停止
+      responses:
+        '200':
+          description: 监控状态与当前配置；enabled=true 且 detectStartDate 为空时自动写入当天本地日期
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    properties:
+                      running:
+                        type: boolean
+                  - $ref: '#/components/schemas/PipelineConfig'
+  /api/pipeline/state:
+    get:
+      summary: 读取流水线状态
+      parameters:
+        - name: id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 流水线 id；不传时读取活动流水线
+      responses:
+        '200':
+          description: 状态对象
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  solutionDir:
+                    type: string
+                  items:
+                    type: object
+                    additionalProperties:
+                      $ref: '#/components/schemas/PipelineStateItem'
+                  baseline:
+                    type: array
+                    items:
+                      type: string
+                  revs:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  lastScanAt:
+                    type: number
+        '404':
+          description: 指定 id 不存在（error: not-found）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: not-found
+  /api/pipeline/run:
+    post:
+      summary: 入队代码生成任务（定时检测脚本调用）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, us]
+              properties:
+                id:
+                  type: string
+                  description: 流水线 id
+                us:
+                  type: string
+                  description: 方案目录相对路径（F####-.../US... 或 US...）
+                head:
+                  type: string
+                  description: 可选；新检测脚本不再传（不写 offset）
+                baseline:
+                  type: boolean
+                  description: 兼容保留；新检测脚本不再使用
+      responses:
+        '200':
+          description: 入队结果（ok/deduped/job/subtask 等）
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: 参数错误或入队失败
+  /api/pipeline/retry:
+    post:
+      summary: 手动重试某方案（不经过日期/failed 跳过规则）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [us]
+              properties:
+                us:
+                  type: string
+      responses:
+        '200':
+          description: 入队结果
+        '404':
+          description: 方案不在 state 中
+components:
+  schemas:
+    PipelineConfig:
+      type: object
+      properties:
+        autoDev:
+          type: boolean
+        autoMerge:
+          type: boolean
+        watch:
+          type: boolean
+        baseBranch:
+          type: string
+        gitProvider:
+          type: string
+          enum: [auto, gitee, github, gitlab, workflow]
+        detectStartDate:
+          type: string
+          description: 检测开始时间（本地日期 YYYY-MM-DD），空串表示未固化
+          example: '2026-12-16'
+        agent:
+          type: string
+        workflow:
+          type: string
+        deliveryFrom:
+          type: string
+        gateCheck:
+          type: boolean
+    PipelineConfigPatch:
+      type: object
+      description: 新增字段 detectStartDate；其余字段与现有配置一致，未传字段保留原值
+      properties:
+        detectStartDate:
+          type: string
+          description: YYYY-MM-DD 或 YYYYMMDD；非法值归一化为空串
+          example: '2026-12-16'
+    PipelineStateItem:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, running, success, failed]
+        attempts:
+          type: number
+        lastJobId:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        gateBlocked:
+          type: boolean
+        commit:
+          type: string
+          nullable: true
+        branch:
+          type: string
+          nullable: true
+        prUrl:
+          type: string
+          nullable: true
+        mergeStatus:
+          type: string
+          nullable: true
+        lastRunAt:
+          type: number
+          nullable: true
+        finishedAt:
+          type: number
+          nullable: true
