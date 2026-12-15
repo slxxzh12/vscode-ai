@@ -1,6 +1,6 @@
 {
   "status": "pass",
-  "reviewedAt": "2026-12-14T17:05:32",
+  "reviewedAt": "2026-12-15T15:05:17",
   "requiredSkills": [
     "brainstorming",
     "plan-ceo-review",
@@ -50,6 +50,6 @@
     "需求Review": "pass"
   },
   "openIssues": 0,
-  "planHash": "da8b2c015de8ee50de261b18fc30a4ca1ffa0cfef6d06c074f60c28150bf381c",
+  "planHash": "27f78c2db2b7a9812be7c2cee1159fb451fccdfa314251590b4c3ad4bfd0fb9a",
   "planDir": "docs/version/F0022-统一用户授权/US000026-20261214-AI工具网站与LLM中转站统一用户授权【TraceId：US000026】"
 }

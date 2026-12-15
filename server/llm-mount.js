@@ -1,8 +1,6 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { signJwt } from './llm-jwt.js';
 import { listProviders, getProvider, buildOpencodeConfigMulti, opencodeConfigDir } from './llm-config.js';
 import { readActiveConfig, mergeAndWrite, mergeClientProviders } from './llm-opencode-config.js';
 import { validateSelections, mergeConfiguredProviders } from './llm-provider-presets.js';
@@ -116,17 +114,29 @@ function buildTestBat({ host, port, pid, baseURL, jwt, model, stream }) {
   ].join('\r\n');
 }
 
-export function createLlmMount({ vault, host, port, logger = console, pluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
+export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
   let plugins = [];
   let entries = [];
   const proxy = createProxyHandler({
-    vault,
+    auth,
     getProvider: (id) => getProvider(id),
     isEnabled: () => { try { return !!vault.getData().enabled; } catch { return false; } },
     cache,
     plugins,
     logger,
   });
+
+  // 统一 token：参数可传 auth token id，也兼容传用户 id（取最近有效 token）
+  function resolveAuthToken(ref) {
+    const key = String(ref || '').trim();
+    if (!key || !auth) return null;
+    const direct = typeof auth.getToken === 'function' ? auth.getToken(key) : null;
+    if (direct) return direct;
+    const user = (typeof auth.getUser === 'function' ? auth.getUser(key) : null)
+      || (typeof auth.getUserByEmployeeId === 'function' ? auth.getUserByEmployeeId(key) : null);
+    if (user) return auth.latestActiveTokenForUser?.(user.employeeId) || null;
+    return null;
+  }
 
   async function reloadPlugins() {
     if (!pluginsDir) { plugins = []; entries = []; proxy.setPlugins(plugins); return entries; }
@@ -148,10 +158,14 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
     const method = req.method;
     const locked = () => !vault.status().unlocked;
     try {
+      // 旧令牌/密钥管理端点已下线，统一由 /api/auth/* 承担
+      if (seg[0] === 'tokens' || seg[0] === 'secret') {
+        return sendJson(res, 410, { error: 'gone' });
+      }
       if (seg[0] === 'status' && method === 'GET') {
         const s = vault.status();
         const lp = listProviders();
-        const hasSecret = s.unlocked ? !!vault.getData().jwtSecret : false;
+        const hasSecret = !!(auth && auth.hasSecret && auth.hasSecret());
         return sendJson(res, 200, { vault: s, enabled: s.unlocked ? !!vault.getData().enabled : false, hasSecret, host, port, defaultProvider: lp.defaultProvider, providers: lp.providers });
       }
       if (seg[0] === 'plugins' && !seg[1] && method === 'GET') return sendJson(res, 200, { entries, dir: pluginsDir, template: EXAMPLE_PLUGIN });
@@ -160,8 +174,18 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
         fs.mkdirSync(pluginsDir, { recursive: true });
         return reveal(pluginsDir, true) ? sendJson(res, 200, { ok: true }) : sendJson(res, 501, { error: 'unsupported' });
       }
-      if (seg[0] === 'vault' && seg[1] === 'init' && method === 'POST') { const b = await readJson(req); vault.init(String(b.passphrase || '')); return sendJson(res, 200, { ok: true, vault: vault.status() }); }
-      if (seg[0] === 'vault' && seg[1] === 'unlock' && method === 'POST') { const b = await readJson(req); vault.unlock(String(b.passphrase || '')); return sendJson(res, 200, { ok: true, vault: vault.status() }); }
+      if (seg[0] === 'vault' && seg[1] === 'init' && method === 'POST') {
+        const b = await readJson(req);
+        vault.init(String(b.passphrase || ''));
+        try { auth?.migrateLegacy?.(); } catch (e) { logger?.warn?.('auth migrate after vault init failed', (e && e.message) || e); }
+        return sendJson(res, 200, { ok: true, vault: vault.status() });
+      }
+      if (seg[0] === 'vault' && seg[1] === 'unlock' && method === 'POST') {
+        const b = await readJson(req);
+        vault.unlock(String(b.passphrase || ''));
+        try { auth?.migrateLegacy?.(); } catch (e) { logger?.warn?.('auth migrate after vault unlock failed', (e && e.message) || e); }
+        return sendJson(res, 200, { ok: true, vault: vault.status() });
+      }
       if (seg[0] === 'vault' && seg[1] === 'lock' && method === 'POST') { vault.lock(); return sendJson(res, 200, { ok: true, vault: vault.status() }); }
       if (seg[0] === 'vault' && seg[1] === 'passphrase' && method === 'POST') { const b = await readJson(req); vault.changePassphrase(String(b.old || ''), String(b.new || '')); return sendJson(res, 200, { ok: true }); }
       if (seg[0] === 'vault' && seg[1] === 'reset' && method === 'POST') { return sendJson(res, 200, { ok: true, vault: vault.reset() }); }
@@ -196,47 +220,10 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
         return sendJson(res, 200, { entries: await reloadPlugins(), file });
       }
       if (seg[0] === 'enabled' && method === 'POST') { const b = await readJson(req); vault.update((d) => { d.enabled = !!b.enabled; }); return sendJson(res, 200, { ok: true, enabled: !!b.enabled }); }
-      if (seg[0] === 'secret' && seg[1] === 'regenerate' && method === 'POST') {
-        const secret = crypto.randomBytes(32).toString('base64url');
-        vault.update((d) => { d.jwtSecret = secret; for (const t of d.tokens) t.revoked = true; });
-        return sendJson(res, 200, { ok: true });
-      }
-      if (seg[0] === 'secret' && !seg[1] && method === 'POST') {
-        const b = await readJson(req);
-        if (typeof b.secret === 'string' && b.secret) {
-          vault.update((d) => { d.jwtSecret = b.secret; });
-          return sendJson(res, 200, { ok: true, changed: true });
-        }
-        if (vault.getData().jwtSecret) return sendJson(res, 200, { ok: true, changed: false });
-        const secret = crypto.randomBytes(32).toString('base64url');
-        vault.update((d) => { d.jwtSecret = secret; });
-        return sendJson(res, 200, { ok: true, changed: true });
-      }
-      if (seg[0] === 'tokens' && method === 'GET') return sendJson(res, 200, { tokens: vault.getData().tokens });
-      if (seg[0] === 'tokens' && method === 'POST') {
-        const b = await readJson(req);
-        const d = vault.getData();
-        if (!d.jwtSecret) return sendJson(res, 400, { error: 'no-secret' });
-        const employeeId = String(b.employeeId || '').trim();
-        const days = Number(b.days) || 0;
-        if (!employeeId || days <= 0) return sendJson(res, 400, { error: 'bad-input' });
-        const now = Date.now();
-        const exp = Math.floor(now / 1000) + days * 86400;
-        const jti = crypto.randomUUID();
-        const jwt = signJwt({ sub: employeeId, jti, exp }, d.jwtSecret);
-        const rec = { id: crypto.randomUUID(), employeeId, jwt, iat: Math.floor(now / 1000), exp, jti, revoked: false };
-        vault.update((x) => { x.tokens.push(rec); });
-        return sendJson(res, 200, { ok: true, token: rec });
-      }
-      if (seg[0] === 'tokens' && seg[1] && method === 'DELETE') {
-        const id = decodeURIComponent(seg[1]);
-        vault.update((d) => { const t = d.tokens.find((x) => x.id === id); if (t) t.revoked = true; });
-        return sendJson(res, 200, { ok: true });
-      }
-      // 把当前 token + 选中模型生成的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
+      // 把当前统一 token + 选中模型生成的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
       if (seg[0] === 'opencode-apply' && method === 'POST') {
         const b = await readJson(req);
-        const rec = vault.getData().tokens.find((t) => t.id === String(b.token || ''));
+        const rec = resolveAuthToken(b.token);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         if (rec.revoked) return sendJson(res, 400, { error: 'token revoked' });
         const providers = providersFromSelections(b.providers);
@@ -246,7 +233,7 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
       }
       if (seg[0] === 'opencode-config' && method === 'GET') {
         const tokenId = url.searchParams.get('token') || '';
-        const rec = vault.getData().tokens.find((t) => t.id === tokenId);
+        const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const providers = selectionsToProviders(url);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
@@ -255,7 +242,7 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
       }
       if (seg[0] === 'opencode-bundle' && method === 'GET') {
         const tokenId = url.searchParams.get('token') || '';
-        const rec = vault.getData().tokens.find((t) => t.id === tokenId);
+        const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const providers = selectionsToProviders(url);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
@@ -275,7 +262,7 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
         const tokenId = url.searchParams.get('token') || '';
         const pid = url.searchParams.get('pid') || '';
         const model = url.searchParams.get('model') || '';
-        const rec = vault.getData().tokens.find((t) => t.id === tokenId);
+        const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const p = getProvider(pid);
         if (!p || !p.baseURL) return sendJson(res, 404, { error: 'provider not found' });
@@ -287,7 +274,7 @@ export function createLlmMount({ vault, host, port, logger = console, pluginsDir
       }
       if (seg[0] === 'test-script' && method === 'POST') {
         const b = await readJson(req);
-        const rec = vault.getData().tokens.find((t) => t.id === String(b.token || ''));
+        const rec = resolveAuthToken(b.token);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const pid = String(b.pid || '');
         const p = getProvider(pid);

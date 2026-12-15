@@ -25,6 +25,7 @@
 - **Markdown 增强**：复杂表格、Mermaid 流程图（分支 / 回边 / 子图 / 自定义配色）、`xychart-beta` 折线 / 柱状图、`pie` 饼图（转换为 ECharts）、`mermaid row` 并排图表、`mermaid-data` 数据脚本、PPT 演示；图表统一蓝色科技主题。
 - **小工具集**：TXT / Markdown、YAML、翻译、Postman（curl 记录）、Navicat（MySQL / PostgreSQL / SQLite / Redis）、Nginx、Base64。
 - **静态网站 / 反向代理 / LLM 中转站**：静态目录托管、SPA 回退、站点前缀、请求抓包；按路径或独立端口接入；签发 JWT 供外部机器调用上游模型。
+- **统一用户授权**：同一个 token 既能登录 AI 工具网站，也能调用 LLM 中转站；在「用户授权」页统一管理用户、启停、撤销、重发 token 与轮换签名密钥。首次启动会自动迁移旧账号与 token，旧 token 失效并重新签发。
 - **协作与统计**：群成员、群聊、机器用量上报、Token 统计。
 - **定时任务与队列**：shell / AI 任务，作业队列支持 SQLite（默认）或 MySQL。
 - **远程与手机遥控**：临时远程访问（密码 / 有效期 / 失败锁定）；手机打开 `/?phone=1` 遥控桌面会话。
@@ -123,6 +124,7 @@ demo_ppt/ Markdown / 图表 / PPT 等演示样例数据
   - `downloads/devflow.xml`：语言、监听地址、Agent 列表
   - `workflows/`：工作流目录（工作流 / 小组 / 阶段 / 技能 Markdown）
   - `scheduler/`：定时任务、运行记录与报告
+  - `auth/`：统一用户授权（`secret.json`、`users.json`、`tokens.json`）
   - `collab/`、`message-history.jsonc`、`void.db`、`input-stats.json` 等
 - **Agent 列表**：直接编辑 `downloads/devflow.xml` 的 `<agents>`，刷新页面即可生效；语言也可在设置面板切换（服务端即时生效）。
 
@@ -167,3 +169,4 @@ npm run count:code     # 去注释 / 空行的实际代码行统计
 - 服务可在浏览器执行任意 shell 命令，默认只建议监听 `127.0.0.1` 或内网地址。
 - 需要公网 / 远程访问时，请使用内置临时邀请链接与密码，或在外层反向代理加鉴权；用完及时失效。
 - 不要把 `env/`、运行时数据库、协作私钥、日志等提交到仓库。
+- 用户授权管理接口仅限本机访问；签名密钥保存在 `<端口数据目录>/auth/secret.json`，token 不会写入日志。

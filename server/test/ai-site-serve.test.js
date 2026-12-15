@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { createAiSiteServe } from '../ai-site/serve.js';
-import { createAiSiteUsers } from '../ai-site/users.js';
+import { createAuth } from '../auth/store.js';
 import { createAiSiteRunner } from '../ai-site/runner.js';
 import { setLocale } from '../i18n.js';
 
@@ -24,10 +24,14 @@ function setup() {
   fs.mkdirSync(path.join(p, 'workflow'), { recursive: true });
   fs.writeFileSync(path.join(p, 'manifest.json'), JSON.stringify({ name: 'Hello', workflow: 'workflow/prompt.md', fields: [{ key: 'x', label: 'X', type: 'text', required: true }] }));
   fs.writeFileSync(path.join(p, 'workflow', 'prompt.md'), 'PROMPT');
-  const secret = 'k'.repeat(48);
-  const users = createAiSiteUsers({ file: path.join(root, 'users.json'), getSecret: () => secret });
+  const auth = createAuth({ dir: path.join(root, 'auth') });
   const runner = createAiSiteRunner({ runsDir: path.join(root, 'runs'), resolveBin: () => 'opencode', spawnFn: () => fakeChild() });
-  return { root, pluginRoot, users, runner, secret };
+  return { root, pluginRoot, auth, runner };
+}
+
+function createToken(auth, employeeId, username = employeeId) {
+  auth.createUser({ employeeId, username });
+  return auth.issueToken(employeeId);
 }
 
 function listen(handler) {
@@ -35,11 +39,11 @@ function listen(handler) {
   return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({ srv, port: srv.address().port })));
 }
 
-test('serve：未登录跳登录页，JWT 登录后下发 cookie 并可执行', async () => {
+test('serve：未登录跳登录页，统一 token 登录后下发 cookie 并可执行', async () => {
   setLocale('zh-CN');
-  const { pluginRoot, users, runner, secret } = setup();
-  const config = { pluginRoot, requireAuth: true, sessionSecret: secret, pathPrefix: '' };
-  const serve = createAiSiteServe({ getConfig: () => config, users, runner, logger: console });
+  const { pluginRoot, auth, runner } = setup();
+  const config = { pluginRoot, requireAuth: true, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console });
   const { srv, port } = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     serve.handle(req, res, url, { base: '' });
@@ -49,11 +53,11 @@ test('serve：未登录跳登录页，JWT 登录后下发 cookie 并可执行', 
     assert.equal(r1.status, 200);
     assert.match(await r1.text(), /name="token"/);
 
-    const u = users.create({ username: 'alice' });
+    const tk = createToken(auth, 'alice');
     const r2 = await fetch(`http://127.0.0.1:${port}/__login`, {
       method: 'POST', redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `token=${encodeURIComponent(u.jwt)}`,
+      body: `token=${encodeURIComponent(tk.jwt)}`,
     });
     assert.equal(r2.status, 302);
     const cookie = String(r2.headers.get('set-cookie')).split(';')[0];
@@ -68,22 +72,39 @@ test('serve：未登录跳登录页，JWT 登录后下发 cookie 并可执行', 
     assert.equal(r4.status, 200);
     const j = await r4.json();
     assert.ok(j.runId);
-    assert.equal(users.list()[0].uses, 1);
-    // 运行记录的用户名来自 JWT 的 sub
+    assert.equal(auth.listUsers()[0].uses, 1);
+    // 运行记录的用户名来自统一用户 username
     assert.equal(runner.getRun(j.runId).user, 'alice');
+  } finally { srv.close(); }
+});
+
+test('serve：?access=<token> 可直接登录', async () => {
+  setLocale('zh-CN');
+  const { pluginRoot, auth, runner } = setup();
+  const config = { pluginRoot, requireAuth: true, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console });
+  const { srv, port } = await listen((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    serve.handle(req, res, url, { base: '' });
+  });
+  try {
+    const tk = createToken(auth, 'bob');
+    const r = await fetch(`http://127.0.0.1:${port}/?access=${encodeURIComponent(tk.jwt)}`, { redirect: 'manual' });
+    assert.equal(r.status, 302);
+    assert.match(String(r.headers.get('set-cookie')), /df_ai_auth=/);
   } finally { srv.close(); }
 });
 
 test('serve: built run page and its assets', async () => {
   setLocale('zh-CN');
-  const { pluginRoot, users, runner } = setup();
+  const { pluginRoot, auth, runner } = setup();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-aisite-webdist-'));
   const webDist = path.join(root, 'webdist');
   fs.mkdirSync(path.join(webDist, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(webDist, 'ai-run.html'), '<!doctype html><div id="app">AI_RUN_MARK</div>');
   fs.writeFileSync(path.join(webDist, 'assets', 'x.js'), 'console.log(1)');
-  const config = { pluginRoot, requireAuth: false, sessionSecret: 'k'.repeat(48), pathPrefix: '' };
-  const serve = createAiSiteServe({ getConfig: () => config, users, runner, logger: console, webDist });
+  const config = { pluginRoot, requireAuth: false, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console, webDist });
   const { srv, port } = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     serve.handle(req, res, url, { base: '' });
@@ -103,9 +124,9 @@ test('serve: built run page and its assets', async () => {
 
 test('serve: run meta and run terminal page', async () => {
   setLocale('zh-CN');
-  const { pluginRoot, users, runner } = setup();
-  const config = { pluginRoot, requireAuth: false, sessionSecret: 'k'.repeat(48), pathPrefix: '' };
-  const serve = createAiSiteServe({ getConfig: () => config, users, runner, logger: console });
+  const { pluginRoot, auth, runner } = setup();
+  const config = { pluginRoot, requireAuth: false, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console });
   const { srv, port } = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     serve.handle(req, res, url, { base: '' });
@@ -124,17 +145,17 @@ test('serve: run meta and run terminal page', async () => {
   } finally { srv.close(); }
 });
 
-test('serve：JWT 错误或被吊销则不登录', async () => {
+test('serve：token 错误、过期或被吊销则不登录', async () => {
   setLocale('zh-CN');
-  const { pluginRoot, users, runner, secret } = setup();
-  const config = { pluginRoot, requireAuth: true, sessionSecret: secret, pathPrefix: '' };
-  const serve = createAiSiteServe({ getConfig: () => config, users, runner, logger: console });
+  const { pluginRoot, auth, runner } = setup();
+  const config = { pluginRoot, requireAuth: true, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console });
   const { srv, port } = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     serve.handle(req, res, url, { base: '' });
   });
   try {
-    const u = users.create({ username: 'bob' });
+    const tk = createToken(auth, 'bob');
     const bad = await fetch(`http://127.0.0.1:${port}/__login`, {
       method: 'POST', redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -142,11 +163,11 @@ test('serve：JWT 错误或被吊销则不登录', async () => {
     });
     assert.equal(bad.status, 401);
 
-    users.revoke('bob');
+    auth.revokeUser('bob');
     const revoked = await fetch(`http://127.0.0.1:${port}/__login`, {
       method: 'POST', redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `token=${encodeURIComponent(u.jwt)}`,
+      body: `token=${encodeURIComponent(tk.jwt)}`,
     });
     assert.equal(revoked.status, 401);
   } finally { srv.close(); }
@@ -154,9 +175,9 @@ test('serve：JWT 错误或被吊销则不登录', async () => {
 
 test('serve：路径遍历 output 文件被拒绝', async () => {
   setLocale('zh-CN');
-  const { pluginRoot, users, runner } = setup();
-  const config = { pluginRoot, requireAuth: false, sessionSecret: 'k'.repeat(48), pathPrefix: '' };
-  const serve = createAiSiteServe({ getConfig: () => config, users, runner, logger: console });
+  const { pluginRoot, auth, runner } = setup();
+  const config = { pluginRoot, requireAuth: false, pathPrefix: '' };
+  const serve = createAiSiteServe({ getConfig: () => config, auth, runner, logger: console });
   const { srv, port } = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     serve.handle(req, res, url, { base: '' });

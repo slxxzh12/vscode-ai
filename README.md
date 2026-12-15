@@ -25,6 +25,7 @@ Run and manage CLI coding agents from the browser: opencode, Claude Code, pi, an
 - **Markdown enhancements**: complex tables, Mermaid flowcharts (branches, back-edges, subgraphs, custom colors), Mermaid `xychart-beta` line/bar charts, `pie` charts (rendered as ECharts), `mermaid row` side-by-side charts, `mermaid-data` data scripts, and PPT presentation; diagrams share a blue tech theme.
 - **Toolbox**: TXT/Markdown, YAML, translation, Postman (curl history), Navicat (MySQL / PostgreSQL / SQLite / Redis), Nginx, Base64.
 - **Static sites / reverse proxy / LLM relay**: static directory hosting, SPA fallback, site prefix, request capture; expose via path or dedicated port; issue JWTs for external machines to call upstream models.
+- **Unified user authorization**: one token signs in to the AI tool site and calls the LLM relay; manage users, enable/disable, revoke, reissue tokens, and rotate the signing secret on the User Authorization tab. Legacy accounts and tokens are migrated automatically on first start, and old tokens are invalidated and reissued.
 - **Collaboration and statistics**: group members, group chat, machine usage reporting, token statistics.
 - **Scheduled tasks and queues**: shell / AI tasks; the job queue supports SQLite (default) or MySQL.
 - **Remote access and phone control**: temporary remote access (password / expiry / failed-attempt lockout); open `/?phone=1` on a phone to control desktop sessions.
@@ -123,6 +124,7 @@ demo_ppt/ Markdown / chart / PPT sample data
   - `downloads/devflow.xml`: language, listen host, agent list
   - `workflows/`: workflow folders (workflow / group / stage / skill Markdown)
   - `scheduler/`: scheduled tasks, run records, and reports
+  - `auth/`: unified user authorization (`secret.json`, `users.json`, `tokens.json`)
   - `collab/`, `message-history.jsonc`, `void.db`, `input-stats.json`, etc.
 - **Agent list**: edit `<agents>` in `downloads/devflow.xml` and refresh the page; the language can also be switched in Settings (takes effect immediately on the server).
 
@@ -167,3 +169,4 @@ npm run count:code     # real code lines (excluding comments and blank lines)
 - The service can execute arbitrary shell commands from the browser. By default, bind it to `127.0.0.1` or an internal address only.
 - For public or remote access, use the built-in temporary invite link and password, or add authentication at an outer reverse proxy, and revoke access when done.
 - Never commit `env/`, runtime databases, collaboration private keys, logs, or similar files.
+- User authorization management endpoints are local-only; the signing secret stays in `<port data dir>/auth/secret.json` and tokens are never written to logs.

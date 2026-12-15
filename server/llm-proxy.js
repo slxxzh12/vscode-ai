@@ -1,6 +1,5 @@
 import http from 'node:http';
 import https from 'node:https';
-import { verifyJwt } from './llm-jwt.js';
 import { runRequestPlugins, runResponsePlugins, pluginCacheKeyOverride } from './relay-plugins.js';
 import { createKeyPool } from './llm-keypool.js';
 
@@ -140,21 +139,17 @@ function bufferUpstream(res, target, method, headers, body, limit, onStatus) {
   });
 }
 
-export function createProxyHandler({ vault, getProvider, isEnabled, cache = null, plugins = [], keyPool = createKeyPool(), logger = console }) {
+export function createProxyHandler({ auth, getProvider, isEnabled, cache = null, plugins = [], keyPool = createKeyPool(), logger = console }) {
   let activePlugins = plugins;
   let activeCache = cache;
 
   async function handle(req, res, { providerId, rest, query }) {
     if (!isEnabled()) return deny(res, 404, 'proxy disabled');
-    let data;
-    try { data = vault.getData(); } catch { return deny(res, 401, 'locked'); }
-    if (!data.jwtSecret) return deny(res, 401, 'no secret');
     const token = extractToken(req.headers);
     if (!token) return deny(res, 401, 'no token');
-    let payload;
-    try { payload = verifyJwt(token, data.jwtSecret); } catch { return deny(res, 401, 'invalid token'); }
-    const rec = (data.tokens || []).find((t) => t.jti === payload.jti && !t.revoked);
-    if (!rec) return deny(res, 401, 'revoked');
+    let user = null;
+    try { user = auth && typeof auth.verify === 'function' ? auth.verify(token) : null; } catch { user = null; }
+    if (!user) return deny(res, 401, 'invalid token');
 
     let body;
     try {
@@ -172,6 +167,7 @@ export function createProxyHandler({ vault, getProvider, isEnabled, cache = null
       body,
       json: undefined,
       provider: null,
+      user,
     };
     try { ctx.json = JSON.parse(body.toString('utf8')); } catch { ctx.json = undefined; }
     const initial = getProvider(providerId);

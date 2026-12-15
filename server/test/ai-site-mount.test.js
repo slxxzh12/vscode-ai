@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAiSiteMount } from '../ai-site/mount.js';
 
-function call(mount, { method = 'GET', path: p = '/api/ai-site/config', body = null }) {
+function call(mount, { method = 'GET', path: p = '/api/ai-site/config', body = null } = {}) {
   return new Promise((resolve) => {
     const req = {
       method, url: p, headers: {},
@@ -30,19 +30,16 @@ function setup() {
   fs.mkdirSync(path.join(pluginRoot, 'p1'), { recursive: true });
   fs.writeFileSync(path.join(pluginRoot, 'p1', 'manifest.json'), JSON.stringify({ name: 'P1', workflow: 'w.md', fields: [{ key: 'x', label: 'X', type: 'text' }] }));
   fs.writeFileSync(path.join(pluginRoot, 'p1', 'w.md'), 'x');
-  const applied = [];
-  return { root, pluginRoot, applied };
+  return { root, pluginRoot, applied: [] };
 }
 
 test('mount: run endpoint creates a run and exposes meta/files/input', async () => {
-  const { root, pluginRoot } = setup();
+  const { pluginRoot } = setup();
   const store = {
-    cfg: { pluginRoot: '', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, sessionSecret: 'k'.repeat(48), listenHost: '0.0.0.0' },
+    cfg: { pluginRoot: '', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, listenHost: '0.0.0.0' },
     get() { return { ...this.cfg }; },
     save(patch) { this.cfg = { ...this.cfg, ...patch }; return { ...this.cfg }; },
   };
-  const { createAiSiteUsers } = await import('../ai-site/users.js');
-  const users = createAiSiteUsers({ file: path.join(root, 'users.json'), getSecret: () => 'k'.repeat(48) });
   let created = null;
   const runner = {
     createRun: (args) => { created = args; return { id: 'r1' }; },
@@ -52,7 +49,7 @@ test('mount: run endpoint creates a run and exposes meta/files/input', async () 
     write: (id) => id === 'r1',
   };
   const mount = createAiSiteMount({
-    configStore: store, users, runner, pluginsRoot: () => pluginRoot,
+    configStore: store, runner, pluginsRoot: () => pluginRoot,
     apply: async () => {}, status: () => ({ status: 'stopped' }),
   });
   const r = await call(mount, { method: 'POST', path: '/api/ai-site/run', body: { plugin: 'p1', values: { x: '1' } } });
@@ -68,17 +65,15 @@ test('mount: run endpoint creates a run and exposes meta/files/input', async () 
   assert.equal(input.status, 200);
 });
 
-test('mount：配置读写、插件预览、用户增删改', async () => {
-  const { root, pluginRoot, applied } = setup();
+test('mount：配置读写、插件预览；旧用户端点 410', async () => {
+  const { pluginRoot, applied } = setup();
   const store = {
-    cfg: { pluginRoot: '', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, sessionSecret: 'k'.repeat(48), listenHost: '0.0.0.0' },
+    cfg: { pluginRoot: '', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, listenHost: '0.0.0.0' },
     get() { return { ...this.cfg }; },
     save(patch) { this.cfg = { ...this.cfg, ...patch }; return { ...this.cfg }; },
   };
-  const { createAiSiteUsers } = await import('../ai-site/users.js');
-  const users = createAiSiteUsers({ file: path.join(root, 'users.json'), getSecret: () => 'k'.repeat(48) });
   const mount = createAiSiteMount({
-    configStore: store, users, pluginsRoot: () => pluginRoot,
+    configStore: store, pluginsRoot: () => pluginRoot,
     apply: async () => { applied.push(1); }, status: () => ({ status: 'stopped' }),
   });
 
@@ -93,23 +88,10 @@ test('mount：配置读写、插件预览、用户增删改', async () => {
   const pl = await call(mount, { path: '/api/ai-site/plugins' });
   assert.equal(pl.body.items.length, 1);
 
-  const created = await call(mount, { method: 'POST', path: '/api/ai-site/users', body: { username: 'alice' } });
-  assert.equal(created.status, 200);
-  assert.ok(created.body.item.jwt);
-  const id = created.body.item.id;
-
-  const rev = await call(mount, { method: 'POST', path: '/api/ai-site/revoke', body: { username: 'alice' } });
-  assert.equal(rev.status, 200);
-  assert.deepEqual(rev.body.blacklist, ['alice']);
-  const list = await call(mount, { path: '/api/ai-site/users' });
-  assert.equal(list.body.items[0].revoked, true);
-  const back = await call(mount, { method: 'POST', path: '/api/ai-site/revoke', body: { username: 'alice', revoked: false } });
-  assert.deepEqual(back.body.blacklist, []);
-
-  const updated = await call(mount, { method: 'PATCH', path: '/api/ai-site/users', body: { id, enabled: false } });
-  assert.equal(updated.body.item.enabled, false);
-
-  const removed = await call(mount, { method: 'DELETE', path: `/api/ai-site/users?id=${id}` });
-  assert.equal(removed.body.ok, true);
-  assert.equal(users.list().length, 0);
+  for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
+    const r = await call(mount, { method, path: '/api/ai-site/users', body: { username: 'alice' } });
+    assert.equal(r.status, 410);
+  }
+  const rv = await call(mount, { method: 'POST', path: '/api/ai-site/revoke', body: { username: 'alice' } });
+  assert.equal(rv.status, 410);
 });

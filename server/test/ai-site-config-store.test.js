@@ -9,7 +9,7 @@ function tmpFile() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-aisite-cfg-')), 'ai-site', 'config.json');
 }
 
-test('config：默认值 + sessionSecret 生成且稳定', () => {
+test('config：默认值（不再生成独立 sessionSecret）+ 配置稳定', () => {
   const file = tmpFile();
   const s = createAiSiteConfigStore({ file });
   const c = s.get();
@@ -18,11 +18,11 @@ test('config：默认值 + sessionSecret 生成且稳定', () => {
   assert.equal(c.pathPrefix, '/ai');
   assert.equal(c.enabled, false);
   assert.equal(c.requireAuth, true);
-  assert.match(c.sessionSecret, /^[0-9a-f]{48}$/);
+  assert.equal(c.sessionSecret, undefined);
   const again = createAiSiteConfigStore({ file: tmpFile() });
   assert.equal(again.get().requireAuth, true);
   const s2 = createAiSiteConfigStore({ file });
-  assert.equal(s2.get().sessionSecret, c.sessionSecret);
+  assert.equal(s2.get().mode, c.mode);
 });
 
 test('config：端口/路径校验', () => {

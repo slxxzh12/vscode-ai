@@ -1,44 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
+import { requestProxyTab } from '../../uiIntents';
 import AiRunView from '../../ai-run/AiRunView.vue';
-import { useAiSite, type AiSiteConfig, type AiSiteUser, type AiSitePlugin } from './useAiSite';
+import { useAiSite, type AiSiteConfig, type AiSitePlugin } from './useAiSite';
 
 const api = useAiSite();
 const form = ref<AiSiteConfig | null>(null);
 const msg = ref('');
 const busy = ref(false);
-const newUser = ref('');
-const newExpiry = ref(defaultExpiry());
 interface PluginTab { name: string; plugin: AiSitePlugin; values: Record<string, any>; busy: boolean; msg: string }
 interface RunTab { name: string; runId: string; label: string }
 const mainTab = ref('main');
 const pluginTabs = ref<PluginTab[]>([]);
 const runTabs = ref<RunTab[]>([]);
 
-function ymd(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-function defaultExpiry(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 30);
-  return ymd(d);
-}
-function expToDate(exp: number): string {
-  return exp > 0 ? ymd(new Date(exp * 1000)) : '';
-}
-function dateToExp(value: string): number {
-  if (!value) return 0;
-  const [y, m, d] = value.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999).getTime();
-}
-function isExpired(u: AiSiteUser): boolean {
-  return Number(u.exp) > 0 && Date.now() >= Number(u.exp) * 1000;
-}
 function normPath(p: string | undefined): string {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
@@ -112,40 +91,9 @@ async function toggle() {
   } catch (e) { msg.value = String((e as Error)?.message || e); } finally { busy.value = false; }
 }
 
-async function addUser() {
-  const name = newUser.value.trim();
-  if (!name) return;
-  try {
-    const u = await api.createUser(name, dateToExp(newExpiry.value));
-    newUser.value = '';
-    newExpiry.value = defaultExpiry();
-    await copyText(u.jwt);
-    ElMessage.success(t('nginx.copied'));
-  } catch (e) { msg.value = String((e as Error)?.message || e); }
-}
-
-async function toggleUser(u: AiSiteUser) {
-  try { await api.updateUser(u.id, { enabled: !u.enabled }); } catch (e) { msg.value = String((e as Error)?.message || e); }
-}
-
-async function onExpiryChange(u: AiSiteUser, value: any) {
-  try { await api.updateUser(u.id, { expiresAt: dateToExp(String(value || '')) }); } catch (e) { msg.value = String((e as Error)?.message || e); }
-}
-
-async function toggleRevoke(u: AiSiteUser) {
-  const action = u.revoked ? t('ai_site.user.unrevoke') : t('ai_site.user.revoke');
-  try { await ElMessageBox.confirm(u.username, action, { type: 'warning' }); } catch { return; }
-  try { await api.revokeUser(u.username, !u.revoked); } catch (e) { msg.value = String((e as Error)?.message || e); }
-}
-
-async function removeUser(u: AiSiteUser) {
-  try { await ElMessageBox.confirm(u.username, t('nginx.delete'), { type: 'warning' }); } catch { return; }
-  try { await api.removeUser(u.id); } catch (e) { msg.value = String((e as Error)?.message || e); }
-}
-
 async function copyAccess() { await copyText(accessUrl()); ElMessage.success(t('nginx.copied')); }
 function openSite() { window.open(accessUrl(), '_blank', 'noopener'); }
-async function copyToken(u: AiSiteUser) { await copyText(u.jwt); ElMessage.success(t('nginx.copied')); }
+function openAuth() { requestProxyTab('auth'); }
 
 function openPlugin(p: AiSitePlugin) {
   if (p.error) return;
@@ -216,6 +164,7 @@ function closeTab(name: string | number) {
             <span>{{ $t('ai_site.title') }}</span>
             <el-tag size="small" :type="statusType" effect="plain">{{ statusText }}</el-tag>
           </div>
+          <el-button size="small" data-action="open-auth" @click="openAuth">{{ $t('auth.open') }}</el-button>
           <el-button :type="running ? 'danger' : 'success'" size="small" :loading="busy" @click="toggle">
             {{ running ? $t('nginx.stop') : $t('nginx.start') }}
           </el-button>
@@ -269,59 +218,6 @@ function closeTab(name: string | number) {
           </div>
         </el-form-item>
       </el-form>
-    </el-card>
-
-    <el-card shadow="never" class="aicard users">
-      <template #header>
-        <div class="title">{{ $t('ai_site.login.title') }}</div>
-      </template>
-      <div class="adduser">
-        <el-input v-model="newUser" data-field="new-user" class="newuser" :placeholder="$t('ai_site.login.username')" />
-        <span data-field="new-expiry" class="expwrap">
-          <el-date-picker
-            v-model="newExpiry"
-            type="date"
-            value-format="YYYY-MM-DD"
-            :placeholder="$t('ai_site.user.expires')"
-          />
-        </span>
-        <el-button type="primary" size="small" data-action="add-user" @click="addUser">{{ $t('ai_site.user.add') }}</el-button>
-      </div>
-      <div class="hint">{{ $t('ai_site.user.jwt_hint') }}</div>
-
-      <el-table :data="api.users.value" size="small" class="usertable" :empty-text="$t('ai_site.plugins.empty')">
-        <el-table-column :label="$t('ai_site.login.username')" prop="username" min-width="120" />
-        <el-table-column :label="$t('ai_site.user.status')" width="90">
-          <template #default="{ row }">
-            <el-tag v-if="row.revoked" type="danger" size="small">{{ $t('ai_site.user.revoked') }}</el-tag>
-            <el-tag v-else-if="isExpired(row)" type="warning" size="small">{{ $t('ai_site.user.expired') }}</el-tag>
-            <el-tag v-else :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? 'on' : 'off' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="$t('ai_site.user.uses')" prop="uses" width="90" align="center" />
-        <el-table-column :label="$t('ai_site.user.expires')" width="160">
-          <template #default="{ row }">
-            <el-date-picker
-              :model-value="expToDate(row.exp)"
-              type="date"
-              value-format="YYYY-MM-DD"
-              size="small"
-              class="expdate"
-              @change="(v: any) => onExpiryChange(row, v)"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column :label="$t('ai_site.user.actions')" min-width="260">
-          <template #default="{ row }">
-            <el-button size="small" text type="primary" data-action="copy-jwt" @click="copyToken(row)">{{ $t('ai_site.user.copy_jwt') }}</el-button>
-            <el-switch :model-value="row.enabled" size="small" @change="() => toggleUser(row)" />
-            <el-button size="small" text :type="row.revoked ? 'success' : 'warning'" @click="toggleRevoke(row)">
-              {{ row.revoked ? $t('ai_site.user.unrevoke') : $t('ai_site.user.revoke') }}
-            </el-button>
-            <el-button size="small" text type="danger" @click="removeUser(row)">×</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
     </el-card>
 
     <el-card shadow="never" class="aicard plugins">
