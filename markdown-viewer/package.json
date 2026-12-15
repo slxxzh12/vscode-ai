@@ -66,6 +66,10 @@
       "types": "./src/core/markdown-cover.d.ts",
       "default": "./src/core/markdown-cover.js"
     },
+    "./core/markdown-cover-fx": {
+      "types": "./src/core/markdown-cover-fx.d.ts",
+      "default": "./src/core/markdown-cover-fx.js"
+    },
     "./core/markdown-ppt-export": {
       "types": "./src/core/markdown-ppt-export.d.ts",
       "default": "./src/core/markdown-ppt-export.js"

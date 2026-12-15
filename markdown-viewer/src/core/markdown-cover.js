@@ -1,8 +1,15 @@
 // Markdown PPT 封面页：把 frontmatter 元数据渲染成封面 HTML（纯字符串，不依赖 DOM）。
-// 背景用 data-bg 交给 CSS：内置预设名走科技风背景，其它非空值按图片覆盖。
-// 几何装饰用内联 SVG 真实 DOM（不用 CSS 伪元素），保证导出 PPT 截图也能看到。
+// 背景用 data-bg 交给 CSS：3 套科幻预设走深空场景（内联 SVG 由 scenes 模块确定性生成），
+// 旧 tech-* 预设统一映射到 sci-fi-hud，其它非空值按自定义图片背景处理（不叠加场景）。
+// 标题按视觉宽度输出 data-title-size（xl/lg/md），字号与排版交给 CSS。
 
-const BG_PRESETS = new Set([
+import { buildCoverScene } from './markdown-cover-scenes.js';
+
+export const COVER_PRESETS = ['sci-fi-hud', 'sci-fi-orbit', 'sci-fi-circuit'];
+const DEFAULT_BG = 'sci-fi-hud';
+
+// 旧预设名（F0009 旧版）：统一映射到默认新风格，避免旧文档裂图或样式残留。
+const LEGACY_PRESETS = new Set([
   'tech-blue',
   'tech-blue-grid',
   'tech-blue-orbit',
@@ -10,9 +17,8 @@ const BG_PRESETS = new Set([
   'tech-purple',
   'tech-cyan',
 ]);
-const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'logo', 'background']);
 
-let geoSeq = 0;
+const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'logo', 'background']);
 
 function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -23,77 +29,53 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function svgOpen() {
-  return '<svg class="df-ppt-cover-geo-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">';
+/**
+ * 解析 background：预设（含旧名映射）→ 新预设名；其它非空值 → image（保留原始大小写与路径）。
+ * @param {unknown} raw
+ * @returns {{ bg: 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | 'image', image: string }}
+ */
+export function resolveCoverBackground(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return { bg: DEFAULT_BG, image: '' };
+  const lower = value.toLowerCase();
+  if (COVER_PRESETS.includes(lower)) return { bg: lower, image: '' };
+  if (LEGACY_PRESETS.has(lower)) return { bg: DEFAULT_BG, image: '' };
+  return { bg: 'image', image: value };
 }
 
-// 六边形网格 + 发光节点 + 三角切面
-function geoHex(color) {
-  const id = `dfhex${++geoSeq}`;
-  return svgOpen()
-    + `<defs><pattern id="${id}" width="58" height="50" patternUnits="userSpaceOnUse">`
-    + `<path d="M14.5 0 L43.5 0 L58 25 L43.5 50 L14.5 50 L0 25 Z" fill="none" stroke="${color}" stroke-width="1"/>`
-    + '</pattern></defs>'
-    + `<rect width="1600" height="900" fill="url(#${id})" opacity="0.5"/>`
-    + `<g fill="none" stroke="${color}">`
-    + `<circle cx="320" cy="240" r="6" fill="${color}" stroke="none"/><circle cx="320" cy="240" r="26" opacity="0.45"/>`
-    + `<circle cx="1280" cy="650" r="6" fill="${color}" stroke="none"/><circle cx="1280" cy="650" r="30" opacity="0.35"/>`
-    + '<polygon points="1170,170 1260,170 1215,255" opacity="0.5"/>'
-    + '<polygon points="250,690 350,690 300,780" opacity="0.4"/>'
-    + '</g></svg>';
+function isWideChar(code) {
+  return code >= 0x1100 && (
+    code <= 0x115f
+    || code === 0x2329
+    || code === 0x232a
+    || (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f)
+    || (code >= 0xac00 && code <= 0xd7a3)
+    || (code >= 0xf900 && code <= 0xfaff)
+    || (code >= 0xfe10 && code <= 0xfe19)
+    || (code >= 0xfe30 && code <= 0xfe6f)
+    || (code >= 0xff00 && code <= 0xff60)
+    || (code >= 0xffe0 && code <= 0xffe6)
+    || (code >= 0x1f300 && code <= 0x1f64f)
+    || (code >= 0x1f900 && code <= 0x1f9ff)
+    || (code >= 0x20000 && code <= 0x3fffd)
+  );
 }
 
-// 蓝图等距网格 + 三角折线 + 扫描光带
-function geoGrid(color) {
-  const id = `dfgrid${++geoSeq}`;
-  const scan = `dfscan${geoSeq}`;
-  return svgOpen()
-    + `<defs><pattern id="${id}" width="80" height="80" patternUnits="userSpaceOnUse">`
-    + `<path d="M80 0 H0 V80" fill="none" stroke="${color}" stroke-width="1" opacity="0.55"/>`
-    + '</pattern>'
-    + `<linearGradient id="${scan}" x1="0" y1="0" x2="1" y2="1">`
-    + `<stop offset="0" stop-color="${color}" stop-opacity="0"/>`
-    + `<stop offset="0.5" stop-color="${color}" stop-opacity="0.18"/>`
-    + `<stop offset="1" stop-color="${color}" stop-opacity="0"/>`
-    + '</linearGradient></defs>'
-    + `<rect width="1600" height="900" fill="url(#${id})" opacity="0.32"/>`
-    + `<rect x="-420" y="-200" width="680" height="1400" fill="url(#${scan})" transform="rotate(18 0 450)"/>`
-    + `<g fill="none" stroke="${color}" opacity="0.6">`
-    + '<polyline points="120,780 260,640 400,780 540,640"/>'
-    + '<polyline points="1050,230 1190,90 1330,230 1470,90"/>'
-    + '</g></svg>';
-}
-
-// 同心圆 / 雷达环 + 环绕光弧
-function geoOrbit(color) {
-  return svgOpen()
-    + `<g fill="none" stroke="${color}">`
-    + '<g transform="translate(1180 460)">'
-    + '<circle r="110" opacity="0.6"/><circle r="190" opacity="0.4"/><circle r="280" opacity="0.25"/><circle r="380" opacity="0.14"/>'
-    + '<circle r="110" stroke-dasharray="6 10" opacity="0.6"/>'
-    + '<path d="M-110 0 A110 110 0 0 1 20 -108" stroke-width="3" opacity="0.9"/>'
-    + `<circle cx="0" cy="0" r="6" fill="${color}" stroke="none"/>`
-    + '</g>'
-    + '<g transform="translate(300 300)" opacity="0.5">'
-    + '<circle r="60"/><circle r="120"/>'
-    + '<path d="M-120 0 A120 120 0 0 0 0 120" stroke-width="2"/>'
-    + '</g>'
-    + '</g>'
-    + `<g fill="${color}" opacity="0.7">`
-    + '<circle cx="1180" cy="350" r="4"/><circle cx="1070" cy="460" r="3"/><circle cx="1290" cy="540" r="3"/>'
-    + '</g></svg>';
-}
-
-function geoFor(bg) {
-  switch (bg) {
-    case 'tech-blue': return geoHex('#4aa8ff');
-    case 'tech-blue-grid': return geoGrid('#3f8bff');
-    case 'tech-blue-orbit': return geoOrbit('#5ab6ff');
-    case 'tech-dark': return geoGrid('#4f7fbf');
-    case 'tech-purple': return geoOrbit('#b98cff');
-    case 'tech-cyan': return geoHex('#3fd0d8');
-    default: return ''; // 图片背景不再叠加几何
+/**
+ * 标题视觉宽度分档：CJK/全角/emoji 计 2，其余计 1；≤24 → xl，≤48 → lg，>48 → md。
+ * @param {unknown} title
+ * @returns {'xl' | 'lg' | 'md'}
+ */
+export function coverTitleSize(title) {
+  const text = String(title == null ? '' : title);
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) || 0;
+    width += isWideChar(code) ? 2 : 1;
   }
+  if (width <= 24) return 'xl';
+  if (width <= 48) return 'lg';
+  return 'md';
 }
 
 /**
@@ -103,19 +85,16 @@ function geoFor(bg) {
  */
 export function buildCoverHtml(meta) {
   const m = meta || {};
-  const background = typeof m.background === 'string' ? m.background.trim() : '';
-  let bg = 'tech-blue';
-  let bgImage = '';
-  if (background) {
-    if (BG_PRESETS.has(background)) bg = background;
-    else { bg = 'image'; bgImage = background; }
-  }
+  const { bg, image } = resolveCoverBackground(m.background);
+  const titleSize = m.title ? coverTitleSize(m.title) : '';
 
   const out = [];
-  out.push(`<div class="df-ppt-cover" data-bg="${bg}">`);
-  if (bgImage) out.push(`<img class="df-ppt-cover-bg" src="${escapeHtml(bgImage)}" alt="">`);
-  const geo = geoFor(bg);
-  if (geo) out.push(`<div class="df-ppt-cover-geo" aria-hidden="true">${geo}</div>`);
+  out.push(`<div class="df-ppt-cover" data-bg="${bg}"${titleSize ? ` data-title-size="${titleSize}"` : ''}>`);
+  if (image) out.push(`<img class="df-ppt-cover-bg" src="${escapeHtml(image)}" alt="">`);
+  if (bg !== 'image') {
+    const scene = buildCoverScene(bg);
+    if (scene) out.push(`<div class="df-ppt-cover-geo" aria-hidden="true">${scene}</div>`);
+  }
   if (m.logo) out.push(`<img class="df-ppt-cover-logo" src="${escapeHtml(m.logo)}" alt="">`);
   out.push('<div class="df-ppt-cover-inner">');
   if (m.title) out.push(`<h1 class="df-ppt-cover-title">${escapeHtml(m.title)}</h1>`);

@@ -5,7 +5,7 @@ author: 平台研发团队
 date: 2026-11-28
 company: 某某科技
 logo: ../markdown_data/sample-image.svg
-background: tech-blue
+background: sci-fi-hud
 version: v2.0
 department: Platform
 ---
@@ -38,4 +38,4 @@ pie title 使用场景分布
 
 ---
 
-本样例使用蓝色六边形网格封面（`background: tech-blue`）。另见 `cool-cover-grid.md`、`cool-cover-orbit.md`。
+本样例使用深空 HUD 科幻封面（`background: sci-fi-hud`）。另见 `cool-cover-grid.md`、`cool-cover-orbit.md`。

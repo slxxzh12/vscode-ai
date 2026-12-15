@@ -18,6 +18,7 @@ function make(tag, className, text) {
  *   slideTitle?: (index: number) => string,
  *   renderSlide: (index: number) => string | Promise<string>,
  *   enhance?: (body: HTMLElement) => Promise<any> | any,
+ *   slideFx?: (body: HTMLElement) => void | (() => void),
  *   dispose?: (body: HTMLElement) => void,
  *   renderError?: (error: any) => string,
  *   labels?: { open?: string, close?: string, prev?: string, next?: string },
@@ -37,6 +38,7 @@ export function createPptPresenter(options) {
   let seq = 0;
   let fullscreen = false;
   let prevOverflow = '';
+  let slideCleanup = null;
 
   let openButton = null;
   if (opts.showOpenButton) {
@@ -89,6 +91,11 @@ export function createPptPresenter(options) {
   }
 
   function release() {
+    if (slideCleanup) {
+      const fn = slideCleanup;
+      slideCleanup = null;
+      try { fn(); } catch { /* ignore */ }
+    }
     if (opts.dispose) {
       try { opts.dispose(body); } catch { /* ignore */ }
     }
@@ -166,6 +173,14 @@ export function createPptPresenter(options) {
     }
     if (my !== seq || !open) return;
     delete body.dataset.dfPending;
+    if (opts.slideFx) {
+      try {
+        const cleanup = opts.slideFx(body);
+        slideCleanup = typeof cleanup === 'function' ? cleanup : null;
+      } catch {
+        slideCleanup = null;
+      }
+    }
     body.dataset.slideIndex = String(index);
   }
 
@@ -307,6 +322,7 @@ export function createPptPresenter(options) {
       const t = Number(totalCount) || total();
       exportBtn.textContent = exportingLabel.replace('{done}', String(d)).replace('{total}', String(t));
     };
+    root.classList.add('is-exporting');
     try {
       await opts.onExport(progress);
     } catch (e) {
@@ -314,6 +330,7 @@ export function createPptPresenter(options) {
         try { opts.onExportError(e); } catch { /* ignore handler errors */ }
       }
     } finally {
+      root.classList.remove('is-exporting');
       busy = false;
       exportBtn.textContent = exportLabel;
       if (open) setChrome(total());

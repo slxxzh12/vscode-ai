@@ -20,6 +20,7 @@ import { readEditorHistory, saveEditorHistory } from '../md-sync/editorHistory';
 import { makeReadAsset } from '../markdownAssets';
 import { splitMarkdownDeck, maskFrontmatter, type MarkdownSlide } from '../markdownSlides';
 import { buildCoverHtml } from '@devflow/shared/markdown-cover';
+import { attachCoverFx } from '@devflow/shared/markdown-cover-fx';
 import { extractStyleBlocks, type MarkdownStyleBlock } from '@devflow/shared/markdown-css';
 import { replaceMermaidBlock } from '@devflow/shared/markdown-flowchart-model';
 import { createPptPresenter, type PptPresenter } from '@devflow/shared/markdown-ppt';
@@ -693,6 +694,7 @@ function ensurePpt(): PptPresenter {
       return slide ? renderMdContent(slide.content, blocks) : '';
     },
     enhance: (body) => enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path) }),
+    slideFx: (body) => attachCoverFx(body),
     dispose: (body) => disposeMarkdown(body),
     renderError: (e: any) => `<p class="note err">${String(e?.message || e || '')}</p>`,
     labels: {

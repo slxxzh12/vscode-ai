@@ -5,7 +5,7 @@ author: SRE 团队
 date: 2026-11-28
 company: 某某科技
 logo: ../markdown_data/sample-image.svg
-background: tech-blue-orbit
+background: sci-fi-circuit
 version: 2026-11
 department: SRE
 ---
@@ -38,4 +38,4 @@ pie title 告警来源
 
 ---
 
-本样例使用雷达环封面（`background: tech-blue-orbit`），配同心圆与环绕光弧。
+本样例使用电路机械科幻封面（`background: sci-fi-circuit`），配电路走线、焊盘节点与面板细线。
