@@ -1,0 +1,43 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-16T07:14:38",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-16T00:00:00",
+      "evidence": "明确需求：文件关联不挂钩 .bat，去掉 .bat 勾选项，.bat 使用系统默认方式打开；追加需求：PPT 演示顶部 title 与底部翻页栏 3 秒自动隐藏、鼠标移到顶部/底部区域再展示；范围为服务端扩展名与偏好迁移、launch.ps1 清理注册表、PPT 控制器与样式同步、测试与 UI 收敛"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-16T00:00:00",
+      "evidence": "判断为小而明确的工具行为修复，价值明确（恢复 .bat 正常执行 + PPT 演示时隐藏顶部标题/底部翻页栏），范围收敛，不做跨扩展名/前端结构/接口改动"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-16T00:00:00",
+      "evidence": "梳理 server/file-assoc.js 扩展名列表与 rev 迁移、server/index.js 接口映射、TerminalView.vue 动态渲染、scripts/launcher.js 生成 launch.ps1 的 apply/remove 注册表清理路径与测试更新点；追加梳理 markdown-ppt.js 仅 foot 自动隐藏、head 常显的现状与 head/foot 同步 3 秒自动隐藏方案、两份 ppt.css 同步与 markdownPpt.test.ts 更新点"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-16T00:00:00",
+      "evidence": "按 doc_write_plan 登记 F0023、建 US000028、写 方案设计.md/验收清单.md/UI设计.md，含 Mermaid 流程图/时序图与验收对应表；追加 R5：PPT 顶部标题栏与底部翻页栏 3 秒自动隐藏、顶部/底部区域悬停展示"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0,
+  "planHash": "03b61e65c1b48574f219d706ac2e4f10478544f18cd30df3662a341f0fba4005",
+  "planDir": "docs/version/F0023-移除bat文件关联/US000028-20261216-文件关联不挂钩bat文件【TraceId：US000028】"
+}
