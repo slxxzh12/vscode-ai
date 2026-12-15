@@ -40,7 +40,7 @@ department: 平台研发部
 - `subtitle`、`author`、`date`、`company`、`logo` 缺省则不显示。
 - 其余任意键（如 `version`、`department`）在封面角落以 `key: value` 小字展示。
 - `background` 决定封面科幻背景，共 3 套内置预设（均含深空底色、Aurora 光晕、玻璃 HUD 与内联 SVG 场景）：
-  - `sci-fi-hud`（默认）：深空 HUD，星点 / 细网格 / 雷达环 / 角标 / 扫描光带；
+  - `sci-fi-hud`（默认）：深空 HUD，星点 / 斜向引擎网格 / 棱角面板线框 / 刻度尺 / 数据柱 / 角标 / 扫描光带；
   - `sci-fi-orbit`：星际航行，行星弧线 / 多层轨道环 / 星图刻度；
   - `sci-fi-circuit`：电路机械，电路走线 / 焊盘节点 / 面板细线。
   旧预设名 `tech-blue` / `tech-blue-grid` / `tech-blue-orbit` / `tech-dark` / `tech-purple` / `tech-cyan` 会自动映射为 `sci-fi-hud`；取其它非空值（URL 或相对当前 md 的路径）则作为自定义背景图（叠加暗色遮罩保证文字可读，不叠加场景装饰）。

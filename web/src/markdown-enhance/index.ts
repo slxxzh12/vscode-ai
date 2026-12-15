@@ -7,11 +7,11 @@ export function disposeMarkdown(container: HTMLElement): void {
 
 export async function enhanceMarkdown(
   container: HTMLElement,
-  opts: { readAsset?: (rel: string) => Promise<string> } = {},
+  opts: { readAsset?: (rel: string) => Promise<string>; theme?: 'dark' | 'light' } = {},
 ): Promise<void> {
   await enhanceElementMarkdown(container, {
     locale: locale.value === 'en' ? 'en' : 'zh-CN',
-    theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+    theme: opts.theme || (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'),
     readAsset: opts.readAsset,
     messages: {
       'markdown.mermaid_error': t('markdown.mermaid_error', { msg: '{msg}' }),

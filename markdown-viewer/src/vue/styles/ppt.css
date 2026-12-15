@@ -18,10 +18,53 @@
   color: var(--ac2);
 }
 .df-ppt {
+  --df-ppt-cyan: #5cc8ff;
+  --df-ppt-violet: #8b9dff;
+  --df-ppt-bg-deep: #030714;
+  --df-ppt-bg: #050b1a;
+  --df-ppt-panel: rgba(8, 22, 44, 0.72);
+  --df-ppt-line: rgba(92, 200, 255, 0.26);
+  /* PPT 统一强制深空科幻配色，避免跟随应用明暗主题变成普通文档 */
+  --bg0: #030714;
+  --bg1: #050b1a;
+  --bg2: #071528;
+  --bg3: #050c1b;
+  --bg4: #0c1d35;
+  --bg5: #102744;
+  --bd: rgba(92, 200, 255, 0.24);
+  --tx: #dbeafe;
+  --tx1: #f2f9ff;
+  --tx2: #9fb8d9;
+  --tx3: #7f9cc4;
+  --ac: #38bdf8;
+  --ac2: #5cc8ff;
+  --onac: #041120;
+  --errtx: #fca5a5;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --mdv-table-head-bg: rgba(56, 189, 248, 0.16);
+  --mdv-table-head-text: #eaf7ff;
+  --md-table-row-alt-bg: rgba(92, 200, 255, 0.05);
+  --hlk: #7dd3fc;
+  --hls: #bae6fd;
+  --hlc: #7c93b5;
+  --hln: #7dd3fc;
+  --hlt: #c4b5fd;
+  --hla: #fbbf24;
+  --hlb: #fb923c;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: rgba(56, 189, 248, 0.14);
+  --el-table-header-text-color: #eaf7ff;
+  --el-table-text-color: #dbeafe;
+  --el-table-border-color: rgba(92, 200, 255, 0.18);
+  --el-table-row-hover-bg-color: rgba(92, 200, 255, 0.1);
   position: fixed;
   inset: 0;
   z-index: 2147483600;
-  background: var(--bg1);
+  background: var(--df-ppt-bg-deep);
+  color: var(--tx);
+  color-scheme: dark;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -36,7 +79,7 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg1);
+  background: var(--df-ppt-bg);
   border: none;
   border-radius: 0;
   overflow: hidden;
@@ -48,8 +91,9 @@
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  background: var(--bg4);
-  border-bottom: 1px solid var(--bd);
+  background: linear-gradient(180deg, rgba(13, 32, 60, 0.96), rgba(5, 11, 26, 0.96));
+  border-bottom: 1px solid var(--df-ppt-line);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.32);
 }
 .df-ppt-file {
   color: var(--tx2);
@@ -87,14 +131,297 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--bg3);
+  background-color: var(--df-ppt-bg-deep);
+  background-image:
+    radial-gradient(58% 52% at 10% 0%, rgba(56, 189, 248, 0.16), transparent 62%),
+    radial-gradient(52% 52% at 100% 100%, rgba(124, 156, 255, 0.14), transparent 66%),
+    linear-gradient(rgba(92, 200, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(92, 200, 255, 0.05) 1px, transparent 1px);
+  background-size: auto, auto, 56px 56px, 56px 56px;
 }
 .df-ppt-body {
   width: 100%;
   max-width: none;
   margin: 0;
-  padding: 24px 48px 48px;
   box-sizing: border-box;
+  padding: 28px clamp(28px, 5vw, 88px) 56px;
+  color: var(--tx);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.75;
+  word-wrap: break-word;
+}
+.df-ppt-body > :first-child { margin-top: 0; }
+.df-ppt-body > :last-child { margin-bottom: 0; }
+.df-ppt-body--content {
+  position: relative;
+  min-height: 100%;
+  padding: clamp(28px, 4.2vw, 64px) clamp(24px, 5vw, 84px) clamp(56px, 7vw, 104px);
+  background: transparent;
+}
+.df-ppt-body--content::before,
+.df-ppt-body--content::after {
+  content: '';
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  opacity: 0.5;
+  filter: drop-shadow(0 0 8px rgba(92, 200, 255, 0.6));
+}
+.df-ppt-body--content::before {
+  top: 16px;
+  left: 16px;
+  border-top: 2px solid var(--ac2);
+  border-left: 2px solid var(--ac2);
+}
+.df-ppt-body--content::after {
+  right: 16px;
+  bottom: 16px;
+  border-right: 2px solid var(--ac2);
+  border-bottom: 2px solid var(--ac2);
+}
+/* —— Markdown 内容页科幻版式（自包含，静态页 PPT 不依赖外部 .mdv 样式） —— */
+.df-ppt .df-ppt-body--content h1,
+.df-ppt .df-ppt-body--content h2,
+.df-ppt .df-ppt-body--content h3,
+.df-ppt .df-ppt-body--content h4,
+.df-ppt .df-ppt-body--content h5,
+.df-ppt .df-ppt-body--content h6 {
+  margin: 1.1em 0 0.55em;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--tx1);
+}
+.df-ppt .df-ppt-body--content h1 {
+  position: relative;
+  margin: 0 0 0.75em;
+  padding: 0 0 0.45em 0.78em;
+  border: none;
+  font-size: clamp(30px, 3.6vw, 56px);
+  letter-spacing: 0.015em;
+  color: #f4fbff;
+  text-shadow: 0 0 26px rgba(92, 200, 255, 0.35);
+}
+.df-ppt .df-ppt-body--content h1::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.16em;
+  bottom: 0.58em;
+  width: 5px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--ac2), var(--ac));
+  box-shadow: 0 0 16px rgba(92, 200, 255, 0.75);
+}
+.df-ppt .df-ppt-body--content h1::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 12%;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--ac2), rgba(92, 200, 255, 0.25) 45%, transparent);
+  box-shadow: 0 0 12px rgba(92, 200, 255, 0.35);
+}
+.df-ppt .df-ppt-body--content h2 {
+  position: relative;
+  padding: 0 0 0.2em 0.78em;
+  border: none;
+  font-size: clamp(22px, 2.3vw, 34px);
+  color: #dff4ff;
+}
+.df-ppt .df-ppt-body--content h2::before {
+  content: '';
+  position: absolute;
+  left: 0.1em;
+  top: 0.42em;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: var(--ac2);
+  box-shadow: 0 0 12px var(--ac2);
+}
+.df-ppt .df-ppt-body--content h3 {
+  font-size: clamp(18px, 1.7vw, 24px);
+  color: var(--ac2);
+  letter-spacing: 0.04em;
+}
+.df-ppt .df-ppt-body--content h4 {
+  font-size: clamp(16px, 1.4vw, 20px);
+  color: #cfe8ff;
+}
+.df-ppt .df-ppt-body--content p { margin: 0.75em 0; }
+.df-ppt .df-ppt-body--content strong {
+  color: var(--tx1);
+  text-shadow: 0 0 14px rgba(92, 200, 255, 0.25);
+}
+.df-ppt .df-ppt-body--content a {
+  color: var(--ac2);
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(92, 200, 255, 0.45);
+}
+.df-ppt .df-ppt-body--content ul,
+.df-ppt .df-ppt-body--content ol {
+  margin: 0.85em 0;
+  padding-left: 0;
+}
+.df-ppt .df-ppt-body--content ul { list-style: none; }
+.df-ppt .df-ppt-body--content li { position: relative; margin: 0.4em 0; padding-left: 1.6em; }
+.df-ppt .df-ppt-body--content ul > li::before {
+  content: '';
+  position: absolute;
+  left: 0.35em;
+  top: 0.72em;
+  width: 0.46em;
+  height: 0.46em;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--ac2), var(--ac));
+  box-shadow: 0 0 10px rgba(92, 200, 255, 0.75);
+}
+.df-ppt .df-ppt-body--content ol { list-style: none; counter-reset: df-ppt-ol; }
+.df-ppt .df-ppt-body--content ol > li {
+  counter-increment: df-ppt-ol;
+  margin: 0.5em 0;
+  padding: 0.58em 0.95em 0.58em 3.1em;
+  border: 1px solid rgba(92, 200, 255, 0.2);
+  border-left: 3px solid var(--ac2);
+  border-radius: 10px;
+  background: linear-gradient(100deg, rgba(13, 34, 62, 0.78), rgba(7, 18, 38, 0.42) 70%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02), 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.df-ppt .df-ppt-body--content ol > li::before {
+  content: counter(df-ppt-ol);
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--ac2), var(--ac));
+  color: #04101f;
+  font-size: 0.8em;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 14px rgba(92, 200, 255, 0.55);
+}
+.df-ppt .df-ppt-body--content ul ul,
+.df-ppt .df-ppt-body--content ul ol,
+.df-ppt .df-ppt-body--content ol ul,
+.df-ppt .df-ppt-body--content ol ol {
+  margin: 0.35em 0;
+  padding-left: 1.1em;
+  border-left: 1px solid rgba(92, 200, 255, 0.18);
+}
+.df-ppt .df-ppt-body--content ol ol > li,
+.df-ppt .df-ppt-body--content ul ol > li {
+  margin: 0.25em 0;
+  padding: 0.15em 0 0.15em 2em;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.df-ppt .df-ppt-body--content ol ol > li::before,
+.df-ppt .df-ppt-body--content ul ol > li::before {
+  left: 1px;
+  top: 50%;
+  width: 19px;
+  height: 19px;
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--ac2);
+  box-shadow: none;
+}
+.df-ppt .df-ppt-body--content blockquote {
+  margin: 0.9em 0;
+  padding: 0.75em 1.1em;
+  color: #cfe6ff;
+  background: linear-gradient(100deg, rgba(13, 34, 62, 0.72), rgba(7, 18, 38, 0.25));
+  border: 1px solid rgba(92, 200, 255, 0.22);
+  border-left: 3px solid var(--ac2);
+  border-radius: 0 10px 10px 0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+.df-ppt .df-ppt-body--content hr {
+  height: 1px;
+  margin: 1.6em 0;
+  border: none;
+  background: linear-gradient(90deg, transparent, rgba(92, 200, 255, 0.5), transparent);
+}
+.df-ppt .df-ppt-body--content table,
+.df-ppt .df-ppt-body--content table.md-table,
+.df-ppt .df-ppt-body--content table.md-raw-table {
+  border: 1px solid rgba(92, 200, 255, 0.24);
+  border-radius: 12px;
+  background: rgba(5, 15, 32, 0.72);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(92, 200, 255, 0.05);
+}
+.df-ppt .df-ppt-body--content table th,
+.df-ppt .df-ppt-body--content table td {
+  border-color: rgba(92, 200, 255, 0.16) !important;
+  background: transparent;
+  color: #dbeafe;
+}
+.df-ppt .df-ppt-body--content table th {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.24), rgba(56, 189, 248, 0.1)) !important;
+  color: #f0f9ff !important;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid rgba(92, 200, 255, 0.45) !important;
+  text-shadow: 0 0 14px rgba(92, 200, 255, 0.35);
+}
+.df-ppt .df-ppt-body--content table tbody tr:nth-child(2n) td {
+  background: rgba(92, 200, 255, 0.045) !important;
+}
+.df-ppt .df-ppt-body--content table tbody tr:hover td {
+  background: rgba(92, 200, 255, 0.11) !important;
+}
+.df-ppt .df-ppt-body--content .md-el-table {
+  border: 1px solid rgba(92, 200, 255, 0.24);
+  border-radius: 12px;
+  background: rgba(5, 15, 32, 0.72);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28);
+}
+.df-ppt .df-ppt-body--content code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 0.15em 0.42em;
+  border-radius: 4px;
+  border: 1px solid rgba(92, 200, 255, 0.16);
+  background: rgba(56, 189, 248, 0.12);
+  color: #a5e4ff;
+}
+.df-ppt .df-ppt-body--content pre {
+  padding: 14px 16px;
+  border: 1px solid rgba(92, 200, 255, 0.24);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(8, 22, 44, 0.92), rgba(4, 11, 24, 0.92));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(92, 200, 255, 0.05);
+}
+.df-ppt .df-ppt-body--content pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #d6e9ff;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.df-ppt .df-ppt-body--content img {
+  border: 1px solid rgba(92, 200, 255, 0.22);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.3);
+}
+.df-ppt .df-ppt-body--content .mermaid,
+.df-ppt .df-ppt-body--content .md-echart,
+.df-ppt .df-ppt-body--content .mermaid-data {
+  border: 1px solid rgba(92, 200, 255, 0.22);
+  border-radius: 12px;
+  background: rgba(5, 15, 32, 0.72);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.26);
 }
 .df-ppt-foot {
   flex: none;
@@ -103,21 +430,31 @@
   justify-content: center;
   gap: 20px;
   padding: 12px 16px;
-  background: var(--bg1);
-  border-top: 1px solid var(--bd);
+  background: linear-gradient(180deg, rgba(5, 11, 26, 0.96), rgba(10, 26, 50, 0.96));
+  border-top: 1px solid var(--df-ppt-line);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.32);
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0.35s ease;
+}
+.df-ppt-foot.is-auto-hidden {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(14px);
+  pointer-events: none;
 }
 .df-ppt-btn {
-  background: var(--bg5);
-  color: var(--tx1);
-  border: 1px solid var(--bd);
+  background: linear-gradient(180deg, rgba(18, 44, 78, 0.92), rgba(8, 22, 44, 0.92));
+  color: #dff3ff;
+  border: 1px solid rgba(92, 200, 255, 0.28);
   border-radius: 6px;
   padding: 6px 16px;
   font-size: 13px;
   cursor: pointer;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.08);
 }
 .df-ppt-btn:hover:not(:disabled) {
   border-color: var(--ac2);
   color: var(--ac2);
+  box-shadow: 0 0 18px rgba(92, 200, 255, 0.25);
 }
 .df-ppt-btn:disabled {
   opacity: 0.4;
@@ -166,12 +503,6 @@
 }
 
 /* —— PPT 封面页（frontmatter 驱动）：科幻深空封面 —— */
-@property --df-cover-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 .df-ppt-body--cover {
   padding: 0;
   margin: 0;
@@ -295,17 +626,16 @@
 .df-ppt-cover-geo::before {
   content: '';
   position: absolute;
-  top: 50%;
-  right: -14%;
-  width: min(78vmin, 760px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  transform: translateY(-50%);
-  background: conic-gradient(from var(--df-cover-angle), transparent 0deg, var(--df-cover-accent) 34deg, transparent 104deg, transparent 226deg, var(--df-cover-accent-2) 286deg, transparent 360deg);
-  opacity: 0.16;
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 0 43%, #000 45% 46%, transparent 48% 60%, #000 62% 63%, transparent 65%);
-  mask-image: radial-gradient(circle at 50% 50%, transparent 0 43%, #000 45% 46%, transparent 48% 60%, #000 62% 63%, transparent 65%);
-  animation: df-cover-spin 36s linear infinite;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(115deg, transparent 54%, rgba(255, 255, 255, 0.045) 54.5%, rgba(255, 255, 255, 0.045) 55%, transparent 55.5%),
+    repeating-linear-gradient(60deg, rgba(92, 200, 255, 0.06) 0 1px, transparent 1px 54px),
+    repeating-linear-gradient(-60deg, rgba(92, 200, 255, 0.05) 0 1px, transparent 1px 54px);
+  -webkit-mask-image: linear-gradient(90deg, transparent 38%, #000 78%);
+  mask-image: linear-gradient(90deg, transparent 38%, #000 78%);
+  opacity: 0.8;
+  animation: df-cover-drift 26s linear infinite alternate;
 }
 .df-ppt-cover-geo::after {
   content: '';
@@ -464,9 +794,9 @@
   0% { transform: translate3d(-2%, -1%, 0) scale(1); }
   100% { transform: translate3d(2%, 1.5%, 0) scale(1.05); }
 }
-@keyframes df-cover-spin {
-  from { --df-cover-angle: 0deg; }
-  to { --df-cover-angle: 360deg; }
+@keyframes df-cover-drift {
+  0% { transform: translate3d(-1.5%, 0, 0); }
+  100% { transform: translate3d(1.5%, 0, 0); }
 }
 @keyframes df-cover-scan {
   0% { transform: translateY(-30vh) rotate(-14deg); }

@@ -693,7 +693,7 @@ function ensurePpt(): PptPresenter {
       const slide = slides[i - (hasCover ? 1 : 0)];
       return slide ? renderMdContent(slide.content, blocks) : '';
     },
-    enhance: (body) => enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path) }),
+    enhance: (body) => enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path), theme: 'dark' }),
     slideFx: (body) => attachCoverFx(body),
     dispose: (body) => disposeMarkdown(body),
     renderError: (e: any) => `<p class="note err">${String(e?.message || e || '')}</p>`,

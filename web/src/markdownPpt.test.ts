@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { createPptPresenter } from '@devflow/shared/markdown-ppt';
 
@@ -90,6 +90,43 @@ describe('PPT 键盘翻页', () => {
     ppt!.open(0);
     await flushPromises();
     expect(foot.classList.contains('is-nav-hidden')).toBe(false);
+  });
+
+  it('底部翻页条 3 秒后自动隐藏，指针移到底部时重新显示', async () => {
+    vi.useFakeTimers();
+    try {
+      make();
+      ppt!.open(0);
+      await flushPromises();
+      const foot = ppt!.element.querySelector('.df-ppt-foot') as HTMLElement;
+      expect(foot.classList.contains('is-auto-hidden')).toBe(false);
+
+      vi.advanceTimersByTime(3000);
+      expect(foot.classList.contains('is-auto-hidden')).toBe(true);
+
+      const move = new Event('pointermove', { bubbles: true });
+      Object.defineProperty(move, 'clientY', { value: (window.innerHeight || 768) - 10 });
+      ppt!.element.dispatchEvent(move);
+      expect(foot.classList.contains('is-auto-hidden')).toBe(false);
+
+      const leave = new Event('pointermove', { bubbles: true });
+      Object.defineProperty(leave, 'clientY', { value: 10 });
+      ppt!.element.dispatchEvent(leave);
+      foot.dispatchEvent(new Event('pointerleave'));
+      vi.advanceTimersByTime(3000);
+      expect(foot.classList.contains('is-auto-hidden')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('打开 PPT 时直接请求全屏（目标为浮层根节点）', async () => {
+    make();
+    const req = vi.fn().mockResolvedValue(undefined);
+    (ppt!.element as unknown as { requestFullscreen: typeof req }).requestFullscreen = req;
+    ppt!.open(0);
+    await flushPromises();
+    expect(req).toHaveBeenCalledTimes(1);
   });
 
   it('输入框内按方向键不翻页', async () => {
@@ -253,9 +290,11 @@ describe('PPT 封面页', () => {
     await flushPromises();
     const body = ppt.element.querySelector('.df-ppt-body') as HTMLElement;
     expect(body.classList.contains('df-ppt-body--cover')).toBe(true);
+    expect(body.classList.contains('df-ppt-body--content')).toBe(false);
 
     ppt.next();
     await flushPromises();
     expect(body.classList.contains('df-ppt-body--cover')).toBe(false);
+    expect(body.classList.contains('df-ppt-body--content')).toBe(true);
   });
 });

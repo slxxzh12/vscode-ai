@@ -39,6 +39,9 @@ export function createPptPresenter(options) {
   let fullscreen = false;
   let prevOverflow = '';
   let slideCleanup = null;
+  let footHideTimer = 0;
+  let pointerNearBottom = false;
+  const FOOT_AUTO_HIDE_MS = 3000;
 
   let openButton = null;
   if (opts.showOpenButton) {
@@ -109,9 +112,68 @@ export function createPptPresenter(options) {
   function applyNavHidden() {
     head.classList.toggle('is-nav-hidden', navHidden);
     foot.classList.toggle('is-nav-hidden', navHidden);
+    if (navHidden) cancelFootHide();
     hideBtn.textContent = labels.hide || 'Hide pager';
     hideBtn.title = hideBtn.textContent;
     hideBtn.setAttribute('aria-pressed', navHidden ? 'true' : 'false');
+  }
+
+  function cancelFootHide() {
+    if (footHideTimer) {
+      clearTimeout(footHideTimer);
+      footHideTimer = 0;
+    }
+  }
+
+  function footHovered() {
+    try {
+      return typeof foot.matches === 'function' && foot.matches(':hover');
+    } catch {
+      return false;
+    }
+  }
+
+  function scheduleFootHide() {
+    cancelFootHide();
+    footHideTimer = setTimeout(() => {
+      footHideTimer = 0;
+      if (!open || navHidden) return;
+      if (footHovered() || pointerNearBottom) return;
+      foot.classList.add('is-auto-hidden');
+    }, FOOT_AUTO_HIDE_MS);
+  }
+
+  function revealFoot() {
+    if (navHidden) return;
+    cancelFootHide();
+    foot.classList.remove('is-auto-hidden');
+    scheduleFootHide();
+  }
+
+  function onPointerMove(e) {
+    if (!open || navHidden) return;
+    const viewH = (doc.defaultView && doc.defaultView.innerHeight)
+      || (doc.documentElement && doc.documentElement.clientHeight)
+      || 0;
+    const y = Number(e && e.clientY);
+    if (!viewH || !Number.isFinite(y)) return;
+    pointerNearBottom = y >= viewH - 110;
+    if (pointerNearBottom) {
+      revealFoot();
+    } else if (!foot.classList.contains('is-auto-hidden')) {
+      scheduleFootHide();
+    }
+  }
+
+  function onFootEnter() {
+    if (!open || navHidden) return;
+    cancelFootHide();
+    foot.classList.remove('is-auto-hidden');
+  }
+
+  function onFootLeave() {
+    if (!open || navHidden) return;
+    scheduleFootHide();
   }
 
   applyNavHidden();
@@ -125,10 +187,12 @@ export function createPptPresenter(options) {
     if (exportBtn) exportBtn.disabled = busy || !size;
   }
 
-  // 封面页给正文容器加类，交给 CSS 取消内边距、铺满全屏。
+  // 封面页 / 内容页给正文容器加类，交给 CSS 切换铺满封面或科幻内容版式。
   function applySlideKind() {
-    const kind = typeof opts.slideKind === 'function' ? opts.slideKind(index) : '';
-    body.classList.toggle('df-ppt-body--cover', kind === 'cover');
+    const kind = typeof opts.slideKind === 'function' ? opts.slideKind(index) : 'content';
+    const isCover = kind === 'cover';
+    body.classList.toggle('df-ppt-body--cover', isCover);
+    body.classList.toggle('df-ppt-body--content', !isCover);
   }
 
   async function render() {
@@ -143,6 +207,7 @@ export function createPptPresenter(options) {
       body.innerHTML = '';
       delete body.dataset.dfPending;
       body.classList.remove('df-ppt-body--cover');
+      body.classList.remove('df-ppt-body--content');
       return;
     }
     applySlideKind();
@@ -185,9 +250,18 @@ export function createPptPresenter(options) {
   }
 
   async function requestFullscreen() {
-    if (doc.fullscreenElement || typeof win.requestFullscreen !== 'function') return;
+    if (doc.fullscreenElement) {
+      fullscreen = true;
+      return;
+    }
+    const el = root;
+    const req = el.requestFullscreen
+      || el.webkitRequestFullscreen
+      || el.msRequestFullscreen;
+    if (typeof req !== 'function') return;
     try {
-      await win.requestFullscreen();
+      const result = req.call(el);
+      if (result && typeof result.then === 'function') await result;
       fullscreen = true;
     } catch {
       // 浏览器 / 用户拒绝时保持铺满视口
@@ -240,6 +314,7 @@ export function createPptPresenter(options) {
     const nextIndex = Math.min(Math.max(0, Number(i) || 0), Math.max(0, size - 1));
     if (nextIndex === index) return;
     index = nextIndex;
+    revealFoot();
     void render();
   }
 
@@ -247,12 +322,14 @@ export function createPptPresenter(options) {
     const size = total();
     if (!size) return;
     open = true;
+    pointerNearBottom = false;
     index = Math.min(Math.max(0, Number(startIndex) || 0), size - 1);
     prevOverflow = doc.documentElement.style.overflow;
     doc.documentElement.style.overflow = 'hidden';
     root.hidden = false;
     navHidden = false;
     applyNavHidden();
+    revealFoot();
     if (exportBtn) { exportBtn.textContent = exportLabel; exportBtn.disabled = false; }
     if (opts.onOpen) opts.onOpen();
     void requestFullscreen();
@@ -263,11 +340,13 @@ export function createPptPresenter(options) {
     if (!open) return;
     open = false;
     seq++;
+    cancelFootHide();
     exitFullscreen();
     release();
     body.innerHTML = '';
     delete body.dataset.dfPending;
     body.classList.remove('df-ppt-body--cover');
+    body.classList.remove('df-ppt-body--content');
     root.hidden = true;
     doc.documentElement.style.overflow = prevOverflow;
     if (opts.onClose) opts.onClose(restore !== false);
@@ -275,12 +354,12 @@ export function createPptPresenter(options) {
 
   function next() {
     if (!open || busy) return;
-    if (index < total() - 1) { index++; void render(); }
+    if (index < total() - 1) { index++; revealFoot(); void render(); }
   }
 
   function prev() {
     if (!open || busy) return;
-    if (index > 0) { index--; void render(); }
+    if (index > 0) { index--; revealFoot(); void render(); }
   }
 
   function size() { return total(); }
@@ -346,9 +425,13 @@ export function createPptPresenter(options) {
   }
 
   function destroy() {
+    cancelFootHide();
     hide(false);
     doc.removeEventListener('keydown', onKey);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
+    root.removeEventListener('pointermove', onPointerMove);
+    foot.removeEventListener('pointerenter', onFootEnter);
+    foot.removeEventListener('pointerleave', onFootLeave);
     root.remove();
     if (openButton) openButton.remove();
   }
@@ -358,6 +441,9 @@ export function createPptPresenter(options) {
   nextBtn.addEventListener('click', next);
   hideBtn.addEventListener('click', () => { navHidden = true; applyNavHidden(); });
   root.addEventListener('click', (e) => { if (e.target === root) hide(); });
+  root.addEventListener('pointermove', onPointerMove);
+  foot.addEventListener('pointerenter', onFootEnter);
+  foot.addEventListener('pointerleave', onFootLeave);
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
 

@@ -79,48 +79,70 @@ function hudScene(rng, palette) {
   const a2 = palette.accent2;
   const out = [svgOpen('hud')];
   out.push(
-    `<defs><radialGradient id="df-cover-hud-glow" cx="50%" cy="50%" r="50%">`
-    + `<stop offset="0" stop-color="${a}" stop-opacity="0.28"/>`
-    + `<stop offset="0.55" stop-color="${a2}" stop-opacity="0.1"/>`
+    `<defs><linearGradient id="df-cover-hud-beam" x1="0" y1="0" x2="1" y2="0">`
+    + `<stop offset="0" stop-color="${a}" stop-opacity="0"/>`
+    + `<stop offset="0.5" stop-color="${a}" stop-opacity="0.22"/>`
     + `<stop offset="1" stop-color="${a2}" stop-opacity="0"/>`
-    + '</radialGradient></defs>',
+    + '</linearGradient>'
+    + `<linearGradient id="df-cover-hud-floor" x1="0" y1="0" x2="0" y2="1">`
+    + `<stop offset="0" stop-color="${a}" stop-opacity="0.18"/>`
+    + `<stop offset="1" stop-color="${a2}" stop-opacity="0"/>`
+    + '</linearGradient>'
+    + '<pattern id="df-cover-hud-engine" width="76" height="76" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">'
+    + `<path d="M0 38 H76 M38 0 V76" stroke="${a}" stroke-width="1" opacity="0.3"/>`
+    + `<path d="M0 0 L76 76" stroke="${a2}" stroke-width="0.8" opacity="0.16"/>`
+    + '</pattern></defs>',
   );
   out.push(stars(rng, 84, a, 0.25));
-  out.push('<circle cx="1180" cy="450" r="380" fill="url(#df-cover-hud-glow)" opacity="0.7"/>');
-  out.push('<g stroke="' + a + '" opacity="0.18" fill="none">'
-    + '<line x1="720" y1="450" x2="1580" y2="450" stroke-dasharray="4 14"/>'
-    + '<line x1="1180" y1="60" x2="1180" y2="840" stroke-dasharray="4 14"/>'
+  // 右侧引擎网格与斜向光带：棱角分明的 HUD 面板，不再使用圆形雷达
+  out.push('<path d="M900 0 H1600 V900 H1200 L760 240 Z" fill="url(#df-cover-hud-engine)" opacity="0.55"/>');
+  out.push('<polygon points="1040,0 1600,0 1600,150 880,620" fill="url(#df-cover-hud-beam)" opacity="0.75"/>');
+  out.push(`<polygon points="1220,900 1600,900 1600,680 1360,780" fill="url(#df-cover-hud-floor)" opacity="0.8"/>`);
+  out.push(`<g fill="none" stroke="${a}" opacity="0.16">`
+    + '<line x1="640" y1="180" x2="1580" y2="180" stroke-dasharray="4 14"/>'
+    + '<line x1="640" y1="720" x2="1580" y2="720" stroke-dasharray="4 14"/>'
+    + '<line x1="1060" y1="40" x2="1060" y2="860" stroke-dasharray="4 14"/>'
     + '</g>');
-  out.push('<g transform="translate(1180 450)" fill="none" stroke="' + a + '">'
-    + '<circle r="128" stroke-width="1.5" opacity="0.6"/>'
-    + '<circle r="128" stroke-width="1" stroke-dasharray="6 10" opacity="0.45"/>'
-    + '<circle r="210" stroke-width="1.2" opacity="0.38"/>'
-    + '<circle r="300" stroke-width="1" stroke-dasharray="2 12" opacity="0.25"/>'
-    + '<circle r="392" stroke-width="1" opacity="0.14"/>'
-    + `<path d="${arcPath(210, -70, -12)}" stroke="${a2}" stroke-width="3" opacity="0.85"/>`
-    + `<path d="${arcPath(300, 28, 92)}" stroke="${a}" stroke-width="2" opacity="0.55"/>`
-    + `<circle r="6" fill="${a}" stroke="none"/>`
+  // 右侧 HUD 面板线框（直角 + 斜切角）
+  out.push(`<g fill="none" stroke="${a}" opacity="0.3">`
+    + '<path d="M1160 108 H1488 L1540 160 V360 H1310 L1270 400"/>'
+    + '<path d="M1270 540 H1500 L1540 580 V780 H1360 L1310 730"/>'
+    + '<path d="M1080 96 H1130 V300"/>'
     + '</g>');
-  // HUD 角度刻度（每 5° 一根，每 30° 加长）
+  out.push(`<g fill="none" stroke="${a2}" opacity="0.5">`
+    + '<path d="M1160 108 H1240" stroke-width="3"/>'
+    + '<path d="M1540 580 V660" stroke-width="3"/>'
+    + '<path d="M1270 540 H1330" stroke-width="2"/>'
+    + '</g>');
+  // 刻度尺（横竖直线，替代圆环刻度）
   const ticks = ['<g fill="none" stroke="' + a + '" opacity="0.42">'];
-  for (let i = 0; i < 72; i++) {
-    const deg = i * 5;
-    const rad = (deg * Math.PI) / 180;
-    const major = i % 6 === 0;
-    const inner = major ? 314 : 324;
-    const outer = major ? 344 : 334;
-    const x1 = 1180 + inner * Math.cos(rad);
-    const y1 = 450 + inner * Math.sin(rad);
-    const x2 = 1180 + outer * Math.cos(rad);
-    const y2 = 450 + outer * Math.sin(rad);
-    ticks.push(`<line x1="${r2(x1)}" y1="${r2(y1)}" x2="${r2(x2)}" y2="${r2(y2)}" stroke-width="${major ? 2 : 1}"/>`);
+  for (let i = 0; i < 24; i++) {
+    const y = 110 + i * 28;
+    const major = i % 4 === 0;
+    ticks.push(`<line x1="1576" y1="${y}" x2="${1576 - (major ? 26 : 14)}" y2="${y}" stroke-width="${major ? 2 : 1}"/>`);
+  }
+  for (let i = 0; i < 20; i++) {
+    const x = 1120 + i * 22;
+    const major = i % 5 === 0;
+    ticks.push(`<line x1="${x}" y1="52" x2="${x}" y2="${52 + (major ? 20 : 10)}" stroke-width="${major ? 2 : 1}"/>`);
   }
   ticks.push('</g>');
   out.push(ticks.join(''));
-  // 右侧面板细线
+  // 右下数据柱状图
+  const bars = ['<g fill="' + a + '">'];
+  for (let i = 0; i < 10; i++) {
+    const h = 18 + Math.round(rng() * 62);
+    bars.push(`<rect x="${1392 + i * 18}" y="${860 - h}" width="8" height="${h}" opacity="${r2(0.25 + rng() * 0.45)}"/>`);
+  }
+  bars.push('</g>');
+  out.push(bars.join(''));
+  // 节点用菱形标记
+  out.push(`<g fill="${a}" opacity="0.8">`
+    + '<rect x="1154" y="102" width="12" height="12" transform="rotate(45 1160 108)"/>'
+    + `<rect x="1594" y="674" width="10" height="10" transform="rotate(45 1600 680)" fill="${a2}"/>`
+    + '</g>');
   out.push(`<g fill="none" stroke="${a}" opacity="0.22">`
-    + '<path d="M1340 620 H1530 V760 H1400"/>'
-    + '<path d="M760 220 H910 V110"/>'
+    + '<path d="M740 252 H900 V112"/>'
     + '</g>');
   out.push(cornerBrackets(a, 34, 92));
   out.push('</svg>');

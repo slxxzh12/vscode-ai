@@ -44,7 +44,7 @@ onMounted(() => {
     title: 'Markdown',
     locale: props.locale || 'zh-CN',
     messages,
-    theme: theme.value === 'light' ? 'light' : 'dark',
+    theme: 'dark',
     readAsset: props.readAsset,
     onError: (e) => emit('error', e),
   });
