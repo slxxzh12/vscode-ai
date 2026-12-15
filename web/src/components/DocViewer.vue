@@ -12,6 +12,7 @@ import { useProjects, type FileMeta } from '../useProjects';
 import type { DocSource, DocReadResult } from '../tools/doc/docSource';
 import { t, locale } from '../i18n';
 import { isMarkdownFile, renderMarkdown, printMarkdown, collectAssetRefs } from '../markdown';
+import { type DocViewMode, scopeKeyOf, getRememberedMode, rememberMode } from './docViewMode';
 import { enhanceMarkdown, disposeMarkdown } from '../markdown-enhance';
 import { useDocSync } from '../md-sync/useDocSync';
 import { readScrollState, saveScrollState } from '../md-sync/scrollMemory';
@@ -105,14 +106,27 @@ const canCurl = computed(() => kind.value === 'text' && status.value === 'ok' &&
 const isYaml = computed(() => ['yml', 'yaml'].includes(ext.value));
 const isCurlFile = computed(() => ['http', 'rest', 'curl'].includes(ext.value));
 const isCsv = computed(() => ext.value === 'csv');
-type ViewMode = 'preview' | 'code' | 'visual' | 'curl' | 'table' | 'split';
+type ViewMode = DocViewMode;
 function defaultMode(): ViewMode {
   if (isCsv.value) return 'table';
   if (isMarkdownFile(props.name) || isHtmlFile.value) return 'preview';
   if (isCurlFile.value) return 'curl';
   return 'code';
 }
-const viewMode = ref<ViewMode>(defaultMode());
+// 切页签时沿用该来源上次的视图模式（尤其：原来是分栏则保持分栏，不收拢）。
+function initialMode(): ViewMode {
+  const saved = getRememberedMode(scopeKeyOf(props.source));
+  if (saved) {
+    if (saved === 'split' && isMd.value) return 'split';
+    if (saved === 'preview' && (isMd.value || isHtmlFile.value)) return 'preview';
+    if (saved === 'visual' && isYaml.value) return 'visual';
+    if (saved === 'curl' && isCurlFile.value) return 'curl';
+    if (saved === 'table' && isCsv.value) return 'table';
+    if (saved === 'code') return 'code';
+  }
+  return defaultMode();
+}
+const viewMode = ref<ViewMode>(initialMode());
 const showEditor = computed(() => kind.value === 'text' && (viewMode.value === 'code' || viewMode.value === 'split'));
 
 const status = ref<'loading' | 'ok' | 'error'>('loading');
@@ -506,7 +520,7 @@ async function load(keepMode = false) {
     fileAbs.value = f.abs || '';
     fileMtime.value = f.mtime || 0;
     status.value = 'ok';
-    if (!keepMode) viewMode.value = defaultMode();
+    if (!keepMode) viewMode.value = initialMode();
     if (f.binary === true) {
       isBinary.value = true;
       return;
@@ -1134,6 +1148,7 @@ watch([() => props.source, () => props.path], ([ns, np], [os, op]) => {
   void load();
 }, { immediate: true });
 watch(viewMode, (m) => {
+  rememberMode(scopeKeyOf(props.source), m);
   applyPreview();
   if (m === 'code' || m === 'split') {
     nextTick(() => {
