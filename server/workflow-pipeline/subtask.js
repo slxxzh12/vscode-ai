@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveLangRoot } from '../workflow-store.js';
 
 // US 引用里的 /、\ 与 Windows 非法字符转成 _，避免多级目录 / 路径穿越。
 export function safeUs(us) {
@@ -14,19 +15,24 @@ export function safeUs(us) {
 
 export const CODEGEN_WF_NAME = '300_代码生成工作流';
 
-// 定位代码生成工作流目录：优先 <workflowsDir>/300_...（旧布局）；
-// 否则在二级 <workflowsDir>/<工作流目录>/300_... 里找（新布局：挂在开发工作流下）。
+// 定位代码生成工作流目录：优先 <root>/300_...（旧布局）；
+// 否则在二级 <root>/<工作流目录>/300_... 里找（挂在开发工作流下）。
+// root 兼容顶层语言目录（<workflowsDir>/<lang>/...）：先按当前语言解析，再回退原始目录。
 export function findCodegenWorkflow(workflowsDir) {
   if (!workflowsDir) return null;
-  const top = path.join(workflowsDir, CODEGEN_WF_NAME);
-  if (fs.existsSync(top)) return { dir: top, parentDir: workflowsDir, name: CODEGEN_WF_NAME };
-  let entries = [];
-  try { entries = fs.readdirSync(workflowsDir, { withFileTypes: true }); } catch { return null; }
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    const parentDir = path.join(workflowsDir, e.name);
-    const cand = path.join(parentDir, CODEGEN_WF_NAME);
-    if (fs.existsSync(cand)) return { dir: cand, parentDir, name: CODEGEN_WF_NAME };
+  const bases = Array.from(new Set([resolveLangRoot(workflowsDir), workflowsDir]));
+  for (const base of bases) {
+    const top = path.join(base, CODEGEN_WF_NAME);
+    if (fs.existsSync(top)) return { dir: top, parentDir: base, name: CODEGEN_WF_NAME };
+    let entries = [];
+    try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (/^(zh|zh-cn|en)$/i.test(e.name)) continue;
+      const parentDir = path.join(base, e.name);
+      const cand = path.join(parentDir, CODEGEN_WF_NAME);
+      if (fs.existsSync(cand)) return { dir: cand, parentDir, name: CODEGEN_WF_NAME };
+    }
   }
   return null;
 }
@@ -83,10 +89,17 @@ export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, 
   const dir = path.join(subtaskRoot, safeUs(repoId || 'default'), safeUs(us), workflowId);
   try {
     copyTree(sourceWorkflowDir, dir);
-    for (const name of fs.readdirSync(dir)) {
-      if (/^100_.*\.md$/i.test(name)) fs.rmSync(path.join(dir, name), { force: true });
+    // 支持语言子目录：根目录与各语言子目录里的 100_*.md 都替换成生成的任务提示词。
+    const promptTargets = [dir, ...fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name))];
+    for (const d of promptTargets) {
+      for (const name of fs.readdirSync(d)) {
+        if (/^100_.*\.md$/i.test(name)) fs.rmSync(path.join(d, name), { force: true });
+      }
     }
-    fs.writeFileSync(path.join(dir, '100_任务提示词.md'), subtaskPrompt({ us, docsDir, codeDir, base }), 'utf8');
+    const prompt = subtaskPrompt({ us, docsDir, codeDir, base });
+    for (const d of promptTargets) {
+      fs.writeFileSync(path.join(d, '100_任务提示词.md'), prompt, 'utf8');
+    }
     return { dir, workflowId };
   } catch (e) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }

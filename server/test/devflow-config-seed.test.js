@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWorkflowStore } from '../workflow-store.js';
+import { setLocale } from '../i18n.js';
+
+setLocale('zh-CN');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = path.join(ROOT, '.opencode', 'workflows');
@@ -13,7 +16,7 @@ const DEV_STAGES = ['基础环境检查', '读取需求与方案', '编码实现
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));
   const store = createWorkflowStore({ dir, seedDir: SEED, logger: { warn() {} } });
-  return store.readAll();
+  return store.readAll({ language: 'zh-CN' });
 }
 
 test('seed 配置：工作流默认顺序 常用 > 需求 > 开发 > 问题定位 > 测试 > 文档', () => {
@@ -65,9 +68,9 @@ test('overwriteAllFromSeed：同名覆盖、补齐包内工作流、保留本地
   assert.ok(wf, '缺少开发工作流');
   const pushStage = wf.stages.find((s) => s.label === 'Push分支');
   assert.ok(pushStage, '缺少 Push分支 阶段');
-  const stageFile = path.join(dir, wf.id, pushStage.id);
+  const stageFile = path.join(dir, 'zh-CN', wf.id, pushStage.id);
   fs.writeFileSync(stageFile, '本地改动\n', 'utf8');
-  const extra = path.join(dir, '999_本地额外');
+  const extra = path.join(dir, 'zh-CN', '999_本地额外');
   fs.mkdirSync(extra, { recursive: true });
   fs.writeFileSync(path.join(extra, '100_技能.md'), 'local\n', 'utf8');
   const r = store.overwriteAllFromSeed();
@@ -87,7 +90,7 @@ test('restoreFromSeed：用默认内容覆盖本地工作流并保留本地文�
   assert.ok(wf, '缺少开发工作流');
   const pushStage = wf.stages.find((s) => s.label === 'Push分支');
   assert.ok(pushStage, '缺少 Push分支 阶段');
-  const localFile = path.join(dir, wf.id, pushStage.id);
+  const localFile = path.join(dir, 'zh-CN', wf.id, pushStage.id);
   fs.writeFileSync(localFile, '本地改动\n', 'utf8');
   const restored = store.restoreFromSeed(wf.id);
   assert.equal(restored.label, '开发工作流');

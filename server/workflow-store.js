@@ -95,6 +95,20 @@ function listDirs(dir) {
       .sort((a, b) => prefixOf(a) - prefixOf(b) || a.localeCompare(b));
   } catch { return []; }
 }
+// 顶层语言目录：<root>/zh-CN/<工作流>/... 与 <root>/en/<工作流>/...
+// 若 root 下存在语言目录，按请求语言（缺省当前语言，再回退 zh-CN/en/首个）选中对应工作流根目录；否则沿用旧布局返回 root。
+export function resolveLangRoot(dir, language = '') {
+  if (!dir) return dir;
+  const langs = listDirs(dir).filter(isLangDirName);
+  if (!langs.length) return dir;
+  const want = normLang(language) || normLang(getLocale()) || 'zh-CN';
+  const pick = langs.find((n) => normLang(n) === want && n === want)
+    || langs.find((n) => normLang(n) === want)
+    || langs.find((n) => normLang(n) === 'zh-CN')
+    || langs.find((n) => normLang(n) === 'en')
+    || langs[0];
+  return path.join(dir, pick);
+}
 function listMd(dir) {
   try {
     return fs.readdirSync(dir, { withFileTypes: true })
@@ -170,8 +184,9 @@ function copyTree(from, to) {
 export function readWorkflowsDir(dir, logger = null, options = {}) {
   const out = [];
   const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
-  for (const wfName of listDirs(dir)) {
-    const wfDir = path.join(dir, wfName);
+  const baseDir = resolveLangRoot(dir, requestedLang);
+  for (const wfName of listDirs(baseDir)) {
+    const wfDir = path.join(baseDir, wfName);
     const meta = readWorkflowMeta(wfDir);
     const configuredLang = normLang(meta.language);
     const effectiveLang = configuredLang || requestedLang;
@@ -183,6 +198,7 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
       ...(promptDir !== wfDir ? listFiles(wfDir) : []),
     ]));
     for (const fileName of listMd(promptDir)) {
+      if (/^000_参数配置\.md$/i.test(fileName)) continue;
       try {
         let text = fs.readFileSync(path.join(promptDir, fileName), 'utf8').replace(/\s+$/, '');
         if (!text.trim()) continue;
@@ -247,6 +263,8 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
 
 export function createWorkflowStore({ dir, configFile = null, seedDir = null, seedStore = null, logger = console, seed = true } = {}) {
   fs.mkdirSync(dir, { recursive: true });
+  // 当前语言对应的工作流根目录（顶层语言目录存在时为其子目录，否则为 dir 本身）。
+  const activeRoot = () => resolveLangRoot(dir, getLocale());
 
   // 从包内 .opencode/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
@@ -296,13 +314,15 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   // 只覆盖该工作流，保留本地文件夹名/排序；其他工作流不受影响。
   function restoreFromSeed(workflowId) {
     if (!seedDir || !fs.existsSync(seedDir)) throw new Error('no-seed');
-    const localName = listDirs(dir).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
+    const localRoot = activeRoot();
+    const seedRoot = resolveLangRoot(seedDir, getLocale());
+    const localName = listDirs(localRoot).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
     if (!localName) throw new Error('not-found');
     const label = stripPrefix(localName);
-    const seedName = listDirs(seedDir).find((name) => stripPrefix(name) === label);
+    const seedName = listDirs(seedRoot).find((name) => stripPrefix(name) === label);
     if (!seedName) throw new Error('no-default');
-    const from = path.join(seedDir, seedName);
-    const to = path.join(dir, localName);
+    const from = path.join(seedRoot, seedName);
+    const to = path.join(localRoot, localName);
     fs.rmSync(to, { recursive: true, force: true });
     copyTree(from, to);
     seedStore?.update?.(readAll());
@@ -313,22 +333,24 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   // 不在包内的本地额外工作流保留，避免误删用户自建内容。
   function overwriteAllFromSeed() {
     if (!seedDir || !fs.existsSync(seedDir)) throw new Error('no-seed');
-    const localNames = listDirs(dir);
-    const seedNames = listDirs(seedDir);
+    const localRoot = activeRoot();
+    const seedRoot = resolveLangRoot(seedDir, getLocale());
+    const localNames = listDirs(localRoot);
+    const seedNames = listDirs(seedRoot);
     let overwritten = 0;
     let added = 0;
     for (const seedName of seedNames) {
       const label = stripPrefix(seedName);
       const localName = localNames.find((name) => stripPrefix(name) === label);
       if (localName) {
-        const to = path.join(dir, localName);
+        const to = path.join(localRoot, localName);
         fs.rmSync(to, { recursive: true, force: true });
-        copyTree(path.join(seedDir, seedName), to);
+        copyTree(path.join(seedRoot, seedName), to);
         overwritten += 1;
       } else {
-        const to = path.join(dir, seedName);
+        const to = path.join(localRoot, seedName);
         if (!fs.existsSync(to)) {
-          copyTree(path.join(seedDir, seedName), to);
+          copyTree(path.join(seedRoot, seedName), to);
           added += 1;
         }
       }
@@ -383,11 +405,12 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   // 指定了工作流语言时提示词落语言子目录；默认语言继承时落根目录（兼容旧数据）。
   function writeAll(list) {
     const clean = validateWorkflows(list);
-    const existingWf = new Set(listDirs(dir));
+    const root = activeRoot();
+    const existingWf = new Set(listDirs(root));
     const wantedWf = new Set();
     for (const wf of clean) {
       const wfName = folderName(wf.id, wf.label, wantedWf);
-      const wfDir = path.join(dir, wfName);
+      const wfDir = path.join(root, wfName);
       fs.mkdirSync(wfDir, { recursive: true });
       const lang = normLang(wf.language);
       const promptDir = lang ? path.join(wfDir, lang) : wfDir;
@@ -426,28 +449,29 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     }
     for (const oldWf of existingWf) {
       if (!wantedWf.has(oldWf)) {
-        try { fs.rmSync(path.join(dir, oldWf), { recursive: true, force: true }); } catch { /* ignore */ }
+        try { fs.rmSync(path.join(root, oldWf), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
-    for (const name of listXml(dir)) {
-      try { fs.rmSync(path.join(dir, name), { force: true }); } catch { /* ignore */ }
+    for (const name of listXml(root)) {
+      try { fs.rmSync(path.join(root, name), { force: true }); } catch { /* ignore */ }
     }
     seedStore?.update?.(clean);
     return readAll();
   }
 
   function absPath(rel) {
-    const root = path.resolve(dir);
+    const root = path.resolve(activeRoot());
     const abs = path.resolve(root, String(rel || ''));
     if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('bad-path');
     return abs;
   }
 
   function tree(workflowId = '') {
-    const all = listDirs(dir);
+    const root = activeRoot();
+    const all = listDirs(root);
     const names = workflowId ? all.filter((n) => n === workflowId) : all;
     return names.map((wfName) => {
-      const wfDir = path.join(dir, wfName);
+      const wfDir = path.join(root, wfName);
       const flatFiles = listMd(wfDir).map((fileName) => ({
         name: fileName,
         type: 'file',
@@ -510,10 +534,10 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   // 2 级结构：workflowId 是工作流文件夹名，stageId 是工作流目录下的提示词文件名。
   // 兼容未迁移的旧「小组/阶段」：仍按两级子目录定位，便于升级时继续读写。
   function stageDirOf(workflowId, stageId) {
-    const wfName = listDirs(dir).find((name) => name === workflowId);
+    const wfName = listDirs(activeRoot()).find((name) => name === workflowId);
     if (!wfName) return null;
     const id = String(stageId || '');
-    const wfDir = path.join(dir, wfName);
+    const wfDir = path.join(activeRoot(), wfName);
     if (id.includes('/')) {
       const parts = id.split('/');
       if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
@@ -603,9 +627,9 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   }
 
   function setLanguage(workflowId, language) {
-    const localName = listDirs(dir).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
+    const localName = listDirs(activeRoot()).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
     if (!localName) throw new Error('not-found');
-    const wfDir = path.join(dir, localName);
+    const wfDir = path.join(activeRoot(), localName);
     const next = normLang(language);
     const meta = readWorkflowMeta(wfDir);
     if (next) meta.language = next;
@@ -616,9 +640,9 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   }
 
   function languageOf(workflowId) {
-    const localName = listDirs(dir).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
+    const localName = listDirs(activeRoot()).find((name) => name === workflowId || stripPrefix(name) === stripPrefix(workflowId));
     if (!localName) return '';
-    return normLang(readWorkflowMeta(path.join(dir, localName)).language);
+    return normLang(readWorkflowMeta(path.join(activeRoot(), localName)).language);
   }
 
   function migrateXmlFiles() {

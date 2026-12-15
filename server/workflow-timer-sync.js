@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { readTimerWorkflows, timerWorkflowToTask, timerWorkflowTaskId } from './workflow-timer.js';
-import { normLang } from './workflow-store.js';
+import { normLang, resolveLangRoot } from './workflow-store.js';
 import { tLang, getLocale } from './i18n.js';
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -45,7 +45,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
         name: wf.label || wf.id || 'timer check',
         enabled: false, type: 'shell', noAi: true, language: taskLanguage,
         command: process.platform === 'win32' ? `& ${quoted}` : quoted,
-        workflowDir: path.join(dir, wf.id),
+        workflowDir: path.join(resolveLangRoot(dir, taskLanguage), wf.id),
         entryFile: script,
         entryArgs: port ? [`--port=${port}`] : [],
         schedule, uniqueKey: key,
@@ -71,7 +71,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
     }
     const m = timerWorkflowToTask(wf);
     if (!m) { skipped += 1; continue; }
-    const wfDir = path.join(dir, wf.id);
+    const wfDir = path.join(resolveLangRoot(dir, taskLanguage), wf.id);
     m.input.workflowDir = wfDir;
     m.input.enabled = false;
     m.input.language = taskLanguage;

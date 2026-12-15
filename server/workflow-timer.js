@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readWorkflowsDir, normLang } from './workflow-store.js';
+import { readWorkflowsDir, normLang, resolveLangRoot } from './workflow-store.js';
 import { getLocale } from './i18n.js';
 import { parseTitleMarkers } from './scheduler/trace-id.js';
 
@@ -74,12 +74,13 @@ export function parseEvery(label) {
 // 否则返回全部（供“别的工作流按名字调用”用——没标记的不显示、也不当定时任务）。
 export function readTimerWorkflows(dir, logger = null, { markedOnly = false, language = '' } = {}) {
   const requested = normLang(language) || normLang(getLocale()) || 'zh-CN';
+  const langRoot = resolveLangRoot(dir, requested);
   const list = readWorkflowsDir(dir, logger, { language: requested }).map((w) => {
     const label = w.label || w.id || '';
     const { traceId, timerAt } = parseTitleMarkers(label);
     const bundledScripts = [];
     try {
-      const wfDir = path.join(dir, w.id);
+      const wfDir = path.join(langRoot, w.id);
       for (const f of fs.readdirSync(wfDir)) {
         if (!/\.md$/i.test(f) && /\.(js|mjs|cjs)$/i.test(f)) bundledScripts.push(path.join(wfDir, f));
       }
