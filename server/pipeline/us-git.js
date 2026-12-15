@@ -96,7 +96,7 @@ export async function prepareUserBranch(cwd, user) {
 
 // 在目标分支（默认 master）上直接工作：确保本地切到 base 并快进到 origin/base，且工作区干净。
 // 不创建/切到用户分支；用户分支只在提交后由 pushToUserBranch 推送。
-export async function prepareWorkOnBase(cwd, { base = 'master' } = {}) {
+export async function prepareWorkOnBase(cwd, { base = 'master', allowDirty = false } = {}) {
   const b = String(base || '').trim() || 'master';
   const fetched = await run(cwd, ['fetch', 'origin']);
   if (fetched.code !== 0) return { error: 'fetch-failed', message: fetched.stderr.trim() };
@@ -108,8 +108,10 @@ export async function prepareWorkOnBase(cwd, { base = 'master' } = {}) {
   }
   const merged = await run(cwd, ['merge', '--ff-only', `origin/${b}`]);
   if (merged.code !== 0) return { error: 'sync-failed', message: merged.stderr.trim() };
-  const status = await run(cwd, ['status', '--porcelain']);
-  if (status.stdout.trim()) return { error: 'dirty-worktree' };
+  if (!allowDirty) {
+    const status = await run(cwd, ['status', '--porcelain']);
+    if (status.stdout.trim()) return { error: 'dirty-worktree' };
+  }
   return { workBranch: b };
 }
 

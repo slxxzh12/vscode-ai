@@ -51,37 +51,6 @@ describe('AppMarketView', () => {
     expect(w.findAll('.mticon')).toHaveLength(MINI_TOOLS.length);
   });
 
-  it('无扩展时显示空态', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })));
-    const w = mount();
-    await flushPromises();
-    expect(w.find('.exts').exists()).toBe(false);
-    expect(w.find('.empty').exists()).toBe(true);
-  });
-
-  it('扩展列表可安装', async () => {
-    locale.value = 'zh-CN';
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.startsWith('/api/collab/downloads') && (!init || init.method !== 'POST')) {
-        return { ok: true, json: async () => ({ manifest: { files: [{ name: 'a.zip', kind: 'skill', size: 1024, updatedAt: 1 }] } }) };
-      }
-      if (url === '/api/collab/downloads/install') {
-        return { ok: true, json: async () => ({ code: 'ok' }) };
-      }
-      return { ok: false, json: async () => ({}) };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const w = mount();
-    await flushPromises();
-    expect(w.findAll('.ext')).toHaveLength(1);
-    const btn = w.find('.einstall');
-    expect(btn.exists()).toBe(true);
-    await btn.trigger('click');
-    await flushPromises();
-    expect(fetchMock).toHaveBeenCalledWith('/api/collab/downloads/install', expect.objectContaining({ method: 'POST' }));
-    expect(w.text()).toContain('已安装');
-  });
-
   it('切换语言会重新拉取公告', async () => {
     const fetchMock = vi.fn(async (_url?: string) => ({ json: async () => ({ ok: true, content: 'x' }) }));
     vi.stubGlobal('fetch', fetchMock);

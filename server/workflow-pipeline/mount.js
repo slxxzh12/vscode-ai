@@ -62,7 +62,7 @@ export function createWorkflowPipelineMount({
       enabled: true, once: true, type: 'codegen',
       codegen: {
         id, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
-        base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
+        base: c.base || 'master', autoPr: c.autoPr !== false, autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
         subtaskDir: c.subtaskDir || '',
       },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
@@ -73,6 +73,56 @@ export function createWorkflowPipelineMount({
     if (store.getTask(tid)) store.updateTask(tid, input);
     else store.ensureTask(tid, input);
     return store.getTask(tid) || { ...input, id: tid };
+  }
+
+  async function recoverInterrupted({ maxAttempts = 5 } = {}) {
+    const out = { retried: [], skipped: [] };
+    const data = registry.read();
+    for (const p of data.pipelines || []) {
+      const cfg = registry.configStore(p.id).read();
+      if (!(cfg.watch && cfg.autoDev)) continue;
+      const st = stateFor(p.id);
+      const s = st.read();
+      let changed = false;
+      const targets = [];
+      for (const [us, it] of Object.entries(s.items || {})) {
+        if (!it) continue;
+        if (it.status === 'running') {
+          let job = null;
+          try { job = it.lastJobId && scheduler.queue.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
+          if (job && (job.status === 0 || job.status === 3 || job.status === 4)) continue;
+          it.status = 'failed';
+          it.error = 'interrupted';
+          changed = true;
+        }
+        if (it.error === 'interrupted' && (it.status === 'failed' || it.status === 'pending')) {
+          if (it.status === 'pending') {
+            let job = null;
+            try { job = it.lastJobId && scheduler.queue.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
+            if (job && (job.status === 0 || job.status === 3 || job.status === 4)) continue;
+          }
+          if ((Number(it.attempts) || 0) >= maxAttempts) {
+            out.skipped.push({ id: p.id, us, reason: 'max-attempts' });
+            continue;
+          }
+          it.status = 'pending';
+          it.error = 'interrupted';
+          changed = true;
+          targets.push(us);
+        }
+      }
+      if (changed) st.write(s);
+      let enqueuedAny = false;
+      for (const us of targets) {
+        const r = await enqueueRun({ id: p.id, us, head: '' });
+        if (r && (r.ok || r.deduped)) {
+          if (r.job?.jobId) { s.items[us].lastJobId = r.job.jobId; enqueuedAny = true; }
+          out.retried.push({ id: p.id, us, job: r.job || null, deduped: !!r.deduped });
+        } else out.skipped.push({ id: p.id, us, reason: (r && r.error) || 'enqueue-failed' });
+      }
+      if (enqueuedAny) st.write(s);
+    }
+    return out;
   }
 
   async function enqueueRun({ id, us, head, baseline }) {
@@ -98,9 +148,11 @@ export function createWorkflowPipelineMount({
     const partitionCount = await scheduler.queue.partitionCount();
     const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
     const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
+    const autoPr = cfg.autoPr !== false;
     const task = ensureCodegenTask(id, {
       us, docsDir, codeDir,
-      base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
+      base: cfg.baseBranch, autoPr, autoMerge: autoPr && cfg.autoMerge !== false,
+      gateCheck: cfg.gateCheck, agent: cfg.agent,
       uniqueKey, partitionId, subtaskDir: sub.dir,
     });
     // 方案标题里的【Timer：YYYYMMDDHHmm[ss]】作为延迟入队时间：到点前作业不被领取。
@@ -167,8 +219,10 @@ export function createWorkflowPipelineMount({
         return sendJson(res, r.error ? 400 : 200, r);
       }
       if (p === '/api/pipeline/state' && req.method === 'GET') {
-        const s = stateFor(activeId()).read();
+        const store = stateFor(activeId());
+        const s = store.read();
         markInterrupted(s);
+        store.write(s);
         return sendJson(res, 200, { solutionDir: s.solutionDir, items: s.items, baseline: s.baseline, revs: s.revs, lastScanAt: s.lastScanAt || 0 });
       }
       if (p === '/api/pipeline/watch' && req.method === 'GET') {
@@ -186,11 +240,14 @@ export function createWorkflowPipelineMount({
       if (p === '/api/pipeline/retry' && req.method === 'POST') {
         const body = await readBody(req);
         const us = String(body?.us || '');
-        const s = stateFor(activeId()).read();
+        const store = stateFor(activeId());
+        const s = store.read();
         if (!s.items[us]) return sendJson(res, 404, { error: 'not-found' });
+        const prev = s.items[us];
+        const resumed = prev.error === 'interrupted' || prev.status === 'running';
         s.items[us].status = 'pending';
-        s.items[us].error = null;
-        stateFor(activeId()).write(s);
+        s.items[us].error = resumed ? 'interrupted' : null;
+        store.write(s);
         const r = await enqueueRun({ id: activeId(), us, head: s.lastScanHead || '' });
         return sendJson(res, r.error ? 400 : 200, r);
       }
@@ -245,5 +302,6 @@ export function createWorkflowPipelineMount({
 
   mount.enqueueRun = enqueueRun;
   mount.ensureCodegenTask = ensureCodegenTask;
+  mount.recoverInterrupted = recoverInterrupted;
   return mount;
 }

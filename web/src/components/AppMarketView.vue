@@ -1,22 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { locale, t } from '../i18n';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import MiniTools from './MiniTools.vue';
 import { requestStartAgent } from '../uiIntents';
-import { useCollab } from '../collaboration/useCollab';
 import { useVersion } from '../useVersion';
 import {
   ISSUES_URL, MARKET_CLIENTS, TUTORIAL_URL,
-  fmtSize, groupClients, groupDownloadFiles, installableOf, marketKindKey, type DownloadFile,
+  groupClients,
 } from '../marketApps';
 
 const base = import.meta.env.BASE_URL;
 const qrMobile = `${base}mobile/qr-mobile.svg`;
 const clientGroups = groupClients(MARKET_CLIENTS);
 
-const collab = useCollab();
 const { version, loadVersion } = useVersion();
 
 const noticeHtml = ref('');
@@ -39,46 +37,13 @@ async function loadNotice() {
   }
 }
 
-const files = ref<DownloadFile[]>([]);
-const groups = computed(() => groupDownloadFiles(files.value));
-const installing = ref('');
-const installMsg = ref('');
-
-async function loadFiles() {
-  try {
-    const r = await collab.listDownloads();
-    files.value = (r.manifest?.files || []) as DownloadFile[];
-  } catch {
-    files.value = [];
-  }
-}
-
-async function install(name: string) {
-  if (installing.value) return;
-  installing.value = name;
-  installMsg.value = '';
-  try {
-    const r = await collab.installDownload(name);
-    installMsg.value = r.code === 'ok' ? t('market.installed') : t('market.install_failed', { msg: r.code });
-  } catch (e) {
-    installMsg.value = t('market.install_failed', { msg: (e as Error).message || String(e) });
-  } finally {
-    installing.value = '';
-    await loadFiles();
-  }
-}
-
-function whenLabel(ms: number): string {
-  try { return new Date(Number(ms) || 0).toLocaleDateString(); } catch { return ''; }
-}
-
 // 顶栏「新建 Agent」：请求待办意图并切回终端视图，由 TerminalView 挂载后统一处理（无项目时打开「添加目录」）
 function startAgentNow() {
   requestStartAgent();
   window.location.hash = '#explorer/tree';
 }
 
-onMounted(() => { void loadNotice(); void loadVersion(); void loadFiles(); });
+onMounted(() => { void loadNotice(); void loadVersion(); });
 watch(locale, loadNotice);
 </script>
 
@@ -129,26 +94,6 @@ watch(locale, loadNotice);
         <h3 class="btitle">🛠️ {{ $t('market.tools') }}</h3>
         <MiniTools />
       </section>
-
-      <section class="block">
-        <h3 class="btitle">📦 {{ $t('market.extensions') }}</h3>
-        <div v-if="!files.length" class="empty">{{ $t('market.empty') }}</div>
-        <template v-else>
-          <ul v-if="groups.skill.length || groups.other.length" class="exts">
-            <li v-for="f in [...groups.skill, ...groups.other]" :key="f.name" class="ext">
-              <span class="ekind">{{ $t(marketKindKey(f.kind)) }}</span>
-              <span class="ename" :title="f.name">{{ f.name }}</span>
-              <span class="emeta">{{ fmtSize(f.size) }}</span>
-              <span class="emeta">{{ whenLabel(f.updatedAt) }}</span>
-              <button v-if="installableOf(f)" class="einstall" :disabled="installing === f.name" @click="install(f.name)">
-                {{ installing === f.name ? $t('common.sending') : $t('market.install') }}
-              </button>
-            </li>
-          </ul>
-          <div v-else class="empty">{{ $t('market.empty') }}</div>
-        </template>
-        <div v-if="installMsg" class="hint">{{ installMsg }}</div>
-      </section>
     </div>
   </div>
 </template>
@@ -172,14 +117,6 @@ watch(locale, loadNotice);
 .dl:hover { text-decoration: underline; }
 .card.soon .cicon { filter: grayscale(1); opacity: .45; }
 .soon { color: var(--tx4); font-size: 12px; font-weight: 600; }
-.exts { list-style: none; margin: 0; padding: 0; }
-.ext { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--bd2); font-size: 13px; }
-.ekind { flex: none; background: var(--bg4); color: var(--tx3); border-radius: 4px; padding: 1px 8px; font-size: 11px; }
-.ename { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); }
-.emeta { flex: none; color: var(--tx4); font-size: 11px; }
-.einstall { flex: none; background: var(--ac); color: var(--onac); border: none; border-radius: 4px; padding: 4px 14px; cursor: pointer; font-size: 12px; }
-.einstall:disabled { opacity: .55; cursor: default; }
-.empty { color: var(--tx4); font-size: 12px; }
 .hint { color: var(--tx3); font-size: 12px; margin-top: 6px; }
 .notice { margin: 0; border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); }
 .ntitle { margin: 0 0 6px; color: var(--tx1); font-size: 15px; font-weight: 600; }

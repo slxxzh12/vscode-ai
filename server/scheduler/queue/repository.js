@@ -10,13 +10,15 @@ function pick(obj, fields) {
   return out;
 }
 
-function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null } = {}) {
+function buildJobWhere({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null } = {}) {
   const where = [];
   const params = [];
   if (topic) { where.push('topic=?'); params.push(topic); }
   if (groupName) { where.push('groupName=?'); params.push(groupName); }
   if (traceId) { where.push('traceId=?'); params.push(traceId); }
   if (category) { where.push('category=?'); params.push(category); }
+  if (from !== null && from !== undefined) { where.push('createTime>=?'); params.push(Number(from)); }
+  if (to !== null && to !== undefined) { where.push('createTime<=?'); params.push(Number(to)); }
   if (taskIds && taskIds.length) {
     where.push(`taskId IN (${taskIds.map(() => '?').join(',')})`);
     params.push(...taskIds);
@@ -63,8 +65,8 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return rows[0] || null;
   }
 
-  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, limit = 500, offset = 0 } = {}) {
-    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId, category });
+  async function listJobs({ topic = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, limit = 500, offset = 0 } = {}) {
+    const { where, params } = buildJobWhere({ topic, taskIds, status, partitionId, groupName, traceId, category, from, to });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ? OFFSET ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
     return driver.query(sql, params);
@@ -293,6 +295,46 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     };
   }
 
+  async function jobStats({ topic = null, ...filters } = {}) {
+    const { where, params } = buildJobWhere({ topic, ...filters });
+    const rows = await driver.query(
+      `SELECT status, methodName, category, startTime, createTime FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`,
+      params,
+    );
+    const byStatus = new Map();
+    const byType = new Map();
+    const byPeriod = { peak: 0, offPeak: 0 };
+    const daily = new Map();
+    for (const r of rows) {
+      const st = Number(r.status);
+      byStatus.set(st, (byStatus.get(st) || 0) + 1);
+      const c = categoryOf(r);
+      byPeriod[c] += 1;
+      const type = String(r.methodName || 'unknown');
+      let t = byType.get(type);
+      if (!t) { t = { type, total: 0, peak: 0, offPeak: 0, success: 0, failed: 0 }; byType.set(type, t); }
+      t.total += 1;
+      t[c] += 1;
+      if (st === 1) t.success += 1;
+      if (st === 2) t.failed += 1;
+      const d = new Date(effectiveStart(r));
+      const p = (n) => String(n).padStart(2, '0');
+      const key = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      let day = daily.get(key);
+      if (!day) { day = { date: key, total: 0, success: 0, failed: 0, other: 0, peak: 0, offPeak: 0 }; daily.set(key, day); }
+      day.total += 1;
+      if (st === 1) day.success += 1; else if (st === 2) day.failed += 1; else day.other += 1;
+      day[c] += 1;
+    }
+    return {
+      total: rows.length,
+      byStatus: [...byStatus.entries()].map(([status, count]) => ({ status, count })).sort((a, b) => a.status - b.status),
+      byType: [...byType.values()].sort((a, b) => b.total - a.total),
+      byPeriod,
+      daily: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    };
+  }
+
   async function reclassify({ topic } = {}) {
     const rows = await driver.query(
       'SELECT jobId, startTime, createTime FROM t_sched_job WHERE topic=? AND status IN (1,2,3)',
@@ -321,7 +363,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
 
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
-    periodStats, reclassify, backfillCategories,
+    periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
     markStaleWorkers, getConfig, setConfig,

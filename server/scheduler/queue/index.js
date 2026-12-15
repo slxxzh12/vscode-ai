@@ -39,7 +39,7 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
     'getRecordRetentionDays', 'setRecordRetentionDays', 'getOnceRetentionDays', 'setOnceRetentionDays',
     'deleteTaskJobs', 'purgeTaskJobs', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
     'getJob', 'listJobs', 'summary', 'partitionStats', 'parseParam',
-    'periodStats', 'reclassify', 'backfillCategories',
+    'periodStats', 'jobStats', 'reclassify', 'backfillCategories',
     'recordPrompt', 'getLatestPrompt', 'getPromptByHash', 'listPrompts', 'deleteTaskPrompts']) {
     proxy[name] = async (...args) => (await init())[name](...args);
   }

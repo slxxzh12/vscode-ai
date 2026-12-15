@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { SchedulerStore } from './store.js';
 import { createEngine } from './engine.js';
@@ -10,6 +11,8 @@ import { createWorkerRegistry } from './queue/workers.js';
 import { createConsumer } from './queue/consumer.js';
 import { createHolidayProvider } from './holidays.js';
 import { cleanupRecords } from './cleanup.js';
+import { loadSavedTaskDirs } from './dir-tasks.js';
+import { getLocale } from '../i18n.js';
 
 export function createScheduler({
   dir, projectResolver = () => null, logger = console, runner = null, agentCmd = 'opencode',
@@ -36,6 +39,43 @@ export function createScheduler({
   const ONCE_TTL_MS = 15 * 24 * 60 * 60 * 1000;
 
   const engine = createEngine({ store, queue, logger, onStop: (id) => consumer?.stopTask(id), createMachineId: machineId });
+
+  async function continueWorkflowJob(jobId) {
+    const job = await queue.getJob(jobId);
+    if (!job) return { error: 'not-found' };
+    if (job.status === 3) return { error: 'job-running' };
+    let snap = {};
+    try { snap = JSON.parse(job.paramStr || '{}'); } catch { return { error: 'bad-snapshot' }; }
+    const task = snap.task || {};
+    const wfDir = (task.ai && task.ai.workflowDir) || task.workflowDir;
+    if (!wfDir) return { error: 'not-workflow' };
+    let result = {};
+    try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
+    let state = result.workflowState || null;
+    if (!state && typeof store.runDirFor === 'function') {
+      try { state = JSON.parse(fs.readFileSync(path.join(store.runDirFor(task.id, jobId), 'workflow-state.json'), 'utf8')); } catch { state = null; }
+    }
+    const total = Number(state && state.total) || 0;
+    let start = 0;
+    if (total > 0) {
+      const completedThrough = Number.isInteger(state.completedThrough) ? state.completedThrough : -1;
+      start = Number.isInteger(state.failedIndex) ? state.failedIndex : completedThrough + 1;
+      if (start >= total) return { error: 'workflow-complete' };
+    }
+    const sessionId = String((state && state.sessionId) || result.ngaSessionId || (task.ai && task.ai.sessionId) || '');
+    const nextTask = {
+      ...task,
+      ai: {
+        ...(task.ai || {}),
+        workflowStart: start,
+        ...(sessionId ? { sessionId } : {}),
+      },
+    };
+    return queue.enqueueTask(nextTask, {
+      trigger: 'manual', createIP: hostport, createMachineId: machineId,
+      parentJobId: jobId, useUniqueKey: false,
+    });
+  }
 
   async function cleanupExpiredOnce() {
     const at = Date.now();
@@ -119,6 +159,10 @@ export function createScheduler({
     }
     await queue.ready();
     try { await queue.backfillCategories(); } catch (e) { logger?.warn?.('scheduler category backfill failed', (e && e.message) || e); }
+    try {
+      const dr = loadSavedTaskDirs({ store, language: getLocale(), meta: defaultOperator || {} });
+      if (dr.changed) engine.refreshAll();
+    } catch (e) { logger?.warn?.('load saved task dirs failed', (e && e.message) || e); }
     await cleanupExpiredOnce();
     for (const task of store.listTasks()) {
       const prompt = store.promptTextOf(task);
@@ -167,6 +211,7 @@ export function createScheduler({
     queue, store, registry: () => registry, role, hostport, machineId, logger,
     stopJob: (jobId) => consumer?.stopJob(jobId),
     onCallback: (jobId, token, body) => (consumer ? consumer.handleCallback(jobId, token, body) : Promise.resolve({ error: 'not-running' })),
+    continueJob: (jobId) => continueWorkflowJob(jobId),
   });
   return {
     store, engine, queue, mount, jobsMount, start, stop, syncQueueConfig,

@@ -242,6 +242,9 @@ export class SchedulerStore {
     const prev = this.tasks[i];
     const merged = { ...prev, ...patch, id, createdAt: prev.createdAt, updatedAt: Date.now() };
     if (patch.once === false) merged.completedAt = null;
+    if (patch.ai && prev.ai && merged.ai && merged.ai.promptFile && merged.ai.prompt !== prev.ai.prompt) {
+      merged.ai = { ...merged.ai, promptFile: null };
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'partitionId')) {
       merged.partitionId = patch.partitionId === '' ? null : patch.partitionId;
     }

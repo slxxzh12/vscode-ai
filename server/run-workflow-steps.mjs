@@ -7,6 +7,8 @@
 //      每一步会监控输出空闲时间，超过 --idle-continue-ms（默认 5 分钟）无任何输出则重启该步 Agent 继续（默认最多 3 次）。
 // 可用环境变量覆盖：DEVFLOW_CODEGEN_AGENT / DEVFLOW_CODEGEN_ARGS（含 {prompt} 占位）、
 //      DEVFLOW_CODEGEN_IDLE_MS、DEVFLOW_CODEGEN_MAX_RETRIES。
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { readWorkflowsDir } from './workflow-store.js';
 
@@ -16,6 +18,29 @@ export const DEFAULT_MAX_CONTINUE_RETRIES = 3;
 function arg(name, def = '') {
   const a = process.argv.find((x) => x.startsWith('--' + name + '='));
   return a ? a.slice(name.length + 3) : def;
+}
+
+// 从 Agent 输出流中提取 sessionID（opencode --format json 每行带 sessionID）。
+export function extractSessionId(text) {
+  const m = String(text || '').match(/"(?:sessionID|sessionId)"\s*:\s*"([^"]+)"/);
+  return m ? m[1] : '';
+}
+
+function withSession(args, session) {
+  if (!session || args.includes('--session')) return args;
+  const out = args.slice();
+  out.splice(1, 0, '--session', session);
+  return out;
+}
+
+function writeState(file, state) {
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  } catch { /* best-effort */ }
 }
 
 // 纯计算：按 until 截止、注入 context，返回 [{ stage, prompt }]。
@@ -52,7 +77,7 @@ function killTree(child) {
 export function runAgentStep({
   agent, args, cwd, label = '',
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
-  out = process.stdout, err = process.stderr, now = Date.now,
+  out = process.stdout, err = process.stderr, now = Date.now, onData = null,
 } = {}) {
   return new Promise((resolve) => {
     let restarts = 0;
@@ -96,10 +121,12 @@ export function runAgentStep({
       child.stdout?.on('data', (c) => {
         lastOutput = now();
         try { out.write(c); } catch { /* ignore */ }
+        try { onData?.(String(c)); } catch { /* ignore */ }
       });
       child.stderr?.on('data', (c) => {
         lastOutput = now();
         try { err.write(c); } catch { /* ignore */ }
+        try { onData?.(String(c)); } catch { /* ignore */ }
       });
       child.on('error', (e) => {
         if (killedForRetry || finished) return;
@@ -129,28 +156,87 @@ if (isMain) {
   const language = arg('language');
   const agent = arg('agent') || process.env.DEVFLOW_CODEGEN_AGENT || 'opencode';
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
-  const session = arg('session');
+  let session = arg('session');
+  const stateFile = arg('state');
+  const start = Math.max(0, Number(arg('start')) || 0);
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
   const steps = buildSteps(dir, workflow, { until, context, language });
   if (!steps.length) { console.error('工作流没有可执行提示词：', workflow); process.exit(2); }
+  if (start >= steps.length) { console.error(`起始步骤超出范围：${start}/${steps.length}`); process.exit(2); }
+
+  const state = {
+    workflow,
+    total: steps.length,
+    startIndex: start,
+    currentIndex: start,
+    completedThrough: start - 1,
+    sessionId: session || '',
+    status: 'running',
+    updatedAt: Date.now(),
+  };
 
   (async () => {
-    console.log(`[run-workflow] ${workflow} 共 ${steps.length} 步，agent=${agent}`);
+    console.log(`[run-workflow] ${workflow} 共 ${steps.length} 步，从第 ${start + 1} 步开始，agent=${agent}`);
     const baseArgs = argsTpl.split(/\s+/).filter(Boolean);
-    for (let i = 0; i < steps.length; i += 1) {
+    let sessionBuf = '';
+    for (let i = start; i < steps.length; i += 1) {
       const step = steps[i];
+      state.currentIndex = i;
+      state.status = 'running';
+      state.updatedAt = Date.now();
+      state.sessionId = session || '';
+      writeState(stateFile, state);
       console.log(`[run-workflow] (${i + 1}/${steps.length}) ${step.stage}`);
-      const args = baseArgs.map((a) => (a === '{prompt}' ? step.prompt : a.replace(/\{prompt\}/g, step.prompt)));
-      if (session) args.splice(1, 0, '--session', session);
-      const r = await runAgentStep({ agent, args, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts });
-      if (r.error) { console.error('[run-workflow] 启动 Agent 失败：', r.error.message); process.exit(3); }
-      if (r.status !== 0) { console.error(`[run-workflow] 第 ${i + 1} 步失败（exit ${r.status}），停止`); process.exit(r.status || 1); }
+      const args = withSession(
+        baseArgs.map((a) => (a === '{prompt}' ? step.prompt : a.replace(/\{prompt\}/g, step.prompt))),
+        session,
+      );
+      const r = await runAgentStep({
+        agent, args, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts,
+        onData: (chunk) => {
+          if (session) return;
+          sessionBuf = (sessionBuf + chunk).slice(-65536);
+          const sid = extractSessionId(sessionBuf);
+          if (!sid) return;
+          session = sid;
+          state.sessionId = sid;
+          state.updatedAt = Date.now();
+          writeState(stateFile, state);
+        },
+      });
+      if (r.error) {
+        state.status = 'failed';
+        state.error = r.error.message || String(r.error);
+        state.updatedAt = Date.now();
+        writeState(stateFile, state);
+        console.error('[run-workflow] 启动 Agent 失败：', r.error.message);
+        process.exit(3);
+      }
+      if (r.status !== 0) {
+        state.status = 'failed';
+        state.failedIndex = i;
+        state.updatedAt = Date.now();
+        writeState(stateFile, state);
+        console.error(`[run-workflow] 第 ${i + 1} 步失败（exit ${r.status}），停止`);
+        process.exit(r.status || 1);
+      }
+      state.completedThrough = i;
+      state.updatedAt = Date.now();
+      state.sessionId = session || '';
+      writeState(stateFile, state);
     }
+    state.status = 'done';
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
     console.log('[run-workflow] 全部步骤完成');
   })().catch((e) => {
+    state.status = 'failed';
+    state.error = (e && e.message) || String(e);
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
     console.error('[run-workflow] 执行失败：', (e && e.message) || e);
     process.exit(1);
   });

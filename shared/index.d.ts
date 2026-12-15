@@ -20,7 +20,7 @@ export declare type WfAdvance = 'auto' | 'manual';
 export declare type StepStatus = 'waiting' | 'running' | 'manual' | 'done' | 'error';
 export declare type RunStatus = 'running' | 'paused' | 'done' | 'aborted';
 export interface SessionSummary { id: string; name: string; projectId: string | null; state: 'running' | 'exited'; cwd: string; cols: number; rows: number; exitCode: number | null; kind?: 'agent' | 'shell' | 'workflow'; agentId?: string | null; restored?: boolean; resumed?: boolean; recreated?: boolean; }
-export interface ProjectInfo { id: string; name: string; root: string; temp?: boolean; }
+export interface ProjectInfo { id: string; name: string; root: string; temp?: boolean; exists?: boolean; }
 export interface TreeItem { name: string; type: 'file' | 'dir'; }
 export interface WorkflowStep { id: string; cmd: string; advance: WfAdvance; hint?: string; }
 export interface WorkflowTemplate { id: string; name: string; steps: WorkflowStep[]; }

@@ -23,6 +23,18 @@ test('agent-session-registry：启动记录 → 发现会话 ID 后挂到 sessio
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('agent-session-registry：findByJob 支持启动中暂存与 attach 后的记录', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-asr-job-'));
+  try {
+    const reg = createAgentSessionRegistry({ file: path.join(dir, 'agent-sessions.json') });
+    reg.recordLaunch({ jobId: 'j_9', agentId: 'nga', cwd: 'D:/repo' });
+    assert.equal(reg.findByJob('j_9').cwd, 'D:/repo');
+    reg.attachSession('j_9', 'ses_9', { agentId: 'nga', cwd: 'D:/repo' });
+    assert.equal(reg.findByJob('j_9').agentSessionId, 'ses_9');
+    assert.equal(reg.findByJob('j_none'), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('agent-session-registry：recordSession 直接按会话 ID 记录并可覆盖更新', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-asr-'));
   try {

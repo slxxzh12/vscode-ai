@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { SchedulerJob } from '@devflow/shared/scheduler';
 import type { TaskView, TaskPrompt } from './useScheduler';
 import { formatTime, runStatusLabel, jobStatusClass } from './format';
+import { formatNgaEvents } from './ngaProcess';
+import { t } from '../i18n';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import VerifyReportPanel from './VerifyReportPanel.vue';
@@ -10,6 +12,7 @@ import VerifyReportPanel from './VerifyReportPanel.vue';
 const props = defineProps<{
   task: TaskView;
   loadJobs: (taskId: string, limit?: number) => Promise<SchedulerJob[]>;
+  loadJobLog?: (jobId: string) => Promise<string>;
   loadPrompts?: (taskId: string, hash?: string) => Promise<{ prompts: TaskPrompt[]; activeId: number | null }>;
   onBack: () => void;
   onOpenSession?: (sessionId: string) => void;
@@ -20,6 +23,11 @@ const jobs = ref<SchedulerJob[]>([]);
 const activeId = ref('');
 const prompts = ref<TaskPrompt[]>([]);
 const activePromptId = ref<number | null>(null);
+const logText = ref('');
+const logLoading = ref(false);
+const continuing = ref(false);
+const actionMsg = ref('');
+let logSeq = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const activeJob = computed(() => jobs.value.find((j) => j.jobId === activeId.value) || null);
@@ -53,15 +61,69 @@ const promptMeta = computed(() => {
   return [p.employeeId, p.createIP, formatTime(p.createdAt)].filter(Boolean).join(' · ');
 });
 const hasRunning = computed(() => jobs.value.some((j) => j.status === 3));
+const processText = computed(() => formatNgaEvents(logText.value));
+const hasWorkflow = computed(() => !!((props.task.ai as any)?.workflowDir || (props.task as any).workflowDir));
+const canContinue = computed(() => hasWorkflow.value && !!activeJob.value && activeJob.value.status === 2);
+const folderPath = computed(() => {
+  const cwd = String(props.task.cwd || '').trim();
+  if (cwd) return cwd;
+  const fp = String(props.task.filePath || '').trim();
+  const i = Math.max(fp.lastIndexOf('\\'), fp.lastIndexOf('/'));
+  return i > 0 ? fp.slice(0, i) : '';
+});
+function openFolder() {
+  if (!folderPath.value) return;
+  window.dispatchEvent(new CustomEvent('df-open-folder', { detail: { path: folderPath.value } }));
+  props.onBack?.();
+}
 
 function parseResult(job: SchedulerJob | null): any {
   if (!job?.result) return {};
   try { return JSON.parse(job.result); } catch { return {}; }
 }
-function selectJob(id: string) { activeId.value = id; }
+async function loadLog(jobId: string) {
+  if (!jobId || !props.loadJobLog) { logText.value = ''; return; }
+  const seq = ++logSeq;
+  logLoading.value = true;
+  try {
+    const text = await props.loadJobLog(jobId);
+    if (seq === logSeq) logText.value = String(text || '');
+  } catch {
+    if (seq === logSeq) logText.value = '';
+  } finally {
+    if (seq === logSeq) logLoading.value = false;
+  }
+}
+function selectJob(id: string) {
+  activeId.value = id;
+  actionMsg.value = '';
+  void loadLog(id);
+}
 async function refreshJobs() {
   jobs.value = await props.loadJobs(props.task.id);
-  if (!activeId.value && jobs.value.length) activeId.value = jobs.value[0].jobId;
+  if (jobs.value.length && !jobs.value.some((j) => j.jobId === activeId.value)) {
+    activeId.value = jobs.value[0].jobId;
+  }
+  if (activeId.value) void loadLog(activeId.value);
+  else logText.value = '';
+}
+async function continueWorkflow() {
+  const job = activeJob.value;
+  if (!job || continuing.value) return;
+  continuing.value = true;
+  actionMsg.value = '';
+  try {
+    const res = await fetch(`/api/scheduler/jobs/${encodeURIComponent(job.jobId)}/continue`, { method: 'POST' });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`);
+    actionMsg.value = t('sched.detail.continue_started');
+    await refreshJobs();
+    if (r.job?.jobId) selectJob(String(r.job.jobId));
+  } catch (e: any) {
+    actionMsg.value = t('sched.detail.continue_failed', { msg: String(e?.message || e) });
+  } finally {
+    continuing.value = false;
+  }
 }
 async function refreshPrompts() {
   if (!props.loadPrompts || props.task.type !== 'ai') return;
@@ -86,7 +148,10 @@ const hasSession = computed(() => !!(activeResult.value.sessionId || activeResul
 
 onMounted(async () => {
   await Promise.all([refreshJobs(), refreshPrompts()]);
-  timer = setInterval(() => { if (hasRunning.value) void refreshJobs(); }, 2000);
+  timer = setInterval(() => {
+    if (hasRunning.value) void refreshJobs();
+    else if (activeId.value) void loadLog(activeId.value);
+  }, 2000);
 });
 onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 </script>
@@ -99,7 +164,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <span v-if="activeJob" class="rv-meta">{{ runStatusLabel(activeJob.status) }} · {{ formatTime(activeJob.createTime) }}</span>
       <span v-if="activeResult.ngaSessionId" class="rv-meta" :title="String(activeResult.ngaSessionId)">Nga: {{ activeResult.ngaSessionId }}</span>
       <button v-if="hasSession" class="rv-session" @click="openSession">{{ $t('sched.open_session') }}</button>
+      <button v-if="canContinue" class="rv-continue" :disabled="continuing" @click="continueWorkflow">{{ $t('sched.detail.continue') }}</button>
+      <span v-if="actionMsg" class="rv-action-msg">{{ actionMsg }}</span>
     </header>
+    <div v-if="folderPath" class="rv-folder-row">
+      <span class="rv-folder-label">{{ $t('sched.field.task_folder') }}</span>
+      <button class="rv-folder" :title="folderPath" @click="openFolder">📁 {{ folderPath }}</button>
+    </div>
     <div class="rv-body">
       <div class="rv-list">
         <div class="rv-list-title">{{ $t('sched.detail.runs') }}</div>
@@ -130,6 +201,15 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
           <pre class="prompt-text">{{ promptText }}</pre>
           <div v-if="activePrompt?.hash" class="prompt-hash" :title="activePrompt.hash">#{{ activePrompt.id }} · sha256: {{ activePrompt.hash }}</div>
         </div>
+        <div v-if="hasWorkflow || activeJob" class="rv-process">
+          <div class="rv-process-head">
+            <span class="prompt-title">{{ $t('sched.detail.process') }}</span>
+            <span v-if="logLoading" class="rv-meta">{{ $t('sched.pipeline.verify.loading') }}</span>
+            <span v-if="activeJob" class="rv-meta">{{ formatTime(activeJob.createTime) }} · {{ runStatusLabel(activeJob.status) }}</span>
+          </div>
+          <pre v-if="processText" class="rv-process-text">{{ processText }}</pre>
+          <div v-else class="rv-empty rv-process-empty">{{ $t('sched.detail.process_empty') }}</div>
+        </div>
         <div v-if="activeJob?.workIP" class="rv-meta rv-worker">workIP: {{ activeJob.workIP }}</div>
         <div v-if="activeJob && verifyItems.length" class="rv-verify">
           <VerifyReportPanel v-for="it in verifyItems" :key="it.us" :job-id="activeJob.jobId" :us="it.us" />
@@ -146,9 +226,20 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 <style scoped>
 .report-view { display: flex; flex-direction: column; height: 100%; background: var(--bg0, var(--bg1)); }
 .rv-head { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
-.rv-back, .rv-session { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.rv-back, .rv-session, .rv-continue { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.rv-continue { color: var(--ac2); }
+.rv-continue:disabled { opacity: .6; cursor: default; }
+.rv-action-msg { color: var(--tx4); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-process { flex: none; max-height: 32vh; display: flex; flex-direction: column; border-bottom: 1px solid var(--bd); background: var(--bg1); }
+.rv-process-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px 4px; }
+.rv-process-text { margin: 0; padding: 0 12px 8px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--tx2); }
+.rv-process-empty { padding: 8px 12px; text-align: left; }
 .rv-title { font-weight: 700; color: var(--tx1); }
 .rv-meta { color: var(--tx5); font-size: 12px; }
+.rv-folder-row { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--bd); }
+.rv-folder-label { flex: none; color: var(--tx5); font-size: 11px; }
+.rv-folder { min-width: 0; background: transparent; border: none; padding: 0; color: var(--ac2); cursor: pointer; font-size: 12px; font-family: ui-monospace, Consolas, monospace; text-align: left; word-break: break-all; }
+.rv-folder:hover { text-decoration: underline; }
 .rv-worker { padding: 6px 12px; border-bottom: 1px solid var(--bd); }
 .rv-verify { padding: 0 12px; flex: none; max-height: 50vh; overflow: auto; }
 .rv-report-meta { padding: 4px 12px; border-bottom: 1px solid var(--bd); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useScheduler } from './useScheduler';
 
-const calls: Array<{ url: string; method: string }> = [];
+const calls: Array<{ url: string; method: string; body?: any }> = [];
 beforeEach(() => {
   calls.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
-    calls.push({ url, method: init.method || 'GET' });
+    calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : undefined });
     if (url.startsWith('/api/scheduler/tasks?') && (init.method || 'GET') === 'GET') {
       return { ok: true, text: async () => JSON.stringify({ tasks: [{ id: 't1', name: 'a' }] }) } as any;
     }
@@ -109,5 +109,19 @@ describe('useScheduler', () => {
     const s = useScheduler();
     await s.loadSummary();
     expect(s.state.summary).toEqual({ total: 5, success: 2, failed: 1, running: 0, queued: 1, pending: 1 });
+  });
+
+  it('scanProjectSkills/scanTaskDirs/createDirTask 走对应路由并刷新', async () => {
+    const s = useScheduler();
+    await s.scanProjectSkills('C:/proj');
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/scan-skills')).toBe(true);
+    await s.scanTaskDirs('C:/proj');
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/scan-task-dirs')).toBe(true);
+    await s.createDirTask({ dir: 'C:/proj', name: 'n', skills: [], schedule: { mode: 'daily', daily: { at: '03:00', weekdays: [] } } });
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/dir-task')).toBe(true);
+    await s.addTaskDir('C:/proj', ['巡检【Daily：0300】']);
+    const addDir = calls.find((c) => c.method === 'POST' && c.url === '/api/scheduler/task-dirs');
+    expect(addDir).toBeTruthy();
+    expect(addDir!.body).toEqual({ dir: 'C:/proj', folders: ['巡检【Daily：0300】'] });
   });
 });

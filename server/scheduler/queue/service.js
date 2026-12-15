@@ -384,6 +384,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     countFinished: (opts) => repo.countFinished({ topic, ...opts }),
     summary: (filters) => repo.summary(topic, filters),
     periodStats: (opts = {}) => repo.periodStats({ topic, ...opts }),
+    jobStats: (filters = {}) => repo.jobStats({ topic, ...filters }),
     reclassify: () => repo.reclassify({ topic }),
     backfillCategories: () => repo.backfillCategories({ topic }),
     partitionStats: async () => repo.partitionStats(topic, await partitionCount()),

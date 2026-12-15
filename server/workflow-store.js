@@ -20,7 +20,7 @@ function isLangDirName(name) {
   return !!normLang(name);
 }
 
-function readWorkflowMeta(wfDir) {
+export function readWorkflowMeta(wfDir) {
   try {
     const raw = fs.readFileSync(path.join(wfDir, WORKFLOW_META_FILE), 'utf8');
     const o = JSON.parse(raw);

@@ -139,6 +139,49 @@ test('一次性 AI 任务：执行数据库记录的临时工作流目录（不�
   assert.equal(completed.status, 1);
 });
 
+test('工作流任务带已有 sessionId 与 workflowStart 续跑，并回读 workflow-state', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const wfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wfs-'));
+  fs.writeFileSync(path.join(wfDir, '100_a.md'), 'a');
+  fs.writeFileSync(path.join(wfDir, '200_b.md'), 'b');
+  const task = store.createTask({
+    name: 'wf-continue', type: 'ai',
+    ai: { source: 'prompt', prompt: 'guide', workflowDir: wfDir, sessionId: 'ses_prev', workflowStart: 1 },
+    once: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  const queue = {
+    claim: async () => ({ jobId: 'jw', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async () => {},
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jw', status: 3, result: null }),
+  };
+  const specs = [];
+  const runner = {
+    run: async ({ spec }) => {
+      specs.push(spec);
+      const stArg = spec.args.find((a) => String(a).startsWith('--state='));
+      if (stArg) {
+        const stFile = stArg.slice('--state='.length);
+        fs.mkdirSync(path.dirname(stFile), { recursive: true });
+        fs.writeFileSync(stFile, JSON.stringify({ total: 2, startIndex: 1, currentIndex: 1, completedThrough: 0, sessionId: 'ses_prev', status: 'done' }));
+      }
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+    },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(specs.length, 1);
+  assert.ok(specs[0].args.includes('--session=ses_prev'));
+  assert.ok(specs[0].args.includes('--start=1'));
+});
+
 test('一次性任务把最近一次 session 绑定回衍生它的定时任务', async () => {
   const dir = tmp();
   const store = new SchedulerStore({ dir });

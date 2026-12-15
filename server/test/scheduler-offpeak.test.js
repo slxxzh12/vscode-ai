@@ -114,7 +114,41 @@ test('reclassify 按当前口径纠正历史分类；空区间统计为 0', asyn
   await driver.close();
 });
 
-test('�ɿ�ȱ��ʱ ensureSchema �ݵȲ��в�������', async () => {
+test('jobStats 按筛选聚合状态/类型/时段/每日数据', async () => {
+  const { svc, driver, setNow } = await setup();
+  const worker = { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' };
+  setNow(bj(2026, 11, 27, 10, 0));
+  const a = (await svc.enqueueTask(task)).job;
+  await svc.claim({ partitionId: a.partitionId, worker });
+  await svc.complete(a.jobId, { status: 1, runtime: 1, workIP: 'w:1', result: {} });
+  setNow(bj(2026, 11, 27, 20, 0));
+  const b = (await svc.enqueueTask({ ...task, id: 't2', name: 'ai-run', type: 'ai' })).job;
+  await svc.claim({ partitionId: b.partitionId, worker });
+  await svc.complete(b.jobId, { status: 2, runtime: 1, workIP: 'w:1', result: {} });
+
+  const all = await svc.jobStats({});
+  assert.equal(all.total, 2);
+  assert.deepEqual(all.byStatus, [{ status: 1, count: 1 }, { status: 2, count: 1 }]);
+  assert.equal(all.byType.length, 2);
+  const shell = all.byType.find((x) => x.type === 'shell');
+  const ai = all.byType.find((x) => x.type === 'ai');
+  assert.equal(shell.success, 1);
+  assert.equal(shell.peak, 1);
+  assert.equal(ai.failed, 1);
+  assert.equal(ai.offPeak, 1);
+  assert.deepEqual(all.byPeriod, { peak: 1, offPeak: 1 });
+  assert.equal(all.daily.length, 1);
+  assert.equal(all.daily[0].total, 2);
+  assert.equal(all.daily[0].success, 1);
+  assert.equal(all.daily[0].failed, 1);
+
+  const peakOnly = await svc.jobStats({ category: 'peak' });
+  assert.equal(peakOnly.total, 1);
+  assert.equal(peakOnly.byType[0].type, 'shell');
+  await driver.close();
+});
+
+test('�ɿ�ȱ��ʱ ensureSchema �ݵȲ��в�������', async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qmig-')), 'void.db');
   const raw = new DatabaseSync(file);
   raw.exec(`CREATE TABLE t_sched_job (

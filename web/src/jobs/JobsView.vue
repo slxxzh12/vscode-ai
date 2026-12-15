@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { loadPipelineConfig, retryPipelineUs } from '../pipeline';
 import { useJobs, type Job } from './useJobs';
-import { jobStatusLabel, periodLabel, periodTagType } from './format';
+import { jobStatusLabel, periodLabel, periodTagType, taskTypeLabel, taskTypeTagType } from './format';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import JobQueueIcon from './JobQueueIcon.vue';
@@ -27,7 +27,7 @@ onMounted(async () => {
 });
 function openJobById(jobId: string) {
   const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
-  if (hit) openDetail(hit);
+  if (hit) openRow(hit);
 }
 watch([() => props.initialTaskId, () => props.initialJobId], async ([tid, jid]) => {
   if (tid) { jobs.state.taskId = tid; await jobs.refresh(); }
@@ -44,8 +44,14 @@ const isMaster = ref(false);
 const configOpen = ref(false);
 const config = ref({ backend: 'sqlite', host: '', port: 3306, user: '', database: '', hasPassword: false, password: '', partitionCount: 16, retentionDays: 90 });
 const priorityInput = ref(0);
+const dateRange = ref<[Date, Date] | null>(
+  jobs.state.from && jobs.state.to ? [new Date(jobs.state.from), new Date(jobs.state.to)] : null,
+);
+const statusFilter = computed({
+  get: () => (jobs.state.status === null ? 'all' : String(jobs.state.status)),
+  set: (v: string) => { jobs.state.status = v === 'all' ? null : Number(v); },
+});
 const offPeakRatioText = computed(() => `${((Number(jobs.state.periodStats.offPeakRatio) || 0) * 100).toFixed(1)}%`);
-const byTypeText = computed(() => jobs.state.periodStats.byType.map((x) => `${x.type} ${x.total}`).join(' · '));
 async function reclassify() {
   if (!window.confirm(t('jobs.stats.reclassify_confirm'))) return;
   const r: any = await jobs.reclassify();
@@ -57,6 +63,15 @@ async function reclassify() {
 function openDetail(row: Job) {
   detail.value = row;
   priorityInput.value = Number(row.weight) || 0;
+}
+function isAiJob(job: Job): boolean {
+  const task = paramOf(job).task || {};
+  const type = String(task.type || job.methodName || '');
+  return type === 'ai' || type === 'codegen';
+}
+function openRow(row: Job) {
+  if (isAiJob(row)) { void openExecution(row); return; }
+  openDetail(row);
 }
 async function applyPriority() {
   if (!detail.value) return;
@@ -86,13 +101,15 @@ async function saveRetention() {
 async function openExecution(job: Job) {
   const direct = directSessionUrl(job);
   if (direct) { window.open(direct, '_blank', 'noopener'); return; }
-  const sid = sessionIdOf(job);
-  if (!sid) { alert(t('jobs.session.preparing')); return; }
   const win = window.open('', '_blank');
   resuming.value = true;
   try {
     const r = await jobs.resume(job.jobId);
-    if (!r || !r.ok || !r.sessionId) { win?.close(); alert(t('jobs.resume.failed')); return; }
+    if (!r || !r.ok || !r.sessionId) {
+      win?.close();
+      alert(r && r.error === 'no-session' ? t('jobs.session.preparing') : t('jobs.resume.failed'));
+      return;
+    }
     try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
     const url = sessionDeepLink(String(r.sessionId));
     if (win) win.location.href = url; else window.open(url, '_blank', 'noopener');
@@ -163,9 +180,20 @@ async function cleanup() {
   await jobs.refresh();
 }
 function applyFilters() {
+  const range = dateRange.value;
+  if (range && range[0] && range[1]) {
+    const from = new Date(range[0]); from.setHours(0, 0, 0, 0);
+    const to = new Date(range[1]); to.setHours(23, 59, 59, 999);
+    jobs.state.from = from.getTime();
+    jobs.state.to = to.getTime();
+  } else {
+    jobs.state.from = null;
+    jobs.state.to = null;
+  }
   jobs.state.partition = null;
   jobs.state.page = 1;
   void jobs.refresh();
+  void jobs.loadPeriodStats();
 }
 async function savePartitions() {
   await jobs.setPartitions(config.value.partitionCount);
@@ -174,6 +202,9 @@ async function savePartitions() {
 }
 function jobTagType(s: number): 'success' | 'danger' | 'primary' | 'warning' | 'info' {
   return s === 1 ? 'success' : s === 2 ? 'danger' : s === 3 ? 'primary' : s === 4 ? 'warning' : 'info';
+}
+function typeTooltip(x: { total: number; peak: number; offPeak: number }): string {
+  return `${t('jobs.period.peak')} ${x.peak} · ${t('jobs.period.off_peak')} ${x.offPeak}`;
 }
 function taskNameOf(job: Job): string {
   try { return JSON.parse(job.paramStr || '{}').task?.name || '—'; } catch { return '—'; }
@@ -263,52 +294,85 @@ onMounted(() => { void loadPipelineAutoDev(); });
 
 <template>
   <div class="jobs-view">
-    <header class="jobs-head">
-      <span class="title">{{ $t('jobs.title') }}</span>
-      <span class="dim">{{ jobs.state.topic }}</span>
-      <button @click="jobs.refresh()">{{ $t('sched.refresh') }}</button>
-      <select v-model="jobs.state.status" @change="applyFilters()">
-        <option :value="null">{{ $t('jobs.filter.all') }}</option>
-        <option :value="0">{{ $t('jobs.status.queued') }}</option>
-        <option :value="3">{{ $t('jobs.status.running') }}</option>
-        <option :value="4">{{ $t('jobs.status.pending') }}</option>
-        <option :value="1">{{ $t('jobs.status.success') }}</option>
-        <option :value="2">{{ $t('jobs.status.failed') }}</option>
-      </select>
-      <select v-model="jobs.state.category" @change="applyFilters()">
-        <option value="all">{{ $t('jobs.filter.period_all') }}</option>
-        <option value="peak">{{ $t('jobs.filter.peak') }}</option>
-        <option value="offPeak">{{ $t('jobs.filter.off_peak') }}</option>
-      </select>
-      <input v-model="jobs.state.taskId" :placeholder="$t('jobs.filter.task')" @keyup.enter="applyFilters()" />
-      <button @click="cleanupOpen = true">{{ $t('jobs.action.cleanup') }}</button>
-      <button v-if="isMaster" @click="reclassify">{{ $t('jobs.action.reclassify') }}</button>
-      <button v-if="isMaster" @click="configOpen = true; loadConfig()">{{ $t('jobs.config.title') }}</button>
+    <header class="jobs-head panel-card">
+      <div class="head-title">
+        <span class="title">{{ $t('jobs.title') }}</span>
+        <span class="dim">{{ jobs.state.topic }}</span>
+      </div>
+      <div class="head-filters">
+        <el-select v-model="statusFilter" size="small" class="f-select" @change="applyFilters()">
+          <el-option value="all" :label="$t('jobs.filter.all')" />
+          <el-option value="0" :label="$t('jobs.status.queued')" />
+          <el-option value="3" :label="$t('jobs.status.running')" />
+          <el-option value="4" :label="$t('jobs.status.pending')" />
+          <el-option value="1" :label="$t('jobs.status.success')" />
+          <el-option value="2" :label="$t('jobs.status.failed')" />
+        </el-select>
+        <el-select v-model="jobs.state.category" size="small" class="f-select" :placeholder="$t('jobs.filter.period')" @change="applyFilters()">
+          <el-option value="all" :label="$t('jobs.filter.period_all')" />
+          <el-option value="peak" :label="$t('jobs.filter.peak')" />
+          <el-option value="offPeak" :label="$t('jobs.filter.off_peak')" />
+        </el-select>
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          size="small"
+          class="f-date"
+          :start-placeholder="$t('jobs.filter.date_start')"
+          :end-placeholder="$t('jobs.filter.date_end')"
+          :range-separator="'→'"
+          @change="applyFilters()"
+        />
+        <el-input
+          v-model="jobs.state.taskId"
+          size="small"
+          clearable
+          class="f-input"
+          :placeholder="$t('jobs.filter.task')"
+          @keyup.enter="applyFilters()"
+          @clear="applyFilters()"
+        />
+      </div>
+      <div class="head-actions">
+        <el-button size="small" @click="jobs.refresh()">{{ $t('sched.refresh') }}</el-button>
+        <el-button size="small" @click="cleanupOpen = true">{{ $t('jobs.action.cleanup') }}</el-button>
+        <el-button v-if="isMaster" size="small" @click="reclassify">{{ $t('jobs.action.reclassify') }}</el-button>
+        <el-button v-if="isMaster" size="small" @click="configOpen = true; loadConfig()">{{ $t('jobs.config.title') }}</el-button>
+      </div>
     </header>
     <div class="summary">
-      <div class="sum-card sum-queued"><span class="num">{{ jobs.state.summary.queued }}</span><span>{{ $t('jobs.summary.queued') }}</span></div>
-      <div class="sum-card sum-running"><span class="num">{{ jobs.state.summary.running }}</span><span>{{ $t('jobs.summary.running') }}</span></div>
-      <div class="sum-card sum-pending"><span class="num">{{ jobs.state.summary.pending }}</span><span>{{ $t('jobs.summary.pending') }}</span></div>
-      <div class="sum-card sum-success"><span class="num">{{ jobs.state.summary.success }}</span><span>{{ $t('jobs.summary.success') }}</span></div>
-      <div class="sum-card sum-failed"><span class="num">{{ jobs.state.summary.failed }}</span><span>{{ $t('jobs.summary.failed') }}</span></div>
+      <div class="sum-card sum-queued"><span class="num">{{ jobs.state.summary.queued }}</span><span class="lbl">{{ $t('jobs.summary.queued') }}</span></div>
+      <div class="sum-card sum-running"><span class="num">{{ jobs.state.summary.running }}</span><span class="lbl">{{ $t('jobs.summary.running') }}</span></div>
+      <div class="sum-card sum-pending"><span class="num">{{ jobs.state.summary.pending }}</span><span class="lbl">{{ $t('jobs.summary.pending') }}</span></div>
+      <div class="sum-card sum-success"><span class="num">{{ jobs.state.summary.success }}</span><span class="lbl">{{ $t('jobs.summary.success') }}</span></div>
+      <div class="sum-card sum-failed"><span class="num">{{ jobs.state.summary.failed }}</span><span class="lbl">{{ $t('jobs.summary.failed') }}</span></div>
     </div>
-    <div class="summary period-summary">
-      <div class="sum-card"><span class="num">{{ jobs.state.periodStats.total }}</span><span>{{ $t('jobs.stats.ai_total') }}</span></div>
-      <div class="sum-card sum-peak"><span class="num">{{ jobs.state.periodStats.peak }}</span><span>{{ $t('jobs.stats.peak') }}</span></div>
-      <div class="sum-card sum-offpeak"><span class="num">{{ jobs.state.periodStats.offPeak }}</span><span>{{ $t('jobs.stats.off_peak') }}</span></div>
-      <div class="sum-card"><span class="num">{{ offPeakRatioText }}</span><span>{{ $t('jobs.stats.off_peak_ratio') }}</span></div>
-      <div v-if="jobs.state.periodStats.byType.length" class="sum-card period-bytype">
-        <span class="num">{{ byTypeText }}</span><span>{{ $t('jobs.stats.by_type') }}</span>
+    <section class="period-panel panel-card">
+      <div class="period-head">
+        <span class="panel-title">{{ $t('jobs.stats.by_type') }}</span>
+        <div v-if="jobs.state.periodStats.byType.length" class="type-tags">
+          <el-tooltip v-for="x in jobs.state.periodStats.byType" :key="x.type" :content="typeTooltip(x)" placement="top">
+            <el-tag size="small" :type="taskTypeTagType(x.type)" effect="light" round class="type-tag">
+              {{ taskTypeLabel(x.type) }} · {{ x.total }}
+            </el-tag>
+          </el-tooltip>
+        </div>
       </div>
-    </div>
+      <div class="period-summary">
+        <div class="sum-card"><span class="num">{{ jobs.state.periodStats.total }}</span><span class="lbl">{{ $t('jobs.stats.ai_total') }}</span></div>
+        <div class="sum-card sum-peak"><span class="num">{{ jobs.state.periodStats.peak }}</span><span class="lbl">{{ $t('jobs.stats.peak') }}</span></div>
+        <div class="sum-card sum-offpeak"><span class="num">{{ jobs.state.periodStats.offPeak }}</span><span class="lbl">{{ $t('jobs.stats.off_peak') }}</span></div>
+        <div class="sum-card"><span class="num">{{ offPeakRatioText }}</span><span class="lbl">{{ $t('jobs.stats.off_peak_ratio') }}</span></div>
+      </div>
+    </section>
     <section class="workers">
-      <span v-for="w in workers" :key="w.id" class="worker" :class="{ off: !w.online }">
+      <el-tag v-for="w in workers" :key="w.id" size="small" :type="w.online ? 'success' : 'info'" effect="plain" class="worker" :class="{ off: !w.online }">
         {{ w.hostport }} · {{ w.role }} · {{ w.online ? $t('jobs.worker.online') : $t('jobs.worker.offline') }} · P{{ w.partitionIds }}
-      </span>
+      </el-tag>
     </section>
     <section v-if="userJobs.length" class="user-jobs">
       <div class="uj-title">{{ $t('jobs.user.title') }}</div>
-      <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openDetail">
+      <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openRow">
         <el-table-column :label="$t('sched.col.status')" width="120">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
@@ -316,7 +380,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
           </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ taskNameOf(row) }}</template>
+          <template #default="{ row }">
+            <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
+            <span v-else>{{ taskNameOf(row) }}</span>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
@@ -360,7 +427,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         stripe
         class="jobs-table"
         :empty-text="$t('sched.jobs.empty')"
-        @row-click="openDetail"
+        @row-click="openRow"
       >
         <el-table-column :label="$t('sched.col.status')" width="120">
           <template #default="{ row }">
@@ -369,7 +436,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
           </template>
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ taskNameOf(row) }}</template>
+          <template #default="{ row }">
+            <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
+            <span v-else>{{ taskNameOf(row) }}</span>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
@@ -506,22 +576,44 @@ onMounted(() => { void loadPipelineAutoDev(); });
 </template>
 
 <style scoped>
-.jobs-view { width: 100%; height: 100%; overflow: auto; padding: 12px; box-sizing: border-box; }
-.jobs-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.jobs-head .title { font-weight: 600; }
+.jobs-view { width: 100%; height: 100%; overflow: auto; padding: 14px; box-sizing: border-box; background: var(--bg1, transparent); }
+.panel-card { border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; background: var(--bg2, transparent); }
+.jobs-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; }
+.head-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
+.jobs-head .title { font-weight: 600; font-size: 15px; }
 .jobs-head .dim { opacity: .6; font-size: 12px; }
-.jobs-head input { width: 180px; }
-.summary { display: flex; gap: 8px; margin: 12px 0; }
-.sum-card { display: flex; flex-direction: column; min-width: 72px; padding: 8px 10px; border: 1px solid var(--border-color, #333); border-radius: 6px; }
-.sum-card .num { font-size: 20px; font-weight: 600; }
-.period-summary { flex-wrap: wrap; gap: 6px; }
-.period-bytype .num { font-size: 12px; font-weight: 400; opacity: .85; }
-.workers { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; opacity: .8; }
-.worker.off { opacity: .45; }
-.job-list { border: 1px solid var(--border-color, #333); border-radius: 6px; overflow: hidden; }
-.user-jobs { margin-bottom: 12px; border: 1px solid var(--border-color, #333); border-radius: 6px; overflow: hidden; }
-.user-jobs .uj-title { padding: 8px 10px; font-weight: 600; border-bottom: 1px solid var(--border-color, #333); }
+.head-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.f-select { width: 120px; }
+.f-date { width: 260px !important; }
+.f-input { width: 190px; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.sum-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--bd, var(--border-color, #333)); border-left: 3px solid var(--ac2, #3b82f6); border-radius: 10px; background: var(--bg2, transparent); transition: border-color .15s, box-shadow .15s; }
+.sum-card:hover { box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+.sum-card .num { font-size: 22px; font-weight: 700; line-height: 1.2; }
+.sum-card .lbl { font-size: 12px; opacity: .7; }
+.sum-queued { border-left-color: #909399; }
+.sum-running { border-left-color: #409eff; }
+.sum-pending { border-left-color: #e6a23c; }
+.sum-success { border-left-color: #67c23a; }
+.sum-failed { border-left-color: #f56c6c; }
+.sum-peak { border-left-color: #e6a23c; }
+.sum-offpeak { border-left-color: #67c23a; }
+.period-panel { padding: 10px 14px 12px; margin-bottom: 12px; }
+.period-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.panel-title { font-size: 13px; font-weight: 600; color: var(--tx2, inherit); }
+.type-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.type-tag { font-weight: 600; }
+.period-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.workers { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.worker { font-size: 12px; }
+.worker.off { opacity: .5; }
+.job-list { border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; overflow: hidden; background: var(--bg2, transparent); }
+.user-jobs { margin-bottom: 12px; border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; overflow: hidden; background: var(--bg2, transparent); }
+.user-jobs .uj-title { padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--bd, var(--border-color, #333)); }
 .jobs-table { width: 100%; cursor: pointer; }
+.task-title-link { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font: inherit; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.task-title-link:hover { text-decoration: underline; }
 .sess-open { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .sess-open:hover { text-decoration: underline; }
 .sess-linkcopy { border: 0; background: transparent; padding: 0 2px; cursor: pointer; font-size: 12px; color: var(--ac2, #3b82f6); }

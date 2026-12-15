@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import { useScheduler, type TaskView, type TaskPrompt } from './useScheduler';
+import { useScheduler, type TaskView, type TaskPrompt, type DirTaskCandidate, type DirTaskWorkflow } from './useScheduler';
 import SchedulerReportView from './SchedulerReportView.vue';
 import JobsView from '../jobs/JobsView.vue';
+import JobsStatsView from '../jobs/JobsStatsView.vue';
 import NgaProcessTerminal from './NgaProcessTerminal.vue';
 import { formatNgaEvents } from './ngaProcess';
 import { pendingSchedulerPrompt, clearSchedulerPrompt, pendingSchedulerEdit, clearSchedulerEdit, pendingSchedulerOpen, clearSchedulerOpen } from './schedulerIntent';
@@ -28,8 +29,20 @@ const editPromptId = ref('');
 const editPromptHash = ref('');
 const pickedPath = ref('');
 const form = ref<any>(emptyForm());
+const editFolderPath = computed(() => {
+  const cwd = String(form.value.cwd || '').trim();
+  if (cwd) return cwd;
+  const fp = String(pickedPath.value || form.value.filePath || '').trim();
+  return fp ? dirOf(fp) : '';
+});
+function openTaskFolder(path: string) {
+  const p = String(path || '').trim();
+  if (!p) return;
+  window.dispatchEvent(new CustomEvent('df-open-folder', { detail: { path: p } }));
+  showEditor.value = false;
+}
 const detailTask = ref<TaskView | null>(null);
-const mainTab = ref<'tasks' | 'jobs'>('tasks');
+const mainTab = ref<'tasks' | 'jobs' | 'stats'>('tasks');
 const navTaskId = ref('');
 const navJobId = ref('');
 watch(pendingSchedulerOpen, (v) => {
@@ -145,6 +158,184 @@ async function pickCommandFile() {
       state.error = t('sched.unsupported_file', { ext: ext || '?' });
     }
   } catch (e: any) { state.error = String(e?.message || e); }
+}
+const dirTaskOpen = ref(false);
+const dirTaskChecking = ref(false);
+const dirTaskListOnly = ref(false);
+const dirTaskDir = ref('');
+const dirTaskCandidates = ref<DirTaskCandidate[]>([]);
+const dirTaskChecked = ref<string[]>([]);
+const dirTaskName = ref('');
+const dirTaskAgent = ref('');
+const dirTaskSkills = ref<{ id: string; name: string; group: string; path: string }[]>([]);
+const dirTaskWorkflows = ref<DirTaskWorkflow[]>([]);
+const dirTaskWorkflow = ref<DirTaskWorkflow | null>(null);
+const dirTaskSelected = ref<string[]>([]);
+const dirTaskSkillLoading = ref(false);
+const dirTaskWorkflowLoading = ref(false);
+const dirTaskSaving = ref(false);
+const dirTaskSchedule = ref<any>({ mode: 'interval', interval: { every: 1, unit: 'day' }, daily: { at: '09:30' } });
+const dirTaskSelectable = computed(() => dirTaskCandidates.value.filter((c) => !c.expired));
+const dirTaskAllChecked = computed(() => {
+  const list = dirTaskSelectable.value;
+  return list.length > 0 && list.every((c) => dirTaskChecked.value.includes(c.folderName));
+});
+function dirBaseName(p: string): string {
+  const parts = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+  return parts[parts.length - 1] || 'task';
+}
+function dirTaskErrText(code: string): string {
+  if (code === 'bad-dir') return t('sched.dir_task.err.bad_dir');
+  if (code === 'name-required') return t('sched.dir_task.err.name_required');
+  if (code === 'bad-schedule') return t('sched.dir_task.err.bad_schedule');
+  if (code === 'folder-exists') return t('sched.dir_task.err.folder_exists');
+  if (code === 'select-required') return t('sched.dir_task.err.select_required');
+  return t('sched.dir_task.err.create_failed', { msg: code });
+}
+async function prepareDirTask(dir: string, listOnly = false) {
+  state.error = '';
+  dirTaskOpen.value = true;
+  dirTaskChecking.value = true;
+  dirTaskListOnly.value = listOnly;
+  dirTaskDir.value = dir;
+  dirTaskCandidates.value = [];
+  dirTaskChecked.value = [];
+  dirTaskSkills.value = [];
+  dirTaskWorkflows.value = [];
+  dirTaskWorkflow.value = null;
+  dirTaskSelected.value = [];
+  dirTaskAgent.value = '';
+  try {
+    const scan = await sched.scanTaskDirs(dir);
+    const list = Array.isArray(scan?.tasks) ? scan.tasks : [];
+    dirTaskCandidates.value = list;
+    dirTaskChecked.value = list.filter((c) => !c.expired).map((c) => c.folderName);
+    if (list.length || listOnly) return;
+    dirTaskName.value = t('sched.dir_task.default_name', { name: dirBaseName(dir) });
+    dirTaskSchedule.value = { mode: 'interval', interval: { every: 1, unit: 'day' }, daily: { at: '09:30' } };
+    dirTaskSkillLoading.value = true;
+    dirTaskWorkflowLoading.value = true;
+    try {
+      const r = await sched.scanProjectSkills(dir);
+      if (r.projectRoot) dirTaskDir.value = r.projectRoot;
+      dirTaskSkills.value = r.skills || [];
+      dirTaskWorkflows.value = r.workflows || [];
+      if (r.focusSkill && r.focusSkill !== '.' && dirTaskSkills.value.some((s) => s.id === r.focusSkill || s.path === r.focusSkill)) {
+        dirTaskSelected.value = [r.focusSkill];
+      }
+    } finally { dirTaskSkillLoading.value = false; dirTaskWorkflowLoading.value = false; }
+  } catch (e: any) {
+    state.error = dirTaskErrText(String(e?.message || e));
+  } finally { dirTaskChecking.value = false; }
+}
+async function startDirTask() {
+  state.error = '';
+  let picked: any = null;
+  try { picked = await sched.pickFolder(); }
+  catch (e: any) { state.error = pickErrorText({ error: 'failed', message: String(e?.message || e) }); return; }
+  if (picked?.error) { state.error = pickErrorText(picked); return; }
+  if (picked?.cancelled || !picked?.path) return;
+  await prepareDirTask(String(picked.path), false);
+}
+async function repickDirTask() {
+  state.error = '';
+  let picked: any = null;
+  try { picked = await sched.pickFolder(); }
+  catch (e: any) { state.error = pickErrorText({ error: 'failed', message: String(e?.message || e) }); return; }
+  if (picked?.error) { state.error = pickErrorText(picked); return; }
+  if (picked?.cancelled || !picked?.path) return;
+  await prepareDirTask(String(picked.path), dirTaskListOnly.value);
+}
+function closeDirTask() {
+  dirTaskOpen.value = false;
+  dirTaskChecking.value = false;
+  dirTaskListOnly.value = false;
+  dirTaskCandidates.value = [];
+  dirTaskChecked.value = [];
+  dirTaskSkills.value = [];
+  dirTaskWorkflows.value = [];
+  dirTaskWorkflow.value = null;
+  dirTaskSelected.value = [];
+  dirTaskAgent.value = '';
+  dirTaskSaving.value = false;
+}
+async function addTaskDirFromHeader() {
+  state.error = '';
+  let picked: any = null;
+  try { picked = await sched.pickFolder(); }
+  catch (e: any) { state.error = pickErrorText({ error: 'failed', message: String(e?.message || e) }); return; }
+  if (picked?.error) { state.error = pickErrorText(picked); return; }
+  if (picked?.cancelled || !picked?.path) return;
+  await prepareDirTask(String(picked.path), true);
+}
+function toggleDirTaskCandidate(c: DirTaskCandidate) {
+  if (c.expired) return;
+  const i = dirTaskChecked.value.indexOf(c.folderName);
+  if (i >= 0) dirTaskChecked.value.splice(i, 1);
+  else dirTaskChecked.value.push(c.folderName);
+}
+function toggleAllDirTaskCandidates() {
+  if (dirTaskAllChecked.value) {
+    const set = new Set(dirTaskSelectable.value.map((c) => c.folderName));
+    dirTaskChecked.value = dirTaskChecked.value.filter((x) => !set.has(x));
+    return;
+  }
+  const set = new Set(dirTaskChecked.value);
+  for (const c of dirTaskSelectable.value) set.add(c.folderName);
+  dirTaskChecked.value = [...set];
+}
+async function confirmDirTaskSelection() {
+  if (!dirTaskDir.value || !dirTaskChecked.value.length || dirTaskSaving.value) return;
+  dirTaskSaving.value = true;
+  state.error = '';
+  const folders = dirTaskChecked.value.slice();
+  try {
+    await sched.addTaskDir(dirTaskDir.value, folders);
+    closeDirTask();
+  } catch (e: any) {
+    state.error = dirTaskErrText(String(e?.message || e));
+  } finally { dirTaskSaving.value = false; }
+}
+function toggleDirTaskSkill(id: string) {
+  dirTaskWorkflow.value = null;
+  const i = dirTaskSelected.value.indexOf(id);
+  if (i >= 0) dirTaskSelected.value.splice(i, 1);
+  else dirTaskSelected.value.push(id);
+}
+function toggleDirTaskWorkflow(w: DirTaskWorkflow) {
+  if (dirTaskWorkflow.value && dirTaskWorkflow.value.dir === w.dir) {
+    dirTaskWorkflow.value = null;
+    return;
+  }
+  dirTaskWorkflow.value = w;
+  dirTaskSelected.value = [];
+}
+async function saveDirTask() {
+  if (!dirTaskDir.value) return;
+  if (!dirTaskName.value.trim()) { state.error = t('sched.dir_task.err.name_required'); return; }
+  if (!dirTaskSelected.value.length && !dirTaskWorkflow.value) { state.error = t('sched.dir_task.err.select_required'); return; }
+  const mode = dirTaskSchedule.value.mode;
+  const schedule = mode === 'interval'
+    ? { mode: 'interval', interval: { every: Math.max(1, Number(dirTaskSchedule.value.interval.every) || 1), unit: dirTaskSchedule.value.interval.unit } }
+    : { mode: 'daily', daily: { at: dirTaskSchedule.value.daily.at, weekdays: [] } };
+  dirTaskSaving.value = true;
+  state.error = '';
+  try {
+    const selected = dirTaskWorkflow.value
+      ? []
+      : dirTaskSkills.value.filter((s) => dirTaskSelected.value.includes(s.id));
+    await sched.createDirTask({
+      dir: dirTaskDir.value,
+      name: dirTaskName.value.trim(),
+      agent: dirTaskAgent.value.trim(),
+      skills: selected,
+      workflow: dirTaskWorkflow.value,
+      schedule,
+    });
+    closeDirTask();
+  } catch (e: any) {
+    state.error = dirTaskErrText(String(e?.message || e));
+  } finally { dirTaskSaving.value = false; }
 }
 const showImport = ref(false);
 const importDir = ref('');
@@ -613,16 +804,118 @@ onBeforeUnmount(() => {
       <div class="spacer" />
       <button @click="sched.refresh()">{{ $t('sched.refresh') }}</button>
       <button @click="reloadTasks">{{ $t('sched.reload') }}</button>
-      <button class="primary create-ai" @click="openChatCreate">{{ $t('sched.create_ai') }}</button>
+      <button class="add-task-dir" @click="addTaskDirFromHeader">{{ $t('sched.dir_task.add_list_dir') }}</button>
+      <button class="primary create-ai" @click="startDirTask">{{ $t('sched.create_ai') }}</button>
       <button @click="cleanupOpen = true">{{ $t('sched.cleanup.open') }}</button>
     </header>
 
     <div class="main-tabs">
       <button :class="{ on: mainTab === 'tasks' }" @click="mainTab = 'tasks'">{{ $t('sched.tab.tasks') }}</button>
       <button :class="{ on: mainTab === 'jobs' }" @click="mainTab = 'jobs'">{{ $t('sched.tab.jobs') }}</button>
+      <button :class="{ on: mainTab === 'stats' }" @click="mainTab = 'stats'">{{ $t('sched.tab.stats') }}</button>
     </div>
 
     <div v-if="mainTab === 'tasks'" class="body">
+      <div v-if="dirTaskOpen" class="overlay">
+        <div class="modal dir-task-modal">
+        <div class="dir-task-head">
+          <span class="dir-task-title">{{ dirTaskCandidates.length ? $t('sched.dir_task.choose_title') : $t('sched.dir_task.title') }}</span>
+          <div class="spacer" />
+          <button @click="repickDirTask">{{ $t('sched.dir_task.change_dir') }}</button>
+          <button @click="closeDirTask">{{ $t('sched.dir_task.cancel') }}</button>
+        </div>
+        <div class="dir-task-dir" :title="dirTaskDir">📁 {{ dirTaskDir }}</div>
+        <div v-if="dirTaskChecking" class="dim">{{ $t('sched.dir_task.loading') }}</div>
+        <template v-else-if="dirTaskCandidates.length">
+          <label class="dir-task-all">
+            <input type="checkbox" :checked="dirTaskAllChecked" :disabled="!dirTaskSelectable.length" @change="toggleAllDirTaskCandidates" />
+            {{ $t('sched.dir_task.select_all') }}
+          </label>
+          <div class="dir-task-candidates">
+            <label v-for="c in dirTaskCandidates" :key="c.folderName" class="dir-task-candidate" :class="{ disabled: !!c.expired }">
+              <input type="checkbox" :checked="dirTaskChecked.includes(c.folderName)" :disabled="!!c.expired" @change="toggleDirTaskCandidate(c)" />
+              <span class="dir-candidate-name" :title="c.folder">{{ c.label }}</span>
+              <span v-if="c.kind === 'timer'" class="dir-candidate-meta">{{ $t('sched.dir_task.timer_at', { time: formatTime(c.timerAt) }) }}</span>
+              <span v-else class="dir-candidate-meta">{{ scheduleSummary(c.schedule) }}</span>
+              <span v-if="c.expired" class="dir-candidate-tag expired">{{ $t('sched.dir_task.expired_tag') }}</span>
+              <span v-else-if="c.existing" class="dir-candidate-tag added">{{ $t('sched.dir_task.added_tag') }}</span>
+            </label>
+          </div>
+          <div class="dir-task-acts">
+            <button @click="closeDirTask">{{ $t('sched.dir_task.cancel') }}</button>
+            <button class="primary dir-task-confirm" :disabled="!dirTaskChecked.length || dirTaskSaving" @click="confirmDirTaskSelection">
+              {{ $t('sched.dir_task.confirm_add', { n: dirTaskChecked.length }) }}
+            </button>
+          </div>
+        </template>
+        <template v-else-if="dirTaskListOnly">
+          <div class="dir-task-auto-msg warn">{{ $t('sched.dir_task.auto_none') }}</div>
+          <div class="dir-task-acts">
+            <button @click="closeDirTask">{{ $t('sched.dir_task.auto_close') }}</button>
+          </div>
+        </template>
+        <template v-else>
+          <label class="dir-task-field">{{ $t('sched.dir_task.name') }}
+            <input v-model="dirTaskName" :placeholder="$t('sched.dir_task.name_ph')" />
+          </label>
+          <label class="dir-task-field">{{ $t('sched.dir_task.agent') }}
+            <input v-model="dirTaskAgent" class="dir-task-agent" :placeholder="$t('sched.dir_task.agent_ph')" />
+          </label>
+          <div class="dir-task-field">
+            <span>{{ $t('sched.dir_task.skills') }}</span>
+            <div v-if="dirTaskSkillLoading" class="dim">{{ $t('sched.dir_task.skills_loading') }}</div>
+            <div v-else-if="!dirTaskSkills.length" class="dim">{{ $t('sched.dir_task.skills_empty') }}</div>
+            <div v-else class="dir-task-skills">
+              <label v-for="s in dirTaskSkills" :key="s.id" class="dir-skill-item">
+                <input type="checkbox" :checked="dirTaskSelected.includes(s.id)" @change="toggleDirTaskSkill(s.id)" />
+                <span>{{ s.name }}</span>
+                <span class="dim">{{ s.path }}</span>
+              </label>
+            </div>
+          </div>
+          <div class="dir-task-field">
+            <span>{{ $t('sched.dir_task.workflows') }}</span>
+            <div v-if="dirTaskWorkflowLoading" class="dim">{{ $t('sched.dir_task.workflows_loading') }}</div>
+            <div v-else-if="!dirTaskWorkflows.length" class="dim">{{ $t('sched.dir_task.workflows_empty') }}</div>
+            <div v-else class="dir-task-skills dir-task-workflows">
+              <label v-for="w in dirTaskWorkflows" :key="w.dir" class="dir-skill-item dir-workflow-item">
+                <input type="radio" name="dir-task-workflow" :checked="dirTaskWorkflow?.dir === w.dir" @change="toggleDirTaskWorkflow(w)" />
+                <span>{{ w.name }}</span>
+                <span class="dim">{{ $t('sched.dir_task.workflow_steps', { n: w.steps.length }) }} · {{ w.steps.map((s) => s.file).join(' → ') }}</span>
+              </label>
+              <button v-if="dirTaskWorkflow" type="button" class="dir-workflow-clear" @click="dirTaskWorkflow = null">{{ $t('sched.dir_task.workflow_clear') }}</button>
+            </div>
+            <div class="dim">{{ $t('sched.dir_task.skill_or_workflow_hint') }}</div>
+          </div>
+          <div class="dir-task-schedule">
+            <label>{{ $t('sched.field.mode') }}
+              <select v-model="dirTaskSchedule.mode">
+                <option value="interval">{{ $t('sched.mode.interval') }}</option>
+                <option value="daily">{{ $t('sched.mode.daily') }}</option>
+              </select>
+            </label>
+            <template v-if="dirTaskSchedule.mode === 'interval'">
+              <label class="inline">{{ $t('sched.field.every') }}
+                <input type="number" min="1" v-model.number="dirTaskSchedule.interval.every" class="num" />
+                <select v-model="dirTaskSchedule.interval.unit" class="unit">
+                  <option value="second">{{ $t('sched.unit.second') }}</option>
+                  <option value="minute">{{ $t('sched.unit.minute') }}</option>
+                  <option value="hour">{{ $t('sched.unit.hour') }}</option>
+                  <option value="day">{{ $t('sched.unit.day') }}</option>
+                </select>
+              </label>
+            </template>
+            <label v-else class="inline">{{ $t('sched.field.at') }}
+              <input type="time" v-model="dirTaskSchedule.daily.at" class="time" />
+            </label>
+          </div>
+          <div class="dir-task-acts">
+            <button @click="closeDirTask">{{ $t('sched.dir_task.cancel') }}</button>
+            <button class="primary" :disabled="dirTaskSaving || (!dirTaskSelected.length && !dirTaskWorkflow)" @click="saveDirTask">{{ $t('sched.dir_task.save') }}</button>
+          </div>
+        </template>
+        </div>
+      </div>
       <div class="summary">
         <div class="sum-card sum-success"><span class="num">{{ sched.state.summary.success }}</span><span>{{ $t('sched.summary.success') }}</span></div>
         <div class="sum-card sum-failed"><span class="num">{{ sched.state.summary.failed }}</span><span>{{ $t('sched.summary.failed') }}</span></div>
@@ -642,7 +935,7 @@ onBeforeUnmount(() => {
           <div class="blank-icon">📅</div>
           <div class="blank-title">{{ $t('sched.empty.title') }}</div>
           <div class="blank-hint">{{ $t('sched.empty.hint') }}</div>
-          <button @click.stop="openChatCreate">{{ $t('sched.empty.create') }}</button>
+          <button @click.stop="startDirTask">{{ $t('sched.empty.create') }}</button>
         </div>
         <div v-else-if="!state.tasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
         <template v-for="grp in taskGroups" :key="grp.key">
@@ -653,7 +946,7 @@ onBeforeUnmount(() => {
               <span class="badge" :class="t.type"><span class="bi">{{ taskIcon(t) }}</span>{{ typeLabel(t.type) }}</span>
               <span v-if="t.once" class="badge once">{{ $t('sched.once_badge') }}</span>
               <span class="nname" :title="t.name">{{ t.name }}</span>
-              <span class="dim">{{ scheduleSummary(t.schedule) }}</span>
+              <span class="dim">{{ t.once && t.timerAt ? $t('sched.dir_task.timer_at', { time: formatTime(t.timerAt) }) : scheduleSummary(t.schedule) }}</span>
             </div>
             <div class="meta">
               <span class="nextline">⏱ {{ $t('sched.next', { time: formatTime(t.nextRunAt) }) }}</span>
@@ -688,13 +981,15 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-      <JobsView v-else :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" />
+      <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" />
+      <JobsStatsView v-else />
     </template>
 
     <SchedulerReportView
       v-else-if="detailTask"
       :task="detailTask"
       :load-jobs="sched.loadJobs"
+      :load-job-log="sched.loadJobLog"
       :load-prompts="sched.loadTaskPrompts"
       :on-edit-prompt="editPromptFromDetail"
       :on-back="() => (detailTask = null)"
@@ -705,12 +1000,16 @@ onBeforeUnmount(() => {
       <div class="modal">
         <h3>{{ editingId ? $t('sched.edit_task') : $t('sched.new_task') }}</h3>
         <label>{{ $t('sched.field.name') }} <input v-model="form.name" /></label>
-        <button v-if="editingId || form.type === 'shell' || (form.type === 'ai' && form.ai.source === 'file')" class="pickfile" @click="pickCommandFile">{{ $t('sched.pick_file') }}</button>
-        <label v-if="pickedPath" class="inline">{{ $t('sched.field.file') }}
+        <button v-if="form.type === 'shell' || (form.type === 'ai' && form.ai.source === 'file')" class="pickfile" @click="pickCommandFile">{{ $t('sched.pick_file') }}</button>
+        <label v-if="pickedPath && (form.type === 'shell' || (form.type === 'ai' && form.ai.source === 'file'))" class="inline">{{ $t('sched.field.file') }}
           <input class="fileinp" :value="pickedPath" readonly :title="pickedPath" />
         </label>
-        <label>{{ $t('sched.field.cwd') }} <input v-model="form.cwd" :placeholder="$t('sched.field.cwd_placeholder')" /></label>
-        <label v-if="editingId">{{ $t('sched.field.type') }}
+        <label v-if="!editingId || form.type !== 'ai'">{{ $t('sched.field.cwd') }} <input v-model="form.cwd" :placeholder="$t('sched.field.cwd_placeholder')" /></label>
+        <div v-if="editingId && editFolderPath" class="task-folder-row">
+          <span class="dim">{{ $t('sched.field.task_folder') }}</span>
+          <button type="button" class="task-folder-link" :title="editFolderPath" @click="openTaskFolder(editFolderPath)">📁 {{ editFolderPath }}</button>
+        </div>
+        <label v-if="editingId && form.type !== 'ai'">{{ $t('sched.field.type') }}
           <select v-model="form.type">
             <option value="shell">{{ $t('sched.type.shell') }}</option>
             <option value="ai">{{ $t('sched.type.ai') }}</option>
@@ -785,7 +1084,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <template v-if="editingId">
+        <div v-if="editingId && form.type !== 'ai'" class="sched-advanced">
           <label class="inline"><input type="checkbox" v-model="form.approvalRequired" /> {{ $t('sched.field.approval_required') }}</label>
           <label class="inline"><input type="checkbox" v-model="form.onlyLocal" /> {{ $t('sched.field.only_local') }}</label>
           <label class="inline">{{ $t('sched.field.unique_key') }} <input v-model="form.uniqueKey" /></label>
@@ -799,7 +1098,7 @@ onBeforeUnmount(() => {
             <el-input-number v-model="form.cleanupKeep" :min="0" :max="999" :step="1" size="small" controls-position="right" />
           </label>
           <div class="dim">{{ $t('sched.field.cleanup_keep_hint') }}</div>
-        </template>
+        </div>
 
         <div class="modalacts">
           <button @click="showEditor = false">{{ $t('sched.cancel') }}</button>
@@ -894,6 +1193,43 @@ onBeforeUnmount(() => {
 .bar button, .modalacts button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .bar button.primary, .modalacts button.primary { background: var(--ac3, var(--ac2)); border-color: var(--ac3, var(--ac2)); color: #fff; }
 .body { flex: 1; overflow: auto; padding: 8px 12px; }
+.modal.dir-task-modal { width: 640px; }
+.dir-task-head { display: flex; align-items: center; gap: 8px; }
+.dir-task-head .spacer { flex: 1; }
+.dir-task-title { color: var(--tx1); font-weight: 700; }
+.dir-task-modal button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.dir-task-modal button.primary { background: var(--ac3, var(--ac2)); border-color: var(--ac3, var(--ac2)); color: #fff; }
+.dir-task-modal button:disabled { opacity: .6; cursor: default; }
+.dir-task-modal label.dir-task-candidate, .dir-task-modal label.dir-task-all { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.dir-task-dir { color: var(--tx3); font-size: 12px; font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-task-auto-msg { color: #3fb950; font-size: 12px; }
+.dir-task-auto-msg.warn { color: var(--tx5); }
+.dir-task-created { color: var(--tx2); font-size: 12px; word-break: break-all; }
+.dir-task-parent-hint { color: var(--tx3); font-size: 12px; word-break: break-all; }
+.dir-task-all { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; cursor: pointer; }
+.dir-task-candidates { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; border: 1px solid var(--bd2); border-radius: 4px; padding: 6px; }
+.dir-task-candidate { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--tx2); font-size: 12px; cursor: pointer; }
+.dir-task-candidate.disabled { opacity: .55; cursor: default; }
+.dir-candidate-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-candidate-meta { margin-left: auto; color: var(--tx5); font-size: 11px; white-space: nowrap; }
+.dir-candidate-tag { padding: 0 5px; border-radius: 3px; font-size: 11px; white-space: nowrap; background: var(--bg5, var(--bg4)); color: var(--tx3); }
+.dir-candidate-tag.expired { color: #e5534b; }
+.dir-candidate-tag.added { color: #3fb950; }
+.dir-task-field { display: flex; flex-direction: column; gap: 4px; color: var(--tx3); font-size: 12px; }
+.dir-task-field input { background: var(--bg4, var(--bg5)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 6px; font-family: inherit; }
+.dir-task-skills { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; border: 1px solid var(--bd2); border-radius: 4px; padding: 6px; }
+.dir-skill-item { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--tx2); cursor: pointer; }
+.dir-skill-item .dim { margin-left: auto; font-family: ui-monospace, Consolas, monospace; }
+.dir-workflow-item .dim { font-family: inherit; }
+.dir-workflow-clear { align-self: flex-start; background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
+.dir-task-schedule { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.dir-task-schedule label { display: flex; flex-direction: column; gap: 3px; color: var(--tx3); font-size: 12px; }
+.dir-task-schedule label.inline { flex-direction: row; align-items: center; gap: 6px; }
+.dir-task-schedule input, .dir-task-schedule select { background: var(--bg4, var(--bg5)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 6px; font-family: inherit; }
+.dir-task-schedule input.num { width: 64px; }
+.dir-task-schedule select.unit { width: auto; padding: 4px 6px; }
+.dir-task-schedule input.time { width: auto; }
+.dir-task-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .main-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--bd); }
 .main-tabs button { background: var(--bg5, var(--bg4)); color: var(--tx2); border: 1px solid var(--bd); border-bottom: none; border-radius: 5px 5px 0 0; padding: 5px 14px; cursor: pointer; font-size: 12px; }
 .main-tabs button.on { background: var(--bg1); color: var(--tx1); }
@@ -999,12 +1335,16 @@ onBeforeUnmount(() => {
 .modal input.fileinp { flex: 1; min-width: 0; }
 .modal input, .modal select, .modal textarea { background: var(--bg4, var(--bg5)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 6px; font-family: inherit; }
 .prompt-refs { display: flex; flex-direction: column; gap: 6px; }
+.sched-advanced { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--bd); padding-top: 8px; }
 .sched-edit { --cm-min: 72px; }
 .cmdpreview { background: var(--bg6, var(--bg1)); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .wd { color: var(--tx3); font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wditem { display: inline-flex; flex-direction: row; align-items: center; gap: 2px; }
 .pickfile { align-self: flex-start; background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .picked { color: var(--tx5); font-size: 11px; font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-folder-row { display: flex; flex-direction: column; gap: 3px; color: var(--tx3); font-size: 12px; }
+.task-folder-link { align-self: flex-start; max-width: 100%; background: transparent; border: none; padding: 0; color: var(--ac2); cursor: pointer; font-size: 12px; font-family: ui-monospace, Consolas, monospace; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-folder-link:hover { text-decoration: underline; }
 .modalacts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .histwrap { display: flex; gap: 8px; min-height: 260px; }
 .histlist { width: 220px; overflow: auto; border-right: 1px solid var(--bd); }

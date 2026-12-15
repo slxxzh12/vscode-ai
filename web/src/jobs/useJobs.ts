@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 
 export interface Job {
   jobId: string; parentJobId?: string | null; topic?: string; groupName?: string | null;
+  methodName?: string | null;
   uniqueKey?: string | null; partitionId: number; status: number; weight?: number; runtime?: number | null;
   createIP?: string | null; workIP?: string | null; traceId?: string | null;
   createTime: number; lastUpdateTime: number; paramStr?: string; result?: string | null;
@@ -34,6 +35,7 @@ export function useJobs() {
     recordRetentionDays: 30, onceRetentionDays: 15, role: 'master',
     status: null as number | null, partition: null as number | null, taskId: '',
     category: 'all',
+    from: null as number | null, to: null as number | null,
     page: 1, pageSize: 50, total: 0,
     periodStats: { ...EMPTY_PERIOD_STATS } as PeriodStats,
     loading: false, error: '',
@@ -46,6 +48,8 @@ export function useJobs() {
       if (state.partition !== null) q.set('partition', String(state.partition));
       if (state.taskId.trim()) q.set('taskId', state.taskId.trim());
       if (state.category !== 'all') q.set('category', state.category);
+      if (state.from) q.set('from', String(state.from));
+      if (state.to) q.set('to', String(state.to));
       q.set('page', String(state.page));
       q.set('pageSize', String(state.pageSize));
       const d = await api('GET', `/api/scheduler/jobs?${q}`);
@@ -65,7 +69,11 @@ export function useJobs() {
   function setPageSize(size: number) { state.pageSize = size; state.page = 1; return refresh(); }
   async function loadPeriodStats() {
     try {
-      const d = await api('GET', '/api/scheduler/jobs/off-peak-stats');
+      const q = new URLSearchParams();
+      if (state.from) q.set('from', String(state.from));
+      if (state.to) q.set('to', String(state.to));
+      const qs = q.toString();
+      const d = await api('GET', `/api/scheduler/jobs/off-peak-stats${qs ? `?${qs}` : ''}`);
       state.periodStats = { ...EMPTY_PERIOD_STATS, ...(d || {}) };
     } catch { /* 保留上次统计结果 */ }
   }

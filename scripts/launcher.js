@@ -34,7 +34,7 @@ function makeLaunchPs1({ port, opencodeDir = "" }) {
     "}",
     "function Set-VoidAssoc([string]$action) {",
     "  $cu = [Microsoft.Win32.Registry]::CurrentUser",
-    "  $all = @('.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl')",
+    "  $all = @('.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl', '.bat')",
     "  $prefPath = $assocPref",
     "  if ($AssocPort -match '^\\d+$') { $prefPath = Join-Path (Join-Path $dh ('ports\\' + [int]$AssocPort)) 'file-assoc.json' }",
     "  $sel = @()",

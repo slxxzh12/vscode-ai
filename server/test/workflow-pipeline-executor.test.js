@@ -46,6 +46,71 @@ test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
   assert.ok(fs.existsSync(path.join(docs, us, 'void.done')));
 });
 
+test('executor autoPr=false 只推送不发起 PR/MR；autoMerge=false 只发起不合并', async () => {
+  const runCase = async (flags) => {
+    const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-pr-'));
+    const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-pr-'));
+    const us = 'US000010-20260110-p';
+    fs.mkdirSync(path.join(docs, us), { recursive: true });
+    const state = createStateStore({ file: path.join(docs, 'state.json') });
+    state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+    let mergeCalls = 0;
+    let mergeArgs = null;
+    const exec = createCodegenExecutor({
+      appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+      resolveBranchUser: () => 'u', now: () => 2, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
+      validatePregate: async () => ({ ok: true }),
+      git: { prepareWorkOnBase: async () => ({ workBranch: 'master' }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
+      merge: async (args) => { mergeCalls += 1; mergeArgs = args; return { ok: true, url: 'https://h/pr', provider: 'gitee', merged: args.autoMerge }; },
+    });
+    const r = await exec({
+      task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', gateCheck: false, ...flags } },
+      job: { jobId: 'j_pr' },
+      runner: { run: async () => ({ exitCode: 0 }) },
+      logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+    });
+    return { r, mergeCalls, mergeArgs, state };
+  };
+  const noPr = await runCase({ autoPr: false, autoMerge: true });
+  assert.equal(noPr.r.ok, true);
+  assert.equal(noPr.mergeCalls, 0);
+  assert.equal(noPr.state.read().items['US000010-20260110-p'].mergeStatus, 'skipped');
+  const prOnly = await runCase({ autoPr: true, autoMerge: false });
+  assert.equal(prOnly.r.ok, true);
+  assert.equal(prOnly.mergeCalls, 1);
+  assert.equal(prOnly.mergeArgs.autoMerge, false);
+  assert.equal(prOnly.state.read().items['US000010-20260110-p'].mergeStatus, 'opened');
+});
+
+test('executor 在上次 interrupted 重试时允许保留脏工作区继续执行', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-resume-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-resume-'));
+  const us = 'US000009-20260109-r';
+  fs.mkdirSync(path.join(docs, us), { recursive: true });
+  const file = path.join(docs, 'state.json');
+  const state = createStateStore({ file });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: { [us]: { status: 'pending', error: 'interrupted', attempts: 1 } } });
+  let prepArgs = null;
+  const exec = createCodegenExecutor({
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+    resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
+    validatePregate: async () => ({ ok: true }),
+    git: {
+      prepareWorkOnBase: async (_cwd, args) => { prepArgs = args; return { workBranch: 'master' }; },
+      commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
+    },
+    merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
+  });
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false } },
+    job: { jobId: 'j_resume' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(prepArgs.allowDirty, true);
+});
+
 test('executor 使用 codegen.subtaskDir：--dir=父目录、--workflow=目录名、无 --context', async () => {
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd2-'));
   const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc2-'));

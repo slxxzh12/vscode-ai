@@ -18,6 +18,27 @@ export interface TaskPrompt {
   createdAt: number;
 }
 export interface AiCommandInfo { name: string; preview: string; }
+export interface DirTaskCandidate {
+  folder: string;
+  folderName: string;
+  label: string;
+  kind: 'timer' | 'recurring';
+  marker: string;
+  timerAt: number | null;
+  schedule: any;
+  expired?: boolean;
+  existing?: boolean;
+  existingTaskId?: string | null;
+  completed?: boolean;
+  descriptionFile: string;
+}
+export interface DirTaskWorkflow {
+  id: string;
+  name: string;
+  dir: string;
+  path: string;
+  steps: { file: string; label: string }[];
+}
 
 async function api(method: string, path: string, body?: unknown) {
   const init: RequestInit = { method };
@@ -126,6 +147,30 @@ export function useScheduler(terminal?: TerminalLike) {
     await refresh();
     return d;
   }
+  function scanProjectSkills(dir: string): Promise<{
+    skills: { id: string; name: string; group: string; path: string; absPath?: string }[];
+    workflows?: DirTaskWorkflow[];
+    projectRoot?: string;
+    inferred?: boolean;
+    focusSkill?: string;
+  }> {
+    return api('POST', '/api/scheduler/scan-skills', { dir });
+  }
+  function scanTaskDirs(dir: string): Promise<{ dir: string; found: number; tasks: DirTaskCandidate[] }> {
+    return api('POST', '/api/scheduler/scan-task-dirs', { dir });
+  }
+  async function createDirTask(input: { dir: string; name: string; agent?: string; skills: any[]; workflow?: DirTaskWorkflow | null; schedule: any }) {
+    const d = await api('POST', '/api/scheduler/dir-task', input);
+    await refresh();
+    return d;
+  }
+  async function addTaskDir(dir: string, folders?: string[]): Promise<{ dir: string; added?: boolean; folders?: string[]; found: number; created: number; updated: number; tasks: any[] }> {
+    const body: any = { dir };
+    if (Array.isArray(folders)) body.folders = folders;
+    const d = await api('POST', '/api/scheduler/task-dirs', body);
+    if (d && (d.created || d.updated)) await refresh();
+    return d;
+  }
   async function loadCleanupConfig(): Promise<{ role: string; jobRetentionDays: number; recordRetentionDays: number; onceRetentionDays: number }> {
     const d = await api('GET', '/api/scheduler/queue/config');
     return {
@@ -153,5 +198,5 @@ export function useScheduler(terminal?: TerminalLike) {
     unsubs.push(terminal.on(SchedulerS2C.SCHED_RUN_END, onAny));
   }
 
-  return { state, refresh, goTaskPage, setTaskPageSize, setTaskFilter, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
+  return { state, refresh, goTaskPage, setTaskPageSize, setTaskFilter, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, scanProjectSkills, scanTaskDirs, createDirTask, addTaskDir, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
 }

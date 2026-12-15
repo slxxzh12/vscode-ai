@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { t } from '../../i18n';
-import { encodeB64, decodeB64 } from '../../base64';
+import { encodeB64, decodeB64Info, type B64Encoding } from '../../base64';
 import { copyText } from '../../clipboard';
 import CodeEditor from '../../components/CodeEditor.vue';
 
@@ -9,28 +9,59 @@ import CodeEditor from '../../components/CodeEditor.vue';
 const plain = ref('');
 const encoded = ref('');
 const err = ref('');
+const encodeStatus = ref<'' | 'ok' | 'fail'>('');
+const decodeStatus = ref<'' | 'ok' | 'fail'>('');
+const decodeEncoding = ref<B64Encoding | ''>('');
+const decodeEncodingLabel = computed(() => String(decodeEncoding.value || '').toUpperCase());
 
 function doEncode() {
   err.value = '';
-  try { encoded.value = encodeB64(plain.value); }
-  catch { encoded.value = ''; err.value = t('tools.b64.invalid'); }
+  decodeStatus.value = '';
+  decodeEncoding.value = '';
+  encodeStatus.value = '';
+  try {
+    encoded.value = encodeB64(plain.value);
+    encodeStatus.value = 'ok';
+  } catch {
+    encoded.value = '';
+    err.value = t('tools.b64.invalid');
+    encodeStatus.value = 'fail';
+  }
 }
 function doDecode() {
   err.value = '';
+  encodeStatus.value = '';
+  decodeStatus.value = '';
+  decodeEncoding.value = '';
   if (!encoded.value.trim()) { plain.value = ''; return; }
-  try { plain.value = decodeB64(encoded.value); }
-  catch { err.value = t('tools.b64.invalid'); }
+  try {
+    const r = decodeB64Info(encoded.value);
+    plain.value = r.text;
+    decodeEncoding.value = r.encoding;
+    decodeStatus.value = 'ok';
+  } catch {
+    plain.value = '';
+    err.value = t('tools.b64.invalid');
+    decodeStatus.value = 'fail';
+  }
 }
 function copyPlain() { void copyText(plain.value); }
 function copyEncoded() { void copyText(encoded.value); }
-function clearAll() { plain.value = ''; encoded.value = ''; err.value = ''; }
+function clearAll() {
+  plain.value = '';
+  encoded.value = '';
+  err.value = '';
+  encodeStatus.value = '';
+  decodeStatus.value = '';
+  decodeEncoding.value = '';
+}
 </script>
 
 <template>
   <div class="b64tool">
     <div class="acts">
-      <button class="btn primary" @click="doEncode">{{ $t('tools.b64.encode') }}</button>
-      <button class="btn" @click="doDecode">{{ $t('tools.b64.decode') }}</button>
+      <button class="btn primary b64-encode-btn" @click="doEncode">{{ $t('tools.b64.encode') }}</button>
+      <button class="btn b64-decode-btn" @click="doDecode">{{ $t('tools.b64.decode') }}</button>
       <span class="sp" />
       <button class="btn" :disabled="!plain" @click="copyPlain">{{ $t('tools.copy') }}</button>
       <button class="btn" :disabled="!encoded" @click="copyEncoded">{{ $t('tools.copy') }}</button>
@@ -39,11 +70,16 @@ function clearAll() { plain.value = ''; encoded.value = ''; err.value = ''; }
     <div class="col">
       <div class="lbl">{{ $t('tools.b64.plain') }}</div>
       <CodeEditor v-model="plain" class="area" :placeholder="$t('tools.b64.plain')" />
+      <div v-if="decodeStatus" class="b64status b64-decode-status" :class="decodeStatus">
+        {{ decodeStatus === 'ok' ? $t('b64.decode_ok_with', { enc: decodeEncodingLabel }) : $t('b64.decode_fail_with', { msg: err }) }}
+      </div>
     </div>
     <div class="col">
       <div class="lbl">{{ $t('tools.b64.encoded') }}</div>
       <CodeEditor v-model="encoded" class="area" :placeholder="$t('tools.b64.encoded')" />
-      <div v-if="err" class="err">{{ err }}</div>
+      <div v-if="encodeStatus" class="b64status b64-encode-status" :class="encodeStatus">
+        {{ encodeStatus === 'ok' ? $t('b64.encode_ok') : $t('b64.encode_fail_with', { msg: err }) }}
+      </div>
     </div>
   </div>
 </template>
@@ -60,5 +96,7 @@ function clearAll() { plain.value = ''; encoded.value = ''; err.value = ''; }
 .lbl { flex: none; font-size: 11px; font-weight: 600; color: var(--tx2); }
 .area { flex: 1; min-height: 0; }
 .area :deep(.cm-editor) { height: 100%; }
-.err { color: var(--err); font-size: 12px; flex: none; }
+.b64status { font-size: 12px; flex: none; padding: 2px 6px; border-radius: 4px; }
+.b64status.ok { color: #3fb950; background: rgba(63, 185, 80, .12); }
+.b64status.fail { color: var(--err); background: rgba(229, 83, 75, .12); }
 </style>

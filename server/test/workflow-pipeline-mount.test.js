@@ -104,6 +104,52 @@ test('POST run：标题带 Timer 时按 notBefore 延迟入队，并清理任务
   assert.ok(updates.some((u) => u.id === 'wpc_repo_a' && u.patch.timerAt === null), '应清任务定义上的 timerAt 避免重复入队');
 });
 
+test('recoverInterrupted：自动把 interrupted 项重新入队；running 但作业仍在跑不重排', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-recover-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  const state = createStateStore({ file: path.join(dir, 'state-repo_a.json') });
+  state.write({
+    solutionDir: dir, baseline: [], revs: {},
+    items: {
+      US_INT: { status: 'failed', error: 'interrupted', attempts: 1 },
+      US_RUN: { status: 'running', error: null, attempts: 1, lastJobId: 'j_running' },
+    },
+  });
+  const enqueued = [];
+  const scheduler = {
+    store: {
+      getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
+      logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+    },
+    queue: {
+      topic: 'scheduler.jobs', partitionCount: async () => 16,
+      enqueueTask: async (task, opts) => { enqueued.push({ task, opts }); return { job: { jobId: 'j_new' } }; },
+      listJobs: async () => [],
+      getJob: async (id) => ({ jobId: id, status: id === 'j_running' ? 3 : 2 }),
+    },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: dir }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: dir }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: dir }),
+    configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
+  const r = await mount.recoverInterrupted();
+  assert.equal(r.retried.length, 1);
+  assert.equal(r.retried[0].us, 'US_INT');
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0].task.codegen.us, 'US_INT');
+  const st = state.read();
+  assert.equal(st.items.US_INT.status, 'pending');
+  assert.equal(st.items.US_INT.error, 'interrupted');
+  assert.equal(st.items.US_RUN.status, 'running');
+});
+
 test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp2-'));
   const workflowsDir = path.join(dir, 'workflows_timer');

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readWorkflowsDir, normLang, resolveLangRoot } from './workflow-store.js';
+import { readWorkflowsDir, normLang, resolveLangRoot, readWorkflowMeta } from './workflow-store.js';
 import { getLocale } from './i18n.js';
 import { parseTitleMarkers } from './scheduler/trace-id.js';
 
@@ -79,16 +79,18 @@ export function readTimerWorkflows(dir, logger = null, { markedOnly = false, lan
     const label = w.label || w.id || '';
     const { traceId, timerAt } = parseTitleMarkers(label);
     const bundledScripts = [];
+    const wfDir = path.join(langRoot, w.id);
     try {
-      const wfDir = path.join(langRoot, w.id);
       for (const f of fs.readdirSync(wfDir)) {
         if (!/\.md$/i.test(f) && /\.(js|mjs|cjs)$/i.test(f)) bundledScripts.push(path.join(wfDir, f));
       }
     } catch { /* ignore */ }
+    const meta = readWorkflowMeta(wfDir);
+    const agent = String(meta.agent || '').trim().replace(/[【】\s]/g, '');
     return {
       ...w,
       resolvedLanguage: normLang(w.language) || requested,
-      traceId, timerAt, bundledScripts,
+      traceId, timerAt, bundledScripts, agent,
       interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label),
     };
   });
@@ -127,7 +129,7 @@ export function timerWorkflowToTask(wf) {
       enabled: true,
       type: 'ai',
       ...(language ? { language } : {}),
-      ai: { source: 'prompt', prompt },
+      ai: { source: 'prompt', prompt, ...(wf.agent ? { agent: wf.agent } : {}) },
       schedule,
       uniqueKey: 'wftimer:' + wf.id,
       once: false,

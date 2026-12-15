@@ -89,7 +89,20 @@
       if (!cfg.watch || !cfg.autoDev) return null;
       var docsDir = String(p.solutionDir || '').trim();
       if (!docsDir) return null;
-      if (doPull) { try { git(docsDir, ['pull', '--ff-only']); } catch (e) { /* ignore */ } }
+      var branch = String(cfg.baseBranch || 'master').trim() || 'master';
+      if (doPull) {
+        try { git(docsDir, ['checkout', branch]); } catch (e) { /* ignore */ }
+        try { git(docsDir, ['fetch', 'origin', branch]); } catch (e) { /* ignore */ }
+        try {
+          var clean = !git(docsDir, ['status', '--porcelain']);
+          if (clean) {
+            try { git(docsDir, ['rebase', 'origin/' + branch]); }
+            catch (e) { try { git(docsDir, ['rebase', '--abort']); } catch (e2) { /* ignore */ } }
+          } else {
+            try { git(docsDir, ['pull', '--ff-only', 'origin', branch]); } catch (e) { /* ignore */ }
+          }
+        } catch (e) { /* ignore */ }
+      }
       var head = '';
       try { head = git(docsDir, ['rev-parse', 'HEAD']); } catch (e) { head = ''; }
       var baseCommit = readOffset(docsDir);

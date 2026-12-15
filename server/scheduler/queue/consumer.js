@@ -185,7 +185,7 @@ export function createConsumer({
 
     let status = S.FAILED;
     let result = { exitCode: null, error: null, durationMs: null, reason: 'failed' };
-    let ngaSessionId = null;
+    let ngaSessionId = task.ai && task.ai.sessionId ? String(task.ai.sessionId) : null;
     let aiBuf = '';
     const captureSessionId = (chunk) => {
       aiBuf += String(chunk || '');
@@ -340,11 +340,13 @@ export function createConsumer({
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
             DEVFLOW_CODEGEN_AGENT: aiBin,
-            DEVFLOW_CODEGEN_ARGS: 'run --format json {prompt}',
+            DEVFLOW_CODEGEN_ARGS: `run${task.ai && task.ai.agent ? ` --agent ${String(task.ai.agent).trim()}` : ''} --format json {prompt}`,
           };
-          const wfArgs = [RUN_WORKFLOW_STEPS, `--dir=${path.dirname(wfDir)}`, `--workflow=${path.basename(wfDir)}`, `--cwd=${cwd}`];
+          const wfStatePath = path.join(ctx.outputDir, 'workflow-state.json');
+          const wfArgs = [RUN_WORKFLOW_STEPS, `--dir=${path.dirname(wfDir)}`, `--workflow=${path.basename(wfDir)}`, `--cwd=${cwd}`, `--state=${wfStatePath}`];
           if (task.language) wfArgs.push(`--language=${task.language}`);
           if (ngaSessionId) wfArgs.push(`--session=${ngaSessionId}`);
+          if (Number.isInteger(task.ai && task.ai.workflowStart)) wfArgs.push(`--start=${task.ai.workflowStart}`);
           const wfRes = await runner.run({
             runId: job.jobId,
             spec: { bin: process.execPath, args: wfArgs, cwd, env: wfEnv },
@@ -352,6 +354,12 @@ export function createConsumer({
             timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
             onData: captureSessionId,
           });
+          let wfState = null;
+          try {
+            const st = JSON.parse(fs.readFileSync(wfStatePath, 'utf8'));
+            if (st && typeof st === 'object') wfState = st;
+          } catch { wfState = null; }
+          if (wfState && wfState.sessionId && !ngaSessionId) ngaSessionId = String(wfState.sessionId);
           status = wfRes.spawnError || wfRes.timedOut || wfRes.exitCode !== 0 ? S.FAILED : S.SUCCESS;
           result = {
             exitCode: wfRes.exitCode ?? null,
@@ -359,12 +367,15 @@ export function createConsumer({
             error: wfRes.error || (wfRes.timedOut ? 'timeout' : null),
             durationMs: wfRes.durationMs ?? (now() - startedAt),
             reason: wfRes.timedOut ? 'timeout' : (wfRes.exitCode === 0 ? 'success' : 'failed'),
+            ...(wfState ? { workflowState: wfState } : {}),
           };
         }
       } else {
         let prompt = null;
         if (task.ai?.source === 'command') prompt = aiPromptLoader(task.ai.commandName) || '';
-        else prompt = task.ai?.prompt || '';
+        else if (task.ai?.promptFile) {
+          try { prompt = fs.readFileSync(String(task.ai.promptFile), 'utf8'); } catch { prompt = task.ai?.prompt || ''; }
+        } else prompt = task.ai?.prompt || '';
         const promptFile = task.ai?.source === 'prompt' ? writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language)) : null;
         const aiRes = await runner.run({
           runId: job.jobId,

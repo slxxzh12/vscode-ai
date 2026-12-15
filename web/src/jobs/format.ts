@@ -22,3 +22,16 @@ export function periodTagType(p: JobPeriod): 'warning' | 'success' | 'info' {
   if (p === 'offPeak') return 'success';
   return 'info';
 }
+
+export function taskTypeLabel(type: string): string {
+  const key = `sched.type.${type}`;
+  const text = t(key);
+  return text === key ? type : text;
+}
+
+export function taskTypeTagType(type: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' {
+  if (type === 'ai') return 'primary';
+  if (type === 'shell') return 'success';
+  if (type === 'docs') return 'warning';
+  return 'info';
+}

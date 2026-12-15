@@ -3,6 +3,10 @@ import path from 'node:path';
 import { listAiCommands } from './ai-commands.js';
 import { createAiWorkflow, pruneAiWorkflows } from './ai-workflow.js';
 import { pickFile, pickFolder as defaultPickFolder } from '../native-dialog.js';
+import { scanProjectSkills, scanProjectWorkflows, inferProjectRoot, scanTaskDirs, dirTaskIdentity, createDirTask, addTaskDir, readTaskDirs } from './dir-tasks.js';
+import { getLocale } from '../i18n.js';
+
+const isDirPath = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
 export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}) }) {
   const sendJson = (res, status, obj) => {
@@ -44,11 +48,14 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
       if (p === '/api/scheduler/tasks' && req.method === 'GET') {
         const filter = String(url.searchParams.get('filter') || 'all');
         const pageSize = normPageSize(url.searchParams.get('pageSize'));
-        // 定时任务列表只展示「周期任务」（来自 workflows_timer 扫描）；
-        // 一次性任务（含周期任务派生的执行副本、一次性 AI 等）不进这里，去「任务队列」看执行。
-        let all = store.listTasks().filter((t) => !t.once);
-        if (url.searchParams.get('source') === 'timer') {
-          all = all.filter((t) => typeof t.uniqueKey === 'string' && t.uniqueKey.startsWith('wftimer:'));
+        // 定时任务列表只展示受管理的任务：workflows_timer 周期任务 + 目录定时任务（含 Timer 延时任务）；
+        // 其他一次性任务（含周期任务派生的执行副本、一次性 AI 等）不进这里，去「任务队列」看执行。
+        const source = url.searchParams.get('source');
+        let all = store.listTasks();
+        if (source === 'timer') {
+          all = all.filter((t) => typeof t.uniqueKey === 'string' && (t.uniqueKey.startsWith('wftimer:') || t.uniqueKey.startsWith('dirtimer:')));
+        } else {
+          all = all.filter((t) => !t.once);
         }
         if (filter === 'once') all = all.filter((t) => !!t.once);
         else if (filter === 'recurring') all = all.filter((t) => !t.once);
@@ -208,6 +215,84 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
         if (r.error) return sendJson(res, 200, { error: r.error, message: r.message || null });
         if (r.cancelled || !r.path) return sendJson(res, 200, { cancelled: true });
         return sendJson(res, 200, { path: r.path });
+      }
+      if (p === '/api/scheduler/scan-skills' && req.method === 'POST') {
+        const body = await readBody(req);
+        const dir = body && typeof body.dir === 'string' ? body.dir.trim() : '';
+        if (!dir || !isDirPath(dir)) return sendJson(res, 400, { error: 'bad-dir' });
+        const ctx = inferProjectRoot(dir);
+        return sendJson(res, 200, {
+          skills: scanProjectSkills(dir),
+          workflows: scanProjectWorkflows(dir, { language: getLocale() }),
+          projectRoot: ctx.root,
+          inferred: ctx.inferred,
+          focusSkill: ctx.focusSkill || '',
+        });
+      }
+      if (p === '/api/scheduler/scan-workflows' && req.method === 'POST') {
+        const body = await readBody(req);
+        const dir = body && typeof body.dir === 'string' ? body.dir.trim() : '';
+        if (!dir || !isDirPath(dir)) return sendJson(res, 400, { error: 'bad-dir' });
+        return sendJson(res, 200, { workflows: scanProjectWorkflows(dir, { language: getLocale() }) });
+      }
+      if (p === '/api/scheduler/scan-task-dirs' && req.method === 'POST') {
+        const body = await readBody(req);
+        const dir = body && typeof body.dir === 'string' ? body.dir.trim() : '';
+        if (!dir || !isDirPath(dir)) return sendJson(res, 400, { error: 'bad-dir' });
+        const existingByKey = new Map();
+        for (const t of store.listTasks()) {
+          if (t && t.uniqueKey) existingByKey.set(t.uniqueKey, t);
+        }
+        const tasks = scanTaskDirs(dir, { now: Date.now() }).map((item) => {
+          const existing = existingByKey.get(dirTaskIdentity(item.folder).uniqueKey) || null;
+          return {
+            ...item,
+            existing: !!existing,
+            existingTaskId: existing ? existing.id : null,
+            completed: !!(existing && existing.once && Number(existing.completedAt) > 0),
+          };
+        });
+        return sendJson(res, 200, { dir: path.resolve(dir), found: tasks.length, tasks });
+      }
+      if (p === '/api/scheduler/dir-task' && req.method === 'POST') {
+        const body = await readBody(req);
+        const meta = operatorOf(req);
+        const r = createDirTask({
+          dir: body && typeof body.dir === 'string' ? body.dir.trim() : '',
+          name: body && typeof body.name === 'string' ? body.name : '',
+          skills: Array.isArray(body && body.skills) ? body.skills : [],
+          workflow: body && body.workflow && typeof body.workflow === 'object' ? body.workflow : null,
+          workflowDir: body && typeof body.workflowDir === 'string' ? body.workflowDir : '',
+          schedule: body && body.schedule,
+          language: getLocale(),
+          store,
+          meta,
+        });
+        if (r.error) {
+          const status = r.error === 'bad-dir' || r.error === 'bad-schedule' || r.error === 'name-required' ? 400 : 409;
+          return sendJson(res, status, { error: r.error, message: r.message || null });
+        }
+        engine.reschedule(r.task);
+        engine.notifyTasksChanged();
+        return sendJson(res, 200, { task: await withNext(r.task), folder: r.folder, parentDir: r.parentDir, descriptionFile: r.descriptionFile, workflowDir: r.workflowDir || null });
+      }
+      if (p === '/api/scheduler/task-dirs' && req.method === 'GET') {
+        return sendJson(res, 200, { dirs: readTaskDirs(store) });
+      }
+      if (p === '/api/scheduler/task-dirs' && req.method === 'POST') {
+        const body = await readBody(req);
+        const dir = body && typeof body.dir === 'string' ? body.dir.trim() : '';
+        if (!dir || !isDirPath(dir)) return sendJson(res, 400, { error: 'bad-dir' });
+        const meta = operatorOf(req);
+        const folders = Array.isArray(body && body.folders) ? body.folders : undefined;
+        const r = addTaskDir({ dir, folders, store, language: getLocale(), meta });
+        if (r.error) return sendJson(res, 400, { error: r.error });
+        if (r.changed) {
+          engine.refreshAll();
+          engine.notifyTasksChanged();
+        }
+        const { changed, ...out } = r;
+        return sendJson(res, 200, out);
       }
       if (p === '/api/scheduler/import' && req.method === 'POST') {
         const body = await readBody(req);

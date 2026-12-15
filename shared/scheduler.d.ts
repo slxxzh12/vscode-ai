@@ -9,6 +9,7 @@ export interface SchedulerTask {
   name: string;
   enabled: boolean;
   once?: boolean;
+  timerAt?: number | null;
   deleteAfter?: number | null;
   projectId: string | null;
   cwd: string | null;

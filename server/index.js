@@ -1053,7 +1053,8 @@ function buildWorkspace({ paths, port }) {
     if (!job) return { ok: false, error: 'not-found' };
     let snap = {}; try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
     let result = {}; try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
-    const agentSessionId = String(result.sessionId || result.ngaSessionId || snap.sessionId || '');
+    const regHit = agentSessionRegistry.findByJob?.(jobId) || null;
+    const agentSessionId = String(result.sessionId || result.agentSessionId || result.ngaSessionId || snap.sessionId || (regHit && regHit.agentSessionId) || '');
     if (!agentSessionId) return { ok: false, error: 'no-session' };
     const existing = (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId);
     if (existing && existing.id) {
@@ -1304,8 +1305,20 @@ function initWorkspace(paths, port) {
   const upgradeTimer = setInterval(() => { upgradeChecker.check().catch(() => { /* ignore */ }); }, 10 * 24 * 3600 * 1000);
   upgradeTimer.unref?.();
   if (!['0', 'off', 'false'].includes(String(process.env.DEVFLOW_SCHEDULER || '').toLowerCase())) {
-    ws.scheduler.start().then(() => log.info('scheduler started')).catch((e) => log.error('scheduler start failed', e));
+    ws.scheduler.start()
+      .then(async () => {
+        log.info('scheduler started');
+        try {
+          const r = await ws.pipelineMount?.recoverInterrupted?.();
+          if (r && r.retried && r.retried.length) log.info('pipeline interrupted tasks requeued', r.retried.length);
+        } catch (e) { log.warn?.('pipeline recover interrupted failed', (e && e.message) || e); }
+      })
+      .catch((e) => log.error('scheduler start failed', e));
   }
+  const pipelineRecoverTimer = setInterval(() => {
+    void ws.pipelineMount?.recoverInterrupted?.().catch?.((e) => log.warn?.('pipeline recover failed', (e && e.message) || e));
+  }, 30 * 1000);
+  pipelineRecoverTimer.unref?.();
   const queueCfgTimer = setInterval(() => {
     if (ws.scheduler.getRole?.() === 'slave') ws.scheduler.syncQueueConfig?.().catch(() => { /* ignore */ });
   }, 60000);

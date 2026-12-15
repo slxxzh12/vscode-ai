@@ -16,7 +16,7 @@ const readBody = (req, limit = 1024 * 1024) => new Promise((resolve, reject) => 
   req.on('error', reject);
 });
 
-export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, store = null }) {
+export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null }) {
   const isMaster = () => role === 'master';
   const PAGE_SIZES = [50, 100, 200, 1000];
   const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
@@ -32,6 +32,10 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const groupName = url.searchParams.get('groupName');
         const categoryRaw = url.searchParams.get('category');
         const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
+        const fromRaw = Number(url.searchParams.get('from'));
+        const toRaw = Number(url.searchParams.get('to'));
+        const from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : null;
+        const to = Number.isFinite(toRaw) && toRaw > 0 ? toRaw : null;
         // 兼容旧调用（如按任务取最近若干条）：显式传 limit 即按 limit 取第一页；否则用 page/pageSize 标准分页
         const limitRaw = url.searchParams.get('limit');
         const pageSize = limitRaw !== null
@@ -43,6 +47,8 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           taskIds: taskId ? [taskId] : null,
           groupName: groupName || null,
           category,
+          from,
+          to,
         };
         const summary = await queue.summary(filters);
         const maxPage = Math.max(1, Math.ceil((summary.total || 0) / pageSize));
@@ -54,6 +60,26 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           topic: queue.topic, partitionCount: await queue.partitionCount(),
           total: summary.total || 0, page, pageSize,
         });
+      }
+      if (p === '/api/scheduler/jobs/stats' && req.method === 'GET') {
+        const status = url.searchParams.get('status');
+        const partition = url.searchParams.get('partition');
+        const taskId = url.searchParams.get('taskId');
+        const categoryRaw = url.searchParams.get('category');
+        const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
+        const fromRaw = Number(url.searchParams.get('from'));
+        const toRaw = Number(url.searchParams.get('to'));
+        const from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : null;
+        const to = Number.isFinite(toRaw) && toRaw > 0 ? toRaw : null;
+        const filters = {
+          status: status === null || status === '' ? null : Number(status),
+          partitionId: partition === null || partition === '' ? null : Number(partition),
+          taskIds: taskId ? [taskId] : null,
+          category,
+          from,
+          to,
+        };
+        return sendJson(res, 200, await queue.jobStats(filters));
       }
       if (p === '/api/scheduler/jobs/off-peak-stats' && req.method === 'GET') {
         const now = Date.now();
@@ -91,7 +117,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(file, 'utf8'));
       }
-      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority))?$/);
+      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority|continue))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);
         const action = m[2];
@@ -147,6 +173,12 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         if (action === 'retry') {
           const r = await queue.retry(id, { createMachineId: machineId, createIP: hostport });
           if (r.error) return sendJson(res, 409, { error: r.error });
+          return sendJson(res, 200, r);
+        }
+        if (action === 'continue') {
+          if (!continueJob) return sendJson(res, 501, { error: 'continue-unavailable' });
+          const r = await continueJob(id);
+          if (r && r.error) return sendJson(res, r.error === 'not-found' ? 404 : 409, { error: r.error });
           return sendJson(res, 200, r);
         }
         if (action === 'priority' && req.method === 'PUT') {

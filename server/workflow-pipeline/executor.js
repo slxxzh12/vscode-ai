@@ -7,6 +7,7 @@ import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
 import { withAgentEnv } from '../agent-env.js';
+import { readWorkflowMeta } from '../workflow-store.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
 import { findCodegenWorkflow } from './subtask.js';
 
@@ -47,7 +48,9 @@ export function createCodegenExecutor({
     const base = c.base || 'master';
     const state = stateFor(id);
     const st = state.read();
-    const item = { ...(st.items[us] || {}), status: 'running', attempts: (Number(st.items[us]?.attempts) || 0) + 1, lastJobId: job.jobId, lastRunAt: now() };
+    const prevItem = st.items[us] || {};
+    const resumeDirty = prevItem.error === 'interrupted' || prevItem.status === 'running';
+    const item = { ...prevItem, status: 'running', attempts: (Number(prevItem.attempts) || 0) + 1, lastJobId: job.jobId, lastRunAt: now() };
     st.items[us] = item;
     state.write(st);
 
@@ -83,7 +86,7 @@ export function createCodegenExecutor({
     const branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
 
     // 3) 基准分支
-    const prep = await git.prepareWorkOnBase(codeDir, { base });
+    const prep = await git.prepareWorkOnBase(codeDir, { base, allowDirty: resumeDirty });
     if (prep.error) return fail(prep.error);
 
     // 4) AI 前 3 步（优先用入队时生成的子工作流快照）
@@ -97,13 +100,16 @@ export function createCodegenExecutor({
       : (codegenWf
           ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, '--until=提交代码']
           : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码']);
+    const wfFolder = useSubtask ? subtaskDir : (codegenWf ? codegenWf.dir : '');
+    const folderAgent = wfFolder ? String(readWorkflowMeta(wfFolder).agent || '').trim().replace(/[【】\s]/g, '') : '';
+    const effectiveAgent = folderAgent || String(c.agent || '').trim();
     const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent() : null) || null; } catch { return null; } })();
     const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
     const launchAt = now();
     try {
       agentRegistry?.recordLaunch?.({
         source: 'codegen', jobId: job.jobId, us,
-        agentId: agentConfig?.id || '', agentCmd: agentConfig?.cmd || '', profile: c.agent || '',
+        agentId: agentConfig?.id || '', agentCmd: agentConfig?.cmd || '', profile: effectiveAgent,
         cwd: codeDir, env: agentEnv, name: us, startedAt: launchAt,
       });
     } catch { /* best-effort */ }
@@ -148,7 +154,7 @@ export function createCodegenExecutor({
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
         `--cwd=${codeDir}`,
         ...(useSubtask ? [] : [`--context=${ctxText}`]),
-        ...(c.agent ? [`--agent-args=run --agent ${c.agent} {prompt}`] : []),
+        ...(effectiveAgent ? [`--agent-args=run --agent ${effectiveAgent} {prompt}`] : []),
       ],
       cwd: codeDir,
       // 让 run-workflow-steps 用「已解析的 agent 可执行文件」而不是写死的 opencode，
@@ -180,13 +186,17 @@ export function createCodegenExecutor({
     const pushed = await git.pushToUserBranch(codeDir, prep.workBranch, user);
     if (pushed.error) return fail(pushed.error);
     const branch = pushed.target;
-    const autoMerge = c.autoMerge !== false;
-    const m = await merge({ codeDir, branch, us, base, autoMerge, logger });
-    let mergeStatus = null;
+    const autoPr = c.autoPr !== false;
+    const autoMerge = autoPr && c.autoMerge !== false;
+    let m = { ok: true, url: null, provider: null, merged: false };
+    if (autoPr) m = await merge({ codeDir, branch, us, base, autoMerge, logger });
+    let mergeStatus = autoPr ? null : 'skipped';
     let statusOk = true;
-    if (m.ok) mergeStatus = m.merged ? 'merged' : 'opened';
-    else if (autoMerge) statusOk = false;
-    else mergeStatus = 'opened';
+    if (autoPr) {
+      if (m.ok) mergeStatus = m.merged ? 'merged' : 'opened';
+      else if (autoMerge) statusOk = false;
+      else mergeStatus = 'opened';
+    }
 
     const fin = state.read();
     const done = {

@@ -1,23 +1,30 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { t } from '../i18n';
-import { encodeB64, decodeB64 } from '../base64';
+import { encodeB64, decodeB64Info, type B64Encoding } from '../base64';
 import { copyText } from '../clipboard';
 import CodeEditor from './CodeEditor.vue';
 
 const props = defineProps<{ getText: () => string }>();
 
 const encodeOut = ref('');
+const encodeStatus = ref<'' | 'ok' | 'fail'>('');
 const decodeInput = ref('');
 const decodeOut = ref('');
 const decodeErr = ref('');
+const decodeStatus = ref<'' | 'ok' | 'fail'>('');
+const decodeEncoding = ref<B64Encoding | ''>('');
+const decodeEncodingLabel = computed(() => String(decodeEncoding.value || '').toUpperCase());
 
 function refresh() {
+  encodeStatus.value = '';
   if (!props.getText) { encodeOut.value = ''; return; }
   try {
     encodeOut.value = encodeB64(props.getText());
+    encodeStatus.value = 'ok';
   } catch {
     encodeOut.value = '';
+    encodeStatus.value = 'fail';
   }
 }
 
@@ -25,19 +32,28 @@ function refreshDecode() {
   const src = decodeInput.value;
   decodeErr.value = '';
   decodeOut.value = '';
+  decodeStatus.value = '';
+  decodeEncoding.value = '';
   if (!src.trim()) return;
   try {
-    decodeOut.value = decodeB64(src);
+    const r = decodeB64Info(src);
+    decodeOut.value = r.text;
+    decodeEncoding.value = r.encoding;
+    decodeStatus.value = 'ok';
   } catch {
     decodeErr.value = t('fp.b64_invalid');
+    decodeStatus.value = 'fail';
   }
 }
 
 function reset() {
   encodeOut.value = '';
+  encodeStatus.value = '';
   decodeInput.value = '';
   decodeOut.value = '';
   decodeErr.value = '';
+  decodeStatus.value = '';
+  decodeEncoding.value = '';
 }
 
 function feedDecodeFromEncode() {
@@ -60,6 +76,9 @@ defineExpose({ refresh, reset });
         </div>
       </div>
       <pre class="b64pre">{{ encodeOut }}</pre>
+      <div v-if="encodeStatus" class="b64status b64encode-status" :class="encodeStatus">
+        {{ encodeStatus === 'ok' ? $t('b64.encode_ok') : $t('b64.encode_fail') }}
+      </div>
     </div>
     <div class="b64col">
       <div class="b64ch">
@@ -71,8 +90,10 @@ defineExpose({ refresh, reset });
         </div>
       </div>
       <CodeEditor v-model="decodeInput" class="b64ta" :placeholder="$t('fp.b64.placeholder')" />
-      <div v-if="decodeErr" class="b64err">{{ decodeErr }}</div>
-      <pre v-else class="b64pre">{{ decodeOut }}</pre>
+      <div v-if="decodeStatus" class="b64status b64decode-status" :class="decodeStatus">
+        {{ decodeStatus === 'ok' ? $t('b64.decode_ok_with', { enc: decodeEncodingLabel }) : $t('b64.decode_fail_with', { msg: decodeErr }) }}
+      </div>
+      <pre class="b64pre">{{ decodeOut }}</pre>
     </div>
   </div>
 </template>
@@ -88,5 +109,7 @@ defineExpose({ refresh, reset });
 .b64b:disabled { opacity: .45; cursor: default; }
 .b64pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; color: var(--tx); box-sizing: border-box; }
 .b64ta { width: 100%; box-sizing: border-box; flex: none; --cm-min: 72px; }
-.b64err { color: var(--err); font-size: 12px; flex: none; }
+.b64status { font-size: 12px; flex: none; padding: 2px 6px; border-radius: 4px; }
+.b64status.ok { color: #3fb950; background: rgba(63, 185, 80, .12); }
+.b64status.fail { color: var(--err); background: rgba(229, 83, 75, .12); }
 </style>

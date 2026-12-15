@@ -111,6 +111,7 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
           }
           continue;
         }
+        if (task.once) continue;
         if (!nextAt.has(task.id)) { scheduleTask(task, t); continue; }
         if (nextAt.get(task.id) > t) continue;
         scheduleTask(task, t);

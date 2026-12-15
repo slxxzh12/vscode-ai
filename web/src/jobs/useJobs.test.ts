@@ -39,6 +39,15 @@ describe('useJobs', () => {
     await j.refresh();
     expect(calls.some((c) => c.url.includes('partition=3'))).toBe(true);
   });
+  it('按日期范围筛选作业并传给统计接口', async () => {
+    const j = useJobs();
+    j.state.from = 1000;
+    j.state.to = 2000;
+    await j.refresh();
+    expect(calls.some((c) => c.url.includes('from=1000') && c.url.includes('to=2000'))).toBe(true);
+    await j.loadPeriodStats();
+    expect(calls.some((c) => c.url.includes('/off-peak-stats?') && c.url.includes('from=1000') && c.url.includes('to=2000'))).toBe(true);
+  });
   it('按时段筛选并拉取错峰统计', async () => {
     const j = useJobs();
     j.state.category = 'offPeak';

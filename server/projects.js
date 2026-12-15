@@ -18,7 +18,15 @@ export class Projects {
     this._byId = new Map(projects.map((p) => [p.id, p]));
   }
   listProjects() {
-    return this.projects.map((p) => ({ id: p.id, name: p.name, root: path.resolve(p.root), ...(p.temp ? { temp: true } : {}) }));
+    return this.projects.map((p) => {
+      let exists = false;
+      try { exists = fs.statSync(p.root).isDirectory(); } catch { exists = false; }
+      return {
+        id: p.id, name: p.name, root: path.resolve(p.root),
+        ...(p.temp ? { temp: true } : {}),
+        exists,
+      };
+    });
   }
   rawProjects() {
     return this.projects.map((p) => ({ id: p.id, name: p.name, root: p.root }));

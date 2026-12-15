@@ -37,6 +37,10 @@ function setup(role = 'master') {
     cleanupExpired: async () => 2,
     countFinished: async () => 3,
     setPartitionCount: async (n) => ({ ok: true, count: n }),
+    jobStats: async (filters) => {
+      calls.push({ fn: 'jobStats', filters });
+      return { total: 2, byStatus: [{ status: 1, count: 2 }], byType: [{ type: 'ai', total: 2, peak: 1, offPeak: 1, success: 2, failed: 0 }], byPeriod: { peak: 1, offPeak: 1 }, daily: [] };
+    },
     config: { publicConfig: () => ({ backend: 'sqlite', hasPassword: false }), save: () => ({ ok: true }) },
   };
   return { mount: createJobsMount({ queue: q, role, logger: console }), q, calls };
@@ -51,15 +55,34 @@ test('GET /api/scheduler/jobs 返回作业与统计', async () => {
 
 test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
   const { mount, calls } = setup();
-  await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=2&taskId=t1');
+  await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=2&taskId=t1&from=1000&to=2000');
   const list = calls.find((c) => c.fn === 'listJobs');
   const sum = calls.find((c) => c.fn === 'summary');
   assert.deepEqual(list.opts.status, 0);
   assert.deepEqual(list.opts.partitionId, 2);
   assert.deepEqual(list.opts.taskIds, ['t1']);
+  assert.deepEqual(list.opts.from, 1000);
+  assert.deepEqual(list.opts.to, 2000);
   assert.deepEqual(sum.filters.status, 0);
   assert.deepEqual(sum.filters.partitionId, 2);
   assert.deepEqual(sum.filters.taskIds, ['t1']);
+  assert.deepEqual(sum.filters.from, 1000);
+  assert.deepEqual(sum.filters.to, 2000);
+});
+
+test('GET /jobs/stats 返回聚合统计并透传筛选条件', async () => {
+  const { mount, calls } = setup();
+  const r = await call(mount, 'GET', '/api/scheduler/jobs/stats?status=1&category=peak&taskId=t1&from=1000&to=2000');
+  assert.equal(r.status, 200);
+  const body = JSON.parse(r.body);
+  assert.equal(body.total, 2);
+  assert.equal(body.byType[0].type, 'ai');
+  const stat = calls.find((c) => c.fn === 'jobStats');
+  assert.deepEqual(stat.filters.status, 1);
+  assert.deepEqual(stat.filters.category, 'peak');
+  assert.deepEqual(stat.filters.taskIds, ['t1']);
+  assert.deepEqual(stat.filters.from, 1000);
+  assert.deepEqual(stat.filters.to, 2000);
 });
 
 test('GET /queue/config 带保留天数', async () => {
@@ -98,6 +121,27 @@ test('master 审批与重试', async () => {
   const { mount } = setup();
   assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/j1/approve')).status, 200);
   assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/j1/retry')).status, 200);
+});
+
+test('POST /jobs/:id/continue 调用续跑回调并映射错误', async () => {
+  const seen = [];
+  const mount = createJobsMount({
+    queue: setup().q,
+    role: 'master',
+    logger: console,
+    continueJob: async (id) => {
+      seen.push(id);
+      if (id === 'done') return { error: 'workflow-complete' };
+      if (id === 'missing') return { error: 'not-found' };
+      return { job: { jobId: 'j9' } };
+    },
+  });
+  const ok = await call(mount, 'POST', '/api/scheduler/jobs/j1/continue');
+  assert.equal(ok.status, 200);
+  assert.equal(JSON.parse(ok.body).job.jobId, 'j9');
+  assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/done/continue')).status, 409);
+  assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/missing/continue')).status, 404);
+  assert.deepEqual(seen, ['j1', 'done', 'missing']);
 });
 
 test('AI 回调：令牌正确返回 200，错误令牌返回 403', async () => {

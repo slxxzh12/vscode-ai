@@ -552,6 +552,22 @@ function onOpenSession(e: Event) {
   rail.value = 'explorer';
   void openHistorySession(sid, d.name ? String(d.name) : undefined);
 }
+async function onOpenFolder(e: Event) {
+  const d = (e as CustomEvent).detail || {};
+  const path = String(d.path || '').trim();
+  if (!path) return;
+  try {
+    const { proj } = await addFolderOrFocus(path);
+    if (!proj?.id) return;
+    selectProject(proj.id);
+    rail.value = 'explorer';
+    historyTab.value = 'tree';
+    await nextTick();
+    window.dispatchEvent(new CustomEvent('df-refresh-tree'));
+  } catch (err) {
+    alert(t('top.add_failed', { msg: (err as Error)?.message || String(err) }));
+  }
+}
 function fillComposer(text: string, sessionId?: string) {
   window.dispatchEvent(new CustomEvent('df-fill-composer', { detail: { text, sessionId } }));
 }
@@ -1076,6 +1092,7 @@ onMounted(async () => {
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('df-open-history', onOpenHistory);
   window.addEventListener('df-open-session', onOpenSession);
+  window.addEventListener('df-open-folder', onOpenFolder);
   window.addEventListener('df-settings-closed', onSettingsClosed);
   window.addEventListener('df-add-folder', openAddFolder);
   window.addEventListener('df-add-folder-direct', addFolderDirect);
@@ -1095,6 +1112,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('hashchange', applyHash);
   window.removeEventListener('df-open-history', onOpenHistory);
   window.removeEventListener('df-open-session', onOpenSession);
+  window.removeEventListener('df-open-folder', onOpenFolder);
   window.removeEventListener('df-settings-closed', onSettingsClosed);
   window.removeEventListener('df-add-folder', openAddFolder);
   window.removeEventListener('df-add-folder-direct', addFolderDirect);
@@ -1134,6 +1152,7 @@ onBeforeUnmount(() => {
                 @click="selectProject(it.project.id); projMenuOpen = false"
               >
                 <span class="proj-item-name">{{ it.project.name }}</span>
+                <span v-if="it.project.exists === false" class="proj-item-missing">{{ $t('top.dir_missing') }}</span>
                 <span v-if="it.ts" class="proj-item-ts">{{ fmtRecent(it.ts) }}</span>
                 <button class="proj-item-del" :title="$t('top.remove_folder')" @click.stop="removeProjectById(it.project.id)">×</button>
               </div>
@@ -1275,6 +1294,7 @@ onBeforeUnmount(() => {
 .proj-item:hover { background: var(--bg4); }
 .proj-item.on { color: var(--ac2); }
 .proj-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-item-missing { flex: none; color: var(--err, #e5534b); font-size: 11px; border: 1px solid var(--err, #e5534b); border-radius: 3px; padding: 0 4px; line-height: 1.5; white-space: nowrap; }
 .proj-item-ts { flex: none; color: var(--tx4); font-size: 11px; }
 .proj-item-del { flex: none; border: none; background: none; color: var(--tx4); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
 .proj-item-del:hover { color: var(--danger, #d9534f); }

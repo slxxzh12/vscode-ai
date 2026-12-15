@@ -18,10 +18,13 @@ test('removeProject 仅移除列表项，未知 id 返回 false', () => {
   assert.equal(p.removeProject('p0'), false);
 });
 
-test('listProjects 返回概要', () => {
+test('listProjects 返回概要并标记目录是否存在', () => {
   const dir = tmpDir();
-  const p = makeProjects([dir]);
+  const missing = path.join(dir, 'gone');
+  const p = makeProjects([dir, missing]);
   assert.equal(p.listProjects()[0].id, 'p0');
+  assert.equal(p.listProjects()[0].exists, true);
+  assert.equal(p.listProjects()[1].exists, false);
 });
 
 test('tree 列出顶层并分类排序（目录优先）', () => {

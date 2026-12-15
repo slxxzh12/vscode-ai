@@ -85,7 +85,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       tLang(taskLanguage, 'sched.timer_guide.body'),
       '',
     ].join('\n');
-    m.input.ai = { source: 'prompt', prompt: guide, workflowDir: wfDir, guide: true };
+    m.input.ai = { source: 'prompt', prompt: guide, workflowDir: wfDir, guide: true, ...(wf.agent ? { agent: wf.agent } : {}) };
     seen.add(key);
     const existing = store.getTask(m.id);
     if (!existing) {

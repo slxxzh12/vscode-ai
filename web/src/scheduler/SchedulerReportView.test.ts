@@ -72,6 +72,50 @@ describe('SchedulerReportView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s2');
   });
 
+  it('详情展示任务目录，点击通知界面进入该目录并返回列表', async () => {
+    const folder = 'C:/proj/巡检【Daily：0300】';
+    const events: any[] = [];
+    const listener = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener('df-open-folder', listener);
+    const onBack = vi.fn();
+    const w = mountView({ task: { ...task, cwd: folder }, onBack });
+    await flushPromises();
+    const link = w.find('.rv-folder');
+    expect(link.exists()).toBe(true);
+    expect(link.text()).toContain(folder);
+    await link.trigger('click');
+    expect(events).toEqual([{ path: folder }]);
+    expect(onBack).toHaveBeenCalled();
+    window.removeEventListener('df-open-folder', listener);
+  });
+
+  it('无 cwd 时回退展示提示词文件所在目录', async () => {
+    const w = mountView({ task: { ...task, cwd: null, filePath: 'C:/proj/任务/描述.md' } });
+    await flushPromises();
+    expect(w.find('.rv-folder').text()).toContain('C:/proj/任务');
+  });
+
+  it('工作流任务详情展示运行日志并可继续执行失败作业', async () => {
+    const failedJob = { jobId: 'j1', status: 2, createTime: 1, runtime: 5, result: JSON.stringify({ reportMarkdown: '# r' }) };
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      calls.push({ url, method: init.method || 'GET' });
+      if (String(url).endsWith('/continue')) return { ok: true, json: async () => ({ job: { jobId: 'j2', status: 0 } }) } as any;
+      return { ok: true, json: async () => ({}) } as any;
+    }));
+    const wfTask = { ...task, type: 'ai', ai: { source: 'prompt', prompt: 'g', workflowDir: 'C:/proj/wf' } } as any;
+    const loadJobs = vi.fn(async () => [failedJob]);
+    const loadJobLog = vi.fn(async () => '{"type":"text","text":"正在执行第一步"}');
+    const w = mountView({ task: wfTask, loadJobs, loadJobLog });
+    await flushPromises();
+    expect(loadJobLog).toHaveBeenCalledWith('j1');
+    expect(w.find('.rv-process-text').text()).toContain('正在执行第一步');
+    await w.find('.rv-continue').trigger('click');
+    await flushPromises();
+    expect(calls.some((c) => c.url === '/api/scheduler/jobs/j1/continue' && c.method === 'POST')).toBe(true);
+    expect(w.findAll('.report-item').length).toBe(1);
+  });
+
   it('点击 AI 任务按 sha256 选中并展示原始提示词与版本', async () => {
     const aiTask = {
       ...task,

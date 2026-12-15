@@ -72,6 +72,18 @@ export function createAgentSessionRegistry({ file, logger = console } = {}) {
     return recordSession(agentSessionId, { ...extra, jobId, agentSessionId });
   }
 
+  function findByJob(jobId) {
+    const id = String(jobId || '').trim();
+    if (!id) return null;
+    const data = read();
+    const pending = data.records[jobKey(id)];
+    if (pending) return pending;
+    for (const rec of Object.values(data.records)) {
+      if (rec && rec.jobId === id && rec.agentSessionId) return rec;
+    }
+    return null;
+  }
+
   function find(agentSessionId, { agentId = '' } = {}) {
     const sid = String(agentSessionId || '').trim();
     if (!sid) return null;
@@ -81,5 +93,5 @@ export function createAgentSessionRegistry({ file, logger = console } = {}) {
     return hit;
   }
 
-  return { read, recordLaunch, recordSession, attachSession, find };
+  return { read, recordLaunch, recordSession, attachSession, find, findByJob };
 }

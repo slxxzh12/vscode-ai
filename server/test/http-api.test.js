@@ -92,11 +92,18 @@ async function start(projects, deps = {}) {
 
 test('/api/projects 返回列表', async (t) => {
   const dir = tmpDir();
-  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));
+  const missing = path.join(dir, 'gone');
+  const server = await start(new Projects({ projects: [
+    { id: 'a', name: 'A', root: dir },
+    { id: 'b', name: 'B', root: missing },
+  ] }));
   t.after(() => server.close());
   const r = await request(server, '/api/projects');
   assert.equal(r.status, 200);
-  assert.deepEqual(JSON.parse(r.body).projects, [{ id: 'a', name: 'A', root: dir }]);
+  assert.deepEqual(JSON.parse(r.body).projects, [
+    { id: 'a', name: 'A', root: dir, exists: true },
+    { id: 'b', name: 'B', root: missing, exists: false },
+  ]);
 });
 
 test('/api/projects/current：读写当前选中项目', async (t) => {
