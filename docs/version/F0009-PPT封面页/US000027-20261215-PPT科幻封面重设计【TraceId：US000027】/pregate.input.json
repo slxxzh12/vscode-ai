@@ -1,0 +1,51 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-15T20:37:33",
+      "evidence": "be6def36d2d4b7893cfb68d1f99583fada855973d80da6cbe68f142644c365d8",
+      "note": "只优化封面；3 套科幻预设并统一替换旧预设；保留自定义图片背景；采用现代 CSS/JS 表达"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-15T20:37:33",
+      "evidence": "52f78c936208a9ea164837d9602f172080181515b8cc97a26b1db43de71b1b13",
+      "note": "0 blocking/must-fix"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-15T20:37:33",
+      "evidence": "ab11ea434888feb3ef3fa25dc44b1b1b2365b2cb2d92be411223fab8a2fd0cee",
+      "note": "0 blocking/must-fix；纯函数场景生成、slideFx 清理、is-exporting 暂停动画、双 CSS 同步"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-15T20:37:33",
+      "evidence": "228a2c326608e9fa17976f8f0c06814a256f2f99d19639970ebe7ba0670d0fba",
+      "note": "0 blocking/must-fix；布局、字号分档、三套预设、对比度、响应式、reduced-motion、导出稳定性"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-15T20:37:33",
+      "evidence": "47fbf6c1ea39e04a1cd3c24c9c802138cfb9bf8cc6638afcffa62c21bab2d8e7",
+      "note": "方案设计/验收清单/UI设计/安全设计齐全；验收对应完整；无敏感信息与绝对路径"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}
