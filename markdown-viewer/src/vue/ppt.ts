@@ -2,6 +2,7 @@ import { createPptPresenter, type PptPresenter } from '../core/markdown-ppt.js';
 import { exportPptx, pptFileName } from '../core/markdown-ppt-export.js';
 import { splitMarkdownDeck } from '../core/markdown-slides.js';
 import { buildCoverHtml } from '../core/markdown-cover.js';
+import { attachCoverFx } from '../core/markdown-cover-fx.js';
 import { renderMarkdown } from '../core/render';
 import type { MarkdownLocale, MarkdownMessages } from '../core/i18n';
 import { enhanceElementMarkdown, disposeElementMarkdown } from './enhance';
@@ -47,6 +48,7 @@ export function createPptController(options: PptControllerOptions): PptPresenter
     slideKind: (i) => deck[i]?.kind || 'content',
     renderSlide: (i) => deck[i]?.html || '',
     enhance,
+    slideFx: (body) => attachCoverFx(body),
     dispose: (body) => disposeElementMarkdown(body),
     labels: {
       open: options.messages['ppt.open'],

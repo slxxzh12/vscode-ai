@@ -164,6 +164,34 @@ describe('PPT 导出按钮', () => {
     expect(ppt.element.querySelector<HTMLButtonElement>('.df-ppt-export')!.textContent).toBe('导出 PPT');
   });
 
+  it('导出期间根节点带 is-exporting，结束后移除（异常也会移除）', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let seenDuringExport = false;
+    ppt = createPptPresenter({
+      document: window.document,
+      mount: document.body,
+      showOpenButton: false,
+      slideCount: () => 1,
+      slideTitle: () => 'S',
+      renderSlide: () => '<p>x</p>',
+      onExport: async () => {
+        seenDuringExport = ppt!.element.classList.contains('is-exporting');
+        await gate;
+      },
+      labels: { export: '导出 PPT', exporting: '导出中 {done} / {total}' },
+    });
+    ppt.open(0);
+    await flushPromises();
+    ppt.element.querySelector<HTMLButtonElement>('.df-ppt-export')!.click();
+    await flushPromises();
+    expect(seenDuringExport).toBe(true);
+    expect(ppt.element.classList.contains('is-exporting')).toBe(true);
+    release();
+    await flushPromises();
+    expect(ppt.element.classList.contains('is-exporting')).toBe(false);
+  });
+
   it('暴露 size/index/renderAt/captureEl，renderAt 后仍可正常翻页', async () => {
     make();
     ppt!.open(0);
@@ -180,6 +208,37 @@ describe('PPT 导出按钮', () => {
 });
 
 describe('PPT 封面页', () => {
+  it('slideFx 在渲染后调用，翻页与关闭时执行清理函数', async () => {
+    let mounted = 0;
+    let cleaned = 0;
+    ppt = createPptPresenter({
+      document: window.document,
+      mount: document.body,
+      showOpenButton: false,
+      slideCount: () => 2,
+      slideTitle: (i) => `S${i}`,
+      slideKind: (i) => (i === 0 ? 'cover' : 'content'),
+      renderSlide: (i) => `<p>slide ${i}</p>`,
+      slideFx: () => {
+        mounted++;
+        return () => { cleaned++; };
+      },
+    });
+    ppt.open(0);
+    await flushPromises();
+    expect(mounted).toBe(1);
+    expect(cleaned).toBe(0);
+
+    ppt.next();
+    await flushPromises();
+    expect(mounted).toBe(2);
+    expect(cleaned).toBe(1);
+
+    ppt.close();
+    await flushPromises();
+    expect(cleaned).toBe(2);
+  });
+
   it('slideKind 为 cover 时正文容器带封面类，翻页后移除', async () => {
     ppt = createPptPresenter({
       document: window.document,

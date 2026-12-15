@@ -4,15 +4,26 @@ import { buildCoverHtml } from '@devflow/shared/markdown-cover';
 import { renderMarkdown } from './markdown';
 
 describe('封面 HTML 经过真实渲染管线', () => {
-  it('保留 df-ppt-cover 结构与 data-bg', () => {
+  it('保留 df-ppt-cover 结构与 data-bg / data-scene', () => {
     const html = renderMarkdown(
-      buildCoverHtml({ title: 't', subtitle: 's', author: 'a', background: 'tech-blue' }),
+      buildCoverHtml({ title: 't', subtitle: 's', author: 'a', background: 'sci-fi-hud' }),
       { projectId: '', fileDir: '', html: true },
     );
     expect(html).toContain('df-ppt-cover');
-    expect(html).toContain('data-bg="tech-blue"');
+    expect(html).toContain('data-bg="sci-fi-hud"');
+    expect(html).toContain('data-scene="hud"');
+    expect(html).toContain('data-title-size="xl"');
     expect(html).toContain('df-ppt-cover-title');
     expect(html).toContain('df-ppt-cover-subtitle');
+  });
+
+  it('旧预设经渲染管线后仍映射到默认科幻封面', () => {
+    const html = renderMarkdown(
+      buildCoverHtml({ title: 't', background: 'tech-blue-grid' }),
+      { projectId: '', fileDir: '', html: true },
+    );
+    expect(html).toContain('data-bg="sci-fi-hud"');
+    expect(html).toContain('data-scene="hud"');
   });
 
   it('相对 logo/背景图被改写为 raw 地址', () => {

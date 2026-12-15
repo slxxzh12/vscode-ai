@@ -17,6 +17,7 @@ export interface PptOptions {
   renderSlide: (index: number) => string | Promise<string>;
   slideKind?: (index: number) => 'cover' | 'content';
   enhance?: (body: HTMLElement) => Promise<unknown> | unknown;
+  slideFx?: (body: HTMLElement) => void | (() => void);
   dispose?: (body: HTMLElement) => void;
   renderError?: (error: unknown) => string;
   labels?: PptLabels;

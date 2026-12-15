@@ -5,7 +5,7 @@ author: 基础架构组
 date: 2026-11-28
 company: 某某科技
 logo: ../markdown_data/sample-image.svg
-background: tech-blue-grid
+background: sci-fi-orbit
 version: v1.3
 department: Infrastructure
 ---
@@ -39,4 +39,4 @@ xychart-beta
 
 ---
 
-本样例使用蓝图网格封面（`background: tech-blue-grid`），配三角折线与扫描光带。
+本样例使用星际航行科幻封面（`background: sci-fi-orbit`），配行星弧线、多层轨道与星图刻度。

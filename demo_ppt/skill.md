@@ -30,7 +30,7 @@ author: 张三
 date: 2026-11-28
 company: 某某科技
 logo: ../assets/logo.png
-background: tech-blue
+background: sci-fi-hud
 version: v1.0
 department: 平台研发部
 ---
@@ -39,7 +39,11 @@ department: 平台研发部
 - `title` 是封面触发条件：有 `title` 才生成封面。若正文第一个一级标题与 `title` 相同，会自动去掉这行重复标题。
 - `subtitle`、`author`、`date`、`company`、`logo` 缺省则不显示。
 - 其余任意键（如 `version`、`department`）在封面角落以 `key: value` 小字展示。
-- `background` 取 `tech-blue`（默认，六边形网格）/ `tech-blue-grid`（蓝图网格 + 三角折线）/ `tech-blue-orbit`（同心圆 / 雷达环）/ `tech-dark` / `tech-purple` / `tech-cyan` 走内置科技风背景并叠加对应几何装饰；取其它值（URL 或相对当前 md 的路径）则作为背景图（不叠加几何）。
+- `background` 决定封面科幻背景，共 3 套内置预设（均含深空底色、Aurora 光晕、玻璃 HUD 与内联 SVG 场景）：
+  - `sci-fi-hud`（默认）：深空 HUD，星点 / 细网格 / 雷达环 / 角标 / 扫描光带；
+  - `sci-fi-orbit`：星际航行，行星弧线 / 多层轨道环 / 星图刻度；
+  - `sci-fi-circuit`：电路机械，电路走线 / 焊盘节点 / 面板细线。
+  旧预设名 `tech-blue` / `tech-blue-grid` / `tech-blue-orbit` / `tech-dark` / `tech-purple` / `tech-cyan` 会自动映射为 `sci-fi-hud`；取其它非空值（URL 或相对当前 md 的路径）则作为自定义背景图（叠加暗色遮罩保证文字可读，不叠加场景装饰）。
 - frontmatter 在普通预览与 PPT 中都不显示。三个完整示例见 `demo_ppt/ppt/cool-cover-blue.md`、`cool-cover-grid.md`、`cool-cover-orbit.md`。
 
 # 3 一页一观点
