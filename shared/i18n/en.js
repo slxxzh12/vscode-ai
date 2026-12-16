@@ -1233,6 +1233,7 @@ export const messages = {
   'term.gen_name': 'Generate name',
   'term.name_required': 'Please enter a session name',
   'term.new_task_name_hint': 'Required for Agent sessions: type a name and click Create; double-click the tab to rename after creation.',
+  'term.new_agent_dir': 'Folder',
   'term.new_confirm': 'Create',
   'term.rename_hint': 'Double-click the tab to rename',
   'term.agent_list': 'Agent list',

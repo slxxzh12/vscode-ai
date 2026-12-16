@@ -101,7 +101,6 @@ onMounted(async () => {
             </a>
             <div class="wbrandname">{{ $t('brand.title') }}</div>
           </div>
-          <div class="wtitle">{{ $t('welcome.title') }}</div>
           <div class="wsub">{{ $t('welcome.subtitle') }}</div>
           <div class="wactions">
             <button class="wprimary" @click="emit('new-agent')">
@@ -180,15 +179,14 @@ onMounted(async () => {
 .welcome { position: absolute; inset: 0; z-index: 4; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .wlayout { margin: auto; width: 100%; max-width: 1180px; display: flex; align-items: flex-start; justify-content: center; gap: 36px; }
 .winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
-.whero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; max-width: 640px; }
-.wbrand { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.whero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 640px; }
+.wbrand { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .wlogo-link { display: inline-flex; }
-.wlogo { width: 68px; height: 68px; display: block; }
-.wbrandname { color: var(--tx1); font-size: 17px; font-weight: 700; letter-spacing: .5px; }
-.wtitle { color: var(--tx1); font-size: 20px; font-weight: 700; }
-.wsub { color: var(--tx3); font-size: 12px; line-height: 1.5; }
-.wactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 4px; }
-.wprimary { display: flex; align-items: center; gap: 12px; background: var(--ac); color: var(--onac); border: none; border-radius: 12px; padding: 10px 20px; cursor: pointer; }
+.wlogo { width: 120px; height: 120px; display: block; }
+.wbrandname { color: var(--tx1); font-size: 38px; font-weight: 800; letter-spacing: 1px; line-height: 1.15; }
+.wsub { color: var(--tx3); font-size: 14px; line-height: 1.6; }
+.wactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 8px; }
+.wprimary { display: flex; align-items: center; gap: 14px; background: var(--ac); color: var(--onac); border: none; border-radius: 12px; padding: 14px 26px; cursor: pointer; }
 .wprimary:hover { filter: brightness(1.08); }
 .wsecondary { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); }
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }

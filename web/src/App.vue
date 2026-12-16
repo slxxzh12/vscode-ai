@@ -1220,7 +1220,7 @@ onBeforeUnmount(() => {
           <el-popover v-model:visible="projMenuOpen" placement="bottom-start" trigger="click" :width="340" popper-class="proj-pop">
             <template #reference>
               <button class="proj-trigger" :title="currentProjectInfo?.root || ''">
-                <span class="proj-trigger-name">{{ currentProjectInfo?.name || '' }}</span>
+                <span class="proj-trigger-name" :class="{ missing: currentProjectInfo?.exists === false }">{{ currentProjectInfo?.name || '' }}</span>
                 <span class="proj-caret">▾</span>
               </button>
             </template>
@@ -1229,7 +1229,7 @@ onBeforeUnmount(() => {
                 v-for="it in orderedProjects"
                 :key="it.project.id"
                 class="proj-item"
-                :class="{ on: it.project.id === currentProject }"
+                :class="{ on: it.project.id === currentProject, missing: it.project.exists === false }"
                 @click="selectProject(it.project.id); projMenuOpen = false"
               >
                 <span class="proj-item-name">{{ it.project.name }}</span>
@@ -1320,7 +1320,7 @@ onBeforeUnmount(() => {
         </aside>
         <div class="divider" :class="{ on: dragging }" @mousedown.prevent="onDividerDown" />
         <section class="center">
-          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" :recent-sessions="recentSessions" @open-session="openRecentSession" @open-all-sessions="openAllSessions" @open-message-search="openMessageSearch" />
+          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :project-root="currentProjectInfo?.root || ''" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" :recent-sessions="recentSessions" @open-session="openRecentSession" @open-all-sessions="openAllSessions" @open-message-search="openMessageSearch" />
         </section>
       </template>
     </div>
@@ -1377,6 +1377,7 @@ onBeforeUnmount(() => {
 .proj-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--tx2); }
 .proj-item:hover { background: var(--bg4); }
 .proj-item.on { color: var(--ac2); }
+.proj-item.missing .proj-item-name, .proj-trigger-name.missing { text-decoration: line-through; }
 .proj-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-item-missing { flex: none; color: var(--err, #e5534b); font-size: 11px; border: 1px solid var(--err, #e5534b); border-radius: 3px; padding: 0 4px; line-height: 1.5; white-space: nowrap; }
 .proj-item-ts { flex: none; color: var(--tx4); font-size: 11px; }

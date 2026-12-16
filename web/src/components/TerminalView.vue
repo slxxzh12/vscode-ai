@@ -46,6 +46,7 @@ import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
 import { moveDateToEnd, withDateSuffix } from '../sessionName';
+import { middleEllipsis } from '../middleEllipsis';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
@@ -70,6 +71,7 @@ const props = defineProps<{
   locateCaseSensitive?: boolean;
   visibleSessionIds?: string[] | null;   // 非 null 时只自动建这些会话的页签（刷新恢复最近 N 个）
   projectFolderName?: string;            // 当前项目文件夹名：新建 Agent 时的默认会话名
+  projectRoot?: string;                  // 当前项目根目录：新建 Agent 弹框展示所在文件夹
   recentSessions?: RecentSession[];      // 欢迎页右侧「最近会话」
 }>();
 const emit = defineEmits<{ (e: 'open-session', session: RecentSession): void; (e: 'open-all-sessions'): void; (e: 'open-message-search'): void }>();
@@ -1827,6 +1829,10 @@ onBeforeUnmount(() => {
             <span class="ni-cmd">{{ c.cmd || $t('term.default_shell') }}</span>
           </button>
         </div>
+        <div v-if="newAgentOnly && projectRoot" class="newdir">
+          <span class="newdir-label">{{ $t('term.new_agent_dir') }}</span>
+          <span class="newdir-path" :title="projectRoot">{{ middleEllipsis(projectRoot, 46) }}</span>
+        </div>
         <div class="newfoot">
           <button type="button" class="newok" @click="createNew(newSelected)">{{ $t('term.new_confirm') }}</button>
         </div>
@@ -2444,6 +2450,9 @@ onBeforeUnmount(() => {
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
 .newlist { display: flex; flex-direction: column; padding: 8px; gap: 4px; }
+.newdir { display: flex; align-items: center; gap: 8px; padding: 0 14px 8px; font-size: 12px; min-width: 0; }
+.newdir-label { color: var(--tx4); flex: none; }
+.newdir-path { color: var(--tx2); font-family: ui-monospace, Consolas, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .newfoot { padding: 4px 12px 12px; }
 .newok { width: 100%; background: var(--ac); color: #fff; border: none; border-radius: 6px; padding: 9px 12px; font-size: 13px; cursor: pointer; }
 .newok:hover { filter: brightness(1.08); }
