@@ -90,7 +90,8 @@ test('runAgentStep：空闲超时自动重启同一步直到完成', async () =>
   try {
     const r = await runAgentStep({
       agent: process.execPath, args: ['-e', script], cwd: dir, label: '第 1 步',
-      idleMs: 150, maxRestarts: 2, out, err,
+      // 留足余量：整套测试并行运行时子进程启动可能超过 150ms，过小会误杀首轮进程导致偶发失败。
+      idleMs: 800, maxRestarts: 2, out, err,
     });
     assert.equal(r.status, 0);
     assert.equal(r.restarts, 1);
