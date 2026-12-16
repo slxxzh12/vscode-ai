@@ -1,10 +1,15 @@
 Publish Gitee
 
-Publish the current version's release package to Gitee Releases (Gitee only).
+Push the current version's release package to:
 
-- Read the publish URL and credentials from env/gitee-release.ini; never hardcode the repo URL or token in prompts, code or logs.
-- Take the version from the latest version.txt under dist-portable/; upload only the standard package void-ai-windows-x64-<version>.zip. The -opencode package exceeds Gitee's 100MB per-file limit and must not be uploaded.
-- Push the tag first, then create or update the Release and upload the asset; reuse an existing tag; update the asset if the Release already exists.
-- The Release description must be in **Chinese** and describe this version's main features/fixes; all Gitee descriptions must be in Chinese; README.zh-CN.md must be in Chinese. Do not just write "standard package".
-- Read credentials only from env/; never echo or commit them.
-- Echo the Release link, asset name, size, and a summary.
+- Gitee: https://gitee.com/slxxzh12/vscode-ai/releases
+
+Take the version from the latest version.txt under dist-portable/; upload only the standard package void-ai-windows-x64-<version>.zip (do not upload the -opencode package).
+
+The Release body must describe this version's main changes; do not just write "standard package":
+- All Gitee descriptions must be in **Chinese** (including the Release notes); README.zh-CN.md in Chinese.
+- Both creating and updating a Release must update the description.
+
+Reuse the tag if it exists; update the asset if the Release exists. Read credentials only from env/; never echo or commit them.
+
+When done, echo the Release link, asset name, and size.
