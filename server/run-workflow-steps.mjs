@@ -13,7 +13,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readWorkflowsDir } from './workflow-store.js';
 
 export const DEFAULT_IDLE_CONTINUE_MS = 5 * 60 * 1000;
-export const DEFAULT_MAX_CONTINUE_RETRIES = 3;
+// 0 表示不限制自动续跑次数（由任务总超时兜底，避免任务因空闲重试耗尽而失败）
+export const DEFAULT_MAX_CONTINUE_RETRIES = 0;
 
 function arg(name, def = '') {
   const a = process.argv.find((x) => x.startsWith('--' + name + '='));
@@ -74,19 +75,29 @@ function killTree(child) {
 }
 
 // 运行一步 Agent；若长时间无输出则杀掉并从同一命令重试，避免卡死。
+const DEFAULT_CONTINUE_PROMPT = '继续执行当前步骤，不要停下来等待用户输入，直到完成当前步骤。';
+
 export function runAgentStep({
   agent, args, cwd, label = '',
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
   out = process.stdout, err = process.stderr, now = Date.now, onData = null,
+  sessionFile = '', retryArgs = null,
 } = {}) {
   return new Promise((resolve) => {
     let restarts = 0;
     let finished = false;
 
     function start() {
+      let spawnArgs = restarts > 0 && Array.isArray(retryArgs) && retryArgs.length ? retryArgs : args;
+      if (sessionFile) {
+        try {
+          const sid = String(fs.readFileSync(sessionFile, 'utf8') || '').trim();
+          if (sid) spawnArgs = withSession(spawnArgs, sid);
+        } catch { /* ignore */ }
+      }
       let child;
       try {
-        child = spawn(agent, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        child = spawn(agent, spawnArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       } catch (e) {
         finished = true;
         resolve({ error: e, status: 1, restarts });
@@ -103,7 +114,7 @@ export function runAgentStep({
           if (finished) return;
           if (now() - lastOutput < idleMs) return;
           stopIdle();
-          if (restarts >= maxRestarts) {
+          if (maxRestarts > 0 && restarts >= maxRestarts) {
             try { err.write(`[run-workflow] ${label} 空闲超时且已达重试上限（${maxRestarts} 次），停止\n`); } catch { /* ignore */ }
             finished = true;
             killTree(child);
@@ -111,7 +122,8 @@ export function runAgentStep({
             return;
           }
           restarts += 1;
-          try { out.write(`[run-workflow] ${label} 空闲超时，重启 Agent 继续（第 ${restarts}/${maxRestarts} 次）\n`); } catch { /* ignore */ }
+          const cap = maxRestarts > 0 ? maxRestarts : '∞';
+          try { out.write(`[run-workflow] ${label} 空闲超时，要求 Agent 继续执行（第 ${restarts}/${cap} 次）\n`); } catch { /* ignore */ }
           killedForRetry = true;
           killTree(child);
           start();
@@ -157,10 +169,12 @@ if (isMain) {
   const agent = arg('agent') || process.env.DEVFLOW_CODEGEN_AGENT || 'opencode';
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
   let session = arg('session');
+  const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
   const stateFile = arg('state');
   const start = Math.max(0, Number(arg('start')) || 0);
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
+  const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
   const steps = buildSteps(dir, workflow, { until, context, language });
@@ -190,18 +204,21 @@ if (isMain) {
       state.sessionId = session || '';
       writeState(stateFile, state);
       console.log(`[run-workflow] (${i + 1}/${steps.length}) ${step.stage}`);
-      const args = withSession(
-        baseArgs.map((a) => (a === '{prompt}' ? step.prompt : a.replace(/\{prompt\}/g, step.prompt))),
+      const makeArgs = (promptText) => withSession(
+        baseArgs.map((a) => (a === '{prompt}' ? promptText : a.replace(/\{prompt\}/g, promptText))),
         session,
       );
+      const args = makeArgs(step.prompt);
+      const retryArgs = makeArgs(continuePrompt);
       const r = await runAgentStep({
-        agent, args, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts,
+        agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile,
         onData: (chunk) => {
           if (session) return;
           sessionBuf = (sessionBuf + chunk).slice(-65536);
           const sid = extractSessionId(sessionBuf);
           if (!sid) return;
           session = sid;
+          try { if (sessionFile) fs.writeFileSync(sessionFile, sid, 'utf8'); } catch { /* ignore */ }
           state.sessionId = sid;
           state.updatedAt = Date.now();
           writeState(stateFile, state);

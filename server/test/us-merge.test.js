@@ -71,6 +71,25 @@ test('us-merge：Gitee 用 git 凭据调 API 创建并合并', async () => {
   assert.equal(JSON.stringify(r).includes('tok'), false);
 });
 
+test('us-merge：provider 配置可覆盖远端自动识别', async () => {
+  const calls = [];
+  const run = async (_cwd, bin, args) => {
+    calls.push([bin, ...args]);
+    if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://code.example.com/owner/repo.git\n', stderr: '' };
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: '[]', stderr: '' };
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'create') return { code: 0, stdout: 'https://code.example.com/owner/repo/pull/3\n', stderr: '' };
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'merge') return { code: 0, stdout: '', stderr: '' };
+    return { code: 1, stdout: '', stderr: 'unexpected' };
+  };
+  const r = await mergeUsBranch({
+    codeDir: '/repo', branch: 'feature/zhangsan', us: 'US000001-2021-A', base: 'master',
+    provider: 'github', run,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.provider, 'github');
+  assert.ok(calls.some((c) => c[0] === 'gh' && c[1] === 'pr' && c[2] === 'merge'));
+});
+
 test('us-merge：远端不受支持时返回错误', async () => {
   const run = async (_cwd, bin, args) => {
     if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://example.com/a/b.git\n', stderr: '' };
@@ -157,6 +176,27 @@ test('us-merge：DEVFLOW_ENV_DIR 优先作为 env 根目录', () => {
     if (prev === undefined) delete process.env.DEVFLOW_ENV_DIR;
     else process.env.DEVFLOW_ENV_DIR = prev;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('us-merge：端口数据目录 env/gitee-release.ini 优先于 cwd/包根', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-gitee-port-'));
+  const portDir = path.join(root, 'ports', '45678');
+  fs.mkdirSync(path.join(portDir, 'env'), { recursive: true });
+  fs.writeFileSync(path.join(portDir, 'env', 'gitee-release.ini'), '[gitee]\ntoken = port-token\n');
+  const prevData = process.env.DEVFLOW_DATA_HOME;
+  const prevPort = process.env.DEVFLOW_PORT;
+  const prevEnv = process.env.DEVFLOW_ENV_DIR;
+  process.env.DEVFLOW_DATA_HOME = root;
+  process.env.DEVFLOW_PORT = '45678';
+  delete process.env.DEVFLOW_ENV_DIR;
+  try {
+    assert.equal(readGiteeReleaseIni().token, 'port-token');
+  } finally {
+    if (prevData === undefined) delete process.env.DEVFLOW_DATA_HOME; else process.env.DEVFLOW_DATA_HOME = prevData;
+    if (prevPort === undefined) delete process.env.DEVFLOW_PORT; else process.env.DEVFLOW_PORT = prevPort;
+    if (prevEnv === undefined) delete process.env.DEVFLOW_ENV_DIR; else process.env.DEVFLOW_ENV_DIR = prevEnv;
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

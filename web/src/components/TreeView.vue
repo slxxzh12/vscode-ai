@@ -171,7 +171,19 @@ const menuItems = computed<MenuItem[]>(() => (menu.value ? itemsFor(menu.value.n
 
 function openMenu(e: MouseEvent, node: Internal) {
   e.preventDefault();
-  menu.value = itemsFor(node).length ? { x: e.clientX, y: e.clientY, node } : null;
+  const items = itemsFor(node);
+  if (!items.length) { menu.value = null; return; }
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  const menuW = 160;
+  const menuH = Math.max(32, items.length * 29 + 8);
+  let x = e.clientX;
+  let y = e.clientY;
+  // 靠近右边缘时向左收起；靠近底部（比如最后一个文件）时向上弹出，避免菜单被截断
+  if (x + menuW > vw) x = Math.max(0, vw - menuW);
+  if (y + menuH > vh) y = Math.max(0, e.clientY - menuH);
+  if (y + menuH > vh) y = Math.max(0, vh - menuH);
+  menu.value = { x, y, node };
 }
 function runMenuItem(it: MenuItem) { menu.value = null; it.run(); }
 function runReveal(node: Internal) {

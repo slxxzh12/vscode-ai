@@ -233,7 +233,17 @@ export function createWorkflowPipelineMount({
         if (qid && !registry.get(qid)) return sendJson(res, 404, { error: 'not-found' });
         const store = stateFor(qid || activeId());
         const s = store.read();
-        markInterrupted(s);
+        // 仅把「对应作业已不在活跃状态」的 running 项标记 interrupted；
+        // 作业仍在排队/运行/待审时不能被状态轮询误判为中断
+        for (const it of Object.values(s.items || {})) {
+          if (!it || it.status !== 'running') continue;
+          let job = null;
+          try { job = it.lastJobId && scheduler.queue?.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
+          const st = job ? Number(job.status) : -1;
+          if (st === 0 || st === 3 || st === 4) continue;
+          it.status = 'failed';
+          it.error = 'interrupted';
+        }
         store.write(s);
         return sendJson(res, 200, { solutionDir: s.solutionDir, items: s.items, baseline: s.baseline, revs: s.revs, lastScanAt: s.lastScanAt || 0 });
       }

@@ -73,6 +73,49 @@ test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', ()
   }
 });
 
+test('runAgentStep：从 sessionFile 读取已发现会话 ID 并注入 --session', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-session-'));
+  const script = path.join(dir, 'agent.js');
+  const sessionFile = path.join(dir, 'session.txt');
+  fs.writeFileSync(script, 'console.log(JSON.stringify(process.argv.slice(2)));\n', 'utf8');
+  fs.writeFileSync(sessionFile, 'ses_from_file\n', 'utf8');
+  const chunks = [];
+  const out = { write: (c) => { chunks.push(String(c)); return true; } };
+  const err = { write: () => true };
+  try {
+    const r = await runAgentStep({
+      agent: process.execPath, args: [script], cwd: dir, label: '第 1 步',
+      idleMs: 0, maxRestarts: 0, out, err, sessionFile,
+    });
+    assert.equal(r.status, 0);
+    const text = chunks.join('');
+    assert.ok(text.includes('--session'));
+    assert.ok(text.includes('ses_from_file'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('runAgentStep：空闲超时后用 retryArgs 要求 Agent 继续执行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-continue-'));
+  const first = path.join(dir, 'first.js');
+  const retry = path.join(dir, 'retry.js');
+  fs.writeFileSync(first, 'console.log("first-run"); setTimeout(() => {}, 10000);\n', 'utf8');
+  fs.writeFileSync(retry, 'console.log("continued"); process.exit(0);\n', 'utf8');
+  const chunks = [];
+  const out = { write: (c) => { chunks.push(String(c)); return true; } };
+  const err = { write: () => true };
+  try {
+    const r = await runAgentStep({
+      agent: process.execPath, args: [first], retryArgs: [retry], cwd: dir, label: '第 1 步',
+      idleMs: 150, maxRestarts: 2, out, err,
+    });
+    assert.equal(r.status, 0);
+    assert.equal(r.restarts, 1);
+    const text = chunks.join('');
+    assert.ok(text.includes('要求 Agent 继续执行'));
+    assert.ok(text.includes('continued'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('runAgentStep：空闲超时自动重启同一步直到完成', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-idle-'));
   const counter = path.join(dir, 'count.txt');

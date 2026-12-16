@@ -88,10 +88,10 @@ Create `web/src/marketApps.ts`:
 ```ts
 // 应用市场纯逻辑：客户端清单、下载文件分组/格式化（便于单测；组件只做渲染与交互）
 
-export const DESKTOP_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
-export const MOBILE_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/releases';
+export const DESKTOP_URL = 'https://gitee.com/slxxzh12/void-ai/releases';
+export const MOBILE_URL = 'https://gitee.com/slxxzh12/void-ai-mobile/releases';
 export const TUTORIAL_URL = 'https://space.bilibili.com/1933375113';
-export const ISSUES_URL = 'https://gitee.com/slxxzh12/vscode-ai/issues';
+export const ISSUES_URL = 'https://gitee.com/slxxzh12/void-ai/issues';
 
 export interface MarketClient {
   id: string;

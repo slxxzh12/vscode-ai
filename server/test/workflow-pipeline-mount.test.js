@@ -59,6 +59,8 @@ test('GET state 与 POST run 入队 codegen', async () => {
   assert.equal(res2.code, 200);
   assert.equal(enqueued.type, 'codegen');
   assert.equal(enqueued.codegen.us, 'US1');
+  assert.equal(enqueued.codegen.provider, 'auto');
+  assert.equal(enqueued.codegen.deliveryFrom, '提交代码');
   assert.ok(enqueued.name.includes('US1'), '任务名应带上方案名');
   assert.ok(enqueued.codegen.subtaskDir, 'codegen.subtaskDir 应有值');
   assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '100_任务提示词.md')));

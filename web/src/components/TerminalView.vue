@@ -342,8 +342,8 @@ let agentLaunching = false;         // 启动命令注入中，避免重复注�
 let agentGen = 0;                   // 启动代际：切换项目重建会话后，作废旧会话遗留的延时注入
 const agentAtStart = ref('opencode');   // 启动固定会话时所用的 agent id
 // 关于页只给发布目录，不指向具体版本的压缩包
-const RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
-const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/releases';
+const RELEASES_URL = 'https://gitee.com/slxxzh12/void-ai/releases';
+const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/void-ai-mobile/releases';
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
 const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
@@ -1941,7 +1941,7 @@ onBeforeUnmount(() => {
             <div class="setsec">
               <div class="settitle">{{ $t('term.about.license') }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.download_url') }}</span><a class="aboutv link" :href="RELEASES_URL" target="_blank" rel="noopener">{{ RELEASES_URL }}</a></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.feedback') }}</span><a class="aboutv link" href="https://gitee.com/slxxzh12/vscode-ai/issues" target="_blank" rel="noopener">https://gitee.com/slxxzh12/vscode-ai/issues</a></div>
+              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.feedback') }}</span><a class="aboutv link" href="https://gitee.com/slxxzh12/void-ai/issues" target="_blank" rel="noopener">https://gitee.com/slxxzh12/void-ai/issues</a></div>
               <pre class="license">{{ $t('term.about.mit') }}</pre>
               <div class="licnote">{{ $t('term.about.note') }}</div>
             </div>

@@ -68,7 +68,8 @@ test('launch.ps1 含 -Assoc 子命令与启动自查，且不再有 WScript 首�
   assert.match(ps, /ports\\' \+ \$desired/, '偏好改读端口数据目录');
   assert.match(ps, /'\.pdf'/, '扩展名含 .pdf');
   assert.match(ps, /'\.txt'/, '扩展名含 .txt');
-  assert.match(ps, /'\.bat'/, '扩展名含 .bat');
+  assert.ok(!ps.includes("', '.bat')"), '可选扩展名不含 .bat');
+  assert.match(ps, /foreach \(\$e in @\('\.bat'\)\)/, '始终清理历史 .bat 的 Void 登记');
   assert.match(ps, /\$p\.selected/, '按偏好里的 selected 逐扩展设置/移除');
   assert.match(ps, /Where-Object \{ \$_ -ne '\.txt' \}/, '无偏好时默认不关联 .txt');
   assert.match(ps, /\[string\]\$AssocPort = ''/, '支持 -AssocPort 关联当前服务端口');

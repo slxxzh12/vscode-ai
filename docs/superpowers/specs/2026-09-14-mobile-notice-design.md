@@ -8,8 +8,8 @@
 
 移动端页（`web/src/components/MobileView.vue`）新增「最新消息」区块，内容来自 Gitee 上一个可随时编辑的 Markdown 文件，无需发版即可更新公告（版本发布、教程等内容都可写进去）。
 
-- 内容源（raw，按语言分文件）：`https://gitee.com/slxxzh12/vscode-ai-mobile/raw/master/notice/<lang>/main.md`（`<lang>` 为 `zh-CN` / `en`）
-- 用户界面里的地址（blob）：`https://gitee.com/slxxzh12/vscode-ai-mobile/notice/<lang>/main.md`（该仓库当前为空，本次一并建初稿）
+- 内容源（raw，按语言分文件）：`https://gitee.com/slxxzh12/void-ai-mobile/raw/master/notice/<lang>/main.md`（`<lang>` 为 `zh-CN` / `en`）
+- 用户界面里的地址（blob）：`https://gitee.com/slxxzh12/void-ai-mobile/notice/<lang>/main.md`（该仓库当前为空，本次一并建初稿）
 
 ## 2. 为什么走服务端
 
@@ -55,7 +55,7 @@
 
 ## 6. 远端文件
 
-在 `slxxzh12/vscode-ai-mobile` 的 `master` 新建中英两份 `notice/zh-CN/main.md`、`notice/en/main.md`（内容：桌面端下载地址），走 Gitee API（令牌在 `env/gitee-release.ini`，不入库）。
+在 `slxxzh12/void-ai-mobile` 的 `master` 新建中英两份 `notice/zh-CN/main.md`、`notice/en/main.md`（内容：桌面端下载地址），走 Gitee API（令牌在 `env/gitee-release.ini`，不入库）。
 
 ## 7. 测试与验收
 

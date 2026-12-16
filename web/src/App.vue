@@ -421,13 +421,18 @@ async function editHistorySession(sid: string) {
   if (!opened) return;                                  // 恢复失败已提示，不再打开编辑
   termViewRef.value?.editSession(opened.id);
 }
-// 定时任务「打开运行会话」：把运行中的 agent 会话作为主区内容打开
-function openLiveSession(sid: string) {
+// 定时任务「打开运行会话」：把运行中的 agent 会话作为主区内容打开；
+// 历史会话（如失败作业记录的 agent 会话 id）则按 sessionid 在新页签中恢复。
+function openLiveSession(sid: string, agent?: string) {
   rail.value = 'explorer';
   const s = terminal.state.sessions.find((x) => x.id === sid);
-  if (s) center.ensureSession(s.id, s.name || s.id, s.state || 'running', s.projectId ?? null);
-  center.activateSession(sid);
-  terminal.switchTo(sid);
+  if (s) {
+    center.ensureSession(s.id, s.name || s.id, s.state || 'running', s.projectId ?? null);
+    center.activateSession(sid);
+    terminal.switchTo(sid);
+    return;
+  }
+  void openHistorySession(sid, undefined, agent);
 }
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
 watch(() => terminal.state.sessions.map((s) => s.id).join(','), () => { void loadLedgerSessions(true); });
@@ -550,7 +555,7 @@ function onOpenSession(e: Event) {
   const sid = String(d.sessionId || '');
   if (!sid) return;
   rail.value = 'explorer';
-  void openHistorySession(sid, d.name ? String(d.name) : undefined);
+  void openHistorySession(sid, d.name ? String(d.name) : undefined, d.agent ? String(d.agent) : undefined);
 }
 async function onOpenFolder(e: Event) {
   const d = (e as CustomEvent).detail || {};

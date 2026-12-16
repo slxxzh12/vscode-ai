@@ -13,7 +13,7 @@ import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
 import { copyText } from '../clipboard';
 
 const jobs = useJobs();
-const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string) => void; initialTaskId?: string; initialJobId?: string }>();
+const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string) => void; initialTaskId?: string; initialJobId?: string }>();
 const resuming = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
@@ -70,7 +70,7 @@ function isAiJob(job: Job): boolean {
   return type === 'ai' || type === 'codegen';
 }
 function openRow(row: Job) {
-  if (isAiJob(row)) { void openExecution(row); return; }
+  if (isAiJob(row) || sessionIdOf(row)) { void openExecution(row); return; }
   openDetail(row);
 }
 async function applyPriority() {
@@ -99,22 +99,23 @@ async function saveRetention() {
   }
 }
 async function openExecution(job: Job) {
-  const direct = directSessionUrl(job);
-  if (direct) { window.open(direct, '_blank', 'noopener'); return; }
-  const win = window.open('', '_blank');
+  const direct = directSessionInfo(job);
+  if (direct) { openSessionTab(direct.sid, direct.agent); return; }
   resuming.value = true;
   try {
     const r = await jobs.resume(job.jobId);
     if (!r || !r.ok || !r.sessionId) {
-      win?.close();
       alert(r && r.error === 'no-session' ? t('jobs.session.preparing') : t('jobs.resume.failed'));
       return;
     }
     try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
-    const url = sessionDeepLink(String(r.sessionId));
-    if (win) win.location.href = url; else window.open(url, '_blank', 'noopener');
-  } catch { win?.close(); alert(t('jobs.resume.failed')); }
+    openSessionTab(String(r.sessionId), String(r.agent || '') || undefined);
+  } catch { alert(t('jobs.resume.failed')); }
   finally { resuming.value = false; }
+}
+function openSessionTab(sid: string, agent?: string) {
+  if (props.onOpenSession) { props.onOpenSession(sid, agent); return; }
+  window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid, agent } }));
 }
 
 // 作业记录里的 devflow 会话 id（s_ 开头）；nga 的 ses_ 需要先 resume 才能得到 s_。
@@ -130,15 +131,20 @@ function sessionDeepLink(sid: string, agent?: string): string {
   if (agent) q.set('agent', agent);
   return `${location.origin}${location.pathname}?${q.toString()}`;
 }
-// 能直接拼出深链的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
-function directSessionUrl(job: Job): string {
+// 能直接打开页签的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
+function directSessionInfo(job: Job): { sid: string; agent?: string } | null {
   const s = devflowSessionIdOf(job);
-  if (s) return sessionDeepLink(s);
+  if (s) return { sid: s };
   const r = resultOf(job);
   const agent = String(r.agentId || '').trim();
   const agentSid = String(r.agentSessionId || r.ngaSessionId || '').trim();
-  if (agent && agentSid) return sessionDeepLink(agentSid, agent);
-  return '';
+  if (agent && agentSid) return { sid: agentSid, agent };
+  return null;
+}
+// 能直接拼出深链的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
+function directSessionUrl(job: Job): string {
+  const info = directSessionInfo(job);
+  return info ? sessionDeepLink(info.sid, info.agent) : '';
 }
 function sessionUrlOf(job: Job): string {
   return directSessionUrl(job);

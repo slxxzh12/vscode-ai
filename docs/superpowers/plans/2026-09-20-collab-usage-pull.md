@@ -566,8 +566,8 @@ npm.cmd approve-scripts node-pty esbuild
 Run: `node scripts/build-all.js`
 Expected:
 - 先输出 `[build-all] === web (web/dist) ===` 并成功；
-- 若 `soft/opencode-windows-x64.zip` 存在 → 出 `dist-portable/vscode-ai-windows-x64-<version>-opencode/` + 同名 zip；否则告警跳过；
-- 出 `dist-portable/vscode-ai-windows-x64-<version>/` + `vscode-ai-windows-x64-<version>.zip`；
+- 若 `soft/opencode-windows-x64.zip` 存在 → 出 `dist-portable/void-ai-windows-x64-<version>-opencode/` + 同名 zip；否则告警跳过；
+- 出 `dist-portable/void-ai-windows-x64-<version>/` + `void-ai-windows-x64-<version>.zip`；
 - 末尾 `[build-all] all done -> ...\dist-portable`。
 
 - [ ] **Step 3: 核对产物**

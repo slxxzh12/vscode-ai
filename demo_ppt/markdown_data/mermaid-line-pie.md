@@ -45,7 +45,7 @@ pie title 来源占比
 | 类型 | 示例 | 说明 |
 | --- | --- | --- |
 | 行内代码 | `npm run dev` | 启动开发环境 |
-| 链接 | [Gitee](https://gitee.com/slxxzh12/vscode-ai/releases) | 发布页 |
+| 链接 | [Gitee](https://gitee.com/slxxzh12/void-ai/releases) | 发布页 |
 | 加粗/斜体 | **重要** / *提示* | 混排效果 |
 | 转义竖线 | a \| b | 单元格内竖线 |
 

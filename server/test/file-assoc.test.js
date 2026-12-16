@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EXTENSIONS, prefFile, loadPref, savePref, available, parseDefaults, getState, runAssoc } from '../file-assoc.js';
 
-const ALL = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl', '.bat'];
+const ALL = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl'];
 const DEFAULT_SEL = ALL.filter((e) => e !== '.txt');   // 默认勾选：除 .txt 外全部（markdown 等默认挂上）
 
 function tmpApp({ withBat = false } = {}) {
@@ -16,7 +16,7 @@ function tmpApp({ withBat = false } = {}) {
   return dir;
 }
 
-test('EXTENSIONS：pdf/txt 在最前，含 .bat，共 15 个', () => {
+test('EXTENSIONS：pdf/txt 在最前，不含 .bat，共 14 个', () => {
   assert.deepEqual(EXTENSIONS, ALL);
 });
 
@@ -33,29 +33,30 @@ test('loadPref：端口目录缺省时从包内 data/ 迁移旧偏好（selected
   assert.equal(fs.existsSync(prefFile(dir)), true, '迁移后写入端口数据目录');
 });
 
-test('旧偏好（无 rev）自动补 .csv/.bat 并移除 .txt；后尊重用户勾选', () => {
+test('旧偏好（无 rev）自动补 .csv 并移除 .txt/.bat；后尊重用户勾选', () => {
   const dir = tmpApp();
   fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, selected: ['.md', '.txt'] }), 'utf8');
-  assert.deepEqual(loadPref(dir).selected, ['.md', '.csv', '.bat']);
-  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 4);
-  savePref(dir, { enabled: true, prompted: true, selected: ['.md', '.txt'] });
-  assert.deepEqual(loadPref(dir).selected, ['.md', '.txt'], 'rev=4 用户显式勾选 .txt 时尊重');
-  savePref(dir, { enabled: true, prompted: true, selected: ['.md'] });
-  assert.deepEqual(loadPref(dir).selected, ['.md'], 'rev=4 用户显式取消 .bat 时尊重');
+  assert.deepEqual(loadPref(dir).selected, ['.md', '.csv']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 5);
+  savePref(dir, { enabled: true, prompted: true, selected: ['.md', '.txt', '.bat'] });
+  assert.deepEqual(loadPref(dir).selected, ['.md', '.txt'], '.bat 不再作为已知扩展名保存');
 });
 
-test('rev=2 旧偏好迁移：默认移除 .txt，保留 markdown 等其它勾选并补 .bat', () => {
+test('rev=2 旧偏好迁移：默认移除 .txt，保留 markdown 等其它勾选，不补 .bat', () => {
   const dir = tmpApp();
   fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, rev: 2, selected: ['.pdf', '.txt', '.md', '.markdown'] }), 'utf8');
-  assert.deepEqual(loadPref(dir).selected, ['.pdf', '.md', '.markdown', '.bat']);
-  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 4);
+  assert.deepEqual(loadPref(dir).selected, ['.pdf', '.md', '.markdown']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 5);
 });
 
-test('rev=3 旧偏好迁移：默认补上 .bat', () => {
+test('rev=3/rev=4 旧偏好迁移：移除 .bat', () => {
   const dir = tmpApp();
   fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, rev: 3, selected: ['.pdf', '.md'] }), 'utf8');
-  assert.deepEqual(loadPref(dir).selected, ['.pdf', '.md', '.bat']);
-  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 4);
+  assert.deepEqual(loadPref(dir).selected, ['.pdf', '.md']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 5);
+  fs.writeFileSync(prefFile(dir), JSON.stringify({ enabled: true, prompted: true, rev: 4, selected: ['.md', '.bat'] }), 'utf8');
+  assert.deepEqual(loadPref(dir).selected, ['.md']);
+  assert.equal(JSON.parse(fs.readFileSync(prefFile(dir), 'utf8')).rev, 5);
 });
 
 test('loadPref：端口目录已有偏好时不读旧路径', () => {

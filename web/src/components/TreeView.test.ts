@@ -66,6 +66,18 @@ describe('TreeView', () => {
     expect(src.rename).toHaveBeenCalledWith(expect.objectContaining({ key: 'a.txt' }), 'renamed.txt');
   });
 
+  it('右键靠近底部时菜单向上弹出，避免最后一个文件右键菜单被截断', async () => {
+    const w = mountC(TreeView, { props: { source: fakeSource() } });
+    await flushPromises();
+    const vh = window.innerHeight || 768;
+    await w.findAll('.ftrow')[1].trigger('contextmenu', { clientX: 40, clientY: vh - 5 });
+    const style = w.find('.ftmenu').attributes('style') || '';
+    const top = Number((style.match(/top:\s*(-?[\d.]+)px/) || [])[1]);
+    expect(Number.isFinite(top)).toBe(true);
+    expect(top).toBeLessThan(vh - 5);
+    expect(top).toBeGreaterThanOrEqual(0);
+  });
+
   it('头部刷新按钮重新加载；showRoot 渲染根行', async () => {
     const src = fakeSource();
     const w = mountC(TreeView, { props: { source: src, title: 'X', showRoot: true } });

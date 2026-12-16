@@ -14,7 +14,7 @@
     - downloadUrl：可改为内网镜像地址；留空则回退程序内置默认值。
     - 也支持用环境变量 DEVFLOW_OPENCODE_URL 覆盖（优先级最高）。
   -->
-  <opencode downloadUrl="https://gitee.com/slxxzh12/vscode-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip" />
+  <opencode downloadUrl="https://gitee.com/slxxzh12/void-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip" />
 
   <!--
     agents：每个 agent 可选配「续会话」与「用量采集」能力（按当前默认 agent 取用对应配置）：

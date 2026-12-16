@@ -20,7 +20,9 @@ const { copyRuntimeDeps } = require("./runtime-deps");
 const { webInputMtime } = require("./web-build-fresh");
 const { zipDir } = require("./zip-dir");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { startTimer } = require("./build-timer");
 
+const timer = startTimer();
 const ROOT = path.resolve(__dirname, "..");
 const ENV_NODE = path.join(ROOT, "env", "node.exe");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
@@ -29,7 +31,7 @@ const WIN_ARCH = process.arch; // x64 | arm64
 const { todayVersion } = require("../shared/version.cjs");
 const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat } = require("./launcher.js");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
-const APP_NAME = "vscode-ai-windows-" + WIN_ARCH + "-" + VERSION;
+const APP_NAME = "void-ai-windows-" + WIN_ARCH + "-" + VERSION;
 const APP = path.join(OUT_ROOT, APP_NAME);
 const ZIP = path.join(OUT_ROOT, APP_NAME + ".zip");
 const noZip = process.argv.includes("--no-zip");
@@ -275,7 +277,7 @@ fs.writeFileSync(path.join(APP, "start.bat"), bat);
 fs.writeFileSync(path.join(APP, "stop.bat"), makeStopBat());
 
 const usage = [
-  "vscode-ai（绿色免安装版 / windows-" + WIN_ARCH + "）",
+  "void-ai（绿色免安装版 / windows-" + WIN_ARCH + "）",
   "版本 / Version：" + VERSION,
   "",
   "启动：双击 start.bat（默认后台隐藏运行，无黑色控制台；可在设置面板取消隐藏，直接显示 Node.js 服务控制台）",
@@ -457,3 +459,4 @@ if (!noZip)
       (fs.statSync(ZIP).size / 1024 / 1024).toFixed(1) +
       " MB)",
   );
+console.log("[build] total time: " + timer.format());

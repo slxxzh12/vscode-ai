@@ -1570,7 +1570,7 @@ git commit -m "feat(web): 新增「机器用量」视图（汇总表 + 上报到
 
 ```powershell
 # master：release 包（22222）
-Start-Process -FilePath "cmd.exe" -ArgumentList '/c','start','""','/min',"D:\soft\vscode-ai-windows-x64-v20260916\start.bat" -WorkingDirectory "D:\soft\vscode-ai-windows-x64-v20260916"
+Start-Process -FilePath "cmd.exe" -ArgumentList '/c','start','""','/min',"D:\soft\void-ai-windows-x64-v20260916\start.bat" -WorkingDirectory "D:\soft\void-ai-windows-x64-v20260916"
 # slave：dev（33333）
 Start-Process -FilePath "cmd.exe" -ArgumentList '/c','start','""','/min',"$env:TEMP\opencode\void-dev-server.cmd"
 ```
@@ -1623,7 +1623,7 @@ npm.cmd run build:web
 node scripts/build.js
 ```
 
-Expected: 测试/类型/i18n 全绿；产物 `dist-portable/vscode-ai-windows-x64-<日期>/` + `.zip`
+Expected: 测试/类型/i18n 全绿；产物 `dist-portable/void-ai-windows-x64-<日期>/` + `.zip`
 
 - [x] **Step 9: Commit**
 

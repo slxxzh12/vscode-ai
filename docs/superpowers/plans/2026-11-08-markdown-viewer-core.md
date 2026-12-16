@@ -443,7 +443,7 @@ Expected: 退出码 0；日志包含 `[build]   ok runtime deps`，且列表中�
 Run:
 ```powershell
 $app = Get-ChildItem "dist-portable" -Directory |
-  Where-Object { $_.Name -like 'vscode-ai-windows-x64-*' -and $_.Name -notlike '*-opencode' } |
+  Where-Object { $_.Name -like 'void-ai-windows-x64-*' -and $_.Name -notlike '*-opencode' } |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $out = Join-Path $env:TEMP "mdv-smoke.out.log"
 $err = Join-Path $env:TEMP "mdv-smoke.err.log"

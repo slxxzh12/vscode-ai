@@ -8,7 +8,7 @@
 
 仓库现有两套打包脚本，分别产出「不含 opencode」的绿色包：
 
-- `scripts/build.js` → Windows（`vscode-ai-windows-<arch>-<version>`）
+- `scripts/build.js` → Windows（`void-ai-windows-<arch>-<version>`）
 - `scripts/build-mac.js` → macOS（arm64 + x64）
 
 本设计**新增第三套、独立的一套 Windows 打包**：把 `soft/opencode-windows-x64.zip` 里唯一的 `opencode.exe` 打进包内，并保证包启动后**优先使用包内 opencode**（web 终端里输入的 `opencode`、调度器 `opencode run`、用量统计 `opencode stats`、远程执行全部命中包内版本）。
@@ -28,7 +28,7 @@
 
 ## 2. 现状与落点
 
-- `scripts/build.js`：把 Node 运行时、`server/`、`web/dist`、`config/`、运行时依赖（`node-pty`/`ws`/`@devflow/shared`/`esbuild`+平台二进制）拷进 `dist-portable/vscode-ai-windows-<arch>-<version>/`，生成 `script/launch.ps1`、`start.bat`、`使用说明.txt`，做产物自检 + 运行时依赖真实 import 自检，最后 `Compress-Archive` 出 zip。`--no-zip` 只出目录。
+- `scripts/build.js`：把 Node 运行时、`server/`、`web/dist`、`config/`、运行时依赖（`node-pty`/`ws`/`@devflow/shared`/`esbuild`+平台二进制）拷进 `dist-portable/void-ai-windows-<arch>-<version>/`，生成 `script/launch.ps1`、`start.bat`、`使用说明.txt`，做产物自检 + 运行时依赖真实 import 自检，最后 `Compress-Archive` 出 zip。`--no-zip` 只出目录。
 - `scripts/launcher.js`：`makeLaunchPs1({ port })` 生成 Windows 启动脚本；`makeLaunchSh` / `makeStartCommand` 供 macOS 用。已测（`server/test/launcher.test.js`、`server/test/launcher-plan.test.js`）。
 - `server/index.js:225`：用量上报的 `cmd` 取 `devflow.xml` 默认 agent 的 `cmd`（默认 `opencode`）。
 - `server/scheduler/index.js:7`、`server/collaboration/agent-stats.js:35`、`server/collaboration/remote-runner.js:5`、`server/translate.js`：都按裸命令名 `opencode` spawn / exec，走 `PATH` 解析。
@@ -43,7 +43,7 @@ CommonJS（`"use strict"`），仅在 `win32` + `x64` 下允许执行（否则�
 
 1. **前置校验**：`process.platform === 'win32'`、`process.arch === 'x64'`；`soft/opencode-windows-x64.zip` 存在。`web/dist` 与依赖完整性交给下一步的 `build.js` 校验。
 2. **产出标准包**：`spawnSync(process.execPath, [scripts/build.js, '--no-zip'], { stdio: 'inherit' })`，状态非 0 直接退出（错误原样透传给用户）。
-3. **算路径**：`VERSION = todayVersion()`（`shared/version.cjs`），`BASE = 'vscode-ai-windows-x64-' + VERSION`，`APP = dist-portable/BASE`，`FINAL = dist-portable/BASE + '-opencode'`，`ZIP = FINAL + '.zip'`。
+3. **算路径**：`VERSION = todayVersion()`（`shared/version.cjs`），`BASE = 'void-ai-windows-x64-' + VERSION`，`APP = dist-portable/BASE`，`FINAL = dist-portable/BASE + '-opencode'`，`ZIP = FINAL + '.zip'`。
 4. **解压 opencode**：用 PowerShell 的 `[System.IO.Compression.ZipFile]::ExtractToDirectory` 把 zip 解到 `dist-portable/.opencode-tmp/`，把其中的 `opencode.exe` 拷到 `APP/opencode/opencode.exe`，删临时目录。zip 内应恰好只有 `opencode.exe`，缺文件则报错退出。
 5. **冒烟 + 取版本**：运行 `APP/opencode/opencode.exe --version`（超时 30s，隐藏窗口）。失败或超时即报错退出，避免打出坏的包；成功则记下版本号。
 6. **重写 `launch.ps1`**：`"\uFEFF" + makeLaunchPs1({ port: CFG_PORT, opencodeDir: 'opencode' })` 覆盖 `APP/script/launch.ps1`（BOM 必须保留）。`CFG_PORT` 读取逻辑与 `build.js` 一致（`config/devflow.xml` 的 `<server port>`，缺失回落 `22222`）。
@@ -71,9 +71,9 @@ if (Test-Path (Join-Path $ocDir 'opencode.exe')) { $env:PATH = $ocDir + ';' + $e
 
 ## 6. 产物与命名
 
-- 目录：`dist-portable/vscode-ai-windows-x64-<version>-opencode/`（末尾 `-opencode` 与标准包区分）。
+- 目录：`dist-portable/void-ai-windows-x64-<version>-opencode/`（末尾 `-opencode` 与标准包区分）。
 - 包内新增：`opencode/opencode.exe`。
-- 压缩包：`dist-portable/vscode-ai-windows-x64-<version>-opencode.zip`。
+- 压缩包：`dist-portable/void-ai-windows-x64-<version>-opencode.zip`。
 - 运行期数据目录、端口、桌面快捷方式名（`Void.lnk`）与标准包相同——这是现有设计，不在本次改动，同机同时安装两个包会争同一端口/数据，属用户使用选择。
 
 ## 7. 边界情况
@@ -93,7 +93,7 @@ if (Test-Path (Join-Path $ocDir 'opencode.exe')) { $env:PATH = $ocDir + ';' + $e
   - `makeLaunchPs1({ port: 22222, opencodeDir: 'opencode' })` 含 `$env:PATH` 与 `opencode`，且该行在 `Start-Process` 之前；
   - `makeLaunchPs1({ port: 22222 })`（不传）**不含** `$env:PATH`，锁定「现有产物零变化」。
 - 打包脚本本身含大量 I/O 与 180 MB 二进制，不进单测；用命令验证：
-  - `npm.cmd run build:portable:opencode -- --no-zip` → 检查 `dist-portable/vscode-ai-windows-x64-<version>-opencode/opencode/opencode.exe` 与 `script/launch.ps1` 的 PATH 注入行；
+  - `npm.cmd run build:portable:opencode -- --no-zip` → 检查 `dist-portable/void-ai-windows-x64-<version>-opencode/opencode/opencode.exe` 与 `script/launch.ps1` 的 PATH 注入行；
   - 实跑 `powershell -NoProfile -ExecutionPolicy Bypass -File "<FINAL>\script\launch.ps1" -Plan -NoBrowser -NoShortcut`，确认带 BOM 的脚本无语法错误、能打印 `PLAN ...`；
   - 起包后（或在包内 shell）执行 `opencode --version`，确认命中包内版本。
 - 全量回归：`npm.cmd test`、`npm.cmd run check:i18n`、`npm.cmd run typecheck`。

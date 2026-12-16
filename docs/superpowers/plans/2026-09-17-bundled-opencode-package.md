@@ -127,7 +127,7 @@ git commit -m "feat(build): launch.ps1 可选把包内 opencode 注入 PATH"
 // 说明：
 //   * 先调用 build.js --no-zip 产出标准包，再把 soft/opencode-windows-x64.zip 里的
 //     opencode.exe 打进 APP/opencode/，重生成带 PATH 注入的 launch.ps1，最后改名
-//     vscode-ai-windows-x64-<version>-opencode。
+//     void-ai-windows-x64-<version>-opencode。
 //   * 仅在 Windows x64 下可用（soft/ 只有 windows-x64 产物）。
 //   * build.js / build-mac.js 保持不变。
 
@@ -144,7 +144,7 @@ const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
 const VERSION = todayVersion();
 const ARCH = "x64";
-const BASE = "vscode-ai-windows-" + ARCH + "-" + VERSION;
+const BASE = "void-ai-windows-" + ARCH + "-" + VERSION;
 const APP = path.join(OUT_ROOT, BASE);
 const FINAL = path.join(OUT_ROOT, BASE + "-opencode");
 const ZIP = FINAL + ".zip";
@@ -343,7 +343,7 @@ git commit -m "feat(build): 新增内置 opencode 的 Windows 打包脚本"
 - [ ] **Step 1: 只出目录地跑一次**
 
 Run: `npm.cmd run build:portable:opencode -- --no-zip`
-Expected: 依次出现 `[build-opencode] 1/5 ... 5/5`，最后 `Done: ... dist-portable\vscode-ai-windows-x64-<version>-opencode  (... MB, opencode <x.y.z>)`，退出码 0
+Expected: 依次出现 `[build-opencode] 1/5 ... 5/5`，最后 `Done: ... dist-portable\void-ai-windows-x64-<version>-opencode  (... MB, opencode <x.y.z>)`，退出码 0
 
 - [ ] **Step 2: 校验包内产物**
 
@@ -353,7 +353,7 @@ $p = Get-ChildItem "dist-portable" -Directory -Filter "*-opencode" | Select-Obje
 $p.Name
 Get-ChildItem (Join-Path $p.FullName "opencode") | Select-Object Name, Length
 ```
-Expected: 目录名形如 `vscode-ai-windows-x64-v<当天 yyyyMMdd>-opencode`，其中有 `opencode.exe`（约 180 MB）
+Expected: 目录名形如 `void-ai-windows-x64-v<当天 yyyyMMdd>-opencode`，其中有 `opencode.exe`（约 180 MB）
 
 - [ ] **Step 3: 校验 launch.ps1 的 PATH 注入行（带 BOM）**
 
@@ -387,7 +387,7 @@ Expected: `Source` 指向 `...\<包目录>\opencode\opencode.exe`；`--version` 
 - [ ] **Step 6: 跑完整版（含 zip）**
 
 Run: `npm.cmd run build:portable:opencode`
-Expected: 末尾除 `Done: ...` 外还有 `ZIP:  ...\vscode-ai-windows-x64-<version>-opencode.zip  (... MB)`，退出码 0
+Expected: 末尾除 `Done: ...` 外还有 `ZIP:  ...\void-ai-windows-x64-<version>-opencode.zip  (... MB)`，退出码 0
 
 - [ ] **Step 7: 若前面步骤全部通过则无改动；否则修复后提交**
 
@@ -415,7 +415,7 @@ git commit -m "fix(build): <修复说明>"
 插入新条目：
 
 ```
-- 内置 opencode 的包（独立一套，仅 Windows x64）：`node scripts/build-opencode.js`（等价 `npm.cmd run build:portable:opencode`）。它先跑 `build.js --no-zip`，再把 `soft/opencode-windows-x64.zip` 的 `opencode.exe` 打进 `opencode/`，重写 `launch.ps1` 把包内目录插到 `PATH` 最前，产物 `vscode-ai-windows-x64-<version>-opencode/` + 同名 `.zip`。缺该 zip 会直接报错退出。
+- 内置 opencode 的包（独立一套，仅 Windows x64）：`node scripts/build-opencode.js`（等价 `npm.cmd run build:portable:opencode`）。它先跑 `build.js --no-zip`，再把 `soft/opencode-windows-x64.zip` 的 `opencode.exe` 打进 `opencode/`，重写 `launch.ps1` 把包内目录插到 `PATH` 最前，产物 `void-ai-windows-x64-<version>-opencode/` + 同名 `.zip`。缺该 zip 会直接报错退出。
 ```
 
 - [ ] **Step 2: 全量回归**

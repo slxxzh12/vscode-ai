@@ -8,10 +8,10 @@ import { restartGuard } from './port-restart.js';
 // 文件关联「默认用 Void 打开」的服务端模块：绿色包(win32)专用。
 // 真实注册表读写在 launch.ps1（-Assoc apply|remove），这里只做偏好/状态/调用。
 // 顺序即 UI 展示顺序：pdf/txt 置顶
-export const EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl', '.bat'];
+export const EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.csv', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.json', '.http', '.rest', '.curl'];
 
-// 偏好版本：rev<2 自动补 .csv；rev<3 从旧默认里移除 .txt；rev<4 默认补上 .bat
-const ASSOC_REV = 4;
+// 偏好版本：rev<2 自动补 .csv；rev<3 从旧默认里移除 .txt；rev<4 默认补上 .bat；rev<5 移除 .bat
+const ASSOC_REV = 5;
 
 // 默认勾选：除 .txt 外全部（markdown/pdf 等默认关联，txt 默认不关联）
 export const DEFAULT_SELECTED = EXTENSIONS.filter((e) => e !== '.txt');
@@ -34,6 +34,7 @@ function migrateSelected(raw, rev) {
     out.sort((a, b) => EXTENSIONS.indexOf(a) - EXTENSIONS.indexOf(b));
   }
   if (r < 4 && !out.includes('.bat')) out.push('.bat');
+  if (r < 5) out = out.filter((e) => e !== '.bat');
   return out;
 }
 

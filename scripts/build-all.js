@@ -20,7 +20,9 @@ const fs = require("fs");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 const { isWebBuildFresh } = require("./web-build-fresh");
+const { startTimer } = require("./build-timer");
 
+const timer = startTimer();
 const ROOT = path.resolve(__dirname, "..");
 const noZip = process.argv.includes("--no-zip");
 const forceWeb = process.argv.includes("--force-web");
@@ -106,7 +108,7 @@ async function main() {
     const stdApp = path.join(
       ROOT,
       "dist-portable",
-      "vscode-ai-windows-" + process.arch + "-" + VERSION,
+      "void-ai-windows-" + process.arch + "-" + VERSION,
     );
     let opencodeApp = null;
     const zipJobs = [];
@@ -145,6 +147,7 @@ async function main() {
 
   console.log("");
   console.log("[build-all] all done -> " + path.join(ROOT, "dist-portable"));
+  console.log("[build-all] total time: " + timer.format());
 }
 
 main().catch((e) => {

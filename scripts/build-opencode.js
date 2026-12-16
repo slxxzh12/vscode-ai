@@ -7,7 +7,7 @@
 // 说明：
 //   * 先调用 build.js --no-zip 产出标准包，再把 soft/opencode-windows-x64.zip 里的
 //     opencode.exe 打进 APP/opencode/，重生成带 PATH 注入的 launch.ps1，最后改名
-//     vscode-ai-windows-x64-<version>-opencode。
+//     void-ai-windows-x64-<version>-opencode。
 //   * 仅在 Windows x64 下可用（soft/ 只有 windows-x64 产物）。
 //   * build.js / build-mac.js 保持不变。
 
@@ -21,12 +21,14 @@ const { todayVersion } = require("../shared/version.cjs");
 const { makeLaunchPs1 } = require("./launcher.js");
 const { zipDir } = require("./zip-dir");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { startTimer } = require("./build-timer");
 
+const timer = startTimer();
 const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
 const ARCH = "x64";
-const BASE = "vscode-ai-windows-" + ARCH + "-" + VERSION;
+const BASE = "void-ai-windows-" + ARCH + "-" + VERSION;
 const APP = path.join(OUT_ROOT, BASE);
 const FINAL = path.join(OUT_ROOT, BASE + "-opencode");
 const ZIP = FINAL + ".zip";
@@ -241,3 +243,4 @@ console.log(
 );
 if (!noZip)
   console.log("ZIP:  " + ZIP + "  (" + (fs.statSync(ZIP).size / 1024 / 1024).toFixed(1) + " MB)");
+console.log("[build-opencode] total time: " + timer.format());

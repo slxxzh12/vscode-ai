@@ -1,6 +1,6 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# vscode-ai（Void）/ 网页版 AI 编码终端
+# void-ai（Void）/ 网页版 AI 编码终端
 
 在浏览器里运行和管理 CLI 编码 Agent：opencode、Claude Code、pi 等；多窗口 / 多会话终端、多项目、提示词工作流、Markdown 预览、静态网站 / 反向代理 / LLM 中转站、手机遥控与绿色包分发，一套 Web 界面全部搞定。
 
@@ -102,7 +102,7 @@ node scripts/build-opencode.js       # Windows 内置 opencode 包
 node scripts/build-mac.js            # macOS（必须在 macOS 上执行，一次出 arm64 + x64）
 ```
 
-产物在 `dist-portable/`，目录名形如 `vscode-ai-windows-x64-vYYYYMMDDHHmmss`，并附带同名 `.zip`。绿色包自带 `runtime/node.exe` 与已编译的 node-pty，目标机无需安装 Node；源码仓存在 `.void/skills` 时也会一并打入包内，首次启动即可检测到项目级技能。
+产物在 `dist-portable/`，目录名形如 `void-ai-windows-x64-vYYYYMMDDHHmmss`，并附带同名 `.zip`。绿色包自带 `runtime/node.exe` 与已编译的 node-pty，目标机无需安装 Node；源码仓存在 `.void/skills` 时也会一并打入包内，首次启动即可检测到项目级技能。
 
 ## 目录结构
 

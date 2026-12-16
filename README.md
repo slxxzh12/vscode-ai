@@ -1,6 +1,6 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# vscode-ai (Void) / opencode for the Web
+# void-ai (Void) / opencode for the Web
 
 Run and manage CLI coding agents from the browser: opencode, Claude Code, pi, and more; multi-window / multi-tab terminals, multiple projects, prompt workflows, Markdown preview, static sites / reverse proxy / LLM relay, phone remote control, and portable packages — all in one web UI.
 
@@ -102,7 +102,7 @@ node scripts/build-opencode.js       # Windows package with bundled opencode
 node scripts/build-mac.js            # macOS (must run on macOS; builds arm64 + x64)
 ```
 
-Artifacts go to `dist-portable/` as `vscode-ai-windows-x64-vYYYYMMDDHHmmss` directories with matching `.zip` files. Packages bundle `runtime/node.exe` and a compiled node-pty, so target machines do not need Node installed. When the source repo has `.void/skills`, it is bundled too, so project-level skills are detected on first run.
+Artifacts go to `dist-portable/` as `void-ai-windows-x64-vYYYYMMDDHHmmss` directories with matching `.zip` files. Packages bundle `runtime/node.exe` and a compiled node-pty, so target machines do not need Node installed. When the source repo has `.void/skills`, it is bundled too, so project-level skills are detected on first run.
 
 ## Project layout
 

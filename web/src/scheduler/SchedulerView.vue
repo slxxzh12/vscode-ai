@@ -18,7 +18,7 @@ import { SCHED_QUEUE_TOPIC } from '@devflow/shared/scheduler';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 
-const props = defineProps<{ terminal: any; onOpenSession?: (sessionId: string) => void; projectRoot?: string; projectId?: string | null }>();
+const props = defineProps<{ terminal: any; onOpenSession?: (sessionId: string, agent?: string) => void; projectRoot?: string; projectId?: string | null }>();
 const sched = useScheduler(props.terminal);
 const { state } = sched;
 

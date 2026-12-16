@@ -5,7 +5,7 @@
 //   node scripts/build-mac.js --no-zip   # 只生成目录不压缩
 //
 // 说明：
-//   * 分架构出包：vscode-ai-macos-arm64 / vscode-ai-macos-x64（输出到 dist-portable/）。
+//   * 分架构出包：void-ai-macos-arm64 / void-ai-macos-x64（输出到 dist-portable/）。
 //   * 本机构架的 Node 取 process.execPath；另一架构从 nodejs.org 下载对应官方 tarball
 //     （版本与本机 node 一致），缓存到 env/，只需联网一次。
 //   * node-pty 的 darwin-arm64 / darwin-x64 预编译随 npm 包自带，无需在 Mac 上编译。
@@ -20,7 +20,9 @@ const { spawn, spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { startTimer } = require("./build-timer");
 
+const timer = startTimer();
 if (process.platform !== "darwin") {
   console.error("[build-mac] this script must run on macOS (darwin).");
   process.exit(1);
@@ -222,8 +224,8 @@ function dirMB(p) {
 }
 
 function buildArch(arch, nodeBin) {
-  const APP = path.join(OUT_ROOT, "vscode-ai-macos-" + arch + "-" + VERSION);
-  const ZIP = path.join(OUT_ROOT, "vscode-ai-macos-" + arch + "-" + VERSION + ".zip");
+  const APP = path.join(OUT_ROOT, "void-ai-macos-" + arch + "-" + VERSION);
+  const ZIP = path.join(OUT_ROOT, "void-ai-macos-" + arch + "-" + VERSION + ".zip");
   const prebuildKeep = "prebuilds/darwin-" + arch;
 
   console.log("[build-mac] assembling " + APP);
@@ -425,6 +427,7 @@ if (!ONLY_ARCH) {
     }
     console.log("");
     console.log("[build-mac] all done -> " + OUT_ROOT);
+    console.log("[build-mac] total time: " + timer.format());
   };
   for (const arch of TARGETS) {
     const child = spawn(
@@ -454,4 +457,5 @@ if (!ONLY_ARCH) {
 
   console.log("");
   console.log("[build-mac] all done -> " + OUT_ROOT);
+  console.log("[build-mac] total time: " + timer.format());
 }

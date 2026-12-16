@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+﻿// @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
@@ -33,7 +33,7 @@ describe('JobsView', () => {
     expect(w.find('.sum-queued .num').text()).toBe('1');
   });
 
-  it('运行中显示动态下载图标；会话可点击进入', async () => {
+  it('运行中显示动态下载图标；会话可点击在界面新页签打开', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {
         return ok({ jobs: [{
@@ -46,9 +46,8 @@ describe('JobsView', () => {
       if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
       return ok({ workers: [] });
     }));
-    const openWin: any = { location: { href: '' }, close: vi.fn() };
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => openWin);
-    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.find('.running-spinner').exists()).toBe(false);
     expect(w.findAll('.job-qicon.is-running').length).toBeGreaterThan(0);
@@ -57,12 +56,10 @@ describe('JobsView', () => {
     expect(w.text()).toContain('5');
     await w.find('.sess-open').trigger('click');
     await flushPromises();
-    expect(openSpy).toHaveBeenCalled();
-    expect(openWin.location.href).toContain('sessionid=s1');
-    openSpy.mockRestore();
+    expect(onOpenSession).toHaveBeenCalledWith('s1', undefined);
   });
 
-  it('作业记录了 agent + 会话 ID 时，点击直接新窗口打开深链', async () => {
+  it('作业记录了 agent + 会话 ID 时，点击直接在新页签恢复会话', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {
         return ok({ jobs: [{
@@ -75,14 +72,13 @@ describe('JobsView', () => {
       return ok({ workers: [] });
     }));
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null as any);
-    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await w.find('.sess-open').trigger('click');
     await flushPromises();
-    expect(openSpy).toHaveBeenCalled();
-    const url = String(openSpy.mock.calls[0][0]);
-    expect(url).toContain('sessionid=ses_codegen');
-    expect(url).toContain('agent=nga');
+    expect(onOpenSession).toHaveBeenCalledWith('ses_codegen', 'nga');
+    expect(openSpy).not.toHaveBeenCalled();
     openSpy.mockRestore();
   });
 
@@ -100,18 +96,15 @@ describe('JobsView', () => {
       if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
       return ok({ workers: [] });
     }));
-    const openWin: any = { location: { href: '' }, close: vi.fn() };
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => openWin);
-    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const row = w.find('.el-table__row');
     expect(row.find('.task-title-link').exists()).toBe(true);
     await row.trigger('click');
     await flushPromises();
     expect(w.find('.job-drawer').exists()).toBe(false);
-    expect(openSpy).toHaveBeenCalled();
-    expect(openWin.location.href).toContain('sessionid=s_ai_row');
-    openSpy.mockRestore();
+    expect(onOpenSession).toHaveBeenCalledWith('s_ai_row', undefined);
   });
 
   it('AI 任务无结果会话时点击标题通过 resume 回到会话', async () => {
@@ -128,20 +121,18 @@ describe('JobsView', () => {
       if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
       return ok({ workers: [] });
     }));
-    const openWin: any = { location: { href: '' }, close: vi.fn() };
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => openWin);
-    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const link = w.find('.task-title-link');
     expect(link.exists()).toBe(true);
     await link.trigger('click');
     await flushPromises();
-    expect(openWin.location.href).toContain('sessionid=s_recovered');
+    expect(onOpenSession).toHaveBeenCalledWith('s_recovered', undefined);
     expect(w.find('.job-drawer').exists()).toBe(false);
-    openSpy.mockRestore();
   });
 
-  it('点击任务标题直接新窗口打开会话深链，不弹出右侧详情', async () => {
+  it('点击任务标题在新页签打开会话，不弹出右侧详情', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {
         return ok({ jobs: [{
@@ -154,18 +145,39 @@ describe('JobsView', () => {
       return ok({ workers: [] });
     }));
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null as any);
-    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const link = w.find('.task-title-link');
     expect(link.exists()).toBe(true);
     expect(link.text()).toContain('标题跳转任务');
     await link.trigger('click');
     await flushPromises();
-    expect(openSpy).toHaveBeenCalled();
-    const url = String(openSpy.mock.calls[0][0]);
-    expect(url).toContain('sessionid=ses_title');
-    expect(url).toContain('agent=nga');
+    expect(onOpenSession).toHaveBeenCalledWith('ses_title', 'nga');
+    expect(openSpy).not.toHaveBeenCalled();
     expect(w.find('.job-drawer').exists()).toBe(false);
     openSpy.mockRestore();
   });
+
+  it('失败代码生成任务点击标题按 sessionid 新开页签恢复，不展示右侧详情', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_cg_failed', status: 2, partitionId: 0, createTime: 50, lastUpdateTime: 50,
+          methodName: 'codegen',
+          result: JSON.stringify({ status: 'failed', error: 'ai-failed', agentSessionId: 'ses_failed', agentId: 'developer' }),
+          paramStr: '{"task":{"name":"代码生成：US0001","type":"codegen"}}',
+        }], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 1, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('.task-title-link').trigger('click');
+    await flushPromises();
+    expect(onOpenSession).toHaveBeenCalledWith('ses_failed', 'developer');
+    expect(w.find('.job-drawer').exists()).toBe(false);
+  }, 15000);
 });

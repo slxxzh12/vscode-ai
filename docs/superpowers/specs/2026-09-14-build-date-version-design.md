@@ -6,7 +6,7 @@
 
 ## 1. 概述
 
-当前项目没有任何"服务版本"概念：`package.json` 为 `0.1.0`，顶栏与「设置 → 关于」均不显示版本，构建产物名固定为 `vscode-ai-windows-<arch>` / `vscode-ai-macos-<arch>`。
+当前项目没有任何"服务版本"概念：`package.json` 为 `0.1.0`，顶栏与「设置 → 关于」均不显示版本，构建产物名固定为 `void-ai-windows-<arch>` / `void-ai-macos-<arch>`。
 
 用户要求：给服务加一个**按打包当天日期生成**的版本号（如今天 = `v20260914`），并作为**全局唯一事实源**，体现在：
 
@@ -17,7 +17,7 @@
 ### 已与用户确认的约束
 
 - 版本号**自动取打包当天日期**生成，不手动维护。
-- 格式：`v` + `YYYYMMDD`（今天 `v20260914`）；产物 `vscode-ai-windows-x64-v20260914.zip`。
+- 格式：`v` + `YYYYMMDD`（今天 `v20260914`）；产物 `void-ai-windows-x64-v20260914.zip`。
 - 前端**通过 `/api/version` 向服务端拉取**，服务端为运行时唯一事实源（不在前端构建期再取一次日期）。
 - `package.json` 的 `version` 保持 `0.1.0`，不改；不引入手动 bump 机制。
 
@@ -61,15 +61,15 @@ todayVersion(date = new Date()) -> 'v' + YYYY + MM + DD   // 如 'v20260914'
 
 - 启动时 `require('../shared/version.cjs').todayVersion()` 得到 `VERSION`。
 - 产物命名改为：
-  - 目录：`dist-portable/vscode-ai-windows-<arch>-<VERSION>/`
-  - 压缩：`dist-portable/vscode-ai-windows-<arch>-<VERSION>.zip`
+  - 目录：`dist-portable/void-ai-windows-<arch>-<VERSION>/`
+  - 压缩：`dist-portable/void-ai-windows-<arch>-<VERSION>.zip`
 - 在产物根写入 `version.txt`（内容 = `VERSION`），供服务端 `server/version.js` 读取冻结值。
 - 控制台打印 `[build] version <VERSION>`；`使用说明.txt` 顶部追加版本行。
 
 ### 4.2 `scripts/build-mac.js`（macOS，分架构）
 
 - 同样 `require('../shared/version.cjs')` 取 `VERSION`（同一次执行两个架构共用同一版本）。
-- 产物命名：`vscode-ai-macos-<arch>-<VERSION>/` + `.zip`；各架构目录根写入 `version.txt`。
+- 产物命名：`void-ai-macos-<arch>-<VERSION>/` + `.zip`；各架构目录根写入 `version.txt`。
 - 打印版本。
 
 > 注：Windows 与 macOS 仍各用各的脚本，不交叉；两脚本共享同一 `shared/version.cjs` 格式化函数，保证命名与冻结值一致。

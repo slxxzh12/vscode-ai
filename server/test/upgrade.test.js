@@ -37,7 +37,7 @@ test('createUpgradeChecker：拉 tag_name 判新旧并缓存，refresh 强制重
 test('createUpgradeChecker：优先取产品包 asset 作为 downloadUrl，缺省回退下载页', async () => {
   const assets = [
     { name: 'v20260929.zip', browser_download_url: 'http://x/src.zip' },
-    { name: 'vscode-ai-windows-x64-v20260929.zip', browser_download_url: 'http://x/win.zip' },
+    { name: 'void-ai-windows-x64-v20260929.zip', browser_download_url: 'http://x/win.zip' },
     { name: 'v20260929.tar.gz', browser_download_url: 'http://x/src.tgz' },
   ];
   const checker = createUpgradeChecker({

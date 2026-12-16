@@ -94,7 +94,24 @@ export async function prepareUserBranch(cwd, user) {
   return { branch };
 }
 
-// 在目标分支（默认 master）上直接工作：确保本地切到 base 并快进到 origin/base，且工作区干净。
+async function mergeOriginBase(cwd, b) {
+  const merged = await run(cwd, ['merge', '--no-edit', `origin/${b}`]);
+  if (merged.code === 0) return { ok: true };
+  await run(cwd, ['merge', '--abort']);
+  return { ok: false, error: 'sync-failed', message: merged.stderr.trim() };
+}
+
+// 提交前拉取最新基准分支并自动合并（本地领先/分叉时自动 merge）
+export async function syncBaseBeforeCommit(cwd, { base = 'master' } = {}) {
+  const b = String(base || '').trim() || 'master';
+  const fetched = await run(cwd, ['fetch', 'origin']);
+  if (fetched.code !== 0) return { error: 'fetch-failed', message: fetched.stderr.trim() };
+  const merged = await mergeOriginBase(cwd, b);
+  if (merged.error) return merged;
+  return { ok: true };
+}
+
+// 在目标分支（默认 master）上直接工作：确保本地切到 base 并拉取最新 origin/base（分叉时自动合并），且工作区干净。
 // 不创建/切到用户分支；用户分支只在提交后由 pushToUserBranch 推送。
 export async function prepareWorkOnBase(cwd, { base = 'master', allowDirty = false } = {}) {
   const b = String(base || '').trim() || 'master';
@@ -106,8 +123,8 @@ export async function prepareWorkOnBase(cwd, { base = 'master', allowDirty = fal
     const co = await run(cwd, ['checkout', b]);
     if (co.code !== 0) return { error: 'checkout-failed', message: co.stderr.trim() };
   }
-  const merged = await run(cwd, ['merge', '--ff-only', `origin/${b}`]);
-  if (merged.code !== 0) return { error: 'sync-failed', message: merged.stderr.trim() };
+  const merged = await mergeOriginBase(cwd, b);
+  if (merged.error) return merged;
   if (!allowDirty) {
     const status = await run(cwd, ['status', '--porcelain']);
     if (status.stdout.trim()) return { error: 'dirty-worktree' };
@@ -148,6 +165,11 @@ export async function changedFilesSince(cwd, base) {
     }
   }
   return [...set].sort((a, b2) => a.localeCompare(b2));
+}
+
+export async function headCommit(cwd) {
+  const r = await run(cwd, ['rev-parse', 'HEAD']);
+  return r.code === 0 ? r.stdout.trim() : '';
 }
 
 export async function commitAll(cwd, message) {

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectRemoteDefault } from './us-git.js';
+import { resolvePort } from '../port-file.js';
+import { portPaths } from '../port-paths.js';
 
 function parseIni(text) {
   const out = {};
@@ -19,6 +21,7 @@ function parseIni(text) {
 function defaultEnvRoots() {
   const roots = [];
   try { const explicit = String(process.env.DEVFLOW_ENV_DIR || '').trim(); if (explicit) roots.push(explicit); } catch { /* ignore */ }
+  try { roots.push(portPaths(resolvePort()).dir); } catch { /* ignore */ }
   try { const cwd = process.cwd(); if (cwd) roots.push(cwd); } catch { /* ignore */ }
   try { roots.push(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')); } catch { /* ignore */ }
   return [...new Set(roots)];
@@ -236,14 +239,16 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
 }
 
 export async function mergeUsBranch({
-  codeDir, branch, us, title, body, base, autoMerge = true,
+  codeDir, branch, us, title, body, base, autoMerge = true, provider = '',
   run = runProcess, credential = null, fetchFn = fetch, logger = console,
   giteeToken = '', readEnvToken = readGiteeReleaseIni,
 }) {
   const remote = await run(codeDir, 'git', ['remote', 'get-url', 'origin']);
   if (remote.code !== 0) return { ok: false, error: 'no-remote' };
   const info = parseRemoteUrl(remote.stdout);
-  if (!info.provider) return { ok: false, error: 'unsupported-remote' };
+  const wanted = String(provider || '').trim().toLowerCase();
+  const effective = ['gitee', 'github', 'gitlab'].includes(wanted) ? wanted : info.provider;
+  if (!effective) return { ok: false, error: 'unsupported-remote' };
 
   const target = base || await detectRemoteDefault(codeDir);
   if (!target) return { ok: false, error: 'no-default-branch' };
@@ -251,8 +256,8 @@ export async function mergeUsBranch({
   const subject = String(title || `feat(${String(us).split('-')[0]}): ${us}`);
   const text = String(body || `US: ${us}\nBranch: ${branch}\n`);
   try {
-    if (info.provider === 'github') return await mergeGithub({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
-    if (info.provider === 'gitlab') return await mergeGitlab({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
+    if (effective === 'github') return await mergeGithub({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
+    if (effective === 'gitlab') return await mergeGitlab({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
     const credFn = credential || ((cwd, host, p) => defaultCredential(cwd, host, p, { run }));
     let token = String(giteeToken || '').trim();
     if (!token && typeof readEnvToken === 'function') {
@@ -261,6 +266,6 @@ export async function mergeUsBranch({
     return await mergeGitee({ codeDir, info, branch, base: target, title: subject, body: text, run, credential: credFn, fetchFn, doMerge: autoMerge, token });
   } catch (e) {
     logger?.warn?.('us merge failed', (e && e.name) || 'error');
-    return { ok: false, provider: info.provider, error: 'merge-failed' };
+    return { ok: false, provider: effective, error: 'merge-failed' };
   }
 }

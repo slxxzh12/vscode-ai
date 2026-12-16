@@ -522,23 +522,23 @@ const bat = [
 Run: `node scripts/build.js --no-zip`
 Expected: 成功。
 
-Run: `Select-String -Path dist-portable/vscode-ai/start.bat -Pattern '%\*'`
+Run: `Select-String -Path dist-portable/void-ai/start.bat -Pattern '%\*'`
 Expected: 命中 `%*`。
 
-Run: `Select-String -Path dist-portable/vscode-ai/script/launch.ps1 -Pattern '\-Open|OpenWithProgids|\\?open='`
+Run: `Select-String -Path dist-portable/void-ai/script/launch.ps1 -Pattern '\-Open|OpenWithProgids|\\?open='`
 Expected: 命中 `[string]$Open`、`OpenWithProgids`、`?open=`。
 
 - [ ] **Step 4: 语法快速校验（PowerShell 解析）**
 
 Run:
 ```powershell
-$null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'dist-portable/vscode-ai/script/launch.ps1'), [ref]$null, [ref]$errs); if ($errs) { $errs } else { 'ps1 syntax ok' }
+$null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'dist-portable/void-ai/script/launch.ps1'), [ref]$null, [ref]$errs); if ($errs) { $errs } else { 'ps1 syntax ok' }
 ```
 Expected: `ps1 syntax ok`（`$errs` 定义：`$errs = $null` 先声明）。
 
 完整命令：
 ```powershell
-$errs = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'dist-portable/vscode-ai/script/launch.ps1').Path, [ref]$null, [ref]$errs); if ($errs) { $errs | ForEach-Object { $_.Message } } else { 'ps1 syntax ok' }
+$errs = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'dist-portable/void-ai/script/launch.ps1').Path, [ref]$null, [ref]$errs); if ($errs) { $errs | ForEach-Object { $_.Message } } else { 'ps1 syntax ok' }
 ```
 Expected: `ps1 syntax ok`。
 
@@ -571,7 +571,7 @@ Expected: 成功。
 
 - [ ] **Step 2: 人工验收（可选）**
 
-1. `node scripts/build.js` 打包，进入 `dist-portable/vscode-ai`，删除 `%APPDATA%\devflow\assoc-prompted.txt` 后双击 `start.bat` → 弹窗选“是”。
+1. `node scripts/build.js` 打包，进入 `dist-portable/void-ai`，删除 `%APPDATA%\devflow\assoc-prompted.txt` 后双击 `start.bat` → 弹窗选“是”。
 2. 右键任一 `.md` →「打开方式」列表出现 `Void`（不改变默认）。
 3. 双击项目内 `.md` → 浏览器打开并在 `FilePreview` 展示。
 4. 双击项目外目录的 `.yaml` → 自动以临时项目打开并展示，`devflow.xml` 未被修改。

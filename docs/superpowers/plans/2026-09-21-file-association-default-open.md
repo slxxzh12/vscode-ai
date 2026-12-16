@@ -754,7 +754,7 @@ Expected: 成功产出 `web/dist`。
 
 - [ ] **Step 6: 人工验收（需要用户在有图形界面的 Windows 上执行，属于打包后验证）**
 
-1. `node scripts/build.js` 打包，进 `dist-portable\vscode-ai-windows-x64-<version>\`，双击 `start.bat`。
+1. `node scripts/build.js` 打包，进 `dist-portable\void-ai-windows-x64-<version>\`，双击 `start.bat`。
 2. 设置面板自动打开，「文件关联」默认勾选 → 点「确定」。
 3. 检查注册表：`HKCU\Software\Classes\.md\(Default)` = `Void`，`HKCU\...\FileExts\.md\UserChoice` 不存在。
 4. 双击 `.md`/`.yaml`/`.json` 等文件均用 Void 打开。

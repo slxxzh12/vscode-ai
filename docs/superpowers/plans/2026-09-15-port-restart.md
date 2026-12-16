@@ -313,7 +313,7 @@ Expected: 无输出
 
 Run: `node scripts/build.js --no-zip`
 Expected: 成功；随后
-`Select-String -Path dist-portable/vscode-ai-windows-x64-*/script/launch.ps1 -Pattern "PLAN desired=|runtime\\node\.exe"` 有命中
+`Select-String -Path dist-portable/void-ai-windows-x64-*/script/launch.ps1 -Pattern "PLAN desired=|runtime\\node\.exe"` 有命中
 
 - [ ] **Step 4: 提交**
 
@@ -836,7 +836,7 @@ git commit -m "feat(web): 设置面板新增「重启后端」按钮（dev/非�
 - [ ] **Step 3: 重新构建校验文案**
 
 Run: `npm.cmd run build:web` 然后 `node scripts/build.js`
-Expected: 成功；`Get-Content dist-portable/vscode-ai-windows-x64-*/使用说明.txt` 含上述两行
+Expected: 成功；`Get-Content dist-portable/void-ai-windows-x64-*/使用说明.txt` 含上述两行
 
 - [ ] **Step 4: 提交**
 

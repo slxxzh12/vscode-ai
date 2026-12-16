@@ -15,7 +15,7 @@ const props = defineProps<{
   loadJobLog?: (jobId: string) => Promise<string>;
   loadPrompts?: (taskId: string, hash?: string) => Promise<{ prompts: TaskPrompt[]; activeId: number | null }>;
   onBack: () => void;
-  onOpenSession?: (sessionId: string) => void;
+  onOpenSession?: (sessionId: string, agent?: string) => void;
   onEditPrompt?: (promptId: number | null) => void;
 }>();
 
@@ -135,7 +135,9 @@ function openSession() {
   const sid = activeResult.value.sessionId;
   if (sid) { props.onOpenSession?.(sid); return; }
   const job = activeJob.value;
-  const nga = activeResult.value.ngaSessionId;
+  const agent = String(activeResult.value.agentId || '').trim();
+  const nga = activeResult.value.ngaSessionId || activeResult.value.agentSessionId;
+  if (job && nga && agent) { props.onOpenSession?.(String(nga), agent); return; }
   if (!job || !nga) return;
   void (async () => {
     try {

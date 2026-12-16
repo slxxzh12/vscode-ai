@@ -1,5 +1,5 @@
-export const UPGRADE_API_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases/latest';
-export const UPGRADE_PAGE_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
+export const UPGRADE_API_URL = 'https://gitee.com/api/v5/repos/slxxzh12/void-ai/releases/latest';
+export const UPGRADE_PAGE_URL = 'https://gitee.com/slxxzh12/void-ai/releases';
 export const CACHE_MS = 15 * 24 * 60 * 60 * 1000;   // 15 天
 
 const norm = (v) => String(v == null ? '' : v).trim();
@@ -15,11 +15,11 @@ export function compareVersion(a, b) {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-// 从 release 的 assets 里挑产品包下载地址（名称形如 vscode-ai-*.zip）；没有则回退下载页
+// 从 release 的 assets 里挑产品包下载地址（名称形如 void-ai-*.zip）；没有则回退下载页
 export function pickDownloadUrl(assets, fallback) {
   if (!Array.isArray(assets)) return fallback;
   const hit = assets.find((a) => a && typeof a.browser_download_url === 'string'
-    && /^vscode-ai-.*\.zip$/i.test(String(a.name || '')));
+    && /^void-ai-.*\.zip$/i.test(String(a.name || '')));
   return hit ? hit.browser_download_url : fallback;
 }
 

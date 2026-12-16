@@ -89,17 +89,29 @@ export function createCodegenExecutor({
     const prep = await git.prepareWorkOnBase(codeDir, { base, allowDirty: resumeDirty });
     if (prep.error) return fail(prep.error);
 
-    // 4) AI 前 3 步（优先用入队时生成的子工作流快照）
+    // 4) AI 步骤（优先用入队时生成的子工作流快照）
+    const provider = String(c.provider || 'auto').trim().toLowerCase() || 'auto';
+    const workflowDelivery = provider === 'workflow';
+    const deliveryFrom = String(c.deliveryFrom || '提交代码').trim() || '提交代码';
     const script = path.join(appDir, 'server', 'run-workflow-steps.mjs');
     const subtaskDir = String(c.subtaskDir || '').trim();
     const useSubtask = !!subtaskDir && fs.existsSync(subtaskDir);
     const codegenWf = useSubtask ? null : findCodegenWorkflow(workflowsDir);
-    const ctxText = `本次方案：${us}\n文档仓：${docsDir}\n代码仓：${codeDir}`;
+    const ctxText = [
+      `本次方案：${us}`,
+      `文档仓：${docsDir}`,
+      `代码仓：${codeDir}`,
+      `基准分支：${base}`,
+      `代码托管/交付方式：${provider}`,
+      `自动合并：${c.autoMerge !== false ? '是' : '否'}`,
+      `提交者分支用户：${branchUser || '（由工作流从方案提交者 git 用户名解析）'}`,
+    ].join('\n');
+    const untilArgs = workflowDelivery ? [] : [`--until=${deliveryFrom}`];
     const baseArgs = useSubtask
-      ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, '--until=提交代码']
+      ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, ...untilArgs]
       : (codegenWf
-          ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, '--until=提交代码']
-          : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', '--until=提交代码']);
+          ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, ...untilArgs]
+          : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', ...untilArgs]);
     const wfFolder = useSubtask ? subtaskDir : (codegenWf ? codegenWf.dir : '');
     const folderAgent = wfFolder ? String(readWorkflowMeta(wfFolder).agent || '').trim().replace(/[【】\s]/g, '') : '';
     const effectiveAgent = folderAgent || String(c.agent || '').trim();
@@ -113,6 +125,14 @@ export function createCodegenExecutor({
         cwd: codeDir, env: agentEnv, name: us, startedAt: launchAt,
       });
     } catch { /* best-effort */ }
+    const sessionFile = logPath ? path.join(path.dirname(logPath), `${job.jobId}.session`) : '';
+    const writeSessionFile = (sid) => {
+      if (!sessionFile || !sid) return;
+      try {
+        fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+        fs.writeFileSync(sessionFile, String(sid), 'utf8');
+      } catch { /* best-effort */ }
+    };
     let discoveryBusy = false;
     const runDiscovery = async () => {
       if (!agentRegistry || !agentConfig) return discoveredSessionId;
@@ -132,6 +152,7 @@ export function createCodegenExecutor({
         });
         if (!sid) return discoveredSessionId;
         discoveredSessionId = sid;
+        writeSessionFile(sid);
         agentRegistry.attachSession?.(job.jobId, sid, {
           source: 'codegen', agentId: agentConfig.id || '', agentCmd: agentConfig.cmd || '',
           cwd: codeDir, env: agentEnv, name: us, us,
@@ -153,7 +174,7 @@ export function createCodegenExecutor({
         ...baseArgs,
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
         `--cwd=${codeDir}`,
-        ...(useSubtask ? [] : [`--context=${ctxText}`]),
+        ...(useSubtask && !workflowDelivery ? [] : [`--context=${ctxText}`]),
         ...(effectiveAgent ? [`--agent-args=run --agent ${effectiveAgent} {prompt}`] : []),
       ],
       cwd: codeDir,
@@ -162,6 +183,16 @@ export function createCodegenExecutor({
       env: {
         ...(aiBin ? { DEVFLOW_CODEGEN_AGENT: String(aiBin) } : {}),
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+        ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),
+        ...(workflowDelivery ? {
+          DEVFLOW_GIT_PROVIDER: provider,
+          DEVFLOW_PIPELINE_US: us,
+          DEVFLOW_PIPELINE_BASE: base,
+          DEVFLOW_PIPELINE_AUTO_MERGE: c.autoMerge !== false ? '1' : '0',
+          DEVFLOW_PIPELINE_BRANCH_USER: branchUser || '',
+          DEVFLOW_PIPELINE_DOCS_DIR: docsDir,
+          DEVFLOW_PIPELINE_CODE_DIR: codeDir,
+        } : {}),
       },
     };
     let ai;
@@ -178,7 +209,49 @@ export function createCodegenExecutor({
       return fail(ai.timedOut ? 'timeout' : 'ai-failed', sessionInfo);
     }
 
-    // 5) 确定性收尾
+    // 5) 收尾：workflow 模式由工作流提示词/脚本完成提交、Push、PR/MR、合并；其余由执行器确定性地完成
+    if (workflowDelivery) {
+      const sessionInfo = discoveredSessionId
+        ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' }
+        : {};
+      let head = '';
+      if (typeof git.headCommit === 'function') {
+        try { head = await git.headCommit(codeDir); } catch { head = ''; }
+      }
+      const branch = branchUser && git.branchFor ? git.branchFor(branchUser) : (branchUser ? `feature/${branchUser}` : '');
+      const fin = state.read();
+      const done = {
+        ...(fin.items[us] || item),
+        status: 'success',
+        commit: head || null,
+        branch: branch || null,
+        prUrl: null,
+        mergeStatus: 'workflow',
+        mergeProvider: provider,
+        error: null,
+        finishedAt: now(),
+      };
+      fin.items[us] = done;
+      state.write(fin);
+      writeDoneMarker(docsDir, us, done);
+      return {
+        ok: true,
+        result: {
+          commit: done.commit, branch: done.branch, prUrl: null,
+          mergeStatus: 'workflow', delivery: 'workflow', ...sessionInfo,
+        },
+      };
+    }
+    // 提交前再拉取一次最新基准分支并自动合并，避免长任务期间远端有新提交导致冲突/落后
+    if (typeof git.syncBaseBeforeCommit === 'function') {
+      const synced = await git.syncBaseBeforeCommit(codeDir, { base });
+      if (synced && synced.error) {
+        const sessionInfo = discoveredSessionId
+          ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' }
+          : {};
+        return fail(synced.error, sessionInfo);
+      }
+    }
     const committed = await git.commitAll(codeDir, commitMessageFor(us));
     if (committed.error) return fail(committed.error);
     const user = branchUser || (git.getGitUserName ? await git.getGitUserName(codeDir) : '') || '';
@@ -186,17 +259,17 @@ export function createCodegenExecutor({
     const pushed = await git.pushToUserBranch(codeDir, prep.workBranch, user);
     if (pushed.error) return fail(pushed.error);
     const branch = pushed.target;
-    const autoPr = c.autoPr !== false;
-    const autoMerge = autoPr && c.autoMerge !== false;
-    let m = { ok: true, url: null, provider: null, merged: false };
-    if (autoPr) m = await merge({ codeDir, branch, us, base, autoMerge, logger });
-    let mergeStatus = autoPr ? null : 'skipped';
+    const autoMerge = c.autoMerge !== false;
+    const m = await merge({
+      codeDir, branch, us, base, autoMerge, logger,
+      ...(provider !== 'auto' ? { provider } : {}),
+    });
+    let mergeStatus = null;
     let statusOk = true;
-    if (autoPr) {
-      if (m.ok) mergeStatus = m.merged ? 'merged' : 'opened';
-      else if (autoMerge) statusOk = false;
-      else mergeStatus = 'opened';
-    }
+    if (m.ok) mergeStatus = m.merged ? 'merged' : 'opened';
+    else if (autoMerge) statusOk = false;
+    else if (m.url) mergeStatus = 'opened';
+    else statusOk = false;
 
     const fin = state.read();
     const done = {

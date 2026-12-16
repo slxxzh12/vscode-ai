@@ -13,7 +13,9 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { startTimer } = require("./build-timer");
 
+const timer = startTimer();
 const ROOT = path.resolve(__dirname, "..");
 const PKG = path.join(ROOT, "markdown-viewer");
 const DIST = path.join(PKG, "dist");
@@ -95,3 +97,4 @@ function run(script, env) {
 
 if (!mainFresh) run("build:main", { DEVFLOW_MDV_DTS: wantDts ? "1" : "0" });
 if (!standaloneFresh) run("build:standalone", { DEVFLOW_MDV_DTS: "0" });
+console.log("[build-mdv] total time: " + timer.format());

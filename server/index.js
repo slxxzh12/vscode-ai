@@ -1062,17 +1062,20 @@ function buildWorkspace({ paths, port }) {
       if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
     }
     const projectRoot = snap.task?.projectId ? (projects.listProjects().find((p) => p.id === snap.task.projectId)?.root || '') : '';
-    const cwd = String(snap.runDir || snap.task?.cwd || projectRoot || '');
+    const agentId = String(result.agentId || (regHit && regHit.agentId) || snap.task?.codegen?.agent || '').trim();
+    const agentObj = agentId ? (agentList().find((a) => a.id === agentId) || null) : null;
+    const cwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.cwd || projectRoot || '');
     if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
-    // 没有对应账本记录时先给一条 draft，再走统一的 restoreSessionById（重建、续接、日志与状态都复用同一套）。
+    // 没有对应账本记录时先给一个 draft，再走统一 restoreSessionById（重建、续接、日志与状态都复用同一套）。
     const id = `s_${crypto.randomBytes(4).toString('hex')}`;
     const draft = {
-      name: snap.task?.name || '',
+      name: snap.task?.name || (regHit && regHit.name) || '',
       projectId: snap.task?.projectId || null,
       cwd,
       kind: 'agent',
-      agentId: agent?.id || null,
-      agentCmd: agent?.cmd || 'opencode',
+      agentId: agentObj?.id || agentId || null,
+      agentCmd: agentObj?.cmd || String((regHit && regHit.agentCmd) || result.agentCmd || '') || 'opencode',
+      ...(regHit && regHit.env ? { env: regHit.env } : {}),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       state: 'running',

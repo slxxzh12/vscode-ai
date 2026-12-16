@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   sanitizeBranchUser, branchFor, getGitUserName, prepareUserBranch, commitAll, pushBranch, detectRemoteDefault,
-  prepareWorkOnBase, pushToUserBranch,
+  prepareWorkOnBase, pushToUserBranch, syncBaseBeforeCommit,
 } from '../pipeline/us-git.js';
 
 function git(cwd, args) {
@@ -63,6 +63,42 @@ test('us-git：提交并推送分支', async () => {
   assert.equal(p.ok, true);
   const branches = execFileSync('git', ['branch'], { cwd: bare, encoding: 'utf8' });
   assert.match(branches, /feature\/zhangsan/);
+});
+
+test('us-git：prepareWorkOnBase 在本地与远端分叉时自动合并最新 master', async () => {
+  const { root, bare, work } = tempRepo();
+  fs.writeFileSync(path.join(work, 'local.txt'), 'local');
+  git(work, ['add', '-A']);
+  git(work, ['commit', '-m', 'local leftover']);
+  const other = path.join(root, 'other');
+  execFileSync('git', ['clone', bare, other]);
+  git(other, ['config', 'user.email', 'dev@example.com']);
+  git(other, ['config', 'user.name', 'lisi']);
+  fs.writeFileSync(path.join(other, 'remote.txt'), 'remote');
+  git(other, ['add', '-A']);
+  git(other, ['commit', '-m', 'remote commit']);
+  git(other, ['push', 'origin', 'master']);
+  const r = await prepareWorkOnBase(work, { base: 'master' });
+  assert.equal(r.workBranch, 'master');
+  assert.equal(fs.existsSync(path.join(work, 'local.txt')), true);
+  assert.equal(fs.existsSync(path.join(work, 'remote.txt')), true);
+});
+
+test('us-git：syncBaseBeforeCommit 拉取最新并自动合并，保留未提交改动', async () => {
+  const { root, bare, work } = tempRepo();
+  const other = path.join(root, 'other');
+  execFileSync('git', ['clone', bare, other]);
+  git(other, ['config', 'user.email', 'dev@example.com']);
+  git(other, ['config', 'user.name', 'lisi']);
+  fs.writeFileSync(path.join(other, 'remote2.txt'), 'remote2');
+  git(other, ['add', '-A']);
+  git(other, ['commit', '-m', 'remote commit 2']);
+  git(other, ['push', 'origin', 'master']);
+  fs.writeFileSync(path.join(work, 'ai.txt'), 'ai');
+  const s = await syncBaseBeforeCommit(work, { base: 'master' });
+  assert.equal(s.ok, true);
+  assert.equal(fs.existsSync(path.join(work, 'remote2.txt')), true);
+  assert.equal(fs.readFileSync(path.join(work, 'ai.txt'), 'utf8'), 'ai');
 });
 
 test('us-git：在 master 上工作、不切用户分支，commit 后 push 到用户分支', async () => {
