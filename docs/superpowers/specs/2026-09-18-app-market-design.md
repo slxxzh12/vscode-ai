@@ -38,10 +38,10 @@
   `App.vue:588-592` 渲染 `<MobileView />`。
 - `web/src/components/MobileView.vue`：公告（`/api/notice`）、反馈、手机编程 hero + 卖点、git 说明、桌面/移动下载卡片（含二维码 `mobile/qr-mobile.svg`）、B 站教程链接，右栏 `MiniTools`。
 - 静态链接（`MobileView.vue` 顶部常量）：
-  - `DESKTOP_URL = https://gitee.com/slxxzh12/void-ai/releases`
-  - `MOBILE_URL = https://gitee.com/slxxzh12/void-ai-mobile/releases`
+  - `DESKTOP_URL = https://gitee.com/slxxzh12/vscode-ai/releases`
+  - `MOBILE_URL = https://gitee.com/slxxzh12/vscode-ai-mobile/releases`
   - `TUTORIAL_URL = https://space.bilibili.com/1933375113`
-  - `ISSUES_URL = https://gitee.com/slxxzh12/void-ai/issues`
+  - `ISSUES_URL = https://gitee.com/slxxzh12/vscode-ai/issues`
 - 扩展接口（`web/src/collaboration/useCollab.ts`）：
   - `listDownloads()` → `{ manifest: { files: [{ name, kind, size, updatedAt }] }, usage, group }`
   - `installDownload(name)` → `{ code }`（`code === 'ok'` 表示安装成功）

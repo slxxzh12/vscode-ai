@@ -33,7 +33,7 @@ import { createSessionLedger } from './session-ledger.js';
 import { restoreSessions, restoreSession, restoreAgentSession } from './session-restore.js';
 import { resolveAgentSessionInfo } from './agent-session-info.js';
 import { createAgentSessionRegistry } from './agent-session-registry.js';
-import { discoverAgentSessionId, isClaudeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
+import { discoverAgentSessionId, isClaudeAgent, isOpencodeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
 import { CollabStore } from './collaboration/store.js';
@@ -878,6 +878,7 @@ function buildWorkspace({ paths, port }) {
       ledger: sessionLedger, sessionManager, agents: agentList(), logger: log,
       id, name, draft, projectId: sessionProjects.read()[id] || null,
       isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
+      resolveInfo: resolveAgentSessionInfoForUrl,
     });
   }
   setInterval(() => sessionLedger.flushAll(), 10000).unref?.();
@@ -1066,7 +1067,17 @@ function buildWorkspace({ paths, port }) {
     const agentObj = agentId ? (agentList().find((a) => a.id === agentId) || null) : null;
     const cwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.cwd || projectRoot || '');
     if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
-    // 没有对应账本记录时先给一个 draft，再走统一 restoreSessionById（重建、续接、日志与状态都复用同一套）。
+    let sessionEnv = regHit && regHit.env ? regHit.env : null;
+    if (!sessionEnv && agentObj) {
+      try {
+        const info = await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId });
+        if (info && info.env) sessionEnv = info.env;
+      } catch { /* best-effort */ }
+    }
+    if (!sessionEnv && agentObj && isOpencodeAgent(agentObj)) {
+      sessionEnv = { XDG_DATA_HOME: path.join(paths.dir, 'opencode-data') };
+    }
+    // û�ж�Ӧ�˱���¼ʱ�ȸ�һ�� draft������ͳһ restoreSessionById���ؽ������ӡ���־��״̬������ͬһ�ף���
     const id = `s_${crypto.randomBytes(4).toString('hex')}`;
     const draft = {
       name: snap.task?.name || (regHit && regHit.name) || '',
@@ -1075,7 +1086,7 @@ function buildWorkspace({ paths, port }) {
       kind: 'agent',
       agentId: agentObj?.id || agentId || null,
       agentCmd: agentObj?.cmd || String((regHit && regHit.agentCmd) || result.agentCmd || '') || 'opencode',
-      ...(regHit && regHit.env ? { env: regHit.env } : {}),
+      ...(sessionEnv ? { env: sessionEnv } : {}),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       state: 'running',
@@ -1259,7 +1270,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1285,6 +1296,7 @@ function initWorkspace(paths, port) {
     logger: log,
     // 账本缺 agentSessionId 时现场补发现：尽量续回原对话，而不是重开新对话
     discover: (rec) => ws.discoverForRecord(rec),
+    resolveInfo: (q) => ws.resolveAgentSessionInfoForUrl(q),
   }).then((r) => {
     if (r.restored || r.skipped.length) log.info(`session restore: restored=${r.restored} skipped=${r.skipped.length}`);
   }).catch((e) => log.warn('session restore failed', (e && e.message) || e));

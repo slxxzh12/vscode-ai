@@ -55,14 +55,26 @@ export async function restoreRecord({
 // rec 可以是账本记录；draft 用于任务队列这类「账本里还没有对应会话」的场景。
 export async function restoreSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
-  isAgentSessionIdTaken = () => false, findOwner = null, discover = null,
+  isAgentSessionIdTaken = () => false, findOwner = null, discover = null, resolveInfo = null,
   id, name = '', projectId = null, draft = null, rec: providedRec = null,
 } = {}) {
   if (!id) return { ok: false, reason: 'bad-session' };
   const live = sessionManager.get(id);
   if (live && live.state === 'running') return { ok: true, session: live, redirected: false, resumed: true };
   const rows = ledger.read().sessions || [];
-  const rec = providedRec || rows.find((r) => r.id === id) || (draft ? { ...draft, id } : null);
+  let rec = providedRec || rows.find((r) => r.id === id) || (draft ? { ...draft, id } : null);
+  // 旧账本记录可能没有 env（历史 normalize 丢弃）；恢复 agent 会话时补上 agent 数据目录等环境，
+  // 否则新开 PTY 里 `nga/opencode --session` 会找不到会话。
+  if (rec && rec.kind === 'agent' && !rec.env && rec.agentSessionId && typeof resolveInfo === 'function') {
+    const agentObj = (agents || []).find((a) => a && a.id === rec.agentId) || null;
+    if (agentObj) {
+      try {
+        const info = await resolveInfo({ agent: agentObj, agentSessionId: rec.agentSessionId });
+        if (info && info.env) rec = { ...rec, env: info.env };
+        if (info && !rec.cwd && info.cwd) rec = { ...rec, cwd: info.cwd };
+      } catch { /* best-effort */ }
+    }
+  }
   if (!rec) {
     try {
       const session = await sessionManager.create({ id, name: name || id, projectId, kind: 'shell' });
@@ -147,7 +159,7 @@ export const MAX_AUTO_RESTORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // 启动时按账本重建会话：逐条 restoreRecord，单条失败不阻断其它。
 export async function restoreSessions({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
-  discover = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
+  discover = null, resolveInfo = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
   projectId = '', now = Date.now,
 } = {}) {
   const raw = ledger.read().sessions || [];
@@ -188,7 +200,7 @@ export async function restoreSessions({
     try {
       const r = await restoreSession({
         ledger, sessionManager, agents, logger, resumeDelayMs, exists,
-        isAgentSessionIdTaken, discover, id: rec.id, rec,
+        isAgentSessionIdTaken, discover, resolveInfo, id: rec.id, rec,
       });
       if (!r.ok) throw new Error(r.reason || 'restore-failed');
       result.restored += 1;

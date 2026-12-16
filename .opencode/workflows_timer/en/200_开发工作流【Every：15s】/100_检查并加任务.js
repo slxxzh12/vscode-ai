@@ -38,6 +38,38 @@
   function git(dir, a) {
     return execFileSync('git', ['-C', dir].concat(a), { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   }
+  // Force-sync the docs repo to the remote tip: never skip pull just because the local worktree is dirty or has unpushed commits.
+  // 1) fetch; 2) stash local/untracked changes (kept, not lost); 3) back up unpushed commits to a backup branch; 4) force-align to FETCH_HEAD.
+  function safeRef(s) { return String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-'); }
+  function pullLatest(dir, branch) {
+    try {
+      git(dir, ['fetch', 'origin', branch]);
+    } catch (e) {
+      return false;
+    }
+    try {
+      var dirty = !!git(dir, ['status', '--porcelain']);
+      if (dirty) {
+        try { git(dir, ['stash', 'push', '-u', '-m', 'devflow-auto-pull ' + new Date().toISOString()]); } catch (e) { /* continue; force-align below */ }
+      }
+      var head = git(dir, ['rev-parse', 'HEAD']);
+      var fetched = git(dir, ['rev-parse', 'FETCH_HEAD']);
+      if (head && fetched && head !== fetched) {
+        var isAncestor = false;
+        try { git(dir, ['merge-base', '--is-ancestor', head, fetched]); isAncestor = true; } catch (e) { isAncestor = false; }
+        if (!isAncestor) {
+          try { git(dir, ['branch', '-f', 'backup/auto-pull-' + safeRef(branch) + '-' + Date.now(), head]); } catch (e) { /* ignore */ }
+        }
+      }
+      git(dir, ['checkout', '-f', '-B', branch, fetched]);
+      git(dir, ['reset', '--hard', fetched]);
+      return true;
+    } catch (e) {
+      try { git(dir, ['rebase', '--abort']); } catch (e2) { /* ignore */ }
+      try { git(dir, ['merge', '--abort']); } catch (e2) { /* ignore */ }
+      return false;
+    }
+  }
   function localYmd(d) {
     d = d || new Date();
     var p = function (n) { return String(n).padStart(2, '0'); };
@@ -90,16 +122,30 @@
       });
     } catch (e) { return false; }
   }
+  var MAX_AUTO_ATTEMPTS = 3;
+  var AUTO_RETRY_COOLDOWN_MS = 60 * 1000;
+  function isAutoRetryableFailure(it, now) {
+    if (!it || it.status !== 'failed') return false;
+    if (it.gateBlocked === true) return false;
+    if (/^doc-gate:/i.test(String(it.error || ''))) return false;
+    if ((Number(it.attempts) || 0) >= MAX_AUTO_ATTEMPTS) return false;
+    var last = Number(it.finishedAt || it.lastRunAt || 0);
+    if (last && now - last < AUTO_RETRY_COOLDOWN_MS) return false;
+    return true;
+  }
   function scanTargets(docsDir, startRaw, items) {
     var start = startDigits(startRaw) || startDigits(localYmd());
     if (!start) return [];
+    var now = Date.now();
     var out = [];
     listUsDirs(docsDir).forEach(function (us) {
       var date = parseUsDate(us);
       if (!date || date < start) return;
       if (hasDoneSuccess(path.join(docsDir, us))) return;
-      var st = items && items[us] ? items[us].status : '';
-      if (st === 'pending' || st === 'running' || st === 'failed') return;
+      var it = items && items[us] ? items[us] : null;
+      var st = it ? it.status : '';
+      if (st === 'pending' || st === 'running') return;
+      if (st === 'failed' && !isAutoRetryableFailure(it, now)) return;
       out.push(us);
     });
     return out;
@@ -128,19 +174,7 @@
       var docsDir = String(p.solutionDir || '').trim();
       if (!docsDir) return null;
       var branch = String(cfg.baseBranch || 'master').trim() || 'master';
-      if (doPull) {
-        try { git(docsDir, ['checkout', branch]); } catch (e) { /* ignore */ }
-        try { git(docsDir, ['fetch', 'origin', branch]); } catch (e) { /* ignore */ }
-        try {
-          var clean = !git(docsDir, ['status', '--porcelain']);
-          if (clean) {
-            try { git(docsDir, ['rebase', 'origin/' + branch]); }
-            catch (e) { try { git(docsDir, ['rebase', '--abort']); } catch (e2) { /* ignore */ } }
-          } else {
-            try { git(docsDir, ['pull', '--ff-only', 'origin', branch]); } catch (e) { /* ignore */ }
-          }
-        } catch (e) { /* ignore */ }
-      }
+      if (doPull) pullLatest(docsDir, branch);
       var startRaw = String(cfg.detectStartDate || '').trim() || localYmd();
       return getState(p.id).then(function (st) {
         var targets = scanTargets(docsDir, startRaw, (st && st.items) || {});

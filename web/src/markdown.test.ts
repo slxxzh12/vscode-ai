@@ -136,12 +136,29 @@ describe('renderMarkdown', () => {
     expect(h).toContain('language-js');
   });
 
-  it('未知语言与无语言代码块 → 纯文本转义输出', () => {
+  it('带高亮/无语言代码块在 sourcePos 模式下也保留源码偏移', () => {
+    const h = renderMarkdown('```sql\nSELECT 1;\n```', { ...P, sourcePos: true });
+    expect(h).toMatch(/<pre[^>]*data-src-from="\d+"/);
+    const h2 = renderMarkdown('```\nconst a = 1\n```', { ...P, sourcePos: true });
+    expect(h2).toMatch(/<pre[^>]*data-src-from="\d+"/);
+  });
+
+  it('未知语言与无语言代码块 → 自动识别并高亮，内容始终转义', () => {
     const h = renderMarkdown('```unknownlang\n<b>x</b>\n```', P);
+    expect(h).toContain('class="hljs');
     expect(h).not.toContain('<b>x</b>');
-    expect(h).toContain('&lt;b&gt;x&lt;/b&gt;');
     const h2 = renderMarkdown('```\n<b>y</b>\n```', P);
-    expect(h2).toContain('&lt;b&gt;y&lt;/b&gt;');
+    expect(h2).toContain('class="hljs');
+    expect(h2).not.toContain('<b>y</b>');
+  });
+
+  it('无语言 SQL / YAML 代码块也能自动识别并高亮', () => {
+    const sql = renderMarkdown('```\nSELECT id FROM users WHERE id = 1;\n```', P);
+    expect(sql).toContain('class="hljs');
+    expect(sql).toContain('hljs-keyword');
+    const yaml = renderMarkdown('```\nname: demo\nenabled: true\n```', P);
+    expect(yaml).toContain('class="hljs');
+    expect(yaml).toContain('hljs-attr');
   });
 
   it('html:false → 原始 HTML/脚本被转义', () => {
@@ -156,7 +173,8 @@ describe('renderMarkdown', () => {
     const a = renderMarkdown('![logo](../assets/logo.png)', { projectId: 'p', fileDir: 'docs' });
     expect(a).toContain('/api/raw?project=p&amp;path=assets%2Flogo.png');
     expect(a).toContain('alt="logo"');
-    expect(a).not.toContain('../assets');
+    expect(a).toContain('data-md-src="../assets/logo.png"');
+    expect(a).not.toContain('<img src="../assets');
     const b = renderMarkdown('![x](imgs/a.png)', { projectId: 'p', fileDir: 'docs/sub' });
     expect(b).toContain('path=docs%2Fsub%2Fimgs%2Fa.png');
     const c = renderMarkdown('![pic](<./my pic.png>)', { projectId: 'p', fileDir: 'docs/文档 区' });

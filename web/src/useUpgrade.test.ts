@@ -49,8 +49,8 @@ describe('useUpgrade', () => {
 
   it('打开升级入口用 releases 页面，不固定到某个版本的下载地址', async () => {
     const { upgradeOpenTarget } = await fresh();
-    const url = 'https://gitee.com/slxxzh12/void-ai/releases';
-    const downloadUrl = 'https://gitee.com/slxxzh12/void-ai/releases/download/v20260101/x.zip';
+    const url = 'https://gitee.com/slxxzh12/vscode-ai/releases';
+    const downloadUrl = 'https://gitee.com/slxxzh12/vscode-ai/releases/download/v20260101/x.zip';
     expect(upgradeOpenTarget({ url, downloadUrl })).toBe(url);
     expect(upgradeOpenTarget(null)).toBe('');
   });

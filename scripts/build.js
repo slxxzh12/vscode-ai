@@ -276,29 +276,64 @@ fs.writeFileSync(path.join(APP, "start.bat"), bat);
 // stop.bat 自带停止逻辑：优先按 data/runtime-pid.txt 的 PID 直接强杀，再按端口查 PID 兜底
 fs.writeFileSync(path.join(APP, "stop.bat"), makeStopBat());
 
-const usage = [
-  "void-ai（绿色免安装版 / windows-" + WIN_ARCH + "）",
-  "版本 / Version：" + VERSION,
+const readmeEn = [
+  "[English](README.md) | [Chinese (Simplified)](README.zh-CN.md)",
   "",
-  "启动：双击 start.bat（默认后台隐藏运行，无黑色控制台；可在设置面板取消隐藏，直接显示 Node.js 服务控制台）",
-  "桌面图标：首次运行会在桌面创建「Void」快捷方式，之后双击桌面图标即可拉起服务",
-  "停止：双击 stop.bat（按 data\\runtime-pid.txt 的 PID 直接强杀服务进程，端口占用时按端口查 PID 兜底）",
+  "# void-ai (Portable / Windows-" + WIN_ARCH + ")",
   "",
-  "端口：默认 " + CFG_PORT + "；被占用时弹窗询问：结束占用进程并重启 / 更换端口",
-  "端口文件：data\\port.txt（单行端口号；改端口写这里，重启生效）",
-  "改端口：设置面板保存后点「重启后端」；或双击 stop.bat 后重新双击 start.bat",
-  "数据目录：%USERPROFILE%\\.local\\share\\void\\ports\\<端口>\\（换端口 = 换一份数据）",
-  "Agent/工作流配置：编辑 <数据目录>\\ports\\<端口>\\downloads\\devflow.xml 后重启",
+  "Version: " + VERSION,
   "",
-  "Node 运行时版本：" + nodeVer,
+  "## Start / Stop",
+  "- Start: double-click `start.bat`. The server runs hidden in the background by default (no console window). You can disable hiding in Settings -> Startup to show the Node.js server console.",
+  "- Desktop shortcut: the first run creates a \"Void\" shortcut on the desktop; double-click it to start the service later.",
+  "- Stop: double-click `stop.bat` (terminates the server by the PID in `data\\runtime-pid.txt`, falling back to the listening port).",
   "",
-  "自定义端口/主机：",
+  "## Port and data",
+  "- Port: default `" + CFG_PORT + "`. If it is in use, a dialog asks whether to stop the occupying process and restart or switch to another port.",
+  "- Port file: `data\\port.txt` (a single port number; edit it and restart to apply).",
+  "- Change port: save in the Settings panel and click \"Restart backend\", or run `stop.bat` and then `start.bat` again.",
+  "- Data directory: `%USERPROFILE%\\.local\\share\\void\\ports\\<port>\\` (each port has its own data).",
+  "- Agent / workflow config: edit `<data dir>\\ports\\<port>\\downloads\\devflow.xml` and restart.",
+  "",
+  "## Runtime",
+  "- Node.js runtime: " + nodeVer,
+  "",
+  "## Custom port / host",
+  "  set DEVFLOW_PORT=8080",
+  "  set DEVFLOW_HOST=0.0.0.0   (Warning: the service has no authentication; do not expose it to the public internet)",
+  "  runtime\\node.exe server\\index.js",
+  "",
+].join("\r\n");
+const readmeZh = [
+  "[English](README.md) | [简体中文](README.zh-CN.md)",
+  "",
+  "# void-ai（绿色免安装版 / windows-" + WIN_ARCH + "）",
+  "",
+  "版本：" + VERSION,
+  "",
+  "## 启动 / 停止",
+  "- 启动：双击 start.bat（默认后台隐藏运行，无黑色控制台；可在设置面板取消隐藏，直接显示 Node.js 服务控制台）",
+  "- 桌面图标：首次运行会在桌面创建「Void」快捷方式，之后双击桌面图标即可拉起服务",
+  "- 停止：双击 stop.bat（按 data\\runtime-pid.txt 的 PID 直接强杀服务进程，端口占用时按端口查 PID 兜底）",
+  "",
+  "## 端口与数据",
+  "- 端口：默认 " + CFG_PORT + "；被占用时弹窗询问：结束占用进程并重启 / 更换端口",
+  "- 端口文件：data\\port.txt（单行端口号；改端口写这里，重启生效）",
+  "- 改端口：设置面板保存后点「重启后端」；或双击 stop.bat 后重新双击 start.bat",
+  "- 数据目录：%USERPROFILE%\\.local\\share\\void\\ports\\<端口>\\（换端口 = 换一份数据）",
+  "- Agent/工作流配置：编辑 <数据目录>\\ports\\<端口>\\downloads\\devflow.xml 后重启",
+  "",
+  "## 运行时",
+  "- Node 运行时版本：" + nodeVer,
+  "",
+  "## 自定义端口/主机",
   "  set DEVFLOW_PORT=8080",
   "  set DEVFLOW_HOST=0.0.0.0   (小心：服务无认证，公网请勿裸奔)",
   "  runtime\\node.exe server\\index.js",
   "",
 ].join("\r\n");
-fs.writeFileSync(path.join(APP, "使用说明.txt"), usage);
+fs.writeFileSync(path.join(APP, "README.md"), readmeEn, "utf8");
+fs.writeFileSync(path.join(APP, "README.zh-CN.md"), readmeZh, "utf8");
 
 console.log("[build] 4/5 verify output");
 // 运行时敏感文件不得进入安装包：协作身份/群数据（含 Ed25519 私钥）与环境/数据目录。
@@ -329,12 +364,18 @@ const entries = [
   ["start", "start.bat"],
   ["stop", "stop.bat"],
   ["void", "bin/void.cmd"],
+  ["readme", "README.md"],
+  ["readme-zh", "README.zh-CN.md"],
 ];
 for (const [label, rel] of entries) {
   const p = path.join(APP, rel);
   check(fs.existsSync(p), "missing " + rel);
   console.log("[build]   ok " + label + "  (" + rel + ")");
 }
+check(
+  !/[\u4e00-\u9fff]/.test(fs.readFileSync(path.join(APP, "README.md"), "utf8")),
+  "README.md must not contain Chinese characters",
+);
 // 项目级技能/工作流/agents：源仓有 .opencode/{skills,workflows,agents} 时必须打进包，否则首次启动检测不到
 for (const [sub, label] of [["skills", "skills"], ["workflows", "workflows"], ["agents", "agents"]]) {
   if (fs.existsSync(path.join(ROOT, ".opencode", sub))) {

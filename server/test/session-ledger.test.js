@@ -34,6 +34,15 @@ test('normalizeLedger 强制 kind 白名单与数值兜底（workflow 保留，�
   assert.equal(out.sessions.find((s) => s.id === 's2').kind, 'shell');
 });
 
+test('normalizeLedger 保留 env 并过滤非法项', () => {
+  const out = normalizeLedger({ sessions: [
+    entry('s1', { env: { XDG_DATA_HOME: 'C:/port/opencode-data', 1: 'x', empty: '', bad: 2 } }),
+  ] });
+  assert.deepEqual(out.sessions[0].env, { XDG_DATA_HOME: 'C:/port/opencode-data' });
+  const none = normalizeLedger({ sessions: [entry('s2', { env: 'nope' })] });
+  assert.equal('env' in none.sessions[0], false);
+});
+
 test('normalizeLedger 上限 MAX_SESSIONS', () => {
   const many = Array.from({ length: MAX_SESSIONS + 5 }, (_, i) => entry(`s${i}`, { updatedAt: i }));
   assert.equal(normalizeLedger({ sessions: many }).sessions.length, MAX_SESSIONS);

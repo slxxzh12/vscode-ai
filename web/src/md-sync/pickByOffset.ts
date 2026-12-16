@@ -57,7 +57,7 @@ export function pickNearestByOffset(rootEl: ParentNode, offset: number): HTMLEle
   return after || last;
 }
 
-function rangeIntersectsNode(range: Range, node: Node): boolean {
+export function rangeIntersectsNode(range: Range, node: Node): boolean {
   try {
     if (typeof range.intersectsNode === 'function') return range.intersectsNode(node);
   } catch { /* fall through */ }

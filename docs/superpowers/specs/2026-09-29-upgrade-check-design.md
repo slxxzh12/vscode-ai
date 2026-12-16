@@ -9,8 +9,8 @@
 ## 2. 范围
 
 数据源：Gitee Releases API
-`https://gitee.com/api/v5/repos/slxxzh12/void-ai/releases/latest` → `tag_name`（形如 `v20260929`）。
-下载页：`https://gitee.com/slxxzh12/void-ai/releases`。
+`https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases/latest` → `tag_name`（形如 `v20260929`）。
+下载页：`https://gitee.com/slxxzh12/vscode-ai/releases`。
 
 改动：
 

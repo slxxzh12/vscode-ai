@@ -271,6 +271,22 @@ test('restoreAgentSession：按 agent+外部会话 ID 查信息并续接恢复�
   assert.equal(instances[0].pty.writes.includes('nga --session ses_ext1\r'), true);
 });
 
+test('restoreSession：旧账本记录缺 env 时从 resolveInfo 补齐（避免 nga --session 找不到会话）', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async (opts) => makeFakePtyFactory(instances)(opts) });
+  const legacy = rec('s_legacy', { agentSessionId: 'ses_old', agentId: 'nga', agentCmd: 'nga' });
+  delete legacy.env;
+  const ledger = makeLedger([legacy]);
+  const out = await restoreSession({
+    ledger, sessionManager: sm,
+    agents: [{ id: 'nga', cmd: 'nga', resume: 'opencode' }],
+    resolveInfo: async () => ({ cwd: process.cwd(), name: '旧会话', env: { XDG_DATA_HOME: 'C:/port/opencode-data' } }),
+    resumeDelayMs: 0, exists: () => true, id: 's_legacy',
+  });
+  assert.equal(out.ok, true);
+  assert.deepEqual(instances[0].env, { XDG_DATA_HOME: 'C:/port/opencode-data' });
+});
+
 test('restoreAgentSession：agent 不存在 / cwd 缺失返回明确 reason', async () => {
   const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory([])({ cwd: process.cwd() }) });
   const ledger = { read: () => ({ sessions: [] }), readLog: () => null, upsert: () => {} };

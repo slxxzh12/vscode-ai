@@ -66,8 +66,25 @@ export function listSolutionDirs(solutionDir) {
   return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));
 }
 
+// 执行失败自动重试上限（entries 的 attempts 含首次执行）与冷却时间，避免每 15s 无限重试。
+export const MAX_AUTO_ATTEMPTS = 3;
+export const AUTO_RETRY_COOLDOWN_MS = 60 * 1000;
+
+// failed 项是否允许自动重试：达到尝试上限 / 门禁阻塞 / 短冷却期内不再自动重试（仍需手动点重试）。
+export function isAutoRetryableFailure(item, now = Date.now()) {
+  if (!item || item.status !== 'failed') return false;
+  if (item.gateBlocked === true) return false;
+  const err = String(item.error || '');
+  if (/^doc-gate:/i.test(err)) return false;
+  const attempts = Number(item.attempts) || 0;
+  if (attempts >= MAX_AUTO_ATTEMPTS) return false;
+  const last = Number(item.finishedAt || item.lastRunAt || 0);
+  if (last && now - last < AUTO_RETRY_COOLDOWN_MS) return false;
+  return true;
+}
+
 // 按检测开始时间与完成/执行状态筛选需要入队的方案
-export function selectScanTargets({ solutionDir, startDate, stateItems = {} } = {}) {
+export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now = Date.now() } = {}) {
   const start = startDateDigits(startDate);
   if (!start || !solutionDir) return [];
   const out = [];
@@ -75,8 +92,10 @@ export function selectScanTargets({ solutionDir, startDate, stateItems = {} } = 
     const date = parseUsDate(us);
     if (!date || date < start) continue;
     if (hasDoneSuccess(path.join(solutionDir, us))) continue;
-    const status = stateItems?.[us]?.status;
-    if (status === 'pending' || status === 'running' || status === 'failed') continue;
+    const item = stateItems?.[us];
+    const status = item?.status;
+    if (status === 'pending' || status === 'running') continue;
+    if (status === 'failed' && !isAutoRetryableFailure(item, now)) continue;
     out.push(us);
   }
   return out;

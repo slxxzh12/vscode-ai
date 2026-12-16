@@ -53,6 +53,7 @@ import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
+import type { RecentSession } from '../recentSessions';
 import { pendingStartAgent, clearPendingStartAgent, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
@@ -69,7 +70,9 @@ const props = defineProps<{
   locateCaseSensitive?: boolean;
   visibleSessionIds?: string[] | null;   // 非 null 时只自动建这些会话的页签（刷新恢复最近 N 个）
   projectFolderName?: string;            // 当前项目文件夹名：新建 Agent 时的默认会话名
+  recentSessions?: RecentSession[];      // 欢迎页右侧「最近会话」
 }>();
+const emit = defineEmits<{ (e: 'open-session', session: RecentSession): void; (e: 'open-all-sessions'): void }>();
 const { theme, isDark } = useTheme();
 
 const hostRef = ref<HTMLDivElement | null>(null);
@@ -88,6 +91,8 @@ let autoTried = false;
 const hasSelection = ref(false);
 const copiedSel = ref(false);
 let copySelTimer: ReturnType<typeof setTimeout> | null = null;
+let hostEl: HTMLDivElement | null = null;
+let selPressCleanup: (() => void) | null = null;
 
 const activeFile = computed(() => (props.center.active.value?.kind === 'file' ? props.center.active.value : null));
 const activeTool = computed(() => (props.center.active.value?.kind === 'tool' ? props.center.active.value : null));
@@ -342,8 +347,8 @@ let agentLaunching = false;         // 启动命令注入中，避免重复注�
 let agentGen = 0;                   // 启动代际：切换项目重建会话后，作废旧会话遗留的延时注入
 const agentAtStart = ref('opencode');   // 启动固定会话时所用的 agent id
 // 关于页只给发布目录，不指向具体版本的压缩包
-const RELEASES_URL = 'https://gitee.com/slxxzh12/void-ai/releases';
-const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/void-ai-mobile/releases';
+const RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
+const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/releases';
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
 const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
@@ -861,8 +866,11 @@ watch(() => props.projectId, (nid, oid) => {
   }
   // 切换项目目录：不自动重启/重建固定 Agent 会话（由用户手动开启）
 });
-// —— 空白首页：无页签时显示欢迎页（不再自动强开 Agent）——
-const showWelcome = computed(() => props.center.visibleTabs.value.length === 0);
+// —— 固定首页页签：左侧第一个页签不可关闭，激活它（无活动页签）时显示欢迎页 ——
+const showWelcome = computed(() => !props.center.active.value);
+function onHomeTabClick() {
+  props.center.setActive(null);
+}
 function onWelcomeNewAgent() {
   if (!props.projectId) { window.dispatchEvent(new CustomEvent('df-add-folder')); return; }
   openNewAgent();   // 显式「新建 Agent」：弹框输入会话名（默认当前文件夹名），不复用已有会话
@@ -1439,11 +1447,14 @@ function init() {
   if (!hostRef.value || term) return;
   term = new Terminal({
     cursorBlink: true, fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
+    macOptionClickForcesSelection: true,
     theme: termTheme(isDark.value),
   });
   fit = new FitAddon();
   term.loadAddon(fit);
   term.open(hostRef.value);
+  hostEl = hostRef.value;
+  hostEl.addEventListener('mousedown', onHostMouseDownCapture, true);
   fit.fit();
   // 优先 WebGL 渲染器（DOM 渲染器在大块重画/改尺寸后会残留旧行）；不可用或上下文丢失时退回 DOM。
   try {
@@ -1625,6 +1636,63 @@ function termTheme(dark: boolean) {
 }
 watch(isDark, (d) => { if (term) { term.options.theme = termTheme(d); requestAnimationFrame(() => onResize()); } });
 
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+
+function replayMouseEvent(type: 'mousedown' | 'mouseup', src: MouseEvent, target: HTMLElement, forceSelect: boolean, buttons: number) {
+  target.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, view: window,
+    clientX: src.clientX, clientY: src.clientY,
+    screenX: src.screenX, screenY: src.screenY,
+    button: src.button, buttons, detail: src.detail,
+    shiftKey: forceSelect && !IS_MAC,
+    altKey: forceSelect && IS_MAC,
+    ctrlKey: src.ctrlKey, metaKey: src.metaKey,
+  }));
+}
+
+function onHostMouseDownCapture(e: MouseEvent) {
+  if (!e.isTrusted || e.button !== 0) return;
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!term?.element || !term.element.contains(e.target as Node)) return;
+  if (!term.element.classList.contains('enable-mouse-events')) return;
+  const xtermEl = term.element;
+  const down = e;
+  const startX = e.clientX;
+  const startY = e.clientY;
+  let selecting = false;
+  e.preventDefault();
+  e.stopPropagation();
+  term.focus();
+  selPressCleanup?.();
+  const cleanup = () => {
+    window.removeEventListener('mousemove', move, true);
+    window.removeEventListener('mouseup', up, true);
+    window.removeEventListener('blur', cleanup);
+    if (selPressCleanup === cleanup) selPressCleanup = null;
+  };
+  const move = (ev: MouseEvent) => {
+    if (ev.buttons === 0) { cleanup(); return; }
+    if (selecting || ev.buttons !== 1) return;
+    if (Math.abs(ev.clientX - startX) <= 4 && Math.abs(ev.clientY - startY) <= 4) return;
+    selecting = true;
+    replayMouseEvent('mousedown', down, xtermEl, true, 1);
+  };
+  const up = (ev: MouseEvent) => {
+    cleanup();
+    if (selecting) return;
+    replayMouseEvent('mousedown', down, xtermEl, false, 1);
+    replayMouseEvent('mouseup', ev, xtermEl, false, 0);
+  };
+  if (down.detail >= 2) {
+    selecting = true;
+    replayMouseEvent('mousedown', down, xtermEl, true, 1);
+  }
+  selPressCleanup = cleanup;
+  window.addEventListener('mousemove', move, true);
+  window.addEventListener('mouseup', up, true);
+  window.addEventListener('blur', cleanup);
+}
+
 async function copySel() {
   const ok = await copyText(term?.getSelection() ?? '');
   if (!ok) return;
@@ -1726,6 +1794,10 @@ onBeforeUnmount(() => {
   for (const u of wfUnsubs) u();
   unsubList?.();
   unsubCfg?.();
+  selPressCleanup?.();
+  selPressCleanup = null;
+  hostEl?.removeEventListener('mousedown', onHostMouseDownCapture, true);
+  hostEl = null;
   selSub?.dispose();
   selSub = null;
   dataSub?.dispose();
@@ -1941,7 +2013,7 @@ onBeforeUnmount(() => {
             <div class="setsec">
               <div class="settitle">{{ $t('term.about.license') }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.download_url') }}</span><a class="aboutv link" :href="RELEASES_URL" target="_blank" rel="noopener">{{ RELEASES_URL }}</a></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.feedback') }}</span><a class="aboutv link" href="https://gitee.com/slxxzh12/void-ai/issues" target="_blank" rel="noopener">https://gitee.com/slxxzh12/void-ai/issues</a></div>
+              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.feedback') }}</span><a class="aboutv link" href="https://gitee.com/slxxzh12/vscode-ai/issues" target="_blank" rel="noopener">https://gitee.com/slxxzh12/vscode-ai/issues</a></div>
               <pre class="license">{{ $t('term.about.mit') }}</pre>
               <div class="licnote">{{ $t('term.about.note') }}</div>
             </div>
@@ -1972,6 +2044,10 @@ onBeforeUnmount(() => {
       :name="dialogName" :description="dialogDesc" :placeholder="dialogPlaceholder"
       @confirm="onTabDialogConfirm" @cancel="onTabDialogCancel" />
     <div class="tabstrip">
+      <div class="tab home" :class="{ active: !center.activeId.value }" :title="$t('welcome.home_tab')" @click="onHomeTabClick">
+        <span class="file-ic">⌂</span>
+        <span class="nm">{{ $t('welcome.home_tab') }}</span>
+      </div>
       <div v-for="t in center.visibleTabs.value" :key="t.id" class="tab"
         :class="{ active: center.activeId.value === t.id }" @click="onTabClick(t.id)"
         @dblclick="t.kind === 'session' && openTabDialog(t.id)">
@@ -1985,7 +2061,9 @@ onBeforeUnmount(() => {
       <span v-if="terminal.state.status === 'reconnecting'" class="net">{{ $t('app.reconnecting') }}</span>
     </div>
 
-    <WelcomeView v-if="showWelcome" @new-agent="onWelcomeNewAgent" @add-directory="onWelcomeAddDirectory" @open-tool="onWelcomeOpenTool" />
+    <div v-if="showWelcome" class="welcome-layer">
+      <WelcomeView :sessions="recentSessions || []" @new-agent="onWelcomeNewAgent" @add-directory="onWelcomeAddDirectory" @open-tool="onWelcomeOpenTool" @open-session="emit('open-session', $event)" @open-all-sessions="emit('open-all-sessions')" />
+    </div>
 
     <div v-show="isSessionView" class="term-wrap">
       <div class="term-layer" ref="hostRef" />
@@ -2383,6 +2461,7 @@ onBeforeUnmount(() => {
 .newname-err { margin-top: 6px; color: var(--err); font-size: 11px; }
 .ni-label { font-size: 13px; font-weight: 600; }
 .ni-cmd { color: var(--tx6); font-family: Consolas, monospace; font-size: 11px; }
+.welcome-layer { position: absolute; inset: 32px 0 0 0; z-index: 4; }
 .tabstrip { display: flex; align-items: center; gap: 2px; background: var(--bg2); border-bottom: 1px solid var(--bd); padding: 0 8px; height: 32px; overflow-x: auto; flex: none; }
 .tab { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: none; color: var(--tx2); padding: 0 10px; height: 100%; cursor: pointer; border-right: 1px solid var(--bd); flex: none; max-width: 220px; }
 .tab.active { background: color-mix(in srgb, var(--ac) 22%, var(--bg1)); color: var(--tx1); }

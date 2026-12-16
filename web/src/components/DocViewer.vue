@@ -17,6 +17,9 @@ import { enhanceMarkdown, disposeMarkdown } from '../markdown-enhance';
 import { useDocSync } from '../md-sync/useDocSync';
 import { readScrollState, saveScrollState } from '../md-sync/scrollMemory';
 import { readEditorHistory, saveEditorHistory } from '../md-sync/editorHistory';
+import { editableBlockFromSelection } from '../md-sync/inlineSourceMap';
+import { createInlineEditHistory } from '../md-sync/inlineEditHistory';
+import { serializeEditableBlock } from '../md-sync/inlinePageEdit';
 import { makeReadAsset } from '../markdownAssets';
 import { splitMarkdownDeck, maskFrontmatter, type MarkdownSlide } from '../markdownSlides';
 import { buildCoverHtml } from '@devflow/shared/markdown-cover';
@@ -45,6 +48,10 @@ const emit = defineEmits<{ (e: 'open-link', rel: string): void }>();
 
 // Markdown 里的相对链接交给上层（项目/本地目录）在应用内打开，而不是跳到 /api/raw 或 404
 function onMdBodyClick(ev: MouseEvent) {
+  if (inlineEdit) {
+    if ((ev.target as HTMLElement | null)?.closest?.('a[href], a[data-md-link]')) ev.preventDefault();
+    return;
+  }
   if (!props.interceptLinks) return;
   if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   const a = (ev.target as HTMLElement | null)?.closest?.('a[data-md-link]') as HTMLAnchorElement | null;
@@ -225,6 +232,175 @@ const docSync = useDocSync({
   active: () => viewMode.value === 'split',
   autoScroll: syncAutoScroll,
 });
+
+// —— Markdown 预览原地编辑：选中文字后所在块直接可编辑（不弹浮层） ——
+interface InlineBlockEdit {
+  el: HTMLElement;
+  from: number;
+  to: number;
+  source: string;
+  originalHtml: string;
+  onBlur: () => void;
+}
+let inlineEdit: InlineBlockEdit | null = null;
+const inlineHistory = createInlineEditHistory();
+let inlineEditSuppressBlur = false;
+
+function finishInlineEdit(commit: boolean) {
+  const cur = inlineEdit;
+  if (!cur) return;
+  inlineEdit = null;
+  inlineEditSuppressBlur = true;
+  const el = cur.el;
+  el.removeEventListener('blur', cur.onBlur);
+  el.removeAttribute('contenteditable');
+  el.removeAttribute('spellcheck');
+  el.classList.remove('md-inline-edit-active');
+  let next: string | null = null;
+  let htmlChanged = false;
+  if (commit) {
+    htmlChanged = el.innerHTML !== cur.originalHtml;
+    if (htmlChanged) next = serializeEditableBlock(el, cur.source);
+  } else {
+    el.innerHTML = cur.originalHtml;
+  }
+  inlineEditSuppressBlur = false;
+  if (commit && htmlChanged) {
+    if (next !== null && next !== cur.source) replaceSourceRange(cur.from, cur.to, next, true);
+    else void rerenderPreviewPreservingScroll();
+  }
+}
+
+function commitInlineEdit() {
+  finishInlineEdit(true);
+}
+
+function cancelInlineEdit() {
+  finishInlineEdit(false);
+}
+
+function startInlineEditForSelection() {
+  if (disposed || inlineEdit) return;
+  if (viewMode.value !== 'preview' || !isMd.value || status.value !== 'ok' || isBinary.value || pptOpen.value || mdErr.value) return;
+  const root = mdBodyRef.value;
+  if (!root) return;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const block = editableBlockFromSelection(root, raw.value, sel);
+  if (!block) return;
+  const { element, from, to, source } = block;
+  const saved = sel.getRangeAt(0).cloneRange();
+  const originalHtml = element.innerHTML;
+  const onBlur = () => {
+    if (inlineEditSuppressBlur) return;
+    if (inlineEdit && inlineEdit.el === element) finishInlineEdit(true);
+  };
+  element.setAttribute('contenteditable', 'true');
+  element.setAttribute('spellcheck', 'false');
+  element.classList.add('md-inline-edit-active');
+  inlineEdit = { el: element, from, to, source, originalHtml, onBlur };
+  element.addEventListener('blur', onBlur);
+  try { element.focus({ preventScroll: true }); } catch { element.focus(); }
+  const cur = window.getSelection();
+  if (cur) {
+    try { cur.removeAllRanges(); cur.addRange(saved); } catch { /* ignore */ }
+  }
+}
+
+function onMdPreviewMouseUp(ev: MouseEvent) {
+  if (inlineEdit) return;
+  const target = ev.target as HTMLElement | null;
+  if (target?.closest('a[href], a[data-md-link], button, input, select, textarea')) return;
+  startInlineEditForSelection();
+}
+
+function onMdPreviewKeyUp(e: KeyboardEvent) {
+  if (!e.shiftKey && !e.key.startsWith('Arrow')) return;
+  if (inlineEdit) return;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+  startInlineEditForSelection();
+}
+
+function onMdPreviewKeyDown(e: KeyboardEvent) {
+  const cur = inlineEdit;
+  if (!cur) return;
+  const target = e.target as Node | null;
+  if (!target || !cur.el.contains(target)) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    cancelInlineEdit();
+    return;
+  }
+  if (e.key === 'Enter') {
+    const tag = cur.el.tagName.toUpperCase();
+    const inTable = tag === 'TD' || tag === 'TH' || !!cur.el.closest('td, th, .el-table, table');
+    if (e.shiftKey && !inTable && !/^H[1-6]$/.test(tag)) {
+      e.preventDefault();
+      try { document.execCommand('insertLineBreak'); } catch { /* ignore */ }
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    commitInlineEdit();
+  }
+}
+
+async function rerenderPreviewPreservingScroll() {
+  const scroller = mdScrollRef.value;
+  const top = scroller ? scroller.scrollTop : 0;
+  await applyPreview();
+  await nextTick();
+  if (!disposed && mdScrollRef.value) mdScrollRef.value.scrollTop = top;
+}
+
+function applyHistoryText(next: string) {
+  if (next === raw.value) return;
+  cancelInlineEdit();
+  const current = raw.value;
+  if (view && view.state.doc.toString() === current) {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: next },
+      annotations: Transaction.addToHistory.of(false),
+    });
+  } else {
+    raw.value = next;
+    scheduleSave();
+  }
+  void rerenderPreviewPreservingScroll();
+}
+
+function replaceSourceRange(from: number, to: number, insert: string, record: boolean) {
+  if (inlineEdit) cancelInlineEdit();
+  const current = raw.value;
+  if (from < 0 || to > current.length || from > to) return false;
+  if (current.slice(from, to) === insert) return false;
+  const before = current.slice(from, to);
+  if (view && view.state.doc.toString() === current) {
+    view.dispatch({
+      changes: { from, to, insert },
+      annotations: Transaction.addToHistory.of(false),
+    });
+  } else {
+    raw.value = current.slice(0, from) + insert + current.slice(to);
+    scheduleSave();
+  }
+  if (record) inlineHistory.push({ from, to, before, after: insert });
+  void rerenderPreviewPreservingScroll();
+  return true;
+}
+
+function previewUndo() {
+  const r = inlineHistory.undo(raw.value);
+  if (r) applyHistoryText(r.text);
+}
+
+function previewRedo() {
+  const r = inlineHistory.redo(raw.value);
+  if (r) applyHistoryText(r.text);
+}
+
 function onSplitDragDown(ev: MouseEvent) {
   ev.preventDefault();
   splitDragging = true;
@@ -269,6 +445,8 @@ function flashRun(m: string) {
 
 // —— 二进制文件：不支持网页预览 ——
 const isBinary = ref(false);
+const canSaveDoc = computed(() => status.value === 'ok' && !isBinary.value
+  && (showEditor.value || (viewMode.value === 'preview' && isMd.value)));
 async function revealInExplorer() {
   if (!props.source.reveal) return;
   try {
@@ -346,16 +524,23 @@ function onGlobalKey(e: KeyboardEvent) {
   if (!mod) return;
   const key = e.key.toLowerCase();
   if (key === 's') {
-    if (status.value !== 'ok' || !showEditor.value || isBinary.value) return;
+    if (!canSaveDoc.value) return;
     e.preventDefault();
+    if (inlineEdit) commitInlineEdit();
     saveNow();
     return;
   }
-  if (!view || !showEditor.value || isBinary.value) return;
   if (key !== 'z' && key !== 'y') return;
-  if (view.hasFocus) return;   // 编辑器聚焦时交给 CodeMirror 自身快捷键
   const target = e.target as HTMLElement | null;
   if (target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
+  if (viewMode.value === 'preview' && isMd.value && status.value === 'ok' && !isBinary.value) {
+    e.preventDefault();
+    if (key === 'y' || (key === 'z' && e.shiftKey)) previewRedo();
+    else previewUndo();
+    return;
+  }
+  if (!view || !showEditor.value || isBinary.value) return;
+  if (view.hasFocus) return;   // 编辑器聚焦时交给 CodeMirror 自身快捷键
   if (key === 'y' || (key === 'z' && e.shiftKey)) {
     e.preventDefault();
     redo(view);
@@ -505,6 +690,8 @@ function requestMeasure() {
 }
 
 async function load(keepMode = false) {
+  cancelInlineEdit();
+  inlineHistory.clear();
   toolMsg.value = '';
   fmtMsg.value = '';
   runMsg.value = '';
@@ -598,6 +785,8 @@ async function onEditFlowchart(ev: Event) {
     onSave: async (nextCode: string) => {
       const updated = replaceMermaidBlock(raw.value, detail.index, nextCode);
       try {
+        inlineHistory.clear();
+        cancelInlineEdit();
         await props.source.write(props.path, updated);
         raw.value = updated;
         await applyPreview();
@@ -730,6 +919,7 @@ function ensurePpt(): PptPresenter {
 }
 function openPpt() {
   if (!isMd.value || status.value !== 'ok') return;
+  cancelInlineEdit();
   ensurePpt().open(0);
 }
 function closePpt(restore = true) { ppt?.close(restore); }
@@ -791,6 +981,8 @@ watch(() => props.locateToken, (tk) => {
 });
 
 function applyExternalText(next: string) {
+  inlineHistory.clear();
+  cancelInlineEdit();
   raw.value = next;
   if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
   scheduleSave();
@@ -833,6 +1025,8 @@ function docText(): string {
   return view ? view.state.doc.toString() : raw.value;
 }
 function commitDocText(out: string) {
+  inlineHistory.clear();
+  cancelInlineEdit();
   if (view) {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: out } });
     requestMeasure();
@@ -1150,6 +1344,7 @@ watch([() => props.source, () => props.path], ([ns, np], [os, op]) => {
   void load();
 }, { immediate: true });
 watch(viewMode, (m) => {
+  cancelInlineEdit();
   rememberMode(scopeKeyOf(props.source), m);
   applyPreview();
   if (m === 'code' || m === 'split') {
@@ -1183,6 +1378,7 @@ onBeforeUnmount(() => {
   disposed = true;
   persistScrollNow();
   mdScrollRef.value?.removeEventListener('scroll', savePreviewScroll);
+  cancelInlineEdit();
   if (ppt) { ppt.destroy(); ppt = null; }
   docSync.dispose();
   onSplitDragUp();
@@ -1215,6 +1411,11 @@ onBeforeUnmount(() => {
     <template v-else>
       <div class="head">
         <span class="meta">{{ name }}<template v-if="status === 'ok'"> · {{ (size / 1024).toFixed(1) }} KB</template></span>
+        <span class="savehead">
+          <span v-if="saveState === 'saving'" class="save saveing">{{ $t('fp.saving') }}</span>
+          <span v-else-if="saveState === 'saved'" class="save saveok">✓ {{ $t('fp.saved', { msg: saveMsg }) }}</span>
+          <span v-else-if="saveState === 'error'" class="save saveerr" :title="$t('fp.retry')" @click="onRetrySave">{{ $t('fp.save_failed', { msg: saveMsg }) }}</span>
+        </span>
         <div class="right">
           <button class="fmt-btn" :disabled="status === 'loading'" :title="$t('fp.refresh')" @click="reload">{{ $t('fp.refresh') }}</button>
           <div v-if="hasPreviewToggle" class="seg">
@@ -1239,9 +1440,6 @@ onBeforeUnmount(() => {
           </div>
           <button v-if="isMd && status === 'ok'" class="fmt-btn" :class="{ on: pptOpen }" :title="$t('fp.ppt')" @click="togglePpt">{{ pptOpen ? $t('fp.ppt.exit') : $t('fp.ppt') }}</button>
           <button v-if="isMd && status === 'ok' && viewMode === 'preview'" class="fmt-btn" :title="$t('fp.pdf.tip')" @click="printPdf">{{ $t('fp.pdf') }}</button>
-          <span v-if="saveState === 'saving'" class="save saveing">{{ $t('fp.saving') }}</span>
-          <span v-else-if="saveState === 'saved'" class="save saveok">✓ {{ $t('fp.saved', { msg: saveMsg }) }}</span>
-          <span v-else-if="saveState === 'error'" class="save saveerr" :title="$t('fp.retry')" @click="onRetrySave">{{ $t('fp.save_failed', { msg: saveMsg }) }}</span>
           <span v-if="fmtMsg" class="save fmtmsg" :class="{ ok: fmtMsg.startsWith('✓') }">{{ fmtMsg }}</span>
           <span class="twrap">
             <button class="fmt-btn" :class="{ on: toolsOpen }" :title="$t('fp.tools')" @click.stop="toolsOpen = !toolsOpen">{{ $t('fp.tools') }}</button>
@@ -1273,7 +1471,7 @@ onBeforeUnmount(() => {
             </select>
             <button class="fmt-btn" :disabled="!featureSel || featureBusy || status !== 'ok' || isBinary || !showEditor" :title="$t('fp.feature.save')" @click="saveToFeature">{{ featureBusy ? $t('fp.feature.saving') : $t('fp.feature.save') }}</button>
           </span>
-          <button class="fmt-btn savebtn" :disabled="!(status === 'ok' && showEditor && !isBinary && dirty)" :title="$t('fp.save') + ' (Ctrl+S)'" @click="saveNow">{{ $t('fp.save') }}{{ dirty ? ' *' : '' }}</button>
+          <button class="fmt-btn savebtn" :disabled="!(canSaveDoc && dirty)" :title="$t('fp.save') + ' (Ctrl+S)'" @click="saveNow">{{ $t('fp.save') }}{{ dirty ? ' *' : '' }}</button>
         </div>
       </div>
       <div v-if="status === 'loading'" class="note">{{ $t('fp.loading') }}</div>
@@ -1291,7 +1489,7 @@ onBeforeUnmount(() => {
           <div v-show="viewMode === 'preview' || viewMode === 'split'" class="pane">
             <div v-if="isMd" class="scroll" ref="mdScrollRef">
               <div v-if="mdErr" class="note err">{{ mdErr }}</div>
-              <div v-show="!mdErr" ref="mdBodyRef" class="md-body" :data-df-pending="previewPending ? '1' : null" v-html="mdHtml" @click="onMdBodyClick" />
+              <div v-show="!mdErr" ref="mdBodyRef" class="md-body" :data-df-pending="previewPending ? '1' : null" v-html="mdHtml" @click="onMdBodyClick" @mouseup="onMdPreviewMouseUp" @keyup="onMdPreviewKeyUp" @keydown="onMdPreviewKeyDown" />
             </div>
             <iframe v-else-if="isHtmlFile" class="html-frame" :srcdoc="raw" sandbox="allow-scripts allow-modals" />
           </div>
@@ -1430,6 +1628,7 @@ onBeforeUnmount(() => {
 .media .pdf { width: 100%; height: 100%; border: none; background: #fff; display: block; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 2px 10px; border-bottom: 1px solid var(--bd2); }
 .meta { color: var(--tx3); font-size: 11px; }
+.savehead { flex: 1; min-width: 0; margin-left: 8px; display: flex; align-items: center; justify-content: center; }
 .right { display: flex; align-items: center; gap: 10px; }
 .fmt-btn { background: transparent; border: 1px solid var(--bd); color: var(--tx3); font-size: 11px; padding: 2px 8px; border-radius: 4px; cursor: pointer; font-family: inherit; }
 .fmt-btn:hover { border-color: var(--ac2); color: var(--tx1); }
@@ -1492,6 +1691,7 @@ onBeforeUnmount(() => {
 .splitter { flex: none; width: 6px; cursor: col-resize; background: var(--bd); touch-action: none; }
 .splitter:hover { background: color-mix(in srgb, var(--ac) 55%, var(--bd)); }
 .md-body :deep(.df-src-active) { outline: 2px solid color-mix(in srgb, var(--ac) 65%, transparent); outline-offset: 1px; border-radius: 3px; transition: outline-color .12s; }
+.md-body :deep(.md-inline-edit-active) { outline: 2px dashed color-mix(in srgb, var(--ac) 75%, transparent); outline-offset: 2px; border-radius: 3px; background: color-mix(in srgb, var(--ac) 6%, transparent); cursor: text; }
 @media (max-width: 720px) {
   .body.body-split { flex-direction: column; }
   .body-split > .pane, .body-split > .editor { flex: 1 1 0; }

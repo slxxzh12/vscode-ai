@@ -184,13 +184,29 @@ fs.writeFileSync(
   "utf8",
 );
 
-console.log("[build-opencode] 4/5 annotate usage");
+console.log("[build-opencode] 4/5 annotate README");
+fs.rmSync(path.join(WORK, "使用说明.txt"), { force: true });
+for (const f of ["README.md", "README.zh-CN.md"]) {
+  check(fs.existsSync(path.join(WORK, f)), "missing " + f + " in base package; rebuild the standard package first");
+}
 fs.appendFileSync(
-  path.join(WORK, "使用说明.txt"),
+  path.join(WORK, "README.md"),
   [
     "",
-    "本包内置 opencode " + ocVer + "，启动后优先使用包内版本（opencode\\opencode.exe）。",
-    "注意：直接运行 runtime\\node.exe server\\index.js 时不会注入包内 opencode 的 PATH，仍使用系统已安装的 opencode。",
+    "## Bundled opencode",
+    "- This package bundles opencode " + ocVer + ". After startup it prefers the bundled version (`opencode\\opencode.exe`).",
+    "- Note: running `runtime\\node.exe server\\index.js` directly does not prepend the bundled opencode directory to PATH; the system-installed opencode is used instead.",
+    "",
+  ].join("\r\n"),
+  "utf8",
+);
+fs.appendFileSync(
+  path.join(WORK, "README.zh-CN.md"),
+  [
+    "",
+    "## 内置 opencode",
+    "- 本包内置 opencode " + ocVer + "，启动后优先使用包内版本（opencode\\opencode.exe）。",
+    "- 注意：直接运行 runtime\\node.exe server\\index.js 时不会注入包内 opencode 的 PATH，仍使用系统已安装的 opencode。",
     "",
   ].join("\r\n"),
   "utf8",

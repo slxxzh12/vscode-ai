@@ -27,3 +27,19 @@ export function moveDateToEnd(name: string): string {
   const { name: rest, date } = splitLeadingDate(name);
   return date ? `${rest}_${date}` : rest;
 }
+
+function fmtDay(ts: number): string {
+  const d = new Date(ts);
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// 会话展示名：开头的紧凑日期挪到末尾；agent 会话补创建日期，避免与同名会话混淆。
+export function sessionDisplayLabel(base: string, extra?: { kind?: string; createdAt?: number } | null): string {
+  const normalized = moveDateToEnd(base);
+  const trailing = /_(\d{8})$/.exec(normalized);
+  const nameText = trailing ? normalized.slice(0, -(trailing[1].length + 1)) : normalized;
+  const compactDate = trailing ? `${trailing[1].slice(0, 4)}-${trailing[1].slice(4, 6)}-${trailing[1].slice(6, 8)}` : null;
+  const tailDate = extra?.kind === 'agent' && extra.createdAt ? fmtDay(extra.createdAt) : compactDate;
+  return tailDate ? `${nameText} ${tailDate}` : nameText;
+}

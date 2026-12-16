@@ -49,7 +49,8 @@ export function createCodegenExecutor({
     const state = stateFor(id);
     const st = state.read();
     const prevItem = st.items[us] || {};
-    const resumeDirty = prevItem.error === 'interrupted' || prevItem.status === 'running';
+    // 重试（含自动重试）时允许工作区带上次失败留下的改动，避免直接撞 dirty-worktree 白耗一次尝试。
+    const resumeDirty = prevItem.error === 'interrupted' || prevItem.status === 'running' || (Number(prevItem.attempts) || 0) > 0;
     const item = { ...prevItem, status: 'running', attempts: (Number(prevItem.attempts) || 0) + 1, lastJobId: job.jobId, lastRunAt: now() };
     st.items[us] = item;
     state.write(st);

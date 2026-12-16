@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseUsDate, startDateDigits, hasDoneSuccess, listSolutionDirs, selectScanTargets } from '../workflow-pipeline/detect.js';
+import { parseUsDate, startDateDigits, hasDoneSuccess, listSolutionDirs, selectScanTargets, isAutoRetryableFailure, MAX_AUTO_ATTEMPTS, AUTO_RETRY_COOLDOWN_MS } from '../workflow-pipeline/detect.js';
 
 function tmp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 
@@ -62,19 +62,32 @@ test('listSolutionDirs / selectScanTargets：日期过滤、完成标记与 stat
 
   const stateItems = {
     'US000005-20261217-排队中': { status: 'pending' },
-    'US000006-20261217-已失败': { status: 'failed' },
+    'US000006-20261217-已失败': { status: 'failed', attempts: 1, error: 'ai-failed', finishedAt: 1000 },
     'US000007-20261217-运行中': { status: 'running' },
     'US000008-20261217-已成功无标记': { status: 'success' },
   };
-  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-16', stateItems }), [
+  const now = 1000 + AUTO_RETRY_COOLDOWN_MS + 1;
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-16', stateItems, now }), [
     'F0001-特性/US000002-20261216-当天方案',
     'US000003-20261217-独立失败标记',
+    'US000006-20261217-已失败',
     'US000008-20261217-已成功无标记',
   ]);
-  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-17', stateItems }), [
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-17', stateItems, now }), [
     'US000003-20261217-独立失败标记',
+    'US000006-20261217-已失败',
     'US000008-20261217-已成功无标记',
   ]);
-  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '', stateItems }), []);
-  assert.deepEqual(selectScanTargets({ solutionDir: path.join(root, 'missing'), startDate: '2026-12-16', stateItems }), []);
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '', stateItems, now }), []);
+  assert.deepEqual(selectScanTargets({ solutionDir: path.join(root, 'missing'), startDate: '2026-12-16', stateItems, now }), []);
+});
+
+test('失败自动重试：尝试上限、冷却期、门禁阻塞不自动重试', () => {
+  const failed = { status: 'failed', attempts: 1, error: 'ai-failed', finishedAt: 1000 };
+  assert.equal(isAutoRetryableFailure(failed, 1000 + AUTO_RETRY_COOLDOWN_MS + 1), true);
+  assert.equal(isAutoRetryableFailure(failed, 1000 + AUTO_RETRY_COOLDOWN_MS - 1), false);
+  assert.equal(isAutoRetryableFailure({ ...failed, attempts: MAX_AUTO_ATTEMPTS }, 1000 + AUTO_RETRY_COOLDOWN_MS + 1), false);
+  assert.equal(isAutoRetryableFailure({ ...failed, gateBlocked: true }, 1000 + AUTO_RETRY_COOLDOWN_MS + 1), false);
+  assert.equal(isAutoRetryableFailure({ ...failed, error: 'doc-gate:gate_hash_mismatch' }, 1000 + AUTO_RETRY_COOLDOWN_MS + 1), false);
+  assert.equal(isAutoRetryableFailure({ status: 'pending' }, 9999999), false);
 });

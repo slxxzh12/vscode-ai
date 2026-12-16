@@ -1,6 +1,6 @@
 import { LOCALES, DEFAULT_LOCALE } from '@devflow/shared/i18n';
 
-export const NOTICE_BASE_URL = 'https://gitee.com/slxxzh12/void-ai-mobile/raw/master/notice';
+export const NOTICE_BASE_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/raw/master/notice';
 
 export function noticeUrl(lang) {
   const l = LOCALES.includes(lang) ? lang : DEFAULT_LOCALE;

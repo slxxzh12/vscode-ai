@@ -170,6 +170,19 @@ export function createWorkflowPipelineMount({
     });
     const deduped = !!(enq && enq.error === 'unique-conflict');
     if (enq && enq.error && !deduped) return { error: enq.error };
+    // 入队成功（含 uniqueKey 去重命中已有排队作业）后把状态置为 pending，避免 15s 扫描反复重复入队。
+    try {
+      const st = stateFor(id);
+      const s = st.read();
+      const prev = s.items[us] || {};
+      s.items[us] = {
+        ...prev,
+        status: 'pending',
+        error: prev.error || null,
+        lastJobId: (enq && enq.job && enq.job.jobId) || prev.lastJobId || null,
+      };
+      st.write(s);
+    } catch { /* best-effort */ }
     // 任务标题里的 Timer 也会被任务定义解析出 timerAt；这里已由 pipeline 直接入队，清掉避免调度引擎重复入队。
     if (timerAt) {
       try { scheduler.store?.updateTask?.(checkTaskId(id), { timerAt: null }); } catch { /* ignore */ }

@@ -1,5 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
+import httpLang from 'highlight.js/lib/languages/http';
+
+hljs.registerLanguage('http', httpLang);
 
 export function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -9,11 +12,51 @@ export function escapeLang(s) {
   return String(s).replace(/[^a-zA-Z0-9-_+.#]/g, '');
 }
 
+const LANG_ALIASES = {
+  jsonc: 'json',
+  json5: 'json',
+};
+
+function looksLikeSql(text) {
+  return /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|VIEW|DATABASE)|ALTER\s+TABLE|DROP\s+TABLE|WITH)\b/i.test(text)
+    && /\b(?:FROM|WHERE|JOIN|VALUES|SET|INTO|TABLE|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH)\b/i.test(text);
+}
+
+function autoHighlight(code) {
+  const text = String(code || '');
+  if (looksLikeSql(text)) {
+    return { language: 'sql', value: hljs.highlight(text, { language: 'sql' }).value };
+  }
+  const trimmed = text.trim();
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      JSON.parse(trimmed);
+      return { language: 'json', value: hljs.highlight(text, { language: 'json' }).value };
+    } catch { /* not json */ }
+  }
+  if (/^\s*[A-Za-z0-9_.-]+\s*:\s*(?:$|\S)/m.test(text)
+    && !/\b(?:const|let|var|function|def|class|import|return)\b/.test(text)) {
+    try {
+      return { language: 'yaml', value: hljs.highlight(text, { language: 'yaml' }).value };
+    } catch { /* fall through */ }
+  }
+  const auto = hljs.highlightAuto(text, [
+    'javascript', 'typescript', 'python', 'java', 'go', 'rust', 'c', 'cpp', 'csharp',
+    'php', 'ruby', 'xml', 'css', 'bash', 'shell', 'diff', 'plaintext',
+  ]);
+  return { language: auto.language || 'plaintext', value: auto.value };
+}
+
 function highlightCode(code, lang) {
-  if (!lang) return '';
   try {
-    if (!hljs.getLanguage(lang)) return '';
-    return `<pre class="hljs"><code class="hljs language-${escapeLang(lang)}">${hljs.highlight(code, { language: lang }).value}</code></pre>`;
+    const rawLang = String(lang || '').trim().split(/\s+/)[0].toLowerCase();
+    const resolved = LANG_ALIASES[rawLang] || rawLang;
+    if (resolved && hljs.getLanguage(resolved)) {
+      return `<pre class="hljs"><code class="hljs language-${escapeLang(resolved)}">${hljs.highlight(code, { language: resolved }).value}</code></pre>`;
+    }
+    // 未标注语言或语言未知（如源码、SQL、接口设计片段）时自动识别语法并高亮。
+    const auto = autoHighlight(code);
+    return `<pre class="hljs"><code class="hljs language-${escapeLang(auto.language)}">${auto.value}</code></pre>`;
   } catch {
     return '';
   }
@@ -296,7 +339,14 @@ export function createMarkdown(opts = {}) {
       const side = parts.includes('row') ? ' mermaid-side' : '';
       return `<pre class="mermaid${side}" data-processed="false">${escapeHtml(token.content)}</pre>\n`;
     }
-    return defaultFence(tokens, idx, options, env, self);
+    const rendered = defaultFence(tokens, idx, options, env, self);
+    // 高亮分支会提前返回 <pre class="hljs">，忽略 token 属性；这里补回源码偏移，供预览原地编辑定位代码块。
+    const srcAttrs = (token.attrs || [])
+      .filter(([k]) => k === 'data-src-from' || k === 'data-src-to')
+      .map(([k, v]) => `${k}="${String(v).replace(/"/g, '&quot;')}"`)
+      .join(' ');
+    if (!srcAttrs || rendered.includes('data-src-from')) return rendered;
+    return rendered.replace(/^<pre\b/, `<pre ${srcAttrs}`);
   };
   installSourcePos(md);
   return md;

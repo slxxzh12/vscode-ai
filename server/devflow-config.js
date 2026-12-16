@@ -7,7 +7,7 @@ import { downloadsDir } from './data-home.js';
 
 export const DEFAULT_AGENT = 'opencode';
 // 内置 opencode 离线包下载地址（缺省值；可在 devflow.xml 的 <opencode downloadUrl> 覆盖）
-export const DEFAULT_OPENCODE_DOWNLOAD_URL = 'https://gitee.com/slxxzh12/void-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip';
+export const DEFAULT_OPENCODE_DOWNLOAD_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases/download/opencode-windows-x64/opencode-windows-x64.zip';
 // 内置 agent 按名称字母序排列（设置面板/新建会话都沿用该顺序）
 export const DEFAULT_AGENTS = [
   { id: 'claudecode', name: 'ClaudeCode', cmd: 'claudecode', resume: 'claude' },

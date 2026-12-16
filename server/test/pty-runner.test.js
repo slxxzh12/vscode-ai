@@ -56,6 +56,16 @@ test('makePseudoPty exitCode 兼容对象/数字两种形态', () => {
   assert.equal(wrapped.shell, 'win');
 });
 
+test('makePseudoPty: win kill 跳过 node-pty 控制台进程枚举（避免 AttachConsole failed）', async () => {
+  let killed = false;
+  const agent = { _getConsoleProcessList() { throw new Error('should not fork'); } };
+  const raw = { pid: 99999999, _agent: agent, onData() {}, onExit() {}, write() {}, resize() {}, kill() { killed = true; } };
+  const wrapped = makePseudoPty(raw, 'win');
+  wrapped.kill();
+  assert.equal(killed, true);
+  assert.deepEqual(await agent._getConsoleProcessList(), []);
+});
+
 test('pickShell 按平台返回', () => {
   const s = pickShell();
   assert.equal(typeof s.file, 'string');

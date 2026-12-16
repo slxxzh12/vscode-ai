@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { buildSessionTree, type SessionNode, type SessionExtra } from '../sessionTree';
 import TreeView from './TreeView.vue';
 import { projectTreeSource } from '../tree/projectTreeSource';
-import { moveDateToEnd } from '../sessionName';
+import { moveDateToEnd, sessionDisplayLabel } from '../sessionName';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 
 export interface HistoryEntry { projectId: string; path: string; name: string; projName: string; ts: number; }
@@ -70,6 +70,23 @@ const treeView = computed(() => !props.filter && props.allStyle === 'tree');
 watch(() => props.allStyle, () => { msgLimit.value = PAGE; treeLimit.value = PAGE; });
 
 function match(text: string, q: string) { return text.toLowerCase().includes(q); }
+function segments(text: string): { text: string; hit: boolean }[] {
+  const q = query.value.trim();
+  if (!text || !q) return [{ text, hit: false }];
+  const hay = text.toLowerCase();
+  const needle = q.toLowerCase();
+  const out: { text: string; hit: boolean }[] = [];
+  let from = 0;
+  for (;;) {
+    const i = hay.indexOf(needle, from);
+    if (i < 0) break;
+    if (i > from) out.push({ text: text.slice(from, i), hit: false });
+    out.push({ text: text.slice(i, i + needle.length), hit: true });
+    from = i + needle.length;
+  }
+  if (from < text.length) out.push({ text: text.slice(from), hit: false });
+  return out.length ? out : [{ text, hit: false }];
+}
 
 const sortedItems = computed(() => [...props.items].sort((a, b) => b.ts - a.ts));
 const filteredItems = computed(() => {
@@ -213,13 +230,7 @@ const treeNodes = computed<SessionNode[]>(() => {
       const custom = n.sessionId ? String(names[n.sessionId] || '').trim() : '';
       const base = custom || n.label;
       const ex = n.sessionId ? extras.get(n.sessionId) : null;
-      // 会话名开头的紧凑日期（YYYYMMDD_）统一挪到末尾；agent 会话再补上创建日期（也放末尾，避免重复）。
-      const normalized = moveDateToEnd(base);
-      const trailing = /_(\d{8})$/.exec(normalized);
-      const nameText = trailing ? normalized.slice(0, -(trailing[1].length + 1)) : normalized;
-      const compactDate = trailing ? `${trailing[1].slice(0, 4)}-${trailing[1].slice(4, 6)}-${trailing[1].slice(6, 8)}` : null;
-      const tailDate = ex?.kind === 'agent' && ex.createdAt ? fmtDay(ex.createdAt) : compactDate;
-      const label = tailDate ? `${nameText} ${tailDate}` : nameText;
+      const label = sessionDisplayLabel(base, ex);
       return { ...n, label, cwd: ex?.cwd || null };
     });
   if (!q) return orderByProject(all);
@@ -294,8 +305,8 @@ function cwdParent(p: string): string {
           <button v-else class="row" :class="dayClass(row.item.ts)" @click="emit('open', row.item)">
             <span class="ic">📄</span>
             <span class="tx">
-              <span class="nm">{{ row.item.name }}</span>
-              <span class="sub">{{ row.item.projName }} · {{ row.item.path }}</span>
+              <span class="nm"><span v-for="(s, si) in segments(row.item.name)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+              <span class="sub"><span v-for="(s, si) in segments(row.item.projName)" :key="'p' + si" :class="{ hlm: s.hit }">{{ s.text }}</span> · <span v-for="(s, si) in segments(row.item.path)" :key="'f' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
               <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
             </span>
             <span class="x" :title="$t('hist.remove')" @click.stop="emit('remove', row.item.projectId, row.item.path)">×</span>
@@ -318,7 +329,7 @@ function cwdParent(p: string): string {
                     <path d="M8 3.2v9.6M6.7 4.3h2.6M6.7 6.3h2.6M6.7 8.3h2.6M6.7 10.3h2.6" />
                   </svg>
                   <span class="tinfo">
-                    <span class="tname" :class="nodeSessionClass(n)">{{ n.label }}</span>
+                    <span class="tname" :class="nodeSessionClass(n)"><span v-for="(s, si) in segments(n.label)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                     <span v-if="n.cwd" class="tcwd" :title="n.cwd">
                       <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
                     </span>
@@ -333,7 +344,7 @@ function cwdParent(p: string): string {
                     <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
                       <span class="ic">💬</span>
                       <span class="mbody">
-                        <span class="mtext">{{ row.item.text }}</span>
+                        <span class="mtext"><span v-for="(s, si) in segments(row.item.text)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                         <span class="mmeta"><span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span></span>
                       </span>
                       <PromptCollectAddon class="mpc" :text="row.item.text" />
@@ -353,9 +364,9 @@ function cwdParent(p: string): string {
             <button v-else class="mrow" :class="dayClass(row.item.ts)" :title="row.item.text" @click="openMessage(row.item)">
               <span class="ic">💬</span>
               <span class="mbody">
-                <span class="mtext">{{ row.item.text }}</span>
+                <span class="mtext"><span v-for="(s, si) in segments(row.item.text)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                 <span class="mmeta">
-                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">{{ moveDateToEnd(row.item.tabName) }}</span>
+                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)"><span v-for="(s, si) in segments(moveDateToEnd(row.item.tabName))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
                 <span v-if="cwdOfMessage(row.item)" class="mcwd" :title="cwdOfMessage(row.item)">
@@ -453,4 +464,5 @@ function cwdParent(p: string): string {
 .tcount { color: var(--tx6); font-size: 10px; flex: none; }
 .topen, .tedit { flex: none; color: var(--tx5); border: 1px solid var(--bd); border-radius: 4px; padding: 0 8px; font-size: 11px; line-height: 16px; }
 .topen:hover, .tedit:hover { color: var(--ac2); border-color: var(--ac2); }
+.hlm { background: color-mix(in srgb, var(--ac) 40%, transparent); border-radius: 2px; }
 </style>

@@ -9,6 +9,20 @@ export const MAX_LOG_BYTES = 512 * 1024;
 export const KINDS = ['agent', 'shell', 'workflow'];   // workflow 仅用于识别并跳过恢复
 
 const str = (v) => (typeof v === 'string' ? v : '');
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const UNSAFE_ENV_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function normalizeEnv(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!ENV_KEY_RE.test(key) || UNSAFE_ENV_KEYS.has(key)) continue;
+    if (typeof value !== 'string' || !value) continue;
+    out[key] = value;
+    if (Object.keys(out).length >= 32) break;
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 export function normalizeLedger(input) {
   const src = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
@@ -33,6 +47,7 @@ export function normalizeLedger(input) {
       createdAt: Number.isFinite(it.createdAt) ? it.createdAt : 0,
       updatedAt: Number.isFinite(it.updatedAt) ? it.updatedAt : 0,
       state: it.state === 'exited' ? 'exited' : 'running',
+      ...(normalizeEnv(it.env) ? { env: normalizeEnv(it.env) } : {}),
     });
   }
   out.sort((a, b) => (b.updatedAt - a.updatedAt) || (b.createdAt - a.createdAt));

@@ -19,10 +19,12 @@ test('buildSteps：按 until 截止并注入 context', () => {
   assert.equal(steps[0].stage, 'A');
 });
 
-test('extractSessionId：识别 sessionID/sessionId', () => {
+test('extractSessionId：只认 JSON 事件行，忽略正文/测试源码片段', () => {
   assert.equal(extractSessionId('{"type":"text","sessionID":"ses_a"}\n'), 'ses_a');
   assert.equal(extractSessionId('{"sessionId":"ses_b"}'), 'ses_b');
   assert.equal(extractSessionId('plain text'), '');
+  assert.equal(extractSessionId(`  assert.equal(extractSessionId('{"type":"text","sessionID":"ses_a"}\\n'), 'ses_a');`), '');
+  assert.equal(extractSessionId('log: {"sessionID":"ses_fake"} inline'), '');
 });
 
 test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', () => {
@@ -44,12 +46,14 @@ test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', ()
     console.log(JSON.stringify({ type: 'text', sessionID: session || 'ses_first', text: prompt }));
   `);
   const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
   const r = spawnSync(process.execPath, [
     script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`, `--state=${stateFile}`,
   ], {
     encoding: 'utf8',
     env: {
-      ...process.env,
+      ...childEnv,
       DEVFLOW_CODEGEN_AGENT: process.execPath,
       DEVFLOW_CODEGEN_ARGS: `${agentScript} {prompt}`,
       DEVFLOW_CODEGEN_IDLE_MS: '60000',

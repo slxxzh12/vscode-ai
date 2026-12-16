@@ -40,6 +40,7 @@ import { fetchWindowState, planRestore, saveWindowState, flushWindowState, toSav
 import { filterMessages, filterSessionsByProject, sessionOfActiveTab, resolveProject } from './msgFilter';
 import { openRestoredSession } from './sessionRestore';
 import { useLedgerSessions } from './ledgerSessions';
+import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
 import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
@@ -363,6 +364,12 @@ const sessionExtras = computed<SessionExtra[]>(() => {
 });
 // 会话自定义页签名（由 TerminalView 改名时写入）：覆盖「全部会话」树的节点标签
 const sessionNames = computed(() => msgHistory.names.value);
+const recentSessions = computed<RecentSession[]>(() => pickRecentSessions(
+  ledgerSessions.value,
+  terminal.state.sessions,
+  24,
+  { names: sessionNames.value, messages: msgHistory.messages.value },
+));
 let windowRestored = false;             // 闸门：恢复完成前不写盘（避免空状态覆盖存档）
 let deepLinkOpened = false;             // ?open= 深链已打开文件：优先于存档的 activeTab
 let bootTabOrder: string[] = [];        // 存档的页签顺序，等会话/文件页签都就位后重排一次
@@ -433,6 +440,23 @@ function openLiveSession(sid: string, agent?: string) {
     return;
   }
   void openHistorySession(sid, undefined, agent);
+}
+// 欢迎页「最近会话」点击：运行中直接切过去，已关闭按账本恢复打开。
+function openRecentSession(s: RecentSession) {
+  const live = terminal.state.sessions.find((x) => x.id === s.id);
+  if (live) {
+    openLiveSession(live.id, live.agentId || s.agentId || undefined);
+    return;
+  }
+  rail.value = 'explorer';
+  void openHistorySession(s.id, s.name, s.agentId || undefined);
+}
+// 欢迎页「最近会话 → 加载更多」：跳到左侧「消息」页签的「全部会话 → 分会话」管理视图
+function openAllSessions() {
+  rail.value = 'explorer';
+  historyTab.value = 'messages';
+  msgFilter.value = false;
+  msgAllStyle.value = 'tree';
 }
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
 watch(() => terminal.state.sessions.map((s) => s.id).join(','), () => { void loadLedgerSessions(true); });
@@ -1244,7 +1268,7 @@ onBeforeUnmount(() => {
         </aside>
         <div class="divider" :class="{ on: dragging }" @mousedown.prevent="onDividerDown" />
         <section class="center">
-          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" />
+          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" :recent-sessions="recentSessions" @open-session="openRecentSession" @open-all-sessions="openAllSessions" />
         </section>
       </template>
     </div>

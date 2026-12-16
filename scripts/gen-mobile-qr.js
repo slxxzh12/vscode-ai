@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MOBILE_URL = 'https://gitee.com/slxxzh12/void-ai-mobile/releases';
+const MOBILE_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/releases';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'web', 'public', 'mobile');

@@ -21,10 +21,20 @@ function arg(name, def = '') {
   return a ? a.slice(name.length + 3) : def;
 }
 
-// 从 Agent 输出流中提取 sessionID（opencode --format json 每行带 sessionID）。
+// 从 Agent 输出提取 sessionID：只认独立成行的 JSON 事件（opencode --format json 每行一个），
+// 避免把工具输出/测试源码里的 `"sessionID":"ses_a"` 片段误当成真实会话 ID。
 export function extractSessionId(text) {
-  const m = String(text || '').match(/"(?:sessionID|sessionId)"\s*:\s*"([^"]+)"/);
-  return m ? m[1] : '';
+  const raw = String(text || '');
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const obj = JSON.parse(line);
+      const sid = obj && (obj.sessionID || obj.sessionId);
+      if (typeof sid === 'string' && sid.trim()) return sid.trim();
+    } catch { /* not a JSON event line */ }
+  }
+  return '';
 }
 
 function withSession(args, session) {
@@ -181,6 +191,12 @@ if (isMain) {
   if (!steps.length) { console.error('工作流没有可执行提示词：', workflow); process.exit(2); }
   if (start >= steps.length) { console.error(`起始步骤超出范围：${start}/${steps.length}`); process.exit(2); }
 
+  const readSessionFile = () => {
+    if (!sessionFile) return '';
+    try { return String(fs.readFileSync(sessionFile, 'utf8') || '').trim(); } catch { return ''; }
+  };
+  if (!session) session = readSessionFile();
+
   const state = {
     workflow,
     total: steps.length,
@@ -193,11 +209,14 @@ if (isMain) {
   };
 
   (async () => {
-    console.log(`[run-workflow] ${workflow} 共 ${steps.length} 步，从第 ${start + 1} 步开始，agent=${agent}`);
+    console.log(`[run-workflow] ${workflow} �� ${steps.length} �����ӵ� ${start + 1} ����ʼ��agent=${agent}`);
     const baseArgs = argsTpl.split(/\s+/).filter(Boolean);
     let sessionBuf = '';
     for (let i = start; i < steps.length; i += 1) {
       const step = steps[i];
+      // sessionFile 由执行器发现写入，优先级高于 stdout 里抓到的片段；每步开始先对齐。
+      const fileSid = readSessionFile();
+      if (fileSid) session = fileSid;
       state.currentIndex = i;
       state.status = 'running';
       state.updatedAt = Date.now();
@@ -211,9 +230,17 @@ if (isMain) {
       const args = makeArgs(step.prompt);
       const retryArgs = makeArgs(continuePrompt);
       const r = await runAgentStep({
-        agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile,
+        agent, args, retryArgs, cwd, label: `�� ${i + 1} ��`, idleMs, maxRestarts, sessionFile,
         onData: (chunk) => {
           if (session) return;
+          const fsid = readSessionFile();
+          if (fsid) {
+            session = fsid;
+            state.sessionId = fsid;
+            state.updatedAt = Date.now();
+            writeState(stateFile, state);
+            return;
+          }
           sessionBuf = (sessionBuf + chunk).slice(-65536);
           const sid = extractSessionId(sessionBuf);
           if (!sid) return;

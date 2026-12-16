@@ -78,6 +78,7 @@ function rewriteTokenAttrs(tokens: unknown[], opt: MarkdownOptions): void {
       const src = t.attrGet('src') || '';
       const r = resolveTarget(src, opt.fileDir);
       if (r) {
+        if (src) t.attrSet('data-md-src', src);
         const mapped = opt.assetMap?.get(r.rel);
         if (mapped) t.attrSet('src', mapped);
         else if (opt.projectId) t.attrSet('src', buildRaw(opt.projectId, r.rel, r.suffix));
@@ -86,6 +87,7 @@ function rewriteTokenAttrs(tokens: unknown[], opt: MarkdownOptions): void {
       const href = t.attrGet('href') || '';
       const r = resolveTarget(href, opt.fileDir);
       if (r) {
+        if (href) t.attrSet('data-md-href', href);
         t.attrSet('data-md-link', r.rel);
         const mapped = opt.assetMap?.get(r.rel);
         if (mapped) {
@@ -114,15 +116,19 @@ installAssetRewrite(mdHtml);
 // 原始 HTML 模式下，把 <img src>/<a href> 的相对路径同样改写为项目 raw 地址或已解析的 blob。
 function rewriteHtmlUrls(root: ParentNode, opt: MarkdownOptions): void {
   for (const img of Array.from(root.querySelectorAll('img[src]'))) {
-    const r = resolveTarget(img.getAttribute('src') || '', opt.fileDir);
+    const original = img.getAttribute('src') || '';
+    const r = resolveTarget(original, opt.fileDir);
     if (!r) continue;
+    if (original) img.setAttribute('data-md-src', original);
     const mapped = opt.assetMap?.get(r.rel);
     if (mapped) img.setAttribute('src', mapped);
     else if (opt.projectId) img.setAttribute('src', buildRaw(opt.projectId, r.rel, r.suffix));
   }
   for (const a of Array.from(root.querySelectorAll('a[href]'))) {
-    const r = resolveTarget(a.getAttribute('href') || '', opt.fileDir);
+    const original = a.getAttribute('href') || '';
+    const r = resolveTarget(original, opt.fileDir);
     if (!r) continue;
+    if (original) a.setAttribute('data-md-href', original);
     a.setAttribute('data-md-link', r.rel);
     const mapped = opt.assetMap?.get(r.rel);
     if (mapped) a.setAttribute('href', mapped);

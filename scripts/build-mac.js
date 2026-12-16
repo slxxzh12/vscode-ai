@@ -186,29 +186,62 @@ function ensureEsbuildPlatform(arch, version) {
   return pkgDir;
 }
 
-function makeUsage(arch) {
+function makeUsageEn(arch) {
   return [
-    "Void — macOS 绿色免安装版 / portable build",
+    "[English](README.md) | [Chinese (Simplified)](README.zh-CN.md)",
     "",
-    "版本 / Version: " + VERSION,
-    "架构 / architecture: macos-" + arch,
+    "# Void — macOS portable build",
     "",
-    "启动 / Start",
-    "  双击 start.command（若被系统拦截：右键 → 打开）",
-    "  Double-click start.command (if blocked: right-click -> Open)",
-    "  已在运行则只打开浏览器 / If already running, it just opens the browser",
+    "Version: " + VERSION,
+    "Architecture: macos-" + arch,
     "",
-    "停止 / Stop",
-    "  关闭该终端窗口，或按 Ctrl-C",
-    "  Close the terminal window, or press Ctrl-C",
+    "## Start",
+    "- Double-click start.command (if blocked by the system: right-click -> Open).",
+    "- If the service is already running, it just opens the browser.",
     "",
-    "访问 / URL:   http://127.0.0.1:" + CFG_PORT,
-    "配置 / Config: config/devflow.xml（改后需重启服务）",
+    "## Stop",
+    "- Close the terminal window, or press Ctrl-C.",
     "",
-    "首次运行被 Gatekeeper 拦截时 / If Gatekeeper blocks the first run:",
-    "  终端执行 / in Terminal:  xattr -dr com.apple.quarantine <解压目录>",
+    "## Access and config",
+    "- URL: http://127.0.0.1:" + CFG_PORT,
+    "- Config: config/devflow.xml (restart the service after editing).",
     "",
-    "Node 运行时 / runtime: " + NODE_VERSION + " (macos-" + arch + ")",
+    "## Gatekeeper",
+    "If Gatekeeper blocks the first run, run in Terminal:",
+    "  xattr -dr com.apple.quarantine <extracted directory>",
+    "",
+    "## Runtime",
+    "- Node.js runtime: " + NODE_VERSION + " (macos-" + arch + ")",
+    "",
+  ].join("\n");
+}
+
+function makeUsageZh(arch) {
+  return [
+    "[English](README.md) | [简体中文](README.zh-CN.md)",
+    "",
+    "# Void — macOS 绿色免安装版",
+    "",
+    "版本：" + VERSION,
+    "架构：macos-" + arch,
+    "",
+    "## 启动",
+    "- 双击 start.command（若被系统拦截：右键 → 打开）",
+    "- 已在运行则只打开浏览器",
+    "",
+    "## 停止",
+    "- 关闭该终端窗口，或按 Ctrl-C",
+    "",
+    "## 访问与配置",
+    "- 访问地址：http://127.0.0.1:" + CFG_PORT,
+    "- 配置：config/devflow.xml（改后需重启服务）",
+    "",
+    "## Gatekeeper",
+    "首次运行被 Gatekeeper 拦截时，在终端执行：",
+    "  xattr -dr com.apple.quarantine <解压目录>",
+    "",
+    "## 运行时",
+    "- Node 运行时版本：" + NODE_VERSION + " (macos-" + arch + ")",
     "",
   ].join("\n");
 }
@@ -294,7 +327,8 @@ function buildArch(arch, nodeBin) {
   fs.mkdirSync(path.join(APP, "script"), { recursive: true });
   fs.writeFileSync(path.join(APP, "script", "launch.sh"), makeLaunchSh({ port: CFG_PORT }), "utf8");
   fs.writeFileSync(path.join(APP, "start.command"), makeStartCommand(), "utf8");
-  fs.writeFileSync(path.join(APP, "使用说明.txt"), makeUsage(arch), "utf8");
+  fs.writeFileSync(path.join(APP, "README.md"), makeUsageEn(arch), "utf8");
+  fs.writeFileSync(path.join(APP, "README.zh-CN.md"), makeUsageZh(arch), "utf8");
 
   // 可执行位：node / 启动脚本 / node-pty spawn-helper（缺失则 pty 起不来）
   chmodX(path.join(APP, "runtime", "node"));
@@ -318,12 +352,18 @@ function buildArch(arch, nodeBin) {
     ["config", "config/devflow.xml"],
     ["launcher", "script/launch.sh"],
     ["start", "start.command"],
+    ["readme", "README.md"],
+    ["readme-zh", "README.zh-CN.md"],
   ];
   for (const [label, rel] of entries) {
     const p = path.join(APP, rel);
     check(fs.existsSync(p), "missing " + rel);
     console.log("[build-mac]   ok " + label + "  (" + rel + ")");
   }
+  check(
+    !/[\u4e00-\u9fff]/.test(fs.readFileSync(path.join(APP, "README.md"), "utf8")),
+    "README.md must not contain Chinese characters",
+  );
   // 项目级技能/工作流：源仓有 .opencode/{skills,workflows} 时必须打进包，否则首次启动检测不到
   for (const [sub, label] of [["skills", "skills"], ["workflows", "workflows"], ["agents", "agents"]]) {
     if (fs.existsSync(path.join(ROOT, ".opencode", sub))) {

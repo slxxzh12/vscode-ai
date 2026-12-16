@@ -344,3 +344,6 @@
 .mdv .md-body .hljs-title, .mdv .md-body .hljs-function .hljs-title, .mdv .md-body .hljs-title.class_ { color: var(--hlt); }
 .mdv .md-body .hljs-attr, .mdv .md-body .hljs-attribute, .mdv .md-body .hljs-variable, .mdv .md-body .hljs-template-variable { color: var(--hla); }
 .mdv .md-body .hljs-built_in, .mdv .md-body .hljs-type, .mdv .md-body .hljs-symbol, .mdv .md-body .hljs-bullet { color: var(--hlb); }
+.mdv .md-body .hljs-section, .mdv .md-body .hljs-selector-class, .mdv .md-body .hljs-selector-id, .mdv .md-body .hljs-property, .mdv .md-body .hljs-tag { color: var(--hlk); }
+.mdv .md-body .hljs-operator, .mdv .md-body .hljs-punctuation, .mdv .md-body .hljs-params { color: var(--tx2); }
+.mdv .md-body .hljs-meta { color: var(--hlc); }
