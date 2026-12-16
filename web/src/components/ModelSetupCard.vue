@@ -19,6 +19,9 @@ const revealed = ref<Set<number>>(new Set());   // 已点开明的 ApiKey 行下
 
 const presets = LLM_PROVIDER_PRESETS;
 const options = computed(() => modelOptions(providers.value));
+const defaultOptions = computed(() => (
+  model.value && !options.value.includes(model.value) ? [model.value, ...options.value] : options.value
+));
 const invalid = computed(() => !!file.value && file.value.exists && file.value.config === null);
 const addable = computed(() => presetOptions(providers.value, presets));
 const isPreset = (id: string) => !!presets.find((p) => p.id === id);
@@ -46,9 +49,9 @@ function onAdd(e: Event) {
   if (!v) return;
   const preset = presets.find((p) => p.id === v);
   if (preset) {
-    providers.value.push({ id: preset.id, name: preset.name, baseURL: preset.baseURL, custom: false, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '' });
+    providers.value.push({ id: preset.id, name: preset.name, baseURL: preset.baseURL, custom: false, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   } else {
-    providers.value.push({ id: '', name: '', baseURL: '', custom: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '' });
+    providers.value.push({ id: '', name: '', baseURL: '', custom: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   }
 }
 function removeProvider(i: number) {
@@ -65,6 +68,17 @@ function toggleReveal(i: number) {
 function toggle(s: ConfiguredProvider, mid: string) {
   const i = s.models.indexOf(mid);
   if (i >= 0) s.models.splice(i, 1); else s.models.push(mid);
+}
+function extraModelIds(s: ConfiguredProvider): string[] {
+  return [...new Set(s.extraModels.split(',').map((x) => x.trim()).filter(Boolean))];
+}
+function visionOf(s: ConfiguredProvider, mid: string): boolean {
+  const v = s.modelVision?.[mid];
+  return typeof v === 'boolean' ? v : isVisionModel(s.id, mid);
+}
+function setVision(s: ConfiguredProvider, mid: string, e: Event) {
+  if (!s.modelVision) s.modelVision = {};
+  s.modelVision[mid] = (e.target as HTMLInputElement).checked;
 }
 async function save() {
   err.value = '';
@@ -86,55 +100,88 @@ async function save() {
         <button :disabled="invalid" @click="save">{{ saved ? $t('llm.setup.saved') : $t('llm.setup.save') }}</button>
       </span>
     </div>
-    <div class="muted">{{ $t('llm.setup.file', { path: file?.path || '' }) }}</div>
+    <div class="muted">{{ $t('llm.setup.flow_hint') }}</div>
+    <details class="fileinfo">
+      <summary>{{ $t('llm.setup.file_toggle') }}</summary>
+      <div class="muted">{{ $t('llm.setup.file', { path: file?.path || '' }) }}</div>
+    </details>
     <div v-if="file && !file.exists" class="muted">{{ $t('llm.setup.missing') }}</div>
     <div v-if="invalid" class="warn">{{ $t('llm.setup.invalid') }}</div>
     <div v-if="file?.format === 'jsonc'" class="muted">{{ $t('llm.setup.jsonc_hint') }}</div>
     <div v-if="err" class="err">{{ err }}</div>
     <div v-for="id in skipped" :key="id" class="warn">{{ $t('llm.setup.need_key', { id }) }}</div>
 
-    <div class="row">
-      <span class="muted">{{ $t('llm.setup.default_model') }}</span>
-      <select v-model="model">
-        <option value="">{{ $t('llm.setup.model_none') }}</option>
-        <option v-for="m in options" :key="m" :value="m">{{ m }}</option>
-      </select>
-      <input v-model="model" :placeholder="$t('llm.setup.model_manual')" />
+    <div class="section">
+      <div class="step-title">{{ $t('llm.setup.step_provider') }}</div>
+      <div class="row">
+        <span class="muted">{{ $t('llm.setup.choose_provider') }}</span>
+        <select data-test="add" @change="onAdd">
+          <option value="">—</option>
+          <option v-for="p in addable" :key="p.id" :value="p.id" :disabled="p.added">{{ p.name }}{{ p.added ? $t('llm.setup.added') : '' }}</option>
+          <option value="__custom__">{{ $t('llm.setup.custom') }}</option>
+        </select>
+      </div>
+      <div v-if="!providers.length" class="muted">{{ $t('llm.setup.none') }}</div>
     </div>
-
-    <div class="row">
-      <span class="muted">{{ $t('llm.setup.add') }}</span>
-      <select data-test="add" @change="onAdd">
-        <option value="">—</option>
-        <option v-for="p in addable" :key="p.id" :value="p.id" :disabled="p.added">{{ p.name }}{{ p.added ? $t('llm.setup.added') : '' }}</option>
-        <option value="__custom__">{{ $t('llm.setup.custom') }}</option>
-      </select>
-    </div>
-    <div v-if="!providers.length" class="muted">{{ $t('llm.setup.none') }}</div>
 
     <div v-for="(s, i) in providers" :key="i" class="prov">
       <div class="phead">
+        <span class="step-tag">{{ $t('llm.setup.provider') }}</span>
         <input v-if="s.custom" v-model="s.name" :placeholder="$t('llm.setup.name')" />
         <b v-else>{{ s.name }}</b>
         <span class="muted">{{ s.id }} · {{ s.baseURL }}</span>
         <button class="ghost rm" @click="removeProvider(i)">{{ $t('llm.setup.remove') }}</button>
       </div>
-      <div v-if="s.custom" class="row">
+      <div v-if="s.custom" class="field">
+        <span class="flabel">{{ $t('llm.setup.provider_id') }}</span>
         <input v-model="s.id" :placeholder="$t('llm.setup.provider_id')" />
+        <span class="flabel">{{ $t('llm.setup.baseurl') }}</span>
         <input v-model="s.baseURL" :placeholder="$t('llm.setup.baseurl')" />
       </div>
-      <div class="row">
-        <input v-model="s.apiKey" :type="revealed.has(i) ? 'text' : 'password'" :placeholder="s.hasKey ? $t('llm.setup.key_set') : $t('llm.setup.key')" />
-        <button class="ghost" @click="toggleReveal(i)">{{ revealed.has(i) ? $t('llm.setup.hide') : $t('llm.setup.reveal') }}</button>
+      <div class="field">
+        <span class="flabel">{{ $t('llm.setup.key') }}</span>
+        <div class="row">
+          <input v-model="s.apiKey" :type="revealed.has(i) ? 'text' : 'password'" :placeholder="s.hasKey ? $t('llm.setup.key_set') : $t('llm.setup.key')" />
+          <button class="ghost" @click="toggleReveal(i)">{{ revealed.has(i) ? $t('llm.setup.hide') : $t('llm.setup.reveal') }}</button>
+        </div>
       </div>
+
+      <div class="step-title sub">{{ $t('llm.setup.step_models') }}</div>
       <div v-if="isPreset(s.id)" class="models">
-        <label v-for="m in presetModels(s.id)" :key="m.id" class="mchk">
-          <input type="checkbox" :checked="s.models.includes(m.id)" @change="toggle(s, m.id)" />
-          {{ m.id }}<span v-if="isVisionModel(s.id, m.id)" class="vtag">{{ $t('llm.setup.vision') }}</span>
-        </label>
+        <div v-for="m in presetModels(s.id)" :key="m.id" class="modelrow">
+          <label class="mchk">
+            <input type="checkbox" :checked="s.models.includes(m.id)" @change="toggle(s, m.id)" />
+            <span class="mname">{{ m.id }}</span>
+          </label>
+          <label class="vchk">
+            <input type="checkbox" :checked="visionOf(s, m.id)" @change="setVision(s, m.id, $event)" />
+            {{ $t('llm.setup.vision_support') }}
+          </label>
+        </div>
       </div>
-      <div class="row">
+      <div class="field">
+        <span class="flabel">{{ isPreset(s.id) ? $t('llm.setup.manual') : $t('llm.setup.custom_models') }}</span>
         <input v-model="s.extraModels" :placeholder="isPreset(s.id) ? $t('llm.setup.manual') : $t('llm.setup.custom_models')" />
+        <div v-if="extraModelIds(s).length" class="extralist">
+          <div v-for="mid in extraModelIds(s)" :key="mid" class="modelrow">
+            <span class="mname">{{ mid }}</span>
+            <label class="vchk">
+              <input type="checkbox" :checked="visionOf(s, mid)" @change="setVision(s, mid, $event)" />
+              {{ $t('llm.setup.vision_support') }}
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="step-title">{{ $t('llm.setup.step_default_model') }}</div>
+      <div class="row">
+        <span class="muted">{{ $t('llm.setup.default_model') }}</span>
+        <select v-model="model">
+          <option value="">{{ $t('llm.setup.model_none') }}</option>
+          <option v-for="m in defaultOptions" :key="m" :value="m">{{ m }}</option>
+        </select>
       </div>
     </div>
   </section>
@@ -151,12 +198,24 @@ button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--tx4); font-size: 12px; }
 .warn { color: var(--warn); font-size: 12px; }
 .err { color: var(--err); font-size: 12px; }
-.prov { border: 1px solid var(--bd); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.fileinfo summary { cursor: pointer; color: var(--tx3); font-size: 12px; }
+.fileinfo .muted { margin-top: 4px; word-break: break-all; }
+.section { display: flex; flex-direction: column; gap: 6px; }
+.step-title { font-weight: 600; font-size: 13px; color: var(--tx1); }
+.step-title.sub { margin-top: 2px; }
+.step-tag { font-size: 11px; color: var(--ac2); border: 1px solid var(--ac2); border-radius: 10px; padding: 1px 7px; flex: none; }
+.prov { border: 1px solid var(--bd); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .phead { display: flex; gap: 8px; align-items: center; }
 .phead input { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
 .phead .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phead .rm { margin-left: auto; }
-.models { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
-.mchk { display: flex; gap: 4px; align-items: center; color: var(--tx2); cursor: pointer; }
-.vtag { color: var(--ac2); border: 1px solid var(--ac2); border-radius: 8px; padding: 0 5px; font-size: 10px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > input { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 8px; font-size: 12px; }
+.flabel { color: var(--tx3); font-size: 12px; }
+.models, .extralist { display: flex; flex-direction: column; gap: 6px; }
+.modelrow { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; }
+.mchk, .vchk { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+.mchk { color: var(--tx2); }
+.vchk { color: var(--tx3); }
+.mname { color: var(--tx2); }
 </style>

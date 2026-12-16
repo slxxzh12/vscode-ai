@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readLogTail } from './report.js';
 import { cleanupRecords } from './cleanup.js';
 import { locateVerifyReport } from '../pipeline/us-verify.js';
+import { jobTaskIdsOf } from './task-job-ids.js';
 
 const JOB_ID_RE = /^j_[A-Za-z0-9]+$/;
 const sendJson = (res, status, obj) => {
@@ -36,6 +37,11 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
       return { ...job, result: JSON.stringify({ ...base, agentSessionId: sid }) };
     } catch { return job; }
   };
+  const taskIdsOf = (taskId) => {
+    if (!taskId) return null;
+    const task = store && typeof store.getTask === 'function' ? store.getTask(taskId) : null;
+    return jobTaskIdsOf(task || taskId);
+  };
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -59,7 +65,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
-          taskIds: taskId ? [taskId] : null,
+          taskIds: taskIdsOf(taskId),
           groupName: groupName || null,
           category,
           from,
@@ -89,7 +95,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
-          taskIds: taskId ? [taskId] : null,
+          taskIds: taskIdsOf(taskId),
           category,
           from,
           to,

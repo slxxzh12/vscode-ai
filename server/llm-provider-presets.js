@@ -31,6 +31,14 @@ export function validateSelections(value) {
     if (!Array.isArray(sel.models) || sel.models.some((m) => typeof m !== 'string')) {
       fail('bad-config', 'models must be a string array');
     }
+    if (sel.modelVision !== undefined) {
+      if (!sel.modelVision || typeof sel.modelVision !== 'object' || Array.isArray(sel.modelVision)) {
+        fail('bad-config', 'modelVision must be an object');
+      }
+      for (const v of Object.values(sel.modelVision)) {
+        if (typeof v !== 'boolean') fail('bad-config', 'modelVision values must be boolean');
+      }
+    }
   }
 }
 
@@ -73,7 +81,11 @@ export function mergeConfiguredProviders({ current = {}, selections = [], remove
         ? existing.models[id]
         : {};
       const entry = { ...base };
-      if (isVisionModel(sel.id, id)) entry.attachment = true;
+      const inferred = isVisionModel(sel.id, id);
+      const vision = sel.modelVision && typeof sel.modelVision[id] === 'boolean' ? sel.modelVision[id] : inferred;
+      if (vision) entry.attachment = true;
+      else if (vision !== inferred) entry.attachment = false;
+      else delete entry.attachment;
       models[id] = entry;
     }
 

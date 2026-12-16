@@ -110,12 +110,19 @@ export function normalizeRule(input) {
     }
   }
 
+  let staticPrefix = '';
+  if (staticDir) {
+    staticPrefix = normalizeSitePrefix(input?.sitePrefix);
+    if (!staticPrefix) throw err('bad-request', 'prefix required');
+    if (RESERVED_PREFIXES.some((p) => staticPrefix === p || staticPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
+  }
+
   const directStatus = Number(input?.directStatus);
   const directContentType = String(input?.directContentType || '').trim() || 'application/json; charset=utf-8';
   const base = {
-    name, mode, listenHost,
+    name, mode: staticDir ? 'path' : mode, listenHost,
     staticDir,
-    sitePrefix: staticDir ? normalizeSitePrefix(input?.sitePrefix) : '',
+    sitePrefix: staticPrefix,
     spaFallback: input?.spaFallback === undefined ? !!staticDir : !!input.spaFallback,
     showTree: !!input?.showTree,
     target: {
@@ -139,6 +146,10 @@ export function normalizeRule(input) {
     capture: !!input?.capture,
     enabled: !!input?.enabled,
   };
+
+  if (staticDir) {
+    return { ...base, mode: 'path', listenHost: '0.0.0.0', listenPort: 0, pathPrefix: staticPrefix, stripPrefix: true };
+  }
 
   if (mode === 'port') {
     const listenPort = Number(input?.listenPort ?? NGINX_DEFAULT_PORT);
@@ -169,10 +180,25 @@ export function deepseekFlashSample() {
   };
 }
 
-export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
+function legacyStaticPrefix(x) {
+  const parts = [];
+  const pp = String(x?.pathPrefix || '').trim().replace(/\/+$/, '');
+  const sp = String(x?.sitePrefix || '').trim().replace(/\/+$/, '');
+  if (x?.mode === 'path' && pp) parts.push(pp);
+  if (sp && !parts.includes(sp)) parts.push(sp);
+  if (!parts.length) return '';
+  try { return normalizeSitePrefix(parts.join('/')); } catch { return ''; }
+}
+
+export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefixTaken = () => false, defaultStaticRoot = '' }) {
   const reserved = reservedPorts.map(Number);
   let items = null;
+  let meta = {};
   let loadedMtimeMs = 0;
+
+  function prefixClash(a, b) {
+    return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+  }
 
   function fileMtimeMs() {
     try { return fs.statSync(file).mtimeMs; } catch { return 0; }
@@ -184,11 +210,34 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       items = Array.isArray(raw?.items) ? raw.items : [];
-    } catch { items = []; }
+      meta = raw?.meta && typeof raw.meta === 'object' ? raw.meta : {};
+    } catch { items = []; meta = {}; }
     // 旧版 DeepSeek 样例一次性升级：18090/未启用 → 新默认端口并启用；
     // 错误的 /v1→/v2 或空改写 → 换成 /rest/v1 → /v1 样例
+    // 静态网站统一挂共享站点端口：强制固定前缀路径模式，保留前缀并去掉独立监听口
     let changed = false;
+    const usedStaticPrefixes = new Set(items
+      .filter((x) => x && !x.staticDir && x.mode === 'path' && x.pathPrefix)
+      .map((x) => String(x.pathPrefix)));
     items = items.map((x) => {
+      if (x && x.staticDir) {
+        let prefix = legacyStaticPrefix(x);
+        if (!prefix || RESERVED_PREFIXES.some((p) => prefix === p || prefix.startsWith(p + '/'))) {
+          prefix = `/site-${String(x.id || '').slice(0, 4) || 'new'}`;
+        }
+        while (usedStaticPrefixes.has(prefix)) prefix = `${prefix}-${String(x.id || '').slice(0, 4) || 'x'}`;
+        usedStaticPrefixes.add(prefix);
+        const patch = {};
+        if (x.mode !== 'path') patch.mode = 'path';
+        if (x.listenHost !== '0.0.0.0') patch.listenHost = '0.0.0.0';
+        if (Number(x.listenPort) !== 0) patch.listenPort = 0;
+        if (x.pathPrefix !== prefix) patch.pathPrefix = prefix;
+        if (x.sitePrefix !== prefix) patch.sitePrefix = prefix;
+        if (x.stripPrefix !== true) patch.stripPrefix = true;
+        if (!Object.keys(patch).length) return x;
+        changed = true;
+        return { ...x, ...patch, updatedAt: nowIso() };
+      }
       const sample = x && x.name === 'deepseek-flash' && x.mode === 'port'
         && x.target && x.target.host === 'api.deepseek.com';
       if (!sample) return x;
@@ -210,6 +259,19 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
       changed = true;
       return { ...x, ...patch, updatedAt: nowIso() };
     });
+    if (defaultStaticRoot && !meta.demoPptSeeded) {
+      meta = { ...meta, demoPptSeeded: true };
+      changed = true;
+      let dirOk = false;
+      try { dirOk = fs.statSync(defaultStaticRoot).isDirectory(); } catch { dirOk = false; }
+      const prefix = '/demo_ppt';
+      const sameDir = items.some((x) => x && x.staticDir && path.resolve(x.staticDir) === path.resolve(defaultStaticRoot));
+      const clash = items.some((x) => x && x.mode === 'path' && x.pathPrefix && prefixClash(String(x.pathPrefix), prefix));
+      if (dirOk && !sameDir && !clash) {
+        const rule = normalizeRule({ name: 'demo_ppt', sitePrefix: prefix, staticDir: defaultStaticRoot, enabled: true });
+        items.push({ id: crypto.randomUUID(), ...rule, createdAt: nowIso(), updatedAt: nowIso() });
+      }
+    }
     if (changed) persist();
     return items;
   }
@@ -217,7 +279,8 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
   function persist() {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ items }, null, 2), 'utf8');
+    const doc = Object.keys(meta).length ? { items, meta } : { items };
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8');
     fs.renameSync(tmp, file);
     loadedMtimeMs = fileMtimeMs();
   }
@@ -228,6 +291,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       items = Array.isArray(raw?.items) ? raw.items : [];
+      meta = raw?.meta && typeof raw.meta === 'object' ? raw.meta : meta;
       loadedMtimeMs = fileMtimeMs();
       return true;
     } catch {
@@ -242,6 +306,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
       return { id: crypto.randomUUID(), ...rule, createdAt: nowIso(), updatedAt: nowIso() };
     });
     persist();
+    items = null;
   }
 
   function checkConflict(list, rule, selfId) {
@@ -257,6 +322,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [] }) {
           || x.pathPrefix.startsWith(rule.pathPrefix + '/')
           || rule.pathPrefix.startsWith(x.pathPrefix + '/')));
       if (clash) throw err('bad-request', 'prefix conflict');
+      if (isPrefixTaken(rule.pathPrefix, selfId)) throw err('bad-request', 'prefix conflict');
     }
   }
 

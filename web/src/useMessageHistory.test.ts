@@ -49,6 +49,13 @@ describe('useMessageHistory', () => {
     expect(body.events).toHaveLength(2);
   });
 
+  it('历史消息不设条数上限', async () => {
+    for (let i = 0; i < 210; i++) await hook.push(`msg-${i}`);
+    expect(hook.messages.value).toHaveLength(210);
+    expect(hook.messages.value[0].text).toBe('msg-209');
+    expect(hook.messages.value[209].text).toBe('msg-0');
+  });
+
   it('renameTab 记录会话自定义名，setNames 批量写入', async () => {
     await hook.push('x', { sessionId: 's1', tabName: 'foo' });
     hook.renameTab('s1', '新名');

@@ -5,6 +5,7 @@ import { createAiWorkflow, pruneAiWorkflows } from './ai-workflow.js';
 import { pickFile, pickFolder as defaultPickFolder } from '../native-dialog.js';
 import { scanProjectSkills, scanProjectWorkflows, inferProjectRoot, scanTaskDirs, dirTaskIdentity, createDirTask, addTaskDir, readTaskDirs } from './dir-tasks.js';
 import { getLocale } from '../i18n.js';
+import { jobTaskIdsOf } from './task-job-ids.js';
 
 const isDirPath = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
@@ -30,7 +31,7 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
     ...task,
     promptHash: store.promptHashOf ? store.promptHashOf(task) : '',
     nextRunAt: engine.nextRunAtOf(task.id),
-    recentJobs: await queue.listJobs({ taskIds: [task.id], limit: 10 }),
+    recentJobs: await queue.listJobs({ taskIds: jobTaskIdsOf(task), limit: 10 }),
   });
   const PAGE_SIZES = [50, 100, 200, 1000];
   const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };

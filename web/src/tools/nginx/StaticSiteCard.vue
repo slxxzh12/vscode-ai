@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+
 import { ElMessageBox } from 'element-plus';
 import { translate } from '@devflow/shared/i18n';
 import { t } from '../../i18n';
@@ -42,32 +43,14 @@ const sitePrefixOf = computed(() => {
   const s = String(props.rule.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   return s ? `/${s}` : '';
 });
+const sharedSite = computed(() => props.api.site?.value || null);
 const accessUrl = computed(() => {
   const r = props.rule;
   if (!r.id) return '';
-  const base = r.mode === 'port'
-    ? `http://${r.listenHost === '0.0.0.0' ? location.hostname : r.listenHost}:${r.listenPort}`
-    : `${location.origin}${r.pathPrefix}`;
-  return `${base}${sitePrefixOf.value}/`;
-});
-const listenText = computed({
-  get: () => `${form.value.listenHost}:${form.value.listenPort}`,
-  set: (v: string) => {
-    const s = String(v || '').trim();
-    const i = s.lastIndexOf(':');
-    if (i < 0) {
-      const p = Number(s);
-      if (Number.isInteger(p) && p > 0 && p <= 65535) form.value = { ...form.value, listenPort: p };
-      return;
-    }
-    const host = s.slice(0, i).trim() || '0.0.0.0';
-    const p = Number(s.slice(i + 1).trim());
-    form.value = {
-      ...form.value,
-      listenHost: host as NginxRule['listenHost'],
-      listenPort: Number.isInteger(p) && p > 0 && p <= 65535 ? p : form.value.listenPort,
-    };
-  },
+  const site = sharedSite.value;
+  const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
+  const port = Number(site?.listenPort) || 22300;
+  return `http://${host}:${port}${sitePrefixOf.value}/`;
 });
 
 function toForm(r: NginxRule): NginxRule {
@@ -75,11 +58,6 @@ function toForm(r: NginxRule): NginxRule {
   if (r.spaFallback === undefined) f.spaFallback = true;
   return JSON.parse(JSON.stringify(f)) as NginxRule;
 }
-
-watch(() => form.value.mode, (mode) => {
-  if (mode === 'path' && !form.value.pathPrefix) form.value = { ...form.value, pathPrefix: '/site' };
-  if (mode === 'port' && !form.value.listenPort) form.value = { ...form.value, listenPort: emptyRule().listenPort };
-});
 
 function scrollIntoView() {
   if (!props.highlight) return;
@@ -104,6 +82,7 @@ async function pickDir() {
 
 async function doSave() {
   if (!form.value.name.trim()) { msg.value = t('nginx.required_name'); return; }
+  if (!String(form.value.sitePrefix || '').trim()) { msg.value = t('nginx.err_bad_prefix'); return; }
   if (!form.value.staticDir) { msg.value = t('static_site.pick_first'); return; }
   busy.value = true; msg.value = '';
   try {
@@ -163,7 +142,7 @@ function statusText() {
     <div class="sshead" @click="collapsed = !collapsed">
       <span class="ssdot" :class="activeStatus?.status || 'stopped'" />
       <span class="ssname">{{ displayName }}</span>
-      <span class="ssmode">{{ form.mode === 'port' ? form.listenHost + ':' + form.listenPort : form.pathPrefix }}</span>
+      <span class="ssmode">{{ sitePrefixOf || '/' }}</span>
       <span v-if="activeStatus" class="ssstat" :class="activeStatus.status">{{ statusText() }}</span>
       <button v-if="id" class="ssbtn" :class="{ start: activeStatus?.status !== 'running' }" @click.stop="toggle">{{ activeStatus?.status === 'running' ? $t('nginx.stop') : $t('nginx.start') }}</button>
       <span class="sschev" :title="collapsed ? $t('nginx.expand') : $t('nginx.collapse')">{{ collapsed ? '▸' : '▾' }}</span>
@@ -172,17 +151,6 @@ function statusText() {
     <div v-if="!collapsed" class="sscard-body">
       <div class="ssrow">
         <label>{{ $t('nginx.name') }}<input v-model="nameText" class="ssin" data-field="name" /></label>
-        <label>{{ $t('nginx.mode') }}
-          <select v-model="form.mode" class="ssin" data-field="mode">
-            <option value="port">{{ $t('nginx.mode_port') }}</option>
-            <option value="path">{{ $t('nginx.mode_path') }}</option>
-          </select>
-        </label>
-        <label v-if="form.mode === 'port'">{{ $t('nginx.listen') }}<input v-model="listenText" class="ssin" data-field="listen" placeholder="0.0.0.0:8080" /></label>
-        <label v-else>{{ $t('nginx.path_prefix') }}<input v-model="form.pathPrefix" class="ssin" data-field="path-prefix" placeholder="/site" /></label>
-      </div>
-
-      <div class="ssrow">
         <label>{{ $t('static_site.prefix') }}<input v-model="form.sitePrefix" class="ssin" data-field="site-prefix" :placeholder="$t('static_site.prefix_ph')" /></label>
       </div>
       <div class="sshint">{{ $t('static_site.prefix_hint') }}</div>

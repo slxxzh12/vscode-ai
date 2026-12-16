@@ -26,7 +26,7 @@ function sendErr(res, code) {
   sendJson(res, STATUS[c] || 400, { error: c });
 }
 
-export function createProxyMount({ store, engine, capture, logger = console }) {
+export function createProxyMount({ store, engine, capture, logger = console, onRulesChanged = () => {}, getSiteInfo = () => null }) {
   async function route(req, res, url) {
     const m = req.method;
     const seg = url.pathname.replace(/^\/api\/nginx\/?/, '').split('/').filter(Boolean);
@@ -38,22 +38,25 @@ export function createProxyMount({ store, engine, capture, logger = console }) {
 
     if (head === 'rules' && seg.length === 1) {
       if (m === 'GET') {
-        return sendJson(res, 200, { items: store.list(), status: engine.status() });
+        return sendJson(res, 200, { items: store.list(), status: engine.status(), site: getSiteInfo() });
       }
       if (m === 'POST') {
         const item = store.create(body);
         await engine.apply(item);
+        await Promise.resolve(onRulesChanged()).catch(() => {});
         return sendJson(res, 200, { ok: true, item });
       }
       if (m === 'PATCH') {
         const item = store.update(String(body.id || ''), body);
         await engine.apply(item);
+        await Promise.resolve(onRulesChanged()).catch(() => {});
         return sendJson(res, 200, { ok: true, item });
       }
       if (m === 'DELETE') {
         const id = String(url.searchParams.get('id') || '');
         engine.remove(id);
         const ok = store.remove(id);
+        await Promise.resolve(onRulesChanged()).catch(() => {});
         return sendJson(res, 200, { ok });
       }
       return sendJson(res, 405, { error: 'method' });
@@ -64,6 +67,7 @@ export function createProxyMount({ store, engine, capture, logger = console }) {
       const rule = store.get(id);
       await engine.apply({ ...rule, enabled: true });
       const saved = store.update(id, { enabled: true });
+      await Promise.resolve(onRulesChanged()).catch(() => {});
       return sendJson(res, 200, { ok: true, status: engine.status(), item: saved });
     }
 
@@ -72,6 +76,7 @@ export function createProxyMount({ store, engine, capture, logger = console }) {
       store.get(id);
       engine.stop(id);
       const saved = store.update(id, { enabled: false });
+      await Promise.resolve(onRulesChanged()).catch(() => {});
       return sendJson(res, 200, { ok: true, status: engine.status(), item: saved });
     }
 

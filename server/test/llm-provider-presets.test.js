@@ -78,6 +78,36 @@ test('mergeConfiguredProviders：写入自定义 provider、按 remove 删除', 
   assert.equal(provider.deepseek.options.apiKey, 'OLD');
 });
 
+test('mergeConfiguredProviders：modelVision 可覆盖已知模型的 attachment 真/假', () => {
+  const { provider } = mergeConfiguredProviders({
+    current: {},
+    selections: [{
+      id: 'deepseek', apiKey: 'K',
+      models: ['deepseek-v4-flash-vision-exp', 'deepseek-v4-flash', 'my-custom-model'],
+      modelVision: {
+        'deepseek-v4-flash-vision-exp': false,
+        'deepseek-v4-flash': true,
+        'my-custom-model': false,
+      },
+    }],
+  });
+  assert.equal(provider.deepseek.models['deepseek-v4-flash-vision-exp'].attachment, false);
+  assert.equal(provider.deepseek.models['deepseek-v4-flash'].attachment, true);
+  assert.equal('attachment' in provider.deepseek.models['my-custom-model'], false);
+});
+
+test('validateSelections 校验 modelVision 为布尔映射', () => {
+  assert.throws(
+    () => validateSelections([{ id: 'deepseek', models: ['m'], modelVision: [] }]),
+    (e) => e.code === 'bad-config',
+  );
+  assert.throws(
+    () => validateSelections([{ id: 'deepseek', models: ['m'], modelVision: { m: 'yes' } }]),
+    (e) => e.code === 'bad-config',
+  );
+  assert.doesNotThrow(() => validateSelections([{ id: 'deepseek', models: ['m'], modelVision: { m: true } }]));
+});
+
 test('mergeConfiguredProviders：留空保留旧 key、无 key 记 skipped', () => {
   const current = { glm: { options: { baseURL: 'x', apiKey: 'OLD' }, models: {} } };
   const a = mergeConfiguredProviders({ current, selections: [{ id: 'glm', apiKey: '', models: ['glm-4.6'] }] });

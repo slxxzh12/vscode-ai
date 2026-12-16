@@ -161,12 +161,15 @@ function msgSessionClass(m: HistoryMessage) { return sessionClass(m.sessionId ||
 function nodeSessionClass(n: SessionNode) { return sessionClass(n.sessionId || n.label || ''); }
 // 平铺消息（当前会话 / 全部会话）也展示所属会话的工作目录（与「分会话」一致）
 const cwdById = computed(() => {
-  const map = new Map<string, string>();
-  for (const s of (props.sessions || [])) if (s && s.id && s.cwd) map.set(s.id, s.cwd);
+  const map = new Map<string, { cwd: string; cwdExists?: boolean }>();
+  for (const s of (props.sessions || [])) if (s && s.id && s.cwd) map.set(s.id, { cwd: s.cwd, cwdExists: s.cwdExists });
   return map;
 });
 function cwdOfMessage(m: HistoryMessage): string {
-  return (m.sessionId && cwdById.value.get(m.sessionId)) || '';
+  return (m.sessionId && cwdById.value.get(m.sessionId)?.cwd) || '';
+}
+function cwdMissingOfMessage(m: HistoryMessage): boolean {
+  return !!m.sessionId && cwdById.value.get(m.sessionId)?.cwdExists === false;
 }
 // 平铺视图点会话名：复用会话树的「打开」能力（已打开则激活页签，否则恢复会话）
 function openMsgSession(m: HistoryMessage) { if (m.sessionId) emit('open-session', m.sessionId, m.tabName || m.sessionId); }
@@ -194,6 +197,9 @@ const fileRows = computed(() => withDaySeps(shownItems.value, (r) => r.ts));
 
 // —— 全部会话：会话两级目录 ——
 const liveSet = computed(() => new Set(props.liveSessionIds || []));
+function isLiveSession(sessionId?: string | null): boolean {
+  return !!sessionId && liveSet.value.has(sessionId);
+}
 // 默认收起：首次进入只展示会话标题，点开才展示里面的消息。
 const expanded = ref<Set<string>>(new Set());
 const isExpanded = (key: string) => expanded.value.has(key);
@@ -231,7 +237,7 @@ const treeNodes = computed<SessionNode[]>(() => {
       const base = custom || n.label;
       const ex = n.sessionId ? extras.get(n.sessionId) : null;
       const label = sessionDisplayLabel(base, ex);
-      return { ...n, label, cwd: ex?.cwd || null };
+      return { ...n, label, cwd: ex?.cwd || null, cwdExists: ex?.cwdExists };
     });
   if (!q) return orderByProject(all);
   const out: SessionNode[] = [];
@@ -324,13 +330,14 @@ function cwdParent(p: string): string {
               <div class="tgroup">
                 <button class="tnode" @click="toggleNode(n.key)">
                   <span class="tcaret">{{ n.messages.length ? (isExpanded(n.key) ? '▾' : '▸') : '' }}</span>
-                  <svg class="tarch" :class="{ live: !!n.sessionId && liveSet.has(n.sessionId) }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+                  <svg class="tarch" :class="{ live: isLiveSession(n.sessionId) }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
                     <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="1.6" />
                     <path d="M8 3.2v9.6M6.7 4.3h2.6M6.7 6.3h2.6M6.7 8.3h2.6M6.7 10.3h2.6" />
                   </svg>
+                  <span v-if="isLiveSession(n.sessionId)" class="live-dot" :title="$t('jobs.status.running')" :aria-label="$t('jobs.status.running')" />
                   <span class="tinfo">
                     <span class="tname" :class="nodeSessionClass(n)"><span v-for="(s, si) in segments(n.label)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
-                    <span v-if="n.cwd" class="tcwd" :title="n.cwd">
+                    <span v-if="n.cwd" class="tcwd" :class="{ 'cwd-missing': n.cwdExists === false }" :title="n.cwd">
                       <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
                     </span>
                   </span>
@@ -366,10 +373,11 @@ function cwdParent(p: string): string {
               <span class="mbody">
                 <span class="mtext"><span v-for="(s, si) in segments(row.item.text)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                 <span class="mmeta">
+                  <span v-if="isLiveSession(row.item.sessionId)" class="live-dot" :title="$t('jobs.status.running')" :aria-label="$t('jobs.status.running')" />
                   <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)"><span v-for="(s, si) in segments(moveDateToEnd(row.item.tabName))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
-                <span v-if="cwdOfMessage(row.item)" class="mcwd" :title="cwdOfMessage(row.item)">
+                <span v-if="cwdOfMessage(row.item)" class="mcwd" :class="{ 'cwd-missing': cwdMissingOfMessage(row.item) }" :title="cwdOfMessage(row.item)">
                   <span class="tcwd-parent">{{ cwdParent(cwdOfMessage(row.item)) }}</span><span class="tcwd-last">{{ cwdBase(cwdOfMessage(row.item)) }}</span>
                 </span>
               </span>
@@ -430,6 +438,7 @@ function cwdParent(p: string): string {
 .mtext { color: var(--tx1); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .mmeta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcwd { display: flex; min-width: 0; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.cwd-missing { text-decoration: line-through; text-decoration-thickness: 1px; }
 .mtab { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
 .mtab.clickable { cursor: pointer; }
 .mtab.clickable:hover { text-decoration: underline; }
@@ -455,7 +464,9 @@ function cwdParent(p: string): string {
 .tnode:hover { background: var(--bg3); }
 .tcaret { color: var(--tx5); font-size: 10px; width: 10px; flex: none; }
 .tarch { width: 14px; height: 14px; flex: none; color: var(--tx6); }
-.tarch.live { color: var(--ac2); }
+.tarch.live { color: var(--ok); }
+.live-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: live-blink 1.2s ease-in-out infinite; }
+@keyframes live-blink { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 .tinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .tname { min-width: 0; color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
 .tcwd { display: flex; min-width: 0; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }

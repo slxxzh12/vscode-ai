@@ -38,6 +38,27 @@ describe('AuthUsersView', () => {
     w.unmount();
   });
 
+  it('两个嵌入实例共用同一份用户数据，任一侧刷新后两边同步', async () => {
+    let current = { ...USER };
+    fetchMock.mockImplementation((u: string) => {
+      const s = String(u);
+      if (s === '/api/auth/users') return okJson({ users: [current], migrated: false });
+      return okJson({ ok: true });
+    });
+    const w1 = mountC(AuthUsersView, { props: { embedded: true }, global: { plugins: [ElementPlus] } });
+    const w2 = mountC(AuthUsersView, { props: { embedded: true }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w1.text()).toContain('alice');
+    expect(w2.text()).toContain('alice');
+    current = { ...USER, username: 'bob' };
+    await w1.find('[data-action="refresh-auth-users"]').trigger('click');
+    await flushPromises();
+    expect(w1.text()).toContain('bob');
+    expect(w2.text()).toContain('bob');
+    w1.unmount();
+    w2.unmount();
+  });
+
   it('新增用户 POST /api/auth/users，并展示新 token 弹窗', async () => {
     const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
     await flushPromises();

@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
+import * as echarts from 'echarts/core';
+import { LineChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { t } from '../i18n';
+import { useTheme } from '../theme';
 import {
-  defaultDocRange, presetRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend,
+  defaultDocRange, presetRange, fetchDocStats, summarize, aggregateByAuthor, bucketTrend, bucketAuthorTrend,
   type DocStatsResult, type DocStatGranularity, type DocStatMetric, type DocRangePreset,
 } from '../docStat';
 import { toCsv, zipStamp, downloadZip } from '../csv';
@@ -10,6 +15,8 @@ import { DOC_SLOTS } from '../docUpdate';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildDocStatReport, DOC_STAT_REPORT_NAME } from '../report/docStatReport';
+
+echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 const RANGE_KEY = 'devflow-docstat-range';
 function loadSavedRange(): { since: string; until: string } | null {
@@ -104,12 +111,54 @@ const trend = computed(() => {
     : result.value.commits.map((c) => ({ date: c.date, category: c.category }));
   return bucketTrend(items, granularity.value, categories.value.map((c) => c.key));
 });
-const trendMax = computed(() => {
-  let max = 1;
-  for (const s of trend.value.series) for (const v of s.values) if (v > max) max = v;
-  return max;
+const authorTrend = computed(() => {
+  if (!result.value) return { buckets: [] as string[], series: [] as { key: string; name: string; values: number[] }[] };
+  return bucketAuthorTrend(result.value.entries, result.value.commits, metric.value, granularity.value, result.value.range);
 });
 const failedCats = computed(() => categories.value.filter((c) => !c.ok));
+
+const { isDark } = useTheme();
+const trendEl = ref<HTMLElement | null>(null);
+let trendChart: echarts.ECharts | null = null;
+function disposeTrendChart() {
+  if (trendChart) { trendChart.dispose(); trendChart = null; }
+}
+function drawTrend() {
+  const el = trendEl.value;
+  if (!el) { disposeTrendChart(); return; }
+  if (!el.clientWidth && !el.clientHeight) return;
+  try {
+    if (!trendChart) trendChart = echarts.init(el);
+    const axis = isDark.value ? '#8b96a5' : '#6b7280';
+    const split = isDark.value ? '#2a323e' : '#e5e7eb';
+    const data = authorTrend.value;
+    trendChart.setOption({
+      color: ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#9b59b6', '#1abc9c', '#eb7c1f', '#64b5f6'],
+      tooltip: { trigger: 'axis' },
+      legend: { top: 0, right: 0, type: 'scroll', textStyle: { color: axis, fontSize: 11 } },
+      grid: { left: 42, right: 18, top: 34, bottom: 28 },
+      xAxis: {
+        type: 'category', boundaryGap: false, data: data.buckets,
+        axisLabel: { color: axis, fontSize: 10 },
+        axisLine: { lineStyle: { color: split } },
+      },
+      yAxis: {
+        type: 'value', minInterval: 1,
+        axisLabel: { color: axis, fontSize: 10 },
+        splitLine: { lineStyle: { color: split } },
+      },
+      series: data.series.map((s) => ({
+        name: s.name, type: 'line', smooth: true, symbolSize: 5, connectNulls: true,
+        lineStyle: { width: 2 }, data: s.values,
+      })),
+    }, true);
+    trendChart.resize();
+  } catch { /* ignore chart errors */ }
+}
+function onResize() { trendChart?.resize(); }
+watch(authorTrend, async () => { await nextTick(); drawTrend(); });
+watch(subTab, async (v) => { if (v === 'stats') { await nextTick(); drawTrend(); } else disposeTrendChart(); });
+watch(isDark, async () => { await nextTick(); drawTrend(); });
 
 function applyPreset(preset: DocRangePreset) {
   const r = presetRange(preset);
@@ -146,10 +195,15 @@ async function run() {
 }
 
 onMounted(async () => {
+  window.addEventListener('resize', onResize);
   await loadDirs();
   void run();
 });
-onBeforeUnmount(() => { seq += 1; });
+onBeforeUnmount(() => {
+  seq += 1;
+  window.removeEventListener('resize', onResize);
+  disposeTrendChart();
+});
 
 async function exportCsv() {
   if (!result.value || !summary.value) return;
@@ -228,9 +282,12 @@ function buildReport(): string {
         <div class="cards">
           <div class="card"><b>{{ summary.totalEntries }}</b><span>{{ $t('docstat.stat.entries') }}</span></div>
           <div class="card"><b>{{ summary.totalCommits }}</b><span>{{ $t('docstat.stat.commits') }}</span></div>
-          <div v-for="c in categories" :key="c.key" class="card">
-            <b>{{ summary.byCategory[c.key]?.entries || 0 }} / {{ summary.byCategory[c.key]?.commits || 0 }}</b>
-            <span :title="catDesc(c.key)">{{ catLabel(c.key) }}</span>
+          <div v-for="c in categories" :key="c.key" class="card catcard">
+            <span class="catname" :title="catDesc(c.key)">{{ catLabel(c.key) }}</span>
+            <span class="catvals">
+              <span class="catval"><b>{{ summary.byCategory[c.key]?.entries || 0 }}</b>{{ $t('docstat.stat.entries') }}</span>
+              <span class="catval"><b>{{ summary.byCategory[c.key]?.commits || 0 }}</b>{{ $t('docstat.stat.commits') }}</span>
+            </span>
           </div>
         </div>
       </section>
@@ -274,7 +331,7 @@ function buildReport(): string {
       </section>
 
       <section class="block">
-        <h3 class="sub">{{ $t('docstat.trend') }}</h3>
+        <h3 class="sub">{{ $t('docstat.trend_by_author') }}</h3>
         <div class="trendctrl">
           <label class="fld"><span>{{ $t('docstat.trend.metric') }}</span>
             <select v-model="metric">
@@ -286,18 +343,8 @@ function buildReport(): string {
             <button v-for="g in GRANS" :key="g" class="gr" :class="{ on: granularity === g }" @click="granularity = g">{{ $t('docstat.gran.' + g) }}</button>
           </div>
         </div>
-        <div v-if="trend.buckets.length" class="chart">
-          <div v-for="(b, i) in trend.buckets" :key="b" class="col">
-            <div class="bars">
-              <div v-for="s in trend.series" :key="s.key" class="seg" :class="'c-' + s.key" :style="{ height: Math.round((s.values[i] / trendMax) * 100) + '%' }" :title="catLabel(s.key) + ': ' + s.values[i]"></div>
-            </div>
-            <span class="xlab">{{ b }}</span>
-          </div>
-        </div>
+        <div v-if="authorTrend.buckets.length && authorTrend.series.length" ref="trendEl" class="chart linechart" />
         <div v-else class="empty">{{ $t('docstat.empty') }}</div>
-        <div class="legend">
-          <span v-for="s in trend.series" :key="s.key" class="lg" :title="catDesc(s.key)"><i :class="'c-' + s.key"></i>{{ catLabel(s.key) }}</span>
-        </div>
       </section>
 
       <section class="block">
@@ -373,6 +420,11 @@ function buildReport(): string {
 .card { display: flex; flex-direction: column; align-items: center; min-width: 72px; padding: 6px 12px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
 .card b { font-size: 18px; color: var(--tx1); }
 .card span { font-size: 11px; color: var(--tx3); }
+.catcard { align-items: flex-start; min-width: 132px; gap: 2px; }
+.catname { font-size: 11px; color: var(--tx3); }
+.catvals { display: flex; flex-wrap: wrap; gap: 10px; }
+.catval { display: inline-flex; align-items: baseline; gap: 4px; font-size: 11px; color: var(--tx3); }
+.catcard .catval b { font-size: 15px; color: var(--tx1); }
 .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 .tbl th, .tbl td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--bd2); }
 .tbl th { color: var(--tx3); font-weight: 600; }
@@ -383,6 +435,7 @@ function buildReport(): string {
 .gr { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .gr.on { color: var(--ac2); border-color: var(--ac2); }
 .chart { display: flex; align-items: flex-end; gap: 6px; height: 160px; padding: 8px 0; overflow-x: auto; }
+.linechart { display: block; height: 280px; padding: 0; overflow: visible; }
 .col { display: flex; flex-direction: column; align-items: center; min-width: 34px; flex: 1; height: 100%; justify-content: flex-end; }
 .bars { display: flex; flex-direction: column-reverse; width: 100%; height: 100%; justify-content: flex-start; }
 .seg { width: 100%; min-height: 1px; }

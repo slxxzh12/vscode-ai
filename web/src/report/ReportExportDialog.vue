@@ -3,7 +3,7 @@ import { ref, computed, watch } from 'vue';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
 import { reportFileUrl } from './staticSiteUrl';
-import type { NginxRule } from '../tools/nginx/useNginx';
+import type { NginxRule, NginxSiteInfo } from '../tools/nginx/useNginx';
 
 const props = defineProps<{
   open: boolean;
@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const rules = ref<NginxRule[]>([]);
+const siteInfo = ref<NginxSiteInfo | null>(null);
 const siteId = ref('');
 const loading = ref(false);
 const busy = ref(false);
@@ -32,6 +33,7 @@ async function load() {
     const res = await fetch('/api/nginx/rules');
     const j = await res.json().catch(() => ({}));
     rules.value = Array.isArray(j?.items) ? j.items : [];
+    siteInfo.value = j?.site && typeof j.site === 'object' ? j.site : null;
     if (!current.value && staticSites.value.length) siteId.value = staticSites.value[0].id || '';
   } catch (e: any) {
     error.value = t('report.failed', { code: String(e?.message || e) });
@@ -64,7 +66,7 @@ async function confirm() {
     const j = await res.json().catch(() => ({}));
     if (!res.ok || !j?.ok) throw new Error(String(j?.error || `HTTP ${res.status}`));
     resultName.value = String(j.name || props.fileName);
-    resultUrl.value = reportFileUrl(current.value, resultName.value);
+    resultUrl.value = reportFileUrl(current.value, resultName.value, globalThis.location, siteInfo.value);
   } catch (e: any) {
     error.value = t('report.failed', { code: String(e?.message || e) });
   } finally {

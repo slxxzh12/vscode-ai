@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  summarize, aggregateByAuthor, bucketKey, bucketTrend, fetchDocStats, presetRange,
+  summarize, aggregateByAuthor, bucketKey, bucketTrend, bucketAuthorTrend, buildDateBuckets, fetchDocStats, presetRange,
   type DocStatEntry, type DocStatCommit, type DocStatCategory,
 } from './docStat';
 
@@ -68,6 +68,32 @@ describe('bucketTrend', () => {
     expect(k.values).toEqual([1, 1]);
     expect(r.values).toEqual([1, 0]);
     expect(s.values).toEqual([0, 0]);
+  });
+});
+
+describe('bucketAuthorTrend', () => {
+  it('按作者拆分日/周/月时间序列，横轴覆盖完整区间', () => {
+    const entries = [
+      e('knowledge', 'a.md', 'Ann', 'a@x', '2026-09-02T10:00:00'),
+      e('knowledge', 'b.md', 'Ann', 'a@x', '2026-09-03T10:00:00'),
+      e('solution', 'US1', 'Bob', 'b@x', '2026-09-03T10:00:00'),
+    ];
+    expect(buildDateBuckets('2026-09-01', '2026-09-04', 'day')).toEqual([
+      '2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04',
+    ]);
+    const day = bucketAuthorTrend(entries, [], 'entries', 'day', { since: '2026-09-01', until: '2026-09-04' });
+    expect(day.buckets).toEqual(['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04']);
+    expect(day.series.map((s) => s.name)).toEqual(['Ann', 'Bob']);
+    expect(day.series[0].values).toEqual([0, 1, 1, 0]);
+    expect(day.series[1].values).toEqual([0, 0, 1, 0]);
+
+    const week = bucketAuthorTrend(entries, [], 'entries', 'week', { since: '2026-09-01', until: '2026-09-14' });
+    expect(week.buckets).toEqual(['2026-08-31', '2026-09-07', '2026-09-14']);
+    expect(week.series[0].values).toEqual([2, 0, 0]);
+
+    const month = bucketAuthorTrend(entries, [], 'entries', 'month', { since: '2026-08-01', until: '2026-09-30' });
+    expect(month.buckets).toEqual(['2026-08', '2026-09']);
+    expect(month.series[0].values).toEqual([0, 2]);
   });
 });
 

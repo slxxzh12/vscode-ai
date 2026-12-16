@@ -23,6 +23,7 @@ const { removeSourceMaps } = require("./remove-source-maps");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
+console.log("[build-mac] start time: " + timer.startText);
 if (process.platform !== "darwin") {
   console.error("[build-mac] this script must run on macOS (darwin).");
   process.exit(1);
@@ -467,6 +468,8 @@ if (!ONLY_ARCH) {
     }
     console.log("");
     console.log("[build-mac] all done -> " + OUT_ROOT);
+    timer.end();
+    console.log("[build-mac] end time: " + timer.endText());
     console.log("[build-mac] total time: " + timer.format());
   };
   for (const arch of TARGETS) {
@@ -497,5 +500,7 @@ if (!ONLY_ARCH) {
 
   console.log("");
   console.log("[build-mac] all done -> " + OUT_ROOT);
+  timer.end();
+  console.log("[build-mac] end time: " + timer.endText());
   console.log("[build-mac] total time: " + timer.format());
 }

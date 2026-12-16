@@ -18,6 +18,7 @@ describe('llmPresets helpers', () => {
     expect(ds.keyOriginal).toBe('K');
     expect(ds.models).toEqual(['deepseek-v4-flash']);
     expect(ds.extraModels).toBe('my-extra');
+    expect(ds.modelVision).toEqual({ 'deepseek-v4-flash': false, 'my-extra': false });
 
     const corp = list.find((s) => s.id === 'corp')!;
     expect(corp.custom).toBe(true);
@@ -52,8 +53,42 @@ describe('llmPresets helpers', () => {
       { id: 'deepseek', name: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', custom: false, hasKey: false, apiKey: 'NEW', models: ['deepseek-v4-flash'], extraModels: 'my-extra, , deepseek-v4-flash' },
     ];
     expect(buildProviders(list)).toEqual([
-      { id: 'deepseek', name: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', apiKey: 'NEW', models: ['deepseek-v4-flash', 'my-extra'] },
+      {
+        id: 'deepseek', name: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', apiKey: 'NEW',
+        models: ['deepseek-v4-flash', 'my-extra'],
+        modelVision: { 'deepseek-v4-flash': false, 'my-extra': false },
+      },
     ]);
+  });
+
+  it('providersFromConfig 回显 attachment，并对缺失项按已知模型识别默认值', () => {
+    const list = providersFromConfig({
+      provider: {
+        deepseek: {
+          options: { apiKey: 'K' },
+          models: {
+            'deepseek-v4-flash-vision-exp': { attachment: false },
+            'glm-4.6': {},
+          },
+        },
+        custom: { options: { baseURL: 'https://x/v1', apiKey: 'C' }, models: { 'my-vl': { attachment: true } } },
+      },
+    });
+    expect(list.find((s) => s.id === 'deepseek')!.modelVision).toEqual({
+      'deepseek-v4-flash-vision-exp': false,
+      'glm-4.6': false,
+    });
+    expect(list.find((s) => s.id === 'custom')!.modelVision).toEqual({ 'my-vl': true });
+  });
+
+  it('buildProviders 携带用户勾选的图像支持（含对已知模型的覆盖）', () => {
+    const list: ConfiguredProvider[] = [
+      {
+        id: 'deepseek', name: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1', custom: false, hasKey: false, apiKey: 'NEW',
+        models: ['deepseek-v4-flash-vision-exp'], extraModels: '', modelVision: { 'deepseek-v4-flash-vision-exp': false },
+      },
+    ];
+    expect(buildProviders(list)[0].modelVision).toEqual({ 'deepseek-v4-flash-vision-exp': false });
   });
 
   it('buildProviders 未改动 key 时不回传（交由服务端保留原 key）', () => {

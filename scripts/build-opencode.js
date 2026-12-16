@@ -24,6 +24,7 @@ const { removeSourceMaps } = require("./remove-source-maps");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
+console.log("[build-opencode] start time: " + timer.startText);
 const ROOT = path.resolve(__dirname, "..");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
@@ -259,4 +260,6 @@ console.log(
 );
 if (!noZip)
   console.log("ZIP:  " + ZIP + "  (" + (fs.statSync(ZIP).size / 1024 / 1024).toFixed(1) + " MB)");
+timer.end();
+console.log("[build-opencode] end time: " + timer.endText());
 console.log("[build-opencode] total time: " + timer.format());

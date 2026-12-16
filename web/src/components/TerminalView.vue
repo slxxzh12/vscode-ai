@@ -72,7 +72,7 @@ const props = defineProps<{
   projectFolderName?: string;            // 当前项目文件夹名：新建 Agent 时的默认会话名
   recentSessions?: RecentSession[];      // 欢迎页右侧「最近会话」
 }>();
-const emit = defineEmits<{ (e: 'open-session', session: RecentSession): void; (e: 'open-all-sessions'): void }>();
+const emit = defineEmits<{ (e: 'open-session', session: RecentSession): void; (e: 'open-all-sessions'): void; (e: 'open-message-search'): void }>();
 const { theme, isDark } = useTheme();
 
 const hostRef = ref<HTMLDivElement | null>(null);
@@ -2062,7 +2062,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="showWelcome" class="welcome-layer">
-      <WelcomeView :sessions="recentSessions || []" @new-agent="onWelcomeNewAgent" @add-directory="onWelcomeAddDirectory" @open-tool="onWelcomeOpenTool" @open-session="emit('open-session', $event)" @open-all-sessions="emit('open-all-sessions')" />
+      <WelcomeView :sessions="recentSessions || []" @new-agent="onWelcomeNewAgent" @add-directory="onWelcomeAddDirectory" @open-tool="onWelcomeOpenTool" @open-session="emit('open-session', $event)" @open-all-sessions="emit('open-all-sessions')" @open-message-search="emit('open-message-search')" />
     </div>
 
     <div v-show="isSessionView" class="term-wrap">

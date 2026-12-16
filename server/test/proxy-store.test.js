@@ -77,25 +77,31 @@ test('normalizeRule：非法 mode / 端口 / 保留前缀报错', () => {
   assert.throws(() => normalizeRule({ ...PATH_RULE, pathPrefix: 'app' }), (e) => e.code === 'bad-request');
 });
 
-test('normalizeRule：静态目录规则不要求上游，目录必须存在', () => {
+test('normalizeRule：静态目录规则不等上游，强制前缀路径且目录必须存在', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-'));
-  const r = normalizeRule({ name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18081, staticDir: dir, enabled: true });
+  const r = normalizeRule({ name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18081, staticDir: dir, sitePrefix: '/site', enabled: true });
   assert.equal(r.staticDir, dir);
+  assert.equal(r.mode, 'path');
+  assert.equal(r.pathPrefix, '/site');
+  assert.equal(r.sitePrefix, '/site');
+  assert.equal(r.listenPort, 0);
   assert.equal(r.target.host, '');
   assert.equal(r.target.port, 0);
   assert.throws(() => normalizeRule({ ...r, staticDir: path.join(dir, 'missing') }), (e) => e.code === 'bad-static-dir');
+  assert.throws(() => normalizeRule({ name: 'static', mode: 'port', staticDir: dir, enabled: true }), (e) => e.code === 'bad-request');
 });
 
-test('normalizeRule：静态网站前缀归一化，非静态规则忽略', () => {
+test('normalizeRule：静态网站前缀必填并归一化，非静态规则忽略', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-prefix-'));
-  const base = { name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18082, staticDir: dir, enabled: true };
+  const base = { name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18082, staticDir: dir, enabled: true, sitePrefix: '/site' };
   assert.equal(normalizeRule({ ...base, sitePrefix: 'index/' }).sitePrefix, '/index');
   assert.equal(normalizeRule({ ...base, sitePrefix: '/compute/' }).sitePrefix, '/compute');
   assert.equal(normalizeRule({ ...base, sitePrefix: ' a/b ' }).sitePrefix, '/a/b');
-  assert.equal(normalizeRule({ ...base, sitePrefix: '' }).sitePrefix, '');
+  assert.throws(() => normalizeRule({ ...base, sitePrefix: '' }), (e) => e.code === 'bad-request');
   assert.equal(normalizeRule({ ...PORT_RULE, sitePrefix: '/index' }).sitePrefix, '');
   assert.throws(() => normalizeRule({ ...base, sitePrefix: '../x' }), (e) => e.code === 'bad-request');
   assert.throws(() => normalizeRule({ ...base, sitePrefix: 'x?y' }), (e) => e.code === 'bad-request');
+  assert.throws(() => normalizeRule({ ...base, sitePrefix: '/api/x' }), (e) => e.code === 'bad-request');
 });
 
 test('normalizeRule：路径改写允许根路径 / 到 /', () => {
@@ -223,4 +229,36 @@ test('路径前缀冲突（互相包含）报 bad-request', () => {
   const s = createProxyStore({ file: tmpFile() });
   s.create({ ...PATH_RULE, pathPrefix: '/app' });
   assert.throws(() => s.create({ ...PATH_RULE, pathPrefix: '/app/sub' }), (e) => e.code === 'bad-request');
+});
+
+test('静态规则迁移：旧端口规则转固定前缀，并默认补齐一次 demo_ppt 站点', () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-old-'));
+  const demo = fs.mkdtempSync(path.join(os.tmpdir(), 'df-demo-ppt-'));
+  fs.writeFileSync(path.join(demo, 'index.html'), '<h1>demo</h1>');
+  const file = tmpFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ items: [{
+    id: 'old-static', name: 'old', mode: 'port', listenHost: '0.0.0.0', listenPort: 22225,
+    pathPrefix: '', stripPrefix: true, staticDir: other, sitePrefix: '/ibrain', enabled: true,
+    target: { protocol: 'http', host: '', port: 0 },
+  }] }), 'utf8');
+  const s = createProxyStore({ file, defaultStaticRoot: demo });
+  const list = s.list();
+  const old = list.find((r) => r.name === 'old');
+  assert.equal(old.mode, 'path');
+  assert.equal(old.pathPrefix, '/ibrain');
+  assert.equal(old.sitePrefix, '/ibrain');
+  assert.equal(old.listenPort, 0);
+  const demoRule = list.find((r) => r.name === 'demo_ppt');
+  assert.ok(demoRule);
+  assert.equal(demoRule.staticDir, path.resolve(demo));
+  assert.equal(demoRule.sitePrefix, '/demo_ppt');
+  assert.equal(demoRule.mode, 'path');
+  assert.equal(demoRule.listenPort, 0);
+  assert.equal(demoRule.enabled, true);
+  const custom = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-custom-'));
+  assert.equal(s.update(demoRule.id, { staticDir: custom }).staticDir, custom);
+  s.remove(demoRule.id);
+  const s2 = createProxyStore({ file, defaultStaticRoot: demo });
+  assert.equal(s2.list().some((r) => r.name === 'demo_ppt'), false);
 });

@@ -2,6 +2,8 @@ import { defaultRange } from './gitStat';
 
 export type DocStatGranularity = 'day' | 'week' | 'month';
 export type DocStatMetric = 'entries' | 'commits';
+export interface AuthorTrendSeries { key: string; name: string; values: number[] }
+export interface AuthorTrend { buckets: string[]; series: AuthorTrendSeries[] }
 
 export interface DocStatCategory { key: string; dir: string; ok: boolean; error?: string; truncated?: boolean }
 export interface DocStatEntry { category: string; entry: string; isVersion: boolean; date: string; author: string; email: string }
@@ -122,6 +124,71 @@ export function bucketTrend(
     values: buckets.map((b) => grid.get(b)?.get(cat) || 0),
   }));
   return { buckets, series };
+}
+
+// 按日期范围生成连续的统计桶（日/周/月），用于按人折线图对齐横轴。
+export function buildDateBuckets(since: string, until: string, g: DocStatGranularity): string[] {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(since || ''));
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(until || ''));
+  if (!m1 || !m2) return [];
+  let cur = new Date(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const end = new Date(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  if (Number.isNaN(cur.getTime()) || Number.isNaN(end.getTime()) || cur > end) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (k: string) => { if (k && !seen.has(k)) { seen.add(k); out.push(k); } };
+  if (g === 'month') {
+    cur = new Date(cur.getFullYear(), cur.getMonth(), 1);
+    while (cur <= end) {
+      push(bucketKey(ymd(cur), 'month'));
+      cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+    }
+    return out;
+  }
+  while (cur <= end) {
+    push(bucketKey(ymd(cur), g));
+    cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1);
+  }
+  return out;
+}
+
+// 按作者拆分的时间序列：每个人一条线，横轴为日/周/月桶。
+export function bucketAuthorTrend(
+  entries: DocStatEntry[],
+  commits: DocStatCommit[],
+  metric: DocStatMetric,
+  g: DocStatGranularity,
+  range?: { since: string; until: string },
+): AuthorTrend {
+  const items = metric === 'commits'
+    ? (commits || []).map((c) => ({ date: c.date, author: c.author, email: c.email }))
+    : (entries || []).map((e) => ({ date: e.date, author: e.author, email: e.email }));
+  const buckets = range ? buildDateBuckets(range.since, range.until, g) : [];
+  const bucketSet = new Set(buckets);
+  const grid = new Map<string, Map<string, number>>();
+  const names = new Map<string, string>();
+  for (const it of items) {
+    const key = it.email || it.author || '';
+    if (!key) continue;
+    if (!names.has(key)) names.set(key, it.author || it.email || key);
+    const b = bucketKey(String(it.date || '').slice(0, 10), g);
+    let m = grid.get(b);
+    if (!m) { m = new Map(); grid.set(b, m); }
+    m.set(key, (m.get(key) || 0) + 1);
+    if (!bucketSet.has(b)) { bucketSet.add(b); buckets.push(b); }
+  }
+  buckets.sort();
+  const totals = new Map<string, number>();
+  for (const m of grid.values()) for (const [k, n] of m) totals.set(k, (totals.get(k) || 0) + n);
+  const keys = [...names.keys()].sort((a, b) => (totals.get(b) || 0) - (totals.get(a) || 0) || a.localeCompare(b));
+  return {
+    buckets,
+    series: keys.map((key) => ({
+      key,
+      name: names.get(key) || key,
+      values: buckets.map((b) => grid.get(b)?.get(key) || 0),
+    })),
+  };
 }
 
 export interface DocStatDirInput { key: string; dir: string; kind?: 'files' | 'version' }

@@ -1,4 +1,4 @@
-import { LLM_PROVIDER_PRESETS, type LlmProviderPreset } from '@devflow/shared/llm-presets';
+import { LLM_PROVIDER_PRESETS, isVisionModel, type LlmProviderPreset } from '@devflow/shared/llm-presets';
 import { apiKeysOf, type OpencodeConfigJson } from './opencodeConfig';
 import type { ProviderSelection } from './useLlm';
 
@@ -12,6 +12,7 @@ export interface ConfiguredProvider {
   keyOriginal?: string;
   models: string[];
   extraModels: string;
+  modelVision?: Record<string, boolean>;
 }
 
 export function providersFromConfig(
@@ -28,6 +29,13 @@ export function providersFromConfig(
     const selected = preset ? ids.filter((m) => presetIds.includes(m)) : [];
     const extra = preset ? ids.filter((m) => !presetIds.includes(m)) : ids;
     const keyText = apiKeysOf(options).join(', ');
+    const modelVision: Record<string, boolean> = {};
+    for (const mid of ids) {
+      const entry = p?.models?.[mid];
+      modelVision[mid] = entry && typeof entry.attachment === 'boolean'
+        ? entry.attachment
+        : isVisionModel(id, mid);
+    }
     return {
       id,
       name: (typeof p?.name === 'string' && p.name) || preset?.name || id,
@@ -38,6 +46,7 @@ export function providersFromConfig(
       keyOriginal: keyText,
       models: selected,
       extraModels: extra.join(', '),
+      modelVision,
     };
   });
 }
@@ -60,9 +69,16 @@ function splitIds(text: string): string[] {
 export function buildProviders(list: ConfiguredProvider[]): ProviderSelection[] {
   const out: ProviderSelection[] = [];
   for (const s of list) {
+    const id = s.id.trim();
     const models = [...new Set([...s.models.map((m) => m.trim()).filter(Boolean), ...splitIds(s.extraModels)])];
     const unchanged = s.apiKey === (s.keyOriginal ?? '');
-    out.push({ id: s.id.trim(), name: s.name.trim(), baseURL: s.baseURL.trim(), apiKey: unchanged ? '' : s.apiKey.trim(), models });
+    const modelVision: Record<string, boolean> = {};
+    for (const m of models) {
+      modelVision[m] = typeof s.modelVision?.[m] === 'boolean'
+        ? s.modelVision[m]
+        : isVisionModel(id, m);
+    }
+    out.push({ id, name: s.name.trim(), baseURL: s.baseURL.trim(), apiKey: unchanged ? '' : s.apiKey.trim(), models, modelVision });
   }
   return out;
 }

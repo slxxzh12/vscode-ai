@@ -5,8 +5,8 @@ import { useAuth, type AuthUser } from '../auth/useAuth';
 import ChangePassphraseDialog from './ChangePassphraseDialog.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import ModelSetupCard from './ModelSetupCard.vue';
+import AuthUsersView from '../auth/AuthUsersView.vue';
 import { t } from '../i18n';
-import { requestProxyTab } from '../uiIntents';
 
 const api = useLlm();
 const authApi = useAuth();
@@ -119,7 +119,6 @@ async function doResetVault() {
   resetOpen.value = false;
   await run(() => api.vaultReset());
 }
-function openAuth() { requestProxyTab('auth'); }
 const reloadPlugins = () => run(() => api.reloadPlugins());
 const openPluginsDir = () => run(() => api.revealPlugins());
 const createExample = () => run(() => api.createPluginExample());
@@ -252,6 +251,10 @@ async function copyConfig() {
 
     <ModelSetupCard @saved="refresh" />
 
+    <section class="card authcard" data-section="auth-users">
+      <AuthUsersView embedded />
+    </section>
+
     <section class="card">
       <div class="ch">{{ $t('llm.vault.title') }}
         <span class="badge" :class="{ ok: st?.vault.unlocked }">
@@ -317,11 +320,7 @@ async function copyConfig() {
     </section>
 
     <section v-if="st?.vault.unlocked" class="card">
-      <div class="ch">{{ $t('llm.token.title') }}
-        <span class="row">
-          <button class="ghost" data-action="open-auth" @click="openAuth">{{ $t('auth.open') }}</button>
-        </span>
-      </div>
+      <div class="ch">{{ $t('llm.token.title') }}</div>
       <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
       <div v-if="!tokens.length" class="muted">{{ $t('llm.token.none') }}</div>
       <div v-for="tk in tokens" :key="tk.id" class="tok">

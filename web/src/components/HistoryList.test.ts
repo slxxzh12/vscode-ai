@@ -149,6 +149,8 @@ describe('HistoryList', () => {
     const nodes = w.findAll('.tnode');
     expect(nodes).toHaveLength(2);
     expect(nodes.map((n) => n.find('.tname').text())).toEqual(['B', 'A']);
+    expect(nodes[0].find('.live-dot').exists()).toBe(true);  // s2 运行中：绿色闪烁指示
+    expect(nodes[1].find('.live-dot').exists()).toBe(false);
     expect(w.findAll('.mrow')).toHaveLength(0);              // 默认收起，只显示标题
     await nodes[1].trigger('click');                          // 展开 A
     expect(w.findAll('.mrow')).toHaveLength(1);
@@ -272,6 +274,22 @@ describe('HistoryList', () => {
     expect(w.find('.mcwd .tcwd-last').text()).toBe('beta');
   });
 
+  it('工作目录不存在时加中划线标识', async () => {
+    const messages = [{ text: 'm1', ts: 100, sessionId: 's1', tabName: 'A' }];
+    const missing = { id: 's1', name: 'A', cwd: 'D:\\work\\gone', cwdExists: false };
+    const tree = mount({ tab: 'messages', filter: false, allStyle: 'tree', messages, sessions: [missing] });
+    await tree.vm.$nextTick();
+    expect(tree.find('.tcwd').classes()).toContain('cwd-missing');
+
+    const flat = mount({ tab: 'messages', filter: false, messages, sessions: [missing] });
+    await flat.vm.$nextTick();
+    expect(flat.find('.mcwd').classes()).toContain('cwd-missing');
+
+    const fine = mount({ tab: 'messages', filter: false, messages, sessions: [{ ...missing, cwdExists: true }] });
+    await fine.vm.$nextTick();
+    expect(fine.find('.mcwd').classes()).not.toContain('cwd-missing');
+  });
+
   it('仅当前会话（平铺）：消息下方也展示目录', async () => {
     const cwd = 'D:\\work\\repo\\gamma';
     const w = mount({
@@ -301,6 +319,18 @@ describe('HistoryList', () => {
     expect(w.findAll('.tnode')).toHaveLength(0);
     expect(w.findAll('.mrow')).toHaveLength(2);
     expect(w.findAll('.mtab').map((x) => x.text())).toEqual(['A', 'B']);
+  });
+
+  it('全部会话（平铺）：运行中的会话消息带绿色闪烁指示', async () => {
+    const messages = [
+      { text: 'live msg', ts: 200, sessionId: 's1', tabName: '运行会话' },
+      { text: 'idle msg', ts: 100, sessionId: 's2', tabName: '空闲会话' },
+    ];
+    const w = mount({ tab: 'messages', filter: false, messages, liveSessionIds: ['s1'] });
+    await w.vm.$nextTick();
+    const rows = w.findAll('.mrow');
+    expect(rows[0].find('.live-dot').exists()).toBe(true);
+    expect(rows[1].find('.live-dot').exists()).toBe(false);
   });
 
   it('全部会话：平铺会话名开头的日期挪到末尾', async () => {

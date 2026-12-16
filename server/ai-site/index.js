@@ -7,26 +7,29 @@ import { createAiSiteMount } from './mount.js';
 import { listPlugins } from './plugins.js';
 import { createAuth } from '../auth/index.js';
 
+export { DEFAULT_AI_SITE_PORT } from './config-store.js';
+
 function matchPrefix(prefix, pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {} } = {}) {
+export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false } = {}) {
   const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot });
   const authStore = auth || createAuth({ dir: path.join(path.dirname(dir), 'auth'), logger });
   const runner = createAiSiteRunner({ runsDir: path.join(dir, 'runs'), onStateChange: onRunState, ...runnerOptions });
   const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist });
   let server = null;
+  let listenKey = '';
   let state = { status: 'stopped', error: null };
 
   function matchPath(pathname) {
     const cfg = configStore.get();
-    return !!(cfg.enabled && cfg.mode === 'path' && matchPrefix(cfg.pathPrefix, pathname));
+    return !!(cfg.enabled && matchPrefix(cfg.pathPrefix, pathname));
   }
 
   function handleHttp(req, res, url) {
     const cfg = configStore.get();
-    const prefix = cfg.mode === 'path' ? cfg.pathPrefix : '';
+    const prefix = cfg.pathPrefix;
     let nextUrl = url;
     if (prefix && matchPrefix(prefix, url.pathname)) {
       const stripped = url.pathname.slice(prefix.length) || '/';
@@ -35,25 +38,45 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
     serve.handle(req, res, nextUrl, { base: prefix });
   }
 
-  async function start() {
-    await stop();
+  function shouldListen() {
     const cfg = configStore.get();
-    if (!cfg.enabled || cfg.mode !== 'port') { state = { status: 'stopped', error: null }; return; }
-    server = http.createServer((req, res) => {
+    return !!cfg.enabled || !!hasStaticSites();
+  }
+
+  async function start() {
+    const cfg = configStore.get();
+    if (!shouldListen()) { await stop(); return; }
+    const key = `${cfg.listenHost}:${cfg.listenPort}`;
+    if (server && listenKey === key) { state = { status: 'running', error: null }; return; }
+    await stop();
+    const srv = http.createServer((req, res) => {
       let url;
       try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); res.end(); return; }
-      serve.handle(req, res, url, { base: '' });
+      let handled = false;
+      try {
+        handled = !!staticDispatch(req, res, url);
+      } catch (e) {
+        logger?.warn?.(`site static dispatch failed: ${(e && e.message) || e}`);
+        if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Internal Server Error'); }
+        return;
+      }
+      if (handled) return;
+      if (matchPath(url.pathname)) { handleHttp(req, res, url); return; }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
     });
     await new Promise((resolve) => {
-      server.once('error', (e) => {
+      srv.once('error', (e) => {
+        if (server === srv) { server = null; listenKey = ''; }
         state = { status: 'error', error: e && e.code === 'EADDRINUSE' ? 'port-in-use' : String((e && e.message) || e) };
         logger?.warn?.(`ai-site listen failed: ${state.error}`);
-        server = null;
         resolve();
       });
-      server.listen(cfg.listenPort, cfg.listenHost, () => {
+      srv.listen(cfg.listenPort, cfg.listenHost, () => {
+        server = srv;
+        listenKey = key;
         state = { status: 'running', error: null };
-        logger?.info?.(`ai-site listening on http://${cfg.listenHost}:${cfg.listenPort}`);
+        logger?.info?.(`site listening on http://${cfg.listenHost}:${cfg.listenPort}`);
         resolve();
       });
     });
@@ -62,6 +85,7 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
   async function stop() {
     const s = server;
     server = null;
+    listenKey = '';
     state = { status: 'stopped', error: null };
     if (!s) return;
     await new Promise((resolve) => { try { s.close(() => resolve()); } catch { resolve(); } });
@@ -69,16 +93,23 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
 
   async function apply() { await start(); }
 
+  function status() {
+    const cfg = configStore.get();
+    if (state.status === 'error') return { ...state };
+    if (!cfg.enabled) return { status: 'stopped', error: null };
+    return { ...state };
+  }
+
   const mount = createAiSiteMount({
     configStore, apply, runner,
-    status: () => ({ ...state, mode: configStore.get().mode, enabled: configStore.get().enabled }),
+    status: () => ({ ...status(), mode: configStore.get().mode, enabled: configStore.get().enabled }),
     pluginsRoot: () => configStore.get().pluginRoot,
   });
 
   return {
     configStore, auth: authStore, runner, serve, mount,
     matchPath, handleHttp, start, stop, apply,
-    status: () => ({ ...state }),
+    status: () => ({ ...status() }),
     listPlugins: () => listPlugins(configStore.get().pluginRoot),
   };
 }

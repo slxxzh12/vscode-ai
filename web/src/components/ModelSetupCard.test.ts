@@ -82,6 +82,37 @@ describe('ModelSetupCard', () => {
     expect(w.find('.prov input[placeholder="Base URL"]').exists()).toBe(true);
   });
 
+  it('模型按已知规则默认勾选图像支持，用户可改并随保存提交', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };
+      return {
+        ok: true,
+        json: async () => cfg({
+          deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash-vision-exp': {} } },
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount();
+    await flushPromises();
+    const rows = w.findAll('.modelrow');
+    const visionRow = rows.find((r) => r.text().includes('deepseek-v4-flash-vision-exp'))!;
+    const plainRow = rows.find((r) => r.text().includes('deepseek-v4-flash') && !r.text().includes('vision'))!;
+    const visionBoxes = visionRow.findAll('input[type="checkbox"]');
+    const plainBoxes = plainRow.findAll('input[type="checkbox"]');
+    expect((visionBoxes[0].element as HTMLInputElement).checked).toBe(true);
+    expect((plainBoxes[0].element as HTMLInputElement).checked).toBe(false);
+    expect((visionBoxes[1].element as HTMLInputElement).checked).toBe(true);
+    expect((plainBoxes[1].element as HTMLInputElement).checked).toBe(false);
+    await visionBoxes[1].setValue(false);
+    const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
+    await saveBtn.trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.providers[0].modelVision).toEqual({ 'deepseek-v4-flash-vision-exp': false });
+  });
+
   it('移除已配置 provider 并在保存时提交 remove', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };

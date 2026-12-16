@@ -4,8 +4,8 @@ import { ElMessage } from 'element-plus';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
-import { requestProxyTab } from '../../uiIntents';
 import AiRunView from '../../ai-run/AiRunView.vue';
+import AuthUsersView from '../../auth/AuthUsersView.vue';
 import { useAiSite, type AiSiteConfig, type AiSitePlugin } from './useAiSite';
 
 const api = useAiSite();
@@ -46,8 +46,8 @@ const usingDefault = computed(() => {
 function baseHost(): string {
   const c = form.value;
   if (!c) return '';
-  if (c.mode === 'port') return `http://${location.hostname}:${c.listenPort}`;
-  return `${location.origin}${c.pathPrefix}`;
+  const host = c.listenHost && c.listenHost !== '0.0.0.0' ? c.listenHost : location.hostname;
+  return `http://${host}:${c.listenPort}${c.pathPrefix}`;
 }
 function accessUrl(): string { return `${baseHost()}/`; }
 
@@ -93,7 +93,6 @@ async function toggle() {
 
 async function copyAccess() { await copyText(accessUrl()); ElMessage.success(t('nginx.copied')); }
 function openSite() { window.open(accessUrl(), '_blank', 'noopener'); }
-function openAuth() { requestProxyTab('auth'); }
 
 function openPlugin(p: AiSitePlugin) {
   if (p.error) return;
@@ -164,7 +163,6 @@ function closeTab(name: string | number) {
             <span>{{ $t('ai_site.title') }}</span>
             <el-tag size="small" :type="statusType" effect="plain">{{ statusText }}</el-tag>
           </div>
-          <el-button size="small" data-action="open-auth" @click="openAuth">{{ $t('auth.open') }}</el-button>
           <el-button :type="running ? 'danger' : 'success'" size="small" :loading="busy" @click="toggle">
             {{ running ? $t('nginx.stop') : $t('nginx.start') }}
           </el-button>
@@ -188,22 +186,17 @@ function closeTab(name: string | number) {
         </el-form-item>
 
         <div class="grid3">
-          <el-form-item :label="$t('nginx.mode')">
-            <el-select v-model="form.mode" data-field="mode">
-              <el-option value="port" :label="$t('nginx.mode_port')" />
-              <el-option value="path" :label="$t('nginx.mode_path')" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="form.mode === 'port'" :label="$t('nginx.listen')">
+          <el-form-item :label="$t('nginx.listen_port')">
             <el-input-number v-model="form.listenPort" data-field="listen-port" :min="1" :max="65535" controls-position="right" />
           </el-form-item>
-          <el-form-item v-else :label="$t('nginx.path_prefix')">
+          <el-form-item :label="$t('nginx.path_prefix')">
             <el-input v-model="form.pathPrefix" data-field="path-prefix" placeholder="/ai" />
           </el-form-item>
           <el-form-item :label="$t('ai_site.login.title')">
             <el-switch v-model="form.requireAuth" data-field="require-auth" />
           </el-form-item>
         </div>
+        <div class="hint">{{ $t('ai_site.port_hint') }}</div>
 
         <div class="actions">
           <el-button type="primary" size="small" :loading="busy" @click="doSave">{{ $t('nginx.saved') }}</el-button>
@@ -218,6 +211,10 @@ function closeTab(name: string | number) {
           </div>
         </el-form-item>
       </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="aicard users authcard" data-section="auth-users">
+      <AuthUsersView embedded />
     </el-card>
 
     <el-card shadow="never" class="aicard plugins">
@@ -285,6 +282,7 @@ function closeTab(name: string | number) {
 .aicard { min-width: 0; }
 .aicard.config { grid-column: 1 / -1; }
 .aicard.users, .aicard.plugins { min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.aicard.authcard { grid-column: 1 / -1; height: auto; }
 .aicard.users :deep(.el-card__body), .aicard.plugins :deep(.el-card__body) { flex: 1; min-height: 0; overflow: auto; }
 .aicard :deep(.el-card__header) { padding: 5px 10px; }
 .aicard :deep(.el-card__body) { padding: 8px 10px; }

@@ -5,7 +5,6 @@ import { ref } from 'vue';
 // 内存优先：所有增删改只改内存，随后防抖刷盘，避免频繁请求。
 export interface HistoryMessage { text: string; ts: number; sessionId?: string; tabName?: string; }
 
-const MAX = 200;
 const messages = ref<HistoryMessage[]>([]);
 // 会话自定义页签名（sessionId → 名）：改名时同步记录，供左侧「全部会话」树展示。
 // 不参与刷盘；持久化由 TerminalView 的 localStorage 负责，挂载时用 setNames 回灌。
@@ -45,7 +44,7 @@ async function flush(): Promise<void> {
     const r = await fetch('/api/history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: messages.value.slice(0, MAX), ...(events.length ? { events } : {}) }),
+      body: JSON.stringify({ messages: messages.value, ...(events.length ? { events } : {}) }),
       keepalive: true,
     });
     if (r && r.ok === false) throw new Error('flush-failed');
@@ -77,7 +76,7 @@ export function useMessageHistory() {
     const m: HistoryMessage = { text: t, ts: Date.now() };
     if (opts.sessionId) m.sessionId = opts.sessionId;
     if (opts.tabName) m.tabName = opts.tabName;
-    messages.value = [m, ...messages.value.filter((x) => x.text !== t)].slice(0, MAX);
+    messages.value = [m, ...messages.value.filter((x) => x.text !== t)];
     scheduleFlush();
   }
   function remove(msg: HistoryMessage) {

@@ -23,6 +23,7 @@ const { isWebBuildFresh } = require("./web-build-fresh");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
+console.log("[build-all] start time: " + timer.startText);
 const ROOT = path.resolve(__dirname, "..");
 const noZip = process.argv.includes("--no-zip");
 const forceWeb = process.argv.includes("--force-web");
@@ -147,6 +148,8 @@ async function main() {
 
   console.log("");
   console.log("[build-all] all done -> " + path.join(ROOT, "dist-portable"));
+  timer.end();
+  console.log("[build-all] end time: " + timer.endText());
   console.log("[build-all] total time: " + timer.format());
 }
 

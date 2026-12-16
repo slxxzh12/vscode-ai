@@ -110,7 +110,7 @@ import { createProxyCapture } from './proxy-capture.js';
 import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
-import { createAiSite } from './ai-site/index.js';
+import { createAiSite, DEFAULT_AI_SITE_PORT } from './ai-site/index.js';
 import { createAuth, createAuthMount } from './auth/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
 import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
@@ -1148,10 +1148,23 @@ function buildWorkspace({ paths, port }) {
     pickFile: pickSqliteFile,
     logger: log,
   });
-  const proxyStore = createProxyStore({ file: path.join(paths.proxyDir, 'rules.json'), reservedPorts: [port, LLM_RELAY_PORT], seed: [deepseekFlashSample()] });
+  let aiSite = null;
+  const prefixOverlap = (a, b) => !!a && !!b && (a === b || String(a).startsWith(String(b) + '/') || String(b).startsWith(String(a) + '/'));
+  const proxyStore = createProxyStore({
+    file: path.join(paths.proxyDir, 'rules.json'), reservedPorts: [port, LLM_RELAY_PORT, DEFAULT_AI_SITE_PORT], seed: [deepseekFlashSample()],
+    defaultStaticRoot: path.join(APP_DIR, 'demo_ppt'),
+    isPrefixTaken: (prefix) => prefixOverlap(prefix, aiSite?.configStore?.get?.().pathPrefix),
+  });
   const proxyCapture = createProxyCapture({ rootDir: paths.proxyCapturesDir, onEvent: broadcastNginx });
   const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log });
-  const proxyMount = createProxyMount({ store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log });
+  const proxyMount = createProxyMount({
+    store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log,
+    onRulesChanged: () => aiSite?.apply?.(),
+    getSiteInfo: () => {
+      const c = aiSite?.configStore?.get?.();
+      return c ? { listenHost: c.listenHost, listenPort: c.listenPort } : null;
+    },
+  });
   const reportMount = createReportMount({ store: proxyStore, logger: log });
   const llmVault = createVault({ file: path.join(paths.dir, 'llm.vault.json') });
   // 统一用户授权（AI 工具网站 + LLM 中转站共用）
@@ -1179,13 +1192,15 @@ function buildWorkspace({ paths, port }) {
   // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
   try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
   const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log });
-  const aiSite = createAiSite({
+  aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
     webDist: path.join(APP_DIR, 'web', 'dist'),
     logger: log,
-    isPrefixTaken: (prefix) => proxyStore.list().some((r) => r.mode === 'path' && (r.pathPrefix === prefix || r.pathPrefix.startsWith(prefix + '/') || prefix.startsWith(r.pathPrefix + '/'))),
+    staticDispatch: (req, res, url) => proxyEngine.dispatchStatic(req, res, url),
+    hasStaticSites: () => proxyStore.list().some((r) => r.staticDir && r.enabled),
+    isPrefixTaken: (prefix) => proxyStore.list().some((r) => r.mode === 'path' && prefixOverlap(prefix, r.pathPrefix)),
     onRunState: (st) => {
       const jobId = `ai_${st.id}`;
       const runLog = path.join(st.runDir, 'run.log');

@@ -13,7 +13,7 @@ test('config：默认值（不再生成独立 sessionSecret）+ 配置稳定', (
   const file = tmpFile();
   const s = createAiSiteConfigStore({ file });
   const c = s.get();
-  assert.equal(c.mode, 'port');
+  assert.equal(c.mode, 'path');
   assert.equal(c.listenPort, 22300);
   assert.equal(c.pathPrefix, '/ai');
   assert.equal(c.enabled, false);
@@ -25,15 +25,16 @@ test('config：默认值（不再生成独立 sessionSecret）+ 配置稳定', (
   assert.equal(s2.get().mode, c.mode);
 });
 
-test('config：端口/路径校验', () => {
+test('config：共享站点端口与路径校验', () => {
   const s = createAiSiteConfigStore({ file: tmpFile() });
-  assert.throws(() => s.save({ mode: 'bad' }), (e) => e.code === 'bad-request');
+  assert.equal(s.save({ mode: 'bad' }).mode, 'path');
   assert.throws(() => s.save({ mode: 'port', listenPort: 0 }), (e) => e.code === 'bad-request');
   assert.throws(() => s.save({ mode: 'path', pathPrefix: 'ai' }), (e) => e.code === 'bad-request');
   assert.throws(() => s.save({ mode: 'path', pathPrefix: '/ai/' }), (e) => e.code === 'bad-request');
   assert.throws(() => s.save({ mode: 'path', pathPrefix: '/api' }), (e) => e.code === 'bad-request');
-  const c = s.save({ mode: 'path', pathPrefix: '/ai', enabled: true });
+  const c = s.save({ mode: 'port', listenPort: 22345, pathPrefix: '/ai', enabled: true });
   assert.equal(c.mode, 'path');
+  assert.equal(c.listenPort, 22345);
   assert.equal(c.pathPrefix, '/ai');
   assert.equal(c.enabled, true);
 });

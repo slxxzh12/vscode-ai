@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../../test-utils';
 import AiSiteView from './AiSiteView.vue';
-import { pendingProxyTab, clearPendingProxyTab } from '../../uiIntents';
+import { clearPendingProxyTab } from '../../uiIntents';
 
 function okJson(body: unknown) { return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response); }
 
@@ -35,11 +35,12 @@ describe('AiSiteView', () => {
     w.unmount();
   });
 
-  it('「用户授权」入口切到统一用户授权页签', async () => {
+  it('页面内嵌用户授权区域，不再提供单独跳转按钮', async () => {
     const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await w.find('[data-action="open-auth"]').trigger('click');
-    expect(pendingProxyTab.value).toBe('auth');
+    expect(w.find('[data-section="auth-users"]').exists()).toBe(true);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]) === '/api/auth/users')).toBe(true);
+    expect(w.find('[data-action="open-auth"]').exists()).toBe(false);
     w.unmount();
   });
 });

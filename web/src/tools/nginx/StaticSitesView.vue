@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { NGINX_DEFAULT_PORT } from '@devflow/shared';
 import { t } from '../../i18n';
 import { useNginx, emptyRule, type NginxRule } from './useNginx';
 import StaticSiteCard from './StaticSiteCard.vue';
@@ -12,17 +11,20 @@ let timer: ReturnType<typeof setInterval> | null = null;
 
 const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir));
 
-function nextPort(): number {
-  const used = new Set(api.rules.value.filter((r) => r.mode === 'port').map((r) => Number(r.listenPort)));
-  let port = NGINX_DEFAULT_PORT;
-  while (used.has(port)) port += 1;
-  return port;
+function nextPrefix(): string {
+  const used = new Set(api.rules.value
+    .filter((r) => !!r.staticDir)
+    .map((r) => String(r.sitePrefix || '').toLowerCase()));
+  let n = 1;
+  let prefix = '/site';
+  while (used.has(prefix)) { n += 1; prefix = `/site${n}`; }
+  return prefix;
 }
 
 function newSite() {
   draft.value = {
     key: `static-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    rule: { ...emptyRule(), name: t('static_site.default_name'), listenPort: nextPort(), spaFallback: true },
+    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: nextPrefix(), spaFallback: true },
   };
 }
 function onSaved(rule: NginxRule) {

@@ -660,7 +660,19 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         return;
       }
       if (url.pathname === '/api/sessions' && req.method === 'GET') {
-        sendJson(res, 200, { sessions: sessionLedger ? sessionLedger.read().sessions : [] });
+        const existsCache = new Map();
+        const dirExists = (p) => {
+          if (existsCache.has(p)) return existsCache.get(p);
+          let ok = false;
+          try { ok = fs.statSync(p).isDirectory(); } catch { ok = false; }
+          existsCache.set(p, ok);
+          return ok;
+        };
+        const sessions = (sessionLedger ? sessionLedger.read().sessions : []).map((s) => {
+          const cwd = typeof s.cwd === 'string' ? s.cwd : '';
+          return cwd ? { ...s, cwdExists: dirExists(cwd) } : s;
+        });
+        sendJson(res, 200, { sessions });
         return;
       }
       if (url.pathname === '/api/sessions/memory' && req.method === 'GET') {

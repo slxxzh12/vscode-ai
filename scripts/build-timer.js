@@ -7,12 +7,48 @@ function formatDuration(ms) {
   return min + "m " + sec + "s";
 }
 
+function formatClock(value) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return (
+    d.getFullYear() +
+    "-" +
+    p(d.getMonth() + 1) +
+    "-" +
+    p(d.getDate()) +
+    " " +
+    p(d.getHours()) +
+    ":" +
+    p(d.getMinutes()) +
+    ":" +
+    p(d.getSeconds())
+  );
+}
+
 function startTimer() {
-  const start = Date.now();
+  const startMs = Date.now();
+  let endMs = null;
+  const end = () => {
+    if (endMs === null) endMs = Date.now();
+    return endMs;
+  };
   return {
-    elapsedMs: () => Date.now() - start,
-    format: () => formatDuration(Date.now() - start),
+    startMs,
+    startTime: new Date(startMs),
+    startText: formatClock(startMs),
+    end,
+    endTime: () => new Date(end()),
+    endText: () => formatClock(end()),
+    elapsedMs: () => end() - startMs,
+    format: () => formatDuration(end() - startMs),
+    report: (prefix) => {
+      const e = end();
+      console.log(prefix + " start time: " + formatClock(startMs));
+      console.log(prefix + " end time: " + formatClock(e));
+      console.log(prefix + " total time: " + formatDuration(e - startMs));
+    },
   };
 }
 
-module.exports = { startTimer, formatDuration };
+module.exports = { startTimer, formatDuration, formatClock };

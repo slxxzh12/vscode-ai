@@ -107,6 +107,20 @@ test('立即运行返回 job / 列表 / 停止', async () => {
   assert.equal(JSON.parse(stop.body).ok, false);
 });
 
+test('任务列表的执行记录包含周期任务派生的子任务作业', async () => {
+  const { mount, queue, store } = setup();
+  const created = await call(mount, 'POST', '/api/scheduler/tasks', {
+    name: 'timer', type: 'shell', command: 'echo', schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } },
+  });
+  const parent = JSON.parse(created.body).task;
+  store.updateTask(parent.id, { oneOffTaskIds: ['t_child1'], lastOneOffTaskId: 't_child1' });
+  queue.jobs.push({ jobId: 'j_child', taskId: 't_child1', status: 1, createTime: 2000 });
+  queue.jobs.push({ jobId: 'j_old', taskId: parent.id, status: 2, createTime: 1000 });
+  const list = await call(mount, 'GET', '/api/scheduler/tasks');
+  const task = JSON.parse(list.body).tasks.find((x) => x.id === parent.id);
+  assert.deepEqual(task.recentJobs.map((j) => j.jobId), ['j_child', 'j_old']);
+});
+
 test('未知路由 404', async () => {
   const { mount } = setup();
   const res = await call(mount, 'GET', '/api/scheduler/nope');

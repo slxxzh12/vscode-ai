@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { OpencodeStatus } from '../useOpencodeInstall';
 
-defineProps<{ open: boolean; status: OpencodeStatus | null; installing: boolean }>();
-const emit = defineEmits<{ (e: 'install'): void; (e: 'close'): void }>();
+defineProps<{ open: boolean; status: OpencodeStatus | null; installing: boolean; needApiKey?: boolean }>();
+const emit = defineEmits<{ (e: 'install'): void; (e: 'close'): void; (e: 'open-llm'): void }>();
 
 function percent(status: OpencodeStatus | null) {
   return Math.max(0, Math.min(100, Number(status?.download?.percent) || 0));
@@ -33,17 +33,24 @@ function percent(status: OpencodeStatus | null) {
             {{ $t('opencode.failed', { msg: status.download.error }) }}
           </div>
           <div v-else class="oc-hint">{{ $t('opencode.install_hint') }}</div>
+          <div v-if="needApiKey" class="oc-key" data-test="api-key-hint">
+            <div class="oc-key-title">{{ $t('opencode.api_key_title') }}</div>
+            <div class="oc-key-hint">{{ $t('opencode.api_key_hint') }}</div>
+            <a class="oc-link" href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener">{{ $t('opencode.buy_deepseek') }}</a>
+          </div>
         </div>
         <div class="oc-foot">
-          <button class="oc-btn" @click="emit('close')">{{ $t('opencode.later') }}</button>
+          <button class="oc-btn" data-test="close" @click="emit('close')">{{ $t('opencode.later') }}</button>
           <button
-            v-if="status?.download?.state !== 'done'"
-            class="oc-btn oc-primary"
-            :disabled="installing || status?.download?.state === 'downloading'"
+            v-if="!status || status.download?.state === 'idle' || status.download?.state === 'error'"
+            class="oc-btn"
+            :disabled="installing"
+            data-test="install"
             @click="emit('install')"
           >
-            {{ installing || status?.download?.state === 'downloading' ? $t('opencode.installing') : (status?.download?.state === 'error' ? $t('opencode.retry') : $t('opencode.install_now')) }}
+            {{ installing ? $t('opencode.installing') : (status?.download?.state === 'error' ? $t('opencode.retry') : $t('opencode.install_now')) }}
           </button>
+          <button v-if="needApiKey" class="oc-btn oc-primary" data-test="open-llm" @click="emit('open-llm')">{{ $t('opencode.open_llm') }}</button>
         </div>
       </div>
     </div>
@@ -66,6 +73,10 @@ function percent(status: OpencodeStatus | null) {
 .oc-done { display: flex; flex-direction: column; gap: 4px; }
 .oc-ok { font-size: 13px; color: var(--tx1); word-break: break-all; }
 .oc-error { font-size: 13px; color: var(--errtx); word-break: break-word; }
+.oc-key { border: 1px solid var(--bd); border-radius: 6px; padding: 8px 10px; background: var(--bg2); display: flex; flex-direction: column; gap: 4px; }
+.oc-key-title { font-size: 13px; font-weight: 600; color: var(--tx1); }
+.oc-key-hint { font-size: 12px; line-height: 1.6; color: var(--tx3); }
+.oc-link { align-self: flex-start; font-size: 12px; color: var(--ac); }
 .oc-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 .oc-btn { padding: 6px 16px; border-radius: 4px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2); cursor: pointer; font-size: 13px; font-family: inherit; }
 .oc-btn:hover { border-color: var(--ac); color: var(--ac); }

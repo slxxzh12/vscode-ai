@@ -3,7 +3,6 @@ import { ref, watch } from 'vue';
 import NginxTool from '../tools/nginx/NginxTool.vue';
 import StaticSitesView from '../tools/nginx/StaticSitesView.vue';
 import AiSiteView from '../tools/ai-site/AiSiteView.vue';
-import AuthUsersView from '../auth/AuthUsersView.vue';
 import LlmProxyView from './ProxyView.vue';
 import { pendingProxyTab, clearPendingProxyTab, type ProxyTab } from '../uiIntents';
 
@@ -11,9 +10,9 @@ const KEY = 'devflow-proxy-tab';
 function loadTab(): ProxyTab {
   try {
     const v = sessionStorage.getItem(KEY);
-    if (v === 'ai' || v === 'nginx' || v === 'static' || v === 'llm' || v === 'auth') return v;
+    if (v === 'llm' || v === 'ai' || v === 'nginx' || v === 'static') return v;
   } catch { /* ignore */ }
-  return 'ai';
+  return 'llm';
 }
 const tab = ref<ProxyTab>(loadTab());
 
@@ -32,11 +31,10 @@ watch(pendingProxyTab, (v) => {
 <template>
   <div class="hub">
     <el-tabs :model-value="tab" class="hubtabs" @tab-change="(n: string | number) => setTab(n as ProxyTab)">
+      <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.ai')" name="ai"><AiSiteView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.static')" name="static"><StaticSitesView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.nginx')" name="nginx"><NginxTool /></el-tab-pane>
-      <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>
-      <el-tab-pane :label="$t('proxy.tabs.auth')" name="auth"><AuthUsersView /></el-tab-pane>
     </el-tabs>
   </div>
 </template>

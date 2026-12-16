@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MODES = ['port', 'path'];
 const RESERVED_PREFIXES = ['/api', '/ws'];
 export const DEFAULT_AI_SITE_PORT = 22300;
 
@@ -15,8 +14,7 @@ function normalizePrefix(raw) {
 }
 
 export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false, checkRoot = true, defaultPluginRoot = '' } = {}) {
-  const mode = String(input?.mode ?? prev.mode ?? 'port');
-  if (!MODES.includes(mode)) throw err('bad-request', 'bad mode');
+  const mode = 'path';
 
   const listenHost = String(input?.listenHost ?? prev.listenHost ?? '0.0.0.0').trim();
   if (!listenHost || /[\s/]/.test(listenHost)) throw err('bad-request', 'bad listen host');
@@ -47,10 +45,8 @@ export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false,
   }
 
   const pathPrefix = normalizePrefix(input?.pathPrefix ?? prev.pathPrefix);
-  if (mode === 'path') {
-    if (RESERVED_PREFIXES.some((p) => pathPrefix === p || pathPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
-    if (isPrefixTaken(pathPrefix)) throw err('bad-request', 'prefix conflict');
-  }
+  if (RESERVED_PREFIXES.some((p) => pathPrefix === p || pathPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
+  if (isPrefixTaken(pathPrefix)) throw err('bad-request', 'prefix conflict');
 
   return { pluginRoot, pluginRootDefault, mode, listenHost, listenPort, pathPrefix, requireAuth, enabled };
 }

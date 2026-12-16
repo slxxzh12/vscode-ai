@@ -382,7 +382,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   function findPathRule(pathname) {
     let best = null;
     for (const { rule } of instances.values()) {
-      if (rule.mode !== 'path' || !rule.enabled) continue;
+      if (rule.staticDir || rule.mode !== 'path' || !rule.enabled) continue;
       if (matchPrefix(rule.pathPrefix, pathname)) {
         if (!best || rule.pathPrefix.length > best.pathPrefix.length) best = rule;
       }
@@ -391,6 +391,25 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   }
 
   function matchPath(pathname) { return !!findPathRule(pathname); }
+
+  function findStaticRule(pathname) {
+    let best = null;
+    for (const { rule } of instances.values()) {
+      if (!rule.staticDir || !rule.enabled) continue;
+      const prefix = String(rule.sitePrefix || rule.pathPrefix || '');
+      if (!prefix || !matchPrefix(prefix, pathname)) continue;
+      if (!best || prefix.length > best.prefix.length) best = { rule, prefix };
+    }
+    return best;
+  }
+
+  function dispatchStatic(req, res, url) {
+    const hit = findStaticRule(String((url && url.pathname) || '/'));
+    if (!hit) return false;
+    const rule = { ...hit.rule, mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
+    proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+    return true;
+  }
 
   function handleHttp(req, res, url) {
     const rule = findPathRule(url.pathname);
@@ -490,7 +509,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   if (httpServer) httpServer.on('upgrade', onUpgrade);
 
   return {
-    start, stop, apply, remove, status, matchPath, handleHttp, onUpgrade, startEnabled, reloadAll,
+    start, stop, apply, remove, status, matchPath, handleHttp, dispatchStatic, matchStaticPath: (p) => !!findStaticRule(p), onUpgrade, startEnabled, reloadAll,
     logs: (id) => logs.get(id) || [],
     _instanceServer: (id) => (instances.get(id) || {}).server,
   };

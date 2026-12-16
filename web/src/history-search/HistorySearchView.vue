@@ -1,0 +1,219 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { HistoryMessage } from '../useMessageHistory';
+import { moveDateToEnd } from '../sessionName';
+import { t } from '../i18n';
+import { filterHistoryMessages, highlightText, type HighlightSeg } from './historySearch';
+
+export interface HistorySearchSession {
+  id: string;
+  name?: string;
+  cwd?: string;
+}
+
+const props = withDefaults(defineProps<{
+  messages?: HistoryMessage[];
+  sessions?: HistorySearchSession[];
+  sessionNames?: Record<string, string>;
+}>(), {
+  messages: () => [],
+  sessions: () => [],
+  sessionNames: () => ({}),
+});
+
+const emit = defineEmits<{
+  (e: 'close'): void;
+  (e: 'open-message', text: string, sessionId?: string, tabName?: string): void;
+}>();
+
+const query = ref('');
+const searchRef = ref<{ focus?: () => void } | null>(null);
+
+const sessionById = computed(() => {
+  const map = new Map<string, HistorySearchSession>();
+  for (const s of props.sessions || []) if (s && s.id) map.set(s.id, s);
+  return map;
+});
+
+function sessionLabel(m: HistoryMessage): string {
+  const sid = m.sessionId || '';
+  if (!sid) return m.tabName || '';
+  const custom = String(props.sessionNames[sid] || '').trim();
+  if (custom) return custom;
+  const fromMsg = String(m.tabName || '').trim();
+  if (fromMsg) return moveDateToEnd(fromMsg);
+  const name = String(sessionById.value.get(sid)?.name || '').trim();
+  return name || sid;
+}
+function sessionCwd(m: HistoryMessage): string {
+  return (m.sessionId && sessionById.value.get(m.sessionId)?.cwd) || '';
+}
+
+function pad(n: number): string { return String(n).padStart(2, '0'); }
+function fmtTime(ts: number): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function shortCwd(p: string): string {
+  const parts = String(p || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return '';
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
+}
+
+interface MessageRow {
+  msg: HistoryMessage;
+  segs: HighlightSeg[];
+  label: string;
+  cwd: string;
+}
+
+const PAGE_SIZES = [20, 50, 100, 200];
+const page = ref(1);
+const pageSize = ref(50);
+
+const filtered = computed(() => filterHistoryMessages(props.messages || [], query.value));
+const rows = computed<MessageRow[]>(() => filtered.value.map((m) => ({
+  msg: m,
+  segs: highlightText(m.text, query.value),
+  label: sessionLabel(m),
+  cwd: sessionCwd(m),
+})));
+const pagedRows = computed(() => {
+  const start = (page.value - 1) * pageSize.value;
+  return rows.value.slice(start, start + pageSize.value);
+});
+const summary = computed(() => {
+  const total = (props.messages || []).length;
+  const matched = filtered.value.length;
+  return query.value.trim()
+    ? t('msgsearch.summary_match', { total, matched })
+    : t('msgsearch.summary_all', { total });
+});
+
+watch(query, () => { page.value = 1; });
+watch(() => props.messages, () => { page.value = 1; });
+watch(pageSize, () => { page.value = 1; });
+watch(() => rows.value.length, (n) => {
+  const maxPage = Math.max(1, Math.ceil(n / pageSize.value));
+  if (page.value > maxPage) page.value = maxPage;
+});
+
+function openMessage(m: HistoryMessage) {
+  if (m.sessionId) emit('open-message', m.text, m.sessionId, m.tabName || '');
+  else emit('open-message', m.text);
+}
+function onRowClick(row: MessageRow) {
+  openMessage(row.msg);
+}
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') emit('close');
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown);
+  void nextTick(() => searchRef.value?.focus?.());
+});
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+</script>
+
+<template>
+  <div class="hs-page">
+    <header class="hs-head">
+      <button class="hs-back" @click="emit('close')">← {{ $t('msgsearch.back') }}</button>
+      <div class="hs-title">{{ $t('msgsearch.title') }}</div>
+    </header>
+    <div class="hs-body">
+      <el-input
+        ref="searchRef"
+        v-model="query"
+        class="hs-search"
+        size="large"
+        clearable
+        :placeholder="$t('msgsearch.placeholder')"
+      />
+      <div class="hs-summary">
+        <span>{{ summary }}</span>
+        <span class="hs-hint">{{ $t('msgsearch.open_hint') }}</span>
+      </div>
+      <div v-if="!(messages || []).length" class="hs-empty">{{ $t('msgsearch.empty') }}</div>
+      <div v-else-if="!rows.length" class="hs-empty">{{ $t('msgsearch.no_match') }}</div>
+      <template v-else>
+        <div class="hs-table-wrap">
+          <el-table
+            :data="pagedRows"
+            row-key="msg"
+            stripe
+            border
+            size="small"
+            height="100%"
+            class="hs-table"
+            @row-click="onRowClick"
+          >
+            <el-table-column :label="$t('msgsearch.col_text')" min-width="420">
+              <template #default="{ row }">
+                <span class="hs-text" :title="row.msg.text">
+                  <span v-for="(s, si) in row.segs" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('msgsearch.col_session')" width="200" show-overflow-tooltip>
+              <template #default="{ row }"><span class="hs-session">{{ row.label }}</span></template>
+            </el-table-column>
+            <el-table-column :label="$t('msgsearch.col_cwd')" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.cwd" class="hs-cwd" :title="row.cwd">{{ shortCwd(row.cwd) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('msgsearch.col_time')" width="150">
+              <template #default="{ row }"><span class="hs-time">{{ fmtTime(row.msg.ts) }}</span></template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="hs-pager">
+          <el-pagination
+            v-model:current-page="page"
+            v-model:page-size="pageSize"
+            :total="rows.length"
+            :page-sizes="PAGE_SIZES"
+            layout="total, sizes, prev, pager, next"
+            size="small"
+            background
+          />
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.hs-page { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+.hs-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; }
+.hs-back { background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--tx2); padding: 5px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
+.hs-back:hover { border-color: var(--ac2); color: var(--ac2); }
+.hs-title { color: var(--tx1); font-size: 16px; font-weight: 600; }
+.hs-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 8px 24px 0; }
+.hs-search { width: 100%; max-width: 920px; }
+.hs-search :deep(.el-input__wrapper) { padding: 10px 16px; border-radius: 14px; background: var(--bg2); box-shadow: 0 0 0 1px var(--bd) inset; }
+.hs-search :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px var(--ac2) inset; }
+.hs-search :deep(.el-input__inner) { font-size: 18px; height: 32px; line-height: 32px; color: var(--tx1); }
+.hs-summary { width: 100%; max-width: 920px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--tx4); font-size: 12px; padding: 10px 4px 8px; flex: none; }
+.hs-hint { color: var(--tx5); }
+.hs-empty { color: var(--tx5); font-size: 13px; padding: 40px 12px; text-align: center; }
+.hs-table-wrap { flex: 1; min-height: 0; width: 100%; max-width: 920px; }
+.hs-table { width: 100%; }
+.hs-table :deep(.el-table__row) { cursor: pointer; }
+.hs-table :deep(.el-table__body td) { color: var(--tx1); }
+.hs-table :deep(.el-table__header th) { color: var(--tx3); font-weight: 600; }
+.hs-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; display: block; }
+.hs-session { color: var(--ac2); font-size: 12px; }
+.hs-cwd { color: var(--tx3); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.hs-time { color: var(--tx4); font-size: 12px; font-variant-numeric: tabular-nums; font-family: Consolas, monospace; }
+.hs-pager { flex: none; width: 100%; max-width: 920px; display: flex; justify-content: flex-end; padding: 8px 0 16px; }
+.hlm { background: color-mix(in srgb, var(--ac) 40%, transparent); border-radius: 2px; }
+@media (max-width: 640px) {
+  .hs-body { padding: 8px 12px 0; }
+  .hs-summary { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
+</style>

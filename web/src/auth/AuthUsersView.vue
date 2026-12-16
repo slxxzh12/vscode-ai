@@ -4,12 +4,13 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
 import { useAuth, type AuthToken, type AuthUser } from './useAuth';
+import { useAuthUsers } from './useAuthUsers';
+
+defineProps<{ embedded?: boolean }>();
 
 const api = useAuth();
-const users = ref<AuthUser[]>([]);
-const loading = ref(false);
+const { users, loading, migratedNotice, load } = useAuthUsers();
 const q = ref('');
-const migratedNotice = ref(false);
 const page = ref(1);
 const pageSize = 20;
 
@@ -75,20 +76,15 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + pageSize);
 });
 
-async function load() {
-  loading.value = true;
+async function reload() {
   try {
-    const res = await api.list();
-    users.value = Array.isArray(res.users) ? res.users : [];
-    if (res.migrated) migratedNotice.value = true;
+    await load();
     if (page.value > 1 && (page.value - 1) * pageSize >= filtered.value.length) page.value = 1;
   } catch (e: any) {
     ElMessage.error(errText(e));
-  } finally {
-    loading.value = false;
   }
 }
-onMounted(load);
+onMounted(reload);
 
 function openAdd() {
   editingId.value = '';
@@ -138,7 +134,7 @@ async function submitForm() {
       });
       ElMessage.success(t('auth.updated'));
       formOpen.value = false;
-      await load();
+      await reload();
     } else {
       const res = await api.create({
         employeeId,
@@ -149,7 +145,7 @@ async function submitForm() {
       });
       formOpen.value = false;
       ElMessage.success(t('auth.created'));
-      await load();
+      await reload();
       if (res.token?.jwt) showToken(t('auth.token.title'), res.token.jwt);
     }
   } catch (e: any) {
@@ -162,7 +158,7 @@ async function submitForm() {
 async function toggleEnabled(row: AuthUser, value: boolean) {
   try {
     await api.update(row.id, { enabled: value });
-    await load();
+    await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
@@ -180,7 +176,7 @@ async function toggleRevoke(row: AuthUser) {
   try {
     await api.revoke(row.id, revoked);
     ElMessage.success(revoked ? t('auth.action.revoke') : t('auth.action.restore'));
-    await load();
+    await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
@@ -193,7 +189,7 @@ async function reissue(row: AuthUser) {
   try {
     const res = await api.reissue(row.id, { revokeOld: true });
     ElMessage.success(t('auth.reissued'));
-    await load();
+    await reload();
     if (res.token?.jwt) showToken(t('auth.token.title'), res.token.jwt);
   } catch (e: any) {
     ElMessage.error(errText(e));
@@ -221,7 +217,7 @@ async function remove(row: AuthUser) {
   try {
     await api.remove(row.id);
     ElMessage.success(t('auth.deleted'));
-    await load();
+    await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
@@ -234,7 +230,7 @@ async function rotateSecret() {
   try {
     const res = await api.rotateSecret(true);
     ElMessage.success(t('auth.rotate_done', { n: (res.reissued || []).length }));
-    await load();
+    await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
@@ -242,7 +238,7 @@ async function rotateSecret() {
 </script>
 
 <template>
-  <div class="authview">
+  <div class="authview" :class="{ embedded }">
     <el-alert
       v-if="migratedNotice"
       type="warning"
@@ -263,7 +259,7 @@ async function rotateSecret() {
           size="small"
           class="search"
         />
-        <el-button size="small" :loading="loading" @click="load">{{ $t('auth.refresh') }}</el-button>
+        <el-button size="small" :loading="loading" data-action="refresh-auth-users" @click="reload">{{ $t('auth.refresh') }}</el-button>
         <el-button size="small" type="primary" data-action="add-auth-user" @click="openAdd">
           {{ $t('auth.add') }}
         </el-button>
@@ -400,6 +396,8 @@ async function rotateSecret() {
 
 <style scoped>
 .authview { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; box-sizing: border-box; }
+.authview.embedded { height: auto; padding: 0; }
+.authview.embedded .tablewrap { height: 320px; flex: none; }
 .notice { flex: none; }
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
 .title { font-weight: 700; font-size: 16px; color: var(--tx1); flex: 1; min-width: 120px; }
@@ -414,3 +412,4 @@ async function rotateSecret() {
 .tokenbox :deep(textarea) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .authdialog { max-width: 92vw; }
 </style>
+

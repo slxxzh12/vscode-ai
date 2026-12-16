@@ -16,6 +16,7 @@ const { spawnSync } = require("child_process");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
+console.log("[build-mdv] start time: " + timer.startText);
 const ROOT = path.resolve(__dirname, "..");
 const PKG = path.join(ROOT, "markdown-viewer");
 const DIST = path.join(PKG, "dist");
@@ -71,6 +72,11 @@ const standaloneFresh = !force && mtimeOf(STANDALONE_OUT) >= standaloneNewest;
 
 if (mainFresh && standaloneFresh) {
   console.log("[build-mdv] up to date, skip");
+  timer.end();
+  console.log("[build-mdv] end time: " + timer.endText());
+timer.end();
+console.log("[build-mdv] end time: " + timer.endText());
+console.log("[build-mdv] total time: " + timer.format());
   process.exit(0);
 }
 

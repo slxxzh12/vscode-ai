@@ -3,7 +3,7 @@ import { ref } from 'vue';
 // 服务端会话账本（<端口数据目录>/sessions.json，最多 MAX_SESSIONS≈5000 条）：含已关闭的会话。
 // 历史面板「全部会话」用它把没有历史消息的会话也列出来。
 export interface LedgerSession {
-  id: string; name: string; projectId: string | null; cwd?: string;
+  id: string; name: string; projectId: string | null; cwd?: string; cwdExists?: boolean;
   kind?: string; agentId?: string | null;
   state: 'running' | 'exited';
   createdAt?: number; updatedAt?: number;
@@ -25,6 +25,7 @@ export function normalizeLedgerSessions(input: unknown): LedgerSession[] {
       name: typeof o.name === 'string' && o.name ? o.name : o.id,
       projectId: typeof o.projectId === 'string' ? o.projectId : null,
       cwd: typeof o.cwd === 'string' ? o.cwd : undefined,
+      cwdExists: typeof o.cwdExists === 'boolean' ? o.cwdExists : undefined,
       kind: typeof o.kind === 'string' ? o.kind : undefined,
       agentId: typeof o.agentId === 'string' ? o.agentId : null,
       state: o.state === 'exited' ? 'exited' : 'running',

@@ -44,6 +44,16 @@ test('writeHistory 只保留字符串并裁剪上限', () => {
   assert.deepEqual(readHistory(f).map((x) => x.text), ['x']);
 });
 
+test('writeHistory/appendHistory 默认不截断历史条数', () => {
+  const f = tmpFile();
+  const list = Array.from({ length: 250 }, (_, i) => `m${i}`);
+  writeHistory(f, list);
+  assert.equal(readHistory(f).length, 250);
+  appendHistory(f, 'newest');
+  assert.equal(readHistory(f).length, 251);
+  assert.equal(readHistory(f)[0].text, 'newest');
+});
+
 test('readHistory 兼容旧版纯字符串并补 ts=0', () => {
   const f = tmpFile();
   writeHistory(f, ['legacy1', 'legacy2']);

@@ -7,6 +7,7 @@ import { useMessageHistory } from './useMessageHistory';
 import SchedulerView from './scheduler/SchedulerView.vue';
 import TerminalView from './components/TerminalView.vue';
 import HistoryList from './components/HistoryList.vue';
+import HistorySearchView from './history-search/HistorySearchView.vue';
 import ToolSidebar from './components/ToolSidebar.vue';
 import { MINI_TOOLS, type ToolId } from './tools/catalog';
 import CodeStats from './components/CodeStats.vue';
@@ -89,10 +90,36 @@ const showSkillsInstall = ref(false);
 const skillsDialogTargets = computed(() => (skillsStatus.value?.targets || []).filter((t) => t.missing.length > 0));
 const { status: opencodeStatus, installing: opencodeInstalling, fetchOpencodeStatus, startOpencodeInstall } = useOpencodeInstall();
 const showOpencodeInstall = ref(false);
+const opencodeNeedApiKey = ref(false);
+const AGENT_SETUP_REMINDED_KEY = 'devflow-agent-setup-reminded';
 let opencodePoll: ReturnType<typeof setInterval> | null = null;
 function stopOpencodePoll() {
   if (opencodePoll) clearInterval(opencodePoll);
   opencodePoll = null;
+}
+function startOpencodePoll() {
+  stopOpencodePoll();
+  opencodePoll = setInterval(() => { void refreshOpencodeStatus(); }, 800);
+}
+function agentSetupReminded(): boolean {
+  try { return localStorage.getItem(AGENT_SETUP_REMINDED_KEY) === '1'; } catch { return false; }
+}
+function markAgentSetupReminded() {
+  try { localStorage.setItem(AGENT_SETUP_REMINDED_KEY, '1'); } catch { /* ignore */ }
+}
+async function hasAnyLlmKey(): Promise<boolean> {
+  try {
+    const r = await fetch('/api/llm-admin/status').then((x) => x.json());
+    const providers = Array.isArray(r?.providers) ? r.providers : [];
+    return providers.some((p: any) => p && p.hasKey);
+  } catch { return true; }                          // 查询失败不误报缺 key
+}
+async function ensureDefaultOpencodeAgent() {
+  try {
+    await fetch('/api/agents/default', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'opencode' }),
+    });
+  } catch { /* 引导失败不阻塞 */ }
 }
 async function refreshOpencodeStatus() {
   const s = await fetchOpencodeStatus();
@@ -101,19 +128,35 @@ async function refreshOpencodeStatus() {
 async function checkOpencodeInstall() {
   const s = await fetchOpencodeStatus();
   if (!s || !s.supported) return;
-  if (!s.anyInstalled && s.download.state !== 'done') showOpencodeInstall.value = true;
+  if (s.anyInstalled) return;                        // 本机已有任一默认 Agent：不提示、不自动安装
+  const reminded = agentSetupReminded();
   if (s.download.state === 'downloading') {
+    if (!reminded) {
+      opencodeNeedApiKey.value = !(await hasAnyLlmKey());
+      showOpencodeInstall.value = true;
+    }
+    startOpencodePoll();
+    return;
+  }
+  void ensureDefaultOpencodeAgent();
+  if (s.download.state !== 'done') await installOpencodeNow();
+  if (!reminded) {
+    opencodeNeedApiKey.value = !(await hasAnyLlmKey());
     showOpencodeInstall.value = true;
-    stopOpencodePoll();
-    opencodePoll = setInterval(() => { void refreshOpencodeStatus(); }, 800);
   }
 }
 async function installOpencodeNow() {
   const s = await startOpencodeInstall();
-  if (s?.download.state === 'downloading') {
-    stopOpencodePoll();
-    opencodePoll = setInterval(() => { void refreshOpencodeStatus(); }, 800);
-  }
+  if (s?.download.state === 'downloading') startOpencodePoll();
+}
+function closeOpencodeInstall() {
+  markAgentSetupReminded();
+  showOpencodeInstall.value = false;
+}
+function openLlmFromOpencode() {
+  markAgentSetupReminded();
+  showOpencodeInstall.value = false;
+  requestProxyTab('llm');
 }
 async function maybeSkillsPopup() {
   if (showOpencodeInstall.value) return;
@@ -358,7 +401,7 @@ const { sessions: ledgerSessions, load: loadLedgerSessions } = useLedgerSessions
 // 历史面板「全部会话」的会话来源：账本（含已关闭）∪ 运行中；历史消息里的会话由 sessionTree 合并
 const sessionExtras = computed<SessionExtra[]>(() => {
   const byId = new Map<string, SessionExtra>();
-  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt, kind: s.kind, createdAt: s.createdAt, cwd: s.cwd });
+  for (const s of ledgerSessions.value) byId.set(s.id, { id: s.id, name: s.name, updatedAt: s.updatedAt, kind: s.kind, createdAt: s.createdAt, cwd: s.cwd, cwdExists: s.cwdExists });
   for (const s of terminal.state.sessions) if (!byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name, kind: s.kind, createdAt: s.createdAt, cwd: s.cwd });
   return [...byId.values()];
 });
@@ -457,6 +500,15 @@ function openAllSessions() {
   historyTab.value = 'messages';
   msgFilter.value = false;
   msgAllStyle.value = 'tree';
+}
+const messageSearchOpen = ref(false);
+function openMessageSearch() {
+  rail.value = 'explorer';
+  messageSearchOpen.value = true;
+}
+function onSearchOpenMessage(text: string, sessionId?: string, tabName?: string) {
+  messageSearchOpen.value = false;
+  onOpenMessage(text, sessionId, tabName);
 }
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
 watch(() => terminal.state.sessions.map((s) => s.id).join(','), () => { void loadLedgerSessions(true); });
@@ -1268,10 +1320,13 @@ onBeforeUnmount(() => {
         </aside>
         <div class="divider" :class="{ on: dragging }" @mousedown.prevent="onDividerDown" />
         <section class="center">
-          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" :recent-sessions="recentSessions" @open-session="openRecentSession" @open-all-sessions="openAllSessions" />
+          <TerminalView ref="termViewRef" :terminal="terminal" :center="center" :project-id="currentProject" :project-folder-name="projectFolderName" :detail-token="detailToken" :detail-path="detailPath" :visible-session-ids="visibleSessionIds" :locate-token="locateToken" :locate-path="locatePath" :locate-line="locateLine" :locate-query="locateQuery" :locate-case-sensitive="locateCaseSensitive" :recent-sessions="recentSessions" @open-session="openRecentSession" @open-all-sessions="openAllSessions" @open-message-search="openMessageSearch" />
         </section>
       </template>
     </div>
+
+    <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames"
+      @close="messageSearchOpen = false" @open-message="onSearchOpenMessage" />
 
     <div v-if="addOpen" class="joinmask" @click.self="addOpen = false">
       <div class="addcard">
@@ -1290,7 +1345,7 @@ onBeforeUnmount(() => {
     <LocalDropOverlay v-if="localDragging" />
     <UpgradeDialog :open="showUpgrade" :current="appVersion" :latest="upgradeInfo?.latest || ''" :download-url="upgradeInfo?.downloadUrl || ''" @go="upgradeGo" @close="upgradeClose" @skip="upgradeSkip" />
     <SkillsInstallDialog :open="showSkillsInstall" :targets="skillsDialogTargets" :installing="skillsInstalling" @install="installSkillsNow" @close="showSkillsInstall = false" />
-    <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" @install="installOpencodeNow" @close="showOpencodeInstall = false" />
+    <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" :need-api-key="opencodeNeedApiKey" @install="installOpencodeNow" @open-llm="openLlmFromOpencode" @close="closeOpencodeInstall" />
   </div>
   </ElConfigProvider>
 </template>

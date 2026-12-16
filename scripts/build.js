@@ -23,6 +23,7 @@ const { removeSourceMaps } = require("./remove-source-maps");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
+console.log("[build] start time: " + timer.startText);
 const ROOT = path.resolve(__dirname, "..");
 const ENV_NODE = path.join(ROOT, "env", "node.exe");
 const OUT_ROOT = path.join(ROOT, "dist-portable");
@@ -500,4 +501,6 @@ if (!noZip)
       (fs.statSync(ZIP).size / 1024 / 1024).toFixed(1) +
       " MB)",
   );
+timer.end();
+console.log("[build] end time: " + timer.endText());
 console.log("[build] total time: " + timer.format());

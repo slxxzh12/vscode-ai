@@ -14,7 +14,7 @@ function call(mount, method, url, body) {
   return Promise.resolve(ret).then(() => p);
 }
 
-function setup(role = 'master') {
+function setup(role = 'master', store = null) {
   const calls = [];
   const q = {
     listJobs: async (opts) => { calls.push({ fn: 'listJobs', opts }); return [{ jobId: 'j1', status: 0 }]; },
@@ -43,7 +43,7 @@ function setup(role = 'master') {
     },
     config: { publicConfig: () => ({ backend: 'sqlite', hasPassword: false }), save: () => ({ ok: true }) },
   };
-  return { mount: createJobsMount({ queue: q, role, logger: console }), q, calls };
+  return { mount: createJobsMount({ queue: q, role, logger: console, store }), q, calls };
 }
 
 test('GET /api/scheduler/jobs 返回作业与统计', async () => {
@@ -68,6 +68,16 @@ test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
   assert.deepEqual(sum.filters.taskIds, ['t1']);
   assert.deepEqual(sum.filters.from, 1000);
   assert.deepEqual(sum.filters.to, 2000);
+});
+
+test('按父任务查作业时包含派生的子任务作业', async () => {
+  const store = { getTask: (id) => (id === 't_parent' ? { id: 't_parent', oneOffTaskIds: ['t_child'], lastOneOffTaskId: 't_child' } : null) };
+  const { mount, calls } = setup('master', store);
+  await call(mount, 'GET', '/api/scheduler/jobs?taskId=t_parent');
+  const list = calls.find((c) => c.fn === 'listJobs');
+  assert.deepEqual(list.opts.taskIds, ['t_parent', 't_child']);
+  const sum = calls.find((c) => c.fn === 'summary');
+  assert.deepEqual(sum.filters.taskIds, ['t_parent', 't_child']);
 });
 
 test('GET /jobs/stats 返回聚合统计并透传筛选条件', async () => {

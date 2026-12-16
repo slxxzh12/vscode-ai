@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
 
@@ -12,9 +12,12 @@ function onMore() {
   if (recentLimit.value < props.sessions.length) recentLimit.value += RECENT_PAGE;
   else emit('open-all-sessions');
 }
-const recentOpen = ref(true);
-function closeRecent() {
-  recentOpen.value = false;
+const recentMinimized = ref(false);
+function minimizeRecent() {
+  recentMinimized.value = true;
+}
+function expandRecent() {
+  recentMinimized.value = false;
 }
 const emit = defineEmits<{
   (e: 'new-agent'): void;
@@ -22,6 +25,7 @@ const emit = defineEmits<{
   (e: 'open-tool', id: ToolId): void;
   (e: 'open-session', session: RecentSession): void;
   (e: 'open-all-sessions'): void;
+  (e: 'open-message-search'): void;
 }>();
 const GROUPS = groupMiniTools();
 const ROWS = (() => {
@@ -46,6 +50,31 @@ function shortCwd(p: string): string {
   if (!parts.length) return '';
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
 }
+
+const aiHost = ref('');
+const aiPort = ref(22300);
+const aiPrefix = ref('/ai');
+const aiSiteUrl = computed(() => {
+  const host = aiHost.value && aiHost.value !== '0.0.0.0' ? aiHost.value : location.hostname;
+  const rawPrefix = String(aiPrefix.value || '/ai').trim() || '/ai';
+  const prefix = (rawPrefix.startsWith('/') ? rawPrefix : `/${rawPrefix}`).replace(/\/+$/, '');
+  return `http://${host}:${aiPort.value}${prefix}/`;
+});
+function openAiSite() {
+  window.open(aiSiteUrl.value, '_blank', 'noopener');
+}
+onMounted(async () => {
+  try {
+    const r = await fetch('/api/ai-site/config');
+    const j: any = await r.json();
+    const c = j?.config;
+    if (c) {
+      if (c.listenHost) aiHost.value = String(c.listenHost);
+      if (Number(c.listenPort) > 0) aiPort.value = Number(c.listenPort);
+      if (c.pathPrefix) aiPrefix.value = String(c.pathPrefix);
+    }
+  } catch { /* keep defaults */ }
+});
 </script>
 
 <template>
@@ -86,6 +115,13 @@ function shortCwd(p: string): string {
                 <span class="whint">{{ $t('welcome.add_folder_hint') }}</span>
               </span>
             </button>
+            <button class="wprimary wsecondary waisite" @click="openAiSite">
+              <span class="wplus">🌐</span>
+              <span class="wtext">
+                <span class="wmain">{{ $t('welcome.ai_site') }}</span>
+                <span class="whint">{{ aiSiteUrl }}</span>
+              </span>
+            </button>
           </div>
         </div>
 
@@ -108,11 +144,13 @@ function shortCwd(p: string): string {
       </div>
     </div>
 
-    <aside v-if="recentOpen" class="wrecent">
+    <aside v-if="!recentMinimized" class="wrecent">
+      <button class="wrcollapse" :title="$t('welcome.recent_minimize')" :aria-label="$t('welcome.recent_minimize')" @click="minimizeRecent">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8.5 6l-4 3.5z" fill="currentColor" /></svg>
+      </button>
       <div class="wrhead">
         <span class="wrtitle">{{ $t('welcome.recent_title') }}</span>
         <span class="wrcount">{{ shownSessions.length }}</span>
-        <button class="wrclose" :title="$t('welcome.recent_close')" :aria-label="$t('welcome.recent_close')" @click="closeRecent">×</button>
       </div>
       <div v-if="!shownSessions.length" class="wrempty">{{ $t('welcome.recent_empty') }}</div>
       <div v-else class="wrlist">
@@ -128,45 +166,51 @@ function shortCwd(p: string): string {
         </button>
       </div>
       <button class="wrmore" @click="onMore">{{ $t('welcome.recent_more') }}</button>
+      <button class="wrsearch" @click="emit('open-message-search')">{{ $t('welcome.recent_search') }}</button>
     </aside>
+    <button v-if="recentMinimized" class="wrecent-fab" :title="$t('welcome.recent_expand')" :aria-label="$t('welcome.recent_expand')" @click="expandRecent">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.5 3.5 6l4 3.5z" fill="currentColor" /></svg>
+    </button>
   </div>
 </template>
 <style scoped>
-.welcome { position: absolute; inset: 0; z-index: 4; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 32px 408px 32px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+.welcome { position: absolute; inset: 0; z-index: 4; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .wlayout { margin: auto; width: 100%; max-width: 1180px; display: flex; align-items: flex-start; justify-content: center; gap: 36px; }
-.winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 28px; }
-.whero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 640px; }
-.wbrand { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.wlogo { width: 92px; height: 92px; }
-.wbrandname { color: var(--tx1); font-size: 20px; font-weight: 700; letter-spacing: .5px; }
-.wtitle { color: var(--tx1); font-size: 24px; font-weight: 700; }
-.wsub { color: var(--tx3); font-size: 13px; line-height: 1.6; }
-.wactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 8px; }
-.wprimary { display: flex; align-items: center; gap: 14px; background: var(--ac); color: var(--onac); border: none; border-radius: 12px; padding: 14px 26px; cursor: pointer; }
+.winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.whero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; max-width: 640px; }
+.wbrand { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.wlogo { width: 68px; height: 68px; }
+.wbrandname { color: var(--tx1); font-size: 17px; font-weight: 700; letter-spacing: .5px; }
+.wtitle { color: var(--tx1); font-size: 20px; font-weight: 700; }
+.wsub { color: var(--tx3); font-size: 12px; line-height: 1.5; }
+.wactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 4px; }
+.wprimary { display: flex; align-items: center; gap: 12px; background: var(--ac); color: var(--onac); border: none; border-radius: 12px; padding: 10px 20px; cursor: pointer; }
 .wprimary:hover { filter: brightness(1.08); }
 .wsecondary { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); }
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }
-.wplus { font-size: 28px; line-height: 1; }
+.waisite .whint { word-break: break-all; text-align: left; }
+.wplus { font-size: 22px; line-height: 1; }
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.wmain { font-size: 17px; font-weight: 600; }
-.whint { font-size: 12px; opacity: .85; }
+.wmain { font-size: 15px; font-weight: 600; }
+.whint { font-size: 11px; opacity: .85; }
 .wtools { width: 100%; max-width: 760px; }
-.wthead { color: var(--tx1); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-.wthint { color: var(--tx4); font-size: 12px; margin-bottom: 12px; }
-.wrow { display: flex; align-items: flex-start; gap: 0 14px; margin-bottom: 14px; }
+.wthead { color: var(--tx1); font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.wthint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; }
+.wrow { display: flex; align-items: flex-start; gap: 0 14px; margin-bottom: 8px; }
 .wrow:last-child { margin-bottom: 0; }
 .wgroup { min-width: 0; }
-.wgtitle { color: var(--tx4); font-size: 12px; font-weight: 600; margin: 0 0 8px; }
-.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-.tcard { display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--bg1); border: 1px solid var(--bd); color: var(--tx2); border-radius: 14px; padding: 18px 12px; cursor: pointer; text-align: center; }
+.wgtitle { color: var(--tx4); font-size: 11px; font-weight: 600; margin: 0 0 5px; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.tcard { display: flex; flex-direction: column; align-items: center; gap: 3px; background: var(--bg1); border: 1px solid var(--bd); color: var(--tx2); border-radius: 12px; padding: 10px 8px; cursor: pointer; text-align: center; }
 .tcard:hover { border-color: var(--ac2); color: var(--ac2); }
-.ticon { font-size: 30px; line-height: 1; }
-.tname { font-size: 14px; font-weight: 600; }
-.tdesc { color: var(--tx4); font-size: 12px; line-height: 1.4; }
-.wrecent { position: absolute; top: 0; right: 0; bottom: 0; width: 380px; display: flex; flex-direction: column; background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 92%, var(--ac) 8%), var(--bg2) 140px); border: 1px solid var(--bd); border-right: none; border-radius: 14px 0 0 14px; padding: 14px; gap: 10px; box-sizing: border-box; box-shadow: 0 14px 34px rgba(0, 0, 0, .14); }
+.ticon { font-size: 22px; line-height: 1; }
+.tname { font-size: 13px; font-weight: 600; }
+.tdesc { color: var(--tx4); font-size: 11px; line-height: 1.35; }
+.wrecent { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 380px; display: flex; flex-direction: column; background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 70%, transparent), color-mix(in srgb, var(--bg1) 90%, transparent)); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 14px; padding: 14px; gap: 10px; box-sizing: border-box; }
+.wrcollapse { position: absolute; left: 0; top: 50%; transform: translate(-50%, -50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.wrcollapse:hover { color: var(--ac2); border-color: var(--ac2); }
+.wrcollapse svg { width: 10px; height: 10px; }
 .wrhead { display: flex; align-items: center; gap: 8px; color: var(--tx1); font-size: 13px; font-weight: 600; padding: 2px 4px 2px; flex: none; }
-.wrclose { margin-left: auto; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; border-radius: 6px; color: var(--tx4); font-size: 16px; line-height: 1; cursor: pointer; }
-.wrclose:hover { background: var(--bg3); color: var(--tx1); }
 .wrtitle { display: inline-flex; align-items: center; gap: 8px; }
 .wrtitle::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: var(--ac); }
 .wrcount { min-width: 20px; height: 18px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--tx3); background: var(--bg3); border-radius: 999px; font-size: 11px; font-weight: 500; box-sizing: border-box; }
@@ -185,6 +229,11 @@ function shortCwd(p: string): string {
 .wrtime { flex: none; font-variant-numeric: tabular-nums; }
 .wrmore { flex: none; width: 100%; background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--ac2); padding: 8px 10px; font-size: 12px; cursor: pointer; }
 .wrmore:hover { border-color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }
+.wrsearch { flex: none; width: 100%; background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--tx2); padding: 8px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }
+.wrsearch:hover { border-color: var(--ac2); color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }
+.wrecent-fab { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-right: none; border-radius: 999px 0 0 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.wrecent-fab:hover { color: var(--ac2); border-color: var(--ac2); }
+.wrecent-fab svg { width: 10px; height: 10px; }
 @media (max-width: 1040px) {
   .wlayout { gap: 24px; }
   .welcome { padding-right: 348px; }
@@ -193,7 +242,7 @@ function shortCwd(p: string): string {
 @media (max-width: 900px) {
   .welcome { padding-right: 28px; }
   .wlayout { flex-direction: column; align-items: center; }
-  .wrecent { position: static; width: 100%; max-width: 760px; max-height: 320px; border-right: 1px solid var(--bd); border-radius: 16px; margin-top: 8px; }
+  .wrecent { position: static; width: 100%; max-width: 760px; max-height: 320px; border-radius: 16px; margin-top: 8px; }
 }
 @media (max-width: 640px) {
   .wrow { flex-direction: column; }

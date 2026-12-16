@@ -4,7 +4,6 @@ import path from 'node:path';
 // 用户输入历史：以 jsonc（带注释的 JSON）形式存到用户数据目录，便于人工查看/编辑。
 // 默认每节点一份（<dataHome>/nodes/<公钥指纹>/message-history.jsonc）。
 
-const MAX_MESSAGES = 200;
 const HEADER = [
   '// DevFlow 输入历史（用户在底部输入框发送过的消息）',
   '// 按时间倒序排列，最新在前；由服务端自动维护，可手工编辑。',
@@ -57,7 +56,7 @@ export function readHistory(file) {
   }
 }
 
-export function writeHistory(file, messages, max = MAX_MESSAGES) {
+export function writeHistory(file, messages, max = Number.POSITIVE_INFINITY) {
   const list = (Array.isArray(messages) ? messages : [])
     .map(normEntry)
     .filter(Boolean)
@@ -71,7 +70,7 @@ export function writeHistory(file, messages, max = MAX_MESSAGES) {
 }
 
 // 追加一条到最前（去重连续重复），返回最新列表。
-export function appendHistory(file, message, max = MAX_MESSAGES) {
+export function appendHistory(file, message, max = Number.POSITIVE_INFINITY) {
   const t = String(message || '').trim();
   if (!t) return readHistory(file);
   const cur = readHistory(file);

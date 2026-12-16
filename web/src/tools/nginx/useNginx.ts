@@ -90,9 +90,11 @@ export function deepseekFlashRule(): NginxRule {
   };
 }
 
+export interface NginxSiteInfo { listenHost?: string; listenPort?: number }
 export interface NginxApi {
   rules: Ref<NginxRule[]>;
   status: Ref<Record<string, NginxStatus>>;
+  site: Ref<NginxSiteInfo | null>;
   load: () => Promise<void>;
   save: (r: NginxRule) => Promise<NginxRule>;
   remove: (id: string) => Promise<void>;
@@ -108,12 +110,14 @@ export interface NginxApi {
 export function useNginx(): NginxApi {
   const rules = ref<NginxRule[]>([]);
   const status = ref<Record<string, NginxStatus>>({});
+  const site = ref<NginxSiteInfo | null>(null);
 
   async function load(): Promise<void> {
     try {
       const j = await jfetch('/api/nginx/rules');
       rules.value = Array.isArray(j.items) ? j.items : [];
       status.value = j.status || {};
+      site.value = j.site && typeof j.site === 'object' ? j.site : null;
     } catch { /* ignore */ }
   }
 
@@ -161,5 +165,5 @@ export function useNginx(): NginxApi {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { rules, status, load, save, remove, start, stop, log, captures, capture, clearCaptures, pickFolder };
+  return { rules, status, site, load, save, remove, start, stop, log, captures, capture, clearCaptures, pickFolder };
 }

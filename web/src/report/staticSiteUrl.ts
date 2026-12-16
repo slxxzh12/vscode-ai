@@ -1,4 +1,4 @@
-import type { NginxRule } from '../tools/nginx/useNginx';
+import type { NginxRule, NginxSiteInfo } from '../tools/nginx/useNginx';
 
 // 与 StaticSiteCard 的访问链接一致：按规则算静态网站根地址（以 / 结尾）。
 function sitePrefixOf(rule: Pick<NginxRule, 'sitePrefix'>): string {
@@ -6,19 +6,23 @@ function sitePrefixOf(rule: Pick<NginxRule, 'sitePrefix'>): string {
   return s ? `/${s}` : '';
 }
 
-export function staticSiteBase(rule: NginxRule, loc: { hostname: string; origin: string }): string {
+export function staticSiteBase(
+  rule: NginxRule,
+  loc: { hostname: string; origin: string },
+  site: NginxSiteInfo | null = null,
+): string {
   if (!rule.id) return '';
-  const base = rule.mode === 'port'
-    ? `http://${rule.listenHost === '0.0.0.0' ? loc.hostname : rule.listenHost}:${rule.listenPort}`
-    : `${loc.origin}${rule.pathPrefix}`;
-  return `${base}${sitePrefixOf(rule)}/`;
+  const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : loc.hostname;
+  const port = Number(site?.listenPort) || 22300;
+  return `http://${host}:${port}${sitePrefixOf(rule)}/`;
 }
 
 export function reportFileUrl(
   rule: NginxRule,
   fileName: string,
   loc: { hostname: string; origin: string } = globalThis.location,
+  site: NginxSiteInfo | null = null,
 ): string {
-  const base = staticSiteBase(rule, loc);
+  const base = staticSiteBase(rule, loc, site);
   return base ? `${base}${encodeURIComponent(fileName)}` : '';
 }

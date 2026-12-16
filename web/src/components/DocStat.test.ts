@@ -42,6 +42,12 @@ describe('DocStat', () => {
     await flushPromises();
     expect(w.text()).toContain('Ann');
     expect(w.findAll('.card').length).toBeGreaterThanOrEqual(2);
+    const catCard = w.find('.catcard');
+    expect(catCard.exists()).toBe(true);
+    expect(catCard.text()).toContain(t('docstat.stat.entries'));
+    expect(catCard.text()).toContain(t('docstat.stat.commits'));
+    expect(catCard.text()).not.toContain(' / ');
+    expect(w.find('.linechart').exists()).toBe(true);
   });
 
   it('未配置目录显示提示', async () => {
