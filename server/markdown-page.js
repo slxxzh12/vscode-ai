@@ -47,11 +47,12 @@ const THEME_CSS = PAGE_THEME_CSS;
 export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}})();`;
 
 // 独立页面不经过 web 打包，由 @devflow/markdown-viewer 的 standalone 入口统一增强。
-function scriptsHtml(text, slides) {
+function scriptsHtml(text, slides, filename) {
   const ppt = slides.length > 1;
   const config = JSON.stringify({
     theme: 'auto',
     locale: getLocale(),
+    filename,
     ppt,
     content: ppt ? text : undefined,
   }).replace(/</g, '\\u003c');
@@ -70,6 +71,6 @@ export function renderMarkdownDocument(text, title, extraHtml = '') {
     html: sanitizeMarkdownHtml(renderMarkdownRawHtml(s.content)),
   }));
   const styles = renderStyleBlocks(blocks, '.md-body');
-  const scripts = scriptsHtml(markdown, slides);
+  const scripts = scriptsHtml(markdown, slides, title);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><script>${THEME_INIT_SCRIPT}</script><style>${THEME_CSS}</style>${styles.content}${styles.page}</head><body><article class="md-body md-page" data-mdv>${body}</article>${scripts}${extraHtml}</body></html>`;
 }

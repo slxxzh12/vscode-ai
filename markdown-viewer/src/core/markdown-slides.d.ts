@@ -16,5 +16,6 @@ export interface MarkdownDeck {
 
 export function splitMarkdownSlides(md: string, maxLevel?: number): MarkdownSlide[];
 export function parseFrontmatter(text: string): FrontmatterResult;
+export function parseCoverChapter(slide: MarkdownSlide | null | undefined): Record<string, string> | null;
 export function splitMarkdownDeck(md: string, maxLevel?: number): MarkdownDeck;
 export function maskFrontmatter(text: string): string;

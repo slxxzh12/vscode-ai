@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildCoverHtml,
   coverTitleSize,
+  inferCoverBackground,
   resolveCoverBackground,
   COVER_PRESETS,
 } from '@devflow/shared/markdown-cover';
@@ -30,8 +31,68 @@ describe('resolveCoverBackground', () => {
     expect(resolveCoverBackground(' Img/Bg-Photo.JPG ')).toEqual({ bg: 'image', image: 'Img/Bg-Photo.JPG' });
   });
 
-  it('导出三套预设清单', () => {
-    expect(COVER_PRESETS).toEqual(['sci-fi-hud', 'sci-fi-orbit', 'sci-fi-circuit']);
+  it('导出六套预设清单（蓝 3 + 红 3）', () => {
+    expect(COVER_PRESETS).toEqual([
+      'sci-fi-hud',
+      'sci-fi-orbit',
+      'sci-fi-circuit',
+      'sci-fi-red-hud',
+      'sci-fi-red-orbit',
+      'sci-fi-red-circuit',
+    ]);
+  });
+
+  it('显式 background 优先于文件名推断', () => {
+    expect(resolveCoverBackground('sci-fi-red-orbit', { filename: 'x-hud.md' })).toEqual({
+      bg: 'sci-fi-red-orbit',
+      image: '',
+    });
+    expect(resolveCoverBackground('img/bg.jpg', { filename: 'x-red-circuit.md' })).toEqual({
+      bg: 'image',
+      image: 'img/bg.jpg',
+    });
+    expect(resolveCoverBackground('tech-blue', { filename: 'x-red-hud.md' })).toEqual({
+      bg: 'sci-fi-hud',
+      image: '',
+    });
+  });
+
+  it('background 为空时按文件名推断，未命中回落默认', () => {
+    expect(resolveCoverBackground('', { filename: '年度汇报-red-hud.md' })).toEqual({
+      bg: 'sci-fi-red-hud',
+      image: '',
+    });
+    expect(resolveCoverBackground(undefined, { filename: 'report_orbit.md' })).toEqual({
+      bg: 'sci-fi-orbit',
+      image: '',
+    });
+    expect(resolveCoverBackground('', { filename: 'plain.md' })).toEqual({ bg: 'sci-fi-hud', image: '' });
+  });
+});
+
+describe('inferCoverBackground', () => {
+  it('识别 6 套预设关键词且大小写不敏感', () => {
+    expect(inferCoverBackground('a-red-hud.md')).toBe('sci-fi-red-hud');
+    expect(inferCoverBackground('a-Red-Orbit.md')).toBe('sci-fi-red-orbit');
+    expect(inferCoverBackground('a-RED-CIRCUIT.md')).toBe('sci-fi-red-circuit');
+    expect(inferCoverBackground('a-hud.md')).toBe('sci-fi-hud');
+    expect(inferCoverBackground('a-orbit.md')).toBe('sci-fi-orbit');
+    expect(inferCoverBackground('a-circuit.md')).toBe('sci-fi-circuit');
+  });
+
+  it('按固定优先级取第一个命中关键词', () => {
+    expect(inferCoverBackground('red-hud-and-hud.md')).toBe('sci-fi-red-hud');
+    expect(inferCoverBackground('hud-orbit.md')).toBe('sci-fi-hud');
+    expect(inferCoverBackground('red-orbit-circuit.md')).toBe('sci-fi-red-orbit');
+    expect(inferCoverBackground('red-circuit.md')).toBe('sci-fi-red-circuit');
+  });
+
+  it('取 basename、忽略目录与多个点扩展名', () => {
+    expect(inferCoverBackground('a/b/Report.Red-Hud.v2.md')).toBe('sci-fi-red-hud');
+    expect(inferCoverBackground('dir/orbit/plain.md')).toBe('');
+    expect(inferCoverBackground('hud.in.dir\\plain.md')).toBe('');
+    expect(inferCoverBackground('')).toBe('');
+    expect(inferCoverBackground(null)).toBe('');
   });
 });
 
@@ -79,11 +140,14 @@ describe('buildCoverHtml', () => {
     expect(html).toContain('v1');
   });
 
-  it('三套预设各自输出 data-bg 与对应场景，且输出确定', () => {
+  it('六套预设各自输出 data-bg 与对应场景，且输出确定', () => {
     const expected: Record<string, string> = {
       'sci-fi-hud': 'hud',
       'sci-fi-orbit': 'orbit',
       'sci-fi-circuit': 'circuit',
+      'sci-fi-red-hud': 'hud',
+      'sci-fi-red-orbit': 'orbit',
+      'sci-fi-red-circuit': 'circuit',
     };
     for (const [bg, scene] of Object.entries(expected)) {
       const a = buildCoverHtml({ title: 't', background: bg });
@@ -93,6 +157,30 @@ describe('buildCoverHtml', () => {
       expect(a).toContain(`data-scene="${scene}"`);
       expect(a).toContain('<svg');
     }
+  });
+
+  it('红色预设场景无蓝色残留', () => {
+    const blueTokens = ['#5cc8ff', '#7c9cff', '#7aa7ff', '#a78bfa', '#4fe3d0', '#030512'];
+    for (const bg of ['sci-fi-red-hud', 'sci-fi-red-orbit', 'sci-fi-red-circuit']) {
+      const html = buildCoverHtml({ title: 't', background: bg });
+      const start = html.indexOf('<svg');
+      const end = html.indexOf('</svg>');
+      const svg = html.slice(start, end);
+      for (const token of blueTokens) expect(svg).not.toContain(token);
+    }
+    expect(buildCoverHtml({ title: 't', background: 'sci-fi-red-hud' })).toContain('#ff4d4d');
+    expect(buildCoverHtml({ title: 't', background: 'sci-fi-red-orbit' })).toContain('#ff4f5e');
+    expect(buildCoverHtml({ title: 't', background: 'sci-fi-red-circuit' })).toContain('#ff3b30');
+  });
+
+  it('未写 background 时按 filename 推断预设', () => {
+    const html = buildCoverHtml({ title: 't' }, { filename: '年度汇报-red-hud.md' });
+    expect(html).toContain('data-bg="sci-fi-red-hud"');
+    expect(html).toContain('data-scene="hud"');
+    const orbit = buildCoverHtml({ title: 't' }, { filename: 'report_orbit.md' });
+    expect(orbit).toContain('data-bg="sci-fi-orbit"');
+    expect(orbit).toContain('data-scene="orbit"');
+    expect(buildCoverHtml({ title: 't' }, { filename: 'plain.md' })).toContain('data-bg="sci-fi-hud"');
   });
 
   it('场景 SVG 不包含用户输入文本', () => {

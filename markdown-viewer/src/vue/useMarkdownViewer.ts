@@ -11,6 +11,7 @@ export type MarkdownTheme = 'dark' | 'light' | 'auto';
 export interface MarkdownViewerOptions extends Omit<RenderOptions, 'html'> {
   content?: string;
   html?: string;
+  filename?: string;
   theme?: MarkdownTheme;
   locale?: MarkdownLocale;
   messages?: Partial<MarkdownMessages>;

@@ -3,9 +3,12 @@
 // 不使用 Math.random()，保证同一预设每次输出完全一致、可测试、可被导出截图。
 
 const PALETTES = {
-  'sci-fi-hud': { kind: 'hud', accent: '#5cc8ff', accent2: '#7c9cff' },
-  'sci-fi-orbit': { kind: 'orbit', accent: '#7aa7ff', accent2: '#a78bfa' },
-  'sci-fi-circuit': { kind: 'circuit', accent: '#4fe3d0', accent2: '#5cc8ff' },
+  'sci-fi-hud': { kind: 'hud', accent: '#5cc8ff', accent2: '#7c9cff', deep: '#02060f' },
+  'sci-fi-orbit': { kind: 'orbit', accent: '#7aa7ff', accent2: '#a78bfa', deep: '#030512' },
+  'sci-fi-circuit': { kind: 'circuit', accent: '#4fe3d0', accent2: '#5cc8ff', deep: '#020a0e' },
+  'sci-fi-red-hud': { kind: 'hud', accent: '#ff4d4d', accent2: '#ff6a3d', deep: '#140306' },
+  'sci-fi-red-orbit': { kind: 'orbit', accent: '#ff4f5e', accent2: '#ff8a5c', deep: '#120206' },
+  'sci-fi-red-circuit': { kind: 'circuit', accent: '#ff3b30', accent2: '#ff7a45', deep: '#120404' },
 };
 
 function hashSeed(text) {
@@ -157,7 +160,7 @@ function orbitScene(rng, palette) {
     `<defs><radialGradient id="df-cover-orbit-planet" cx="32%" cy="26%" r="78%">`
     + `<stop offset="0" stop-color="${a2}" stop-opacity="0.55"/>`
     + `<stop offset="0.45" stop-color="${a}" stop-opacity="0.22"/>`
-    + '<stop offset="1" stop-color="#030512" stop-opacity="0.98"/>'
+    + `<stop offset="1" stop-color="${palette.deep}" stop-opacity="0.98"/>`
     + '</radialGradient></defs>',
   );
   out.push(stars(rng, 96, a, 0.22));
@@ -260,7 +263,7 @@ function circuitScene(rng, palette) {
 
 /**
  * 生成封面场景内联 SVG。
- * @param {string} preset 预设名（sci-fi-hud / sci-fi-orbit / sci-fi-circuit）
+ * @param {string} preset 预设名（蓝/红各 hud / orbit / circuit 共 6 套）
  * @returns {string} SVG 字符串；未知预设或图片背景返回空字符串
  */
 export function buildCoverScene(preset) {

@@ -878,7 +878,7 @@ function ensurePpt(): PptPresenter {
     slideKind: (i) => (docDeck().hasCover && i === 0 ? 'cover' : 'content'),
     renderSlide: (i) => {
       const { slides, meta, blocks, hasCover } = docDeck();
-      if (hasCover && i === 0) return renderMdContent(buildCoverHtml(meta), blocks);
+      if (hasCover && i === 0) return renderMdContent(buildCoverHtml(meta, { filename: props.name }), blocks);
       const slide = slides[i - (hasCover ? 1 : 0)];
       return slide ? renderMdContent(slide.content, blocks) : '';
     },

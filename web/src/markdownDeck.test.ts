@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseFrontmatter, splitMarkdownDeck, maskFrontmatter } from '@devflow/shared/markdown-slides';
+import { parseFrontmatter, parseCoverChapter, splitMarkdownDeck, maskFrontmatter } from '@devflow/shared/markdown-slides';
 import { splitMarkdownSlides } from './markdownSlides';
 
 describe('parseFrontmatter', () => {
@@ -62,6 +62,103 @@ describe('splitMarkdownDeck', () => {
   it('无 frontmatter 时与 splitMarkdownSlides 一致', () => {
     const md = '# A\na\n# B\nb';
     expect(splitMarkdownDeck(md).slides).toEqual(splitMarkdownSlides(md));
+  });
+
+  it('首章节模板解析为封面并从正文页移除', () => {
+    const md = [
+      '# 报告标题',
+      '汇报人：张三',
+      '汇报时间: 2026-12-16',
+      '部门： 平台研发部 ',
+      '版本：v1.0',
+      '',
+      '# 1 正文',
+      '内容',
+    ].join('\n');
+    const { meta, slides } = splitMarkdownDeck(md);
+    expect(meta).toMatchObject({
+      title: '报告标题',
+      author: '张三',
+      date: '2026-12-16',
+      company: '平台研发部',
+      版本: 'v1.0',
+    });
+    expect(slides.map((s) => s.title)).toEqual(['1 正文']);
+    expect(slides[0].content).toContain('内容');
+  });
+
+  it('首章节无键值行时不触发封面', () => {
+    const md = '# 标题\n普通段落\n# 1 正文\n内容';
+    const { meta, slides } = splitMarkdownDeck(md);
+    expect(meta.title).toBeUndefined();
+    expect(slides).toEqual(splitMarkdownSlides(md));
+  });
+
+  it('首章节重复键后者覆盖，空值跳过，仅空值不触发', () => {
+    const md = '# 标题\n汇报人：张三\n汇报人：李四\n部门：\n# 1 正文\n内容';
+    const { meta, slides } = splitMarkdownDeck(md);
+    expect(meta.author).toBe('李四');
+    expect(meta.company).toBeUndefined();
+    expect(slides.map((s) => s.title)).toEqual(['1 正文']);
+
+    const onlyEmpty = '# 标题\n汇报人：\n部门：   \n# 1 正文\n内容';
+    expect(splitMarkdownDeck(onlyEmpty).meta.title).toBeUndefined();
+    expect(splitMarkdownDeck(onlyEmpty).slides[0].title).toBe('标题');
+  });
+
+  it('frontmatter 已有 title 时优先走旧封面逻辑，不解析首章节', () => {
+    const md = ['---', 'title: 旧封面', '---', '# 首章节', '汇报人：张三', '# 1 正文', '内容'].join('\n');
+    const { meta, slides } = splitMarkdownDeck(md);
+    expect(meta.title).toBe('旧封面');
+    expect(meta.author).toBeUndefined();
+    expect(slides.map((s) => s.title)).toEqual(['首章节', '1 正文']);
+  });
+
+  it('frontmatter 无 title 时保留 background/logo 并与首章节元信息合并', () => {
+    const md = [
+      '---',
+      'background: sci-fi-red-hud',
+      'logo: ../assets/logo.png',
+      'author: 旧作者',
+      '---',
+      '# 报告标题',
+      '汇报人：新作者',
+      '部门：平台研发部',
+      '# 1 正文',
+      '内容',
+    ].join('\n');
+    const { meta, slides } = splitMarkdownDeck(md);
+    expect(meta).toMatchObject({
+      title: '报告标题',
+      background: 'sci-fi-red-hud',
+      logo: '../assets/logo.png',
+      author: '新作者',
+      company: '平台研发部',
+    });
+    expect(slides.map((s) => s.title)).toEqual(['1 正文']);
+  });
+});
+
+describe('parseCoverChapter', () => {
+  it('非封面章节返回 null', () => {
+    expect(parseCoverChapter(undefined)).toBeNull();
+    expect(parseCoverChapter({ title: '', content: '# x\n汇报人：a' })).toBeNull();
+    expect(parseCoverChapter({ title: '标题', content: '# 标题\n普通段落' })).toBeNull();
+    expect(parseCoverChapter({ title: '标题', content: '# 标题\n汇报人：' })).toBeNull();
+  });
+
+  it('解析中英文冒号、额外键与前后空格', () => {
+    const meta = parseCoverChapter({
+      title: ' 标题 ',
+      content: '# 标题\n汇报人 : 张三 \n汇报时间：2026-12-16\n部门:平台研发部\n地点： 上海 ',
+    });
+    expect(meta).toEqual({
+      title: '标题',
+      author: '张三',
+      date: '2026-12-16',
+      company: '平台研发部',
+      地点: '上海',
+    });
   });
 });
 

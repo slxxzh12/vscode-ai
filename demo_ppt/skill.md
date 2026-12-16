@@ -18,9 +18,51 @@
 
 标题编号与标题文字之间用空格分隔；除文档标题、鸣谢等封面/附录外，正文不允许出现无编号的章节标题。
 
-## 2.4 封面信息（frontmatter）
+## 2.4 封面样式与信息
 
-推荐用文档顶部的 YAML frontmatter 描述封面，PPT 会据此在第 1 页生成科技风封面：
+封面使用「文件名决定样式 + 首个章节写元信息」的推荐模板（**无 frontmatter**）：
+
+```markdown
+# 报告标题
+汇报人：张三
+汇报时间：2026-12-16
+部门：平台研发部
+版本：v1.0
+
+# 1 正文第一章
+...
+```
+
+### 2.4.1 第一个章节作为封面元信息
+
+- 文档没有 frontmatter `title` 时，若正文首个一级标题章节包含至少一条「键：值」行（全角 `：` 或半角 `:` 均可），该章节会被解析为封面并从正文页中移除。
+- 一级标题作为封面 `title`；`汇报人` → 作者、`汇报时间` → 日期、`部门` → 单位；其它键值行（如 `版本`、`地点`）在封面角落以 `key: value` 小字展示。
+- 值为空的行被跳过；同一键多次出现以后出现的为准；章节内没有任何有效键值行时不会生成封面，仍按普通正文页展示。
+- frontmatter 已有 `title` 的旧文档完全沿用原 frontmatter 封面逻辑，首章节不会被当作封面解析。
+
+### 2.4.2 文件名决定封面样式
+
+- 文件名（basename，忽略目录与扩展名，大小写不敏感）包含关键词即推断预设：
+  - `red-hud` / `red-orbit` / `red-circuit` → 对应红色预设；
+  - `hud` / `orbit` / `circuit` → 对应蓝色预设。
+- 多个关键词同时命中时按固定优先级取第一个：`red-hud` > `red-orbit` > `red-circuit` > `hud` > `orbit` > `circuit`；无命中默认 `sci-fi-hud`。
+- 例如 `年度汇报-red-hud.md` → `sci-fi-red-hud`；`report_orbit.md` → `sci-fi-orbit`。
+- 优先级：frontmatter `background` 显式值 > 文件名关键词 > 默认 `sci-fi-hud`。
+
+### 2.4.3 6 套内置预设
+
+均含深色底、Aurora 光晕、玻璃 HUD 与内联 SVG 场景：
+
+- `sci-fi-hud`（蓝色默认）：深空 HUD，星点 / 斜向引擎网格 / 棱角面板线框 / 刻度尺 / 数据柱 / 角标 / 扫描光带；
+- `sci-fi-orbit`：星际航行，行星弧线 / 多层轨道环 / 星图刻度；
+- `sci-fi-circuit`：电路机械，电路走线 / 焊盘节点 / 面板细线；
+- `sci-fi-red-hud`：红色 HUD（深红底 + 赤红/橙红强调），沿用 HUD 场景结构；
+- `sci-fi-red-orbit`：红色轨道（深红底 + 绯红/橙红强调），沿用轨道/行星场景结构；
+- `sci-fi-red-circuit`：红色电路（深红底 + 警报红/橙红强调），沿用电路场景结构。
+
+### 2.4.4 frontmatter 兼容写法
+
+仍支持用文档顶部的 YAML frontmatter 描述封面（旧文档无需修改）：
 
 ```markdown
 ---
@@ -30,21 +72,22 @@ author: 张三
 date: 2026-11-28
 company: 某某科技
 logo: ../assets/logo.png
-background: sci-fi-hud
+background: sci-fi-red-hud
 version: v1.0
 department: 平台研发部
 ---
 ```
 
-- `title` 是封面触发条件：有 `title` 才生成封面。若正文第一个一级标题与 `title` 相同，会自动去掉这行重复标题。
-- `subtitle`、`author`、`date`、`company`、`logo` 缺省则不显示。
-- 其余任意键（如 `version`、`department`）在封面角落以 `key: value` 小字展示。
-- `background` 决定封面科幻背景，共 3 套内置预设（均含深空底色、Aurora 光晕、玻璃 HUD 与内联 SVG 场景）：
-  - `sci-fi-hud`（默认）：深空 HUD，星点 / 斜向引擎网格 / 棱角面板线框 / 刻度尺 / 数据柱 / 角标 / 扫描光带；
-  - `sci-fi-orbit`：星际航行，行星弧线 / 多层轨道环 / 星图刻度；
-  - `sci-fi-circuit`：电路机械，电路走线 / 焊盘节点 / 面板细线。
-  旧预设名 `tech-blue` / `tech-blue-grid` / `tech-blue-orbit` / `tech-dark` / `tech-purple` / `tech-cyan` 会自动映射为 `sci-fi-hud`；取其它非空值（URL 或相对当前 md 的路径）则作为自定义背景图（叠加暗色遮罩保证文字可读，不叠加场景装饰）。
-- frontmatter 在普通预览与 PPT 中都不显示。三个完整示例见 `demo_ppt/ppt/cool-cover-blue.md`、`cool-cover-grid.md`、`cool-cover-orbit.md`。
+- `title` 是 frontmatter 封面触发条件：有 `title` 才生成 frontmatter 封面；正文第一个一级标题与 `title` 相同时会自动去掉重复标题。
+- `subtitle`、`author`、`date`、`company`、`logo` 缺省则不显示；其余任意键在封面角落以 `key: value` 展示。
+- `background` 显式指定时优先于文件名推断；旧预设名 `tech-blue` / `tech-blue-grid` / `tech-blue-orbit` / `tech-dark` / `tech-purple` / `tech-cyan` 自动映射为 `sci-fi-hud`；取其它非空值（URL 或相对当前 md 的路径）作为自定义背景图（不叠加场景装饰）。
+- 无 `title` 但写了 `background` / `logo` 时，仍可与首个章节模板组合使用（样式与 logo 保留，首章节提供标题与元信息）。
+- frontmatter 在普通预览与 PPT 中都不显示。
+
+### 2.4.5 示例
+
+- 蓝色 3 套（frontmatter 写法）：`demo_ppt/ppt/cool-cover-blue.md`、`cool-cover-grid.md`、`cool-cover-orbit.md`；
+- 红色 3 套（文件名样式 + 首章节模板）：`demo_ppt/ppt/cool-cover-red-hud.md`、`cool-cover-red-orbit.md`、`cool-cover-red-circuit.md`。
 
 # 3 一页一观点
 

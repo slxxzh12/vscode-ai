@@ -10,6 +10,7 @@ import { enhanceElementMarkdown, disposeElementMarkdown } from './enhance';
 export interface PptControllerOptions {
   content: string;
   title: string;
+  filename?: string;
   locale: MarkdownLocale;
   messages: MarkdownMessages;
   theme: 'dark' | 'light';
@@ -24,7 +25,10 @@ export function createPptController(options: PptControllerOptions): PptPresenter
     deck.push({
       title: meta.title,
       kind: 'cover',
-      html: renderMarkdown(buildCoverHtml(meta), { html: true, sanitize: true }),
+      html: renderMarkdown(buildCoverHtml(meta, { filename: options.filename || options.title }), {
+        html: true,
+        sanitize: true,
+      }),
     });
   }
   for (const s of slides) {

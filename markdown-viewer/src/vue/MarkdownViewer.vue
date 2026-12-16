@@ -23,6 +23,7 @@ const theme = computed(() => props.theme || 'auto');
 useMarkdownViewer(body, () => ({
   content: props.content,
   html: props.html,
+  filename: props.filename,
   theme: props.theme,
   locale: props.locale,
   messages: props.messages,
@@ -42,6 +43,7 @@ onMounted(() => {
   ppt = createPptController({
     content: props.content,
     title: 'Markdown',
+    filename: props.filename,
     locale: props.locale || 'zh-CN',
     messages,
     theme: 'dark',

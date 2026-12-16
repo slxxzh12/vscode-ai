@@ -1,12 +1,29 @@
-// Markdown PPT 封面页：把 frontmatter 元数据渲染成封面 HTML（纯字符串，不依赖 DOM）。
-// 背景用 data-bg 交给 CSS：3 套科幻预设走深空场景（内联 SVG 由 scenes 模块确定性生成），
+// Markdown PPT 封面页：把 frontmatter / 首章节元数据渲染成封面 HTML（纯字符串，不依赖 DOM）。
+// 背景用 data-bg 交给 CSS：6 套科幻预设（3 蓝 + 3 红）走深空场景（内联 SVG 由 scenes 模块确定性生成），
 // 旧 tech-* 预设统一映射到 sci-fi-hud，其它非空值按自定义图片背景处理（不叠加场景）。
-// 标题按视觉宽度输出 data-title-size（xl/lg/md），字号与排版交给 CSS。
+// 未显式写 background 时按文件名关键词推断预设；标题按视觉宽度输出 data-title-size（xl/lg/md），字号与排版交给 CSS。
 
 import { buildCoverScene } from './markdown-cover-scenes.js';
 
-export const COVER_PRESETS = ['sci-fi-hud', 'sci-fi-orbit', 'sci-fi-circuit'];
+export const COVER_PRESETS = [
+  'sci-fi-hud',
+  'sci-fi-orbit',
+  'sci-fi-circuit',
+  'sci-fi-red-hud',
+  'sci-fi-red-orbit',
+  'sci-fi-red-circuit',
+];
 const DEFAULT_BG = 'sci-fi-hud';
+
+// 文件名关键词推断：顺序即优先级（red-* 优先于对应蓝色关键词）。
+const FILENAME_KEYWORDS = [
+  ['red-hud', 'sci-fi-red-hud'],
+  ['red-orbit', 'sci-fi-red-orbit'],
+  ['red-circuit', 'sci-fi-red-circuit'],
+  ['hud', 'sci-fi-hud'],
+  ['orbit', 'sci-fi-orbit'],
+  ['circuit', 'sci-fi-circuit'],
+];
 
 // 旧预设名（F0009 旧版）：统一映射到默认新风格，避免旧文档裂图或样式残留。
 const LEGACY_PRESETS = new Set([
@@ -30,13 +47,34 @@ function escapeHtml(value) {
 }
 
 /**
- * 解析 background：预设（含旧名映射）→ 新预设名；其它非空值 → image（保留原始大小写与路径）。
- * @param {unknown} raw
- * @returns {{ bg: 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | 'image', image: string }}
+ * 按文件名推断封面预设：仅取 basename（按 /、\ 分割），去掉最后一个扩展名，转小写后按固定优先级匹配关键词。
+ * @param {unknown} filename
+ * @returns {'sci-fi-red-hud' | 'sci-fi-red-orbit' | 'sci-fi-red-circuit' | 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | ''}
  */
-export function resolveCoverBackground(raw) {
+export function inferCoverBackground(filename) {
+  if (typeof filename !== 'string') return '';
+  const base = filename.split(/[\\/]/).pop() || '';
+  const dot = base.lastIndexOf('.');
+  const stem = (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
+  for (const [keyword, preset] of FILENAME_KEYWORDS) {
+    if (stem.includes(keyword)) return preset;
+  }
+  return '';
+}
+
+/**
+ * 解析 background：显式值优先（预设含旧名映射 → 其它非空值为 image）；
+ * 显式值为空时按 options.filename 推断预设；仍未命中则回落默认 sci-fi-hud。
+ * @param {unknown} raw
+ * @param {{ filename?: string }} [options]
+ * @returns {{ bg: 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | 'sci-fi-red-hud' | 'sci-fi-red-orbit' | 'sci-fi-red-circuit' | 'image', image: string }}
+ */
+export function resolveCoverBackground(raw, options) {
   const value = typeof raw === 'string' ? raw.trim() : '';
-  if (!value) return { bg: DEFAULT_BG, image: '' };
+  if (!value) {
+    const inferred = inferCoverBackground(options && options.filename);
+    return { bg: inferred || DEFAULT_BG, image: '' };
+  }
   const lower = value.toLowerCase();
   if (COVER_PRESETS.includes(lower)) return { bg: lower, image: '' };
   if (LEGACY_PRESETS.has(lower)) return { bg: DEFAULT_BG, image: '' };
@@ -80,12 +118,13 @@ export function coverTitleSize(title) {
 
 /**
  * 生成封面页 HTML。
- * @param {Record<string, string>} meta frontmatter 元数据
+ * @param {Record<string, string>} meta frontmatter / 首章节元数据
+ * @param {{ filename?: string }} [options]
  * @returns {string}
  */
-export function buildCoverHtml(meta) {
+export function buildCoverHtml(meta, options) {
   const m = meta || {};
-  const { bg, image } = resolveCoverBackground(m.background);
+  const { bg, image } = resolveCoverBackground(m.background, options);
   const titleSize = m.title ? coverTitleSize(m.title) : '';
 
   const out = [];

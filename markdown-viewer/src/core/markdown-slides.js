@@ -83,8 +83,43 @@ export function parseFrontmatter(text) {
   return { meta, body: lines.slice(close + 1).join('\n'), hasFrontmatter: true };
 }
 
+// —— 首章节封面元信息：一级标题 + 至少一条「键：值」行（汇报人/汇报时间/部门 映射为封面字段）——
+const COVER_FIELD_MAP = {
+  汇报人: 'author',
+  汇报时间: 'date',
+  部门: 'company',
+};
+const COVER_LINE = /^\s*([^:：\s#][^:：]*?)\s*[:：]\s*(.*?)\s*$/;
+
+/**
+ * 把首个一级标题章节解析为封面元数据；不满足「标题非空且至少一条有效键值行」时返回 null。
+ * @param {{ title?: string, content?: string }} slide
+ * @returns {Record<string,string> | null}
+ */
+export function parseCoverChapter(slide) {
+  if (!slide || typeof slide !== 'object') return null;
+  const title = typeof slide.title === 'string' ? slide.title.trim() : '';
+  const content = typeof slide.content === 'string' ? slide.content : '';
+  if (!title || !content.trim()) return null;
+  const meta = { title };
+  let valid = 0;
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  for (const line of lines) {
+    if (/^#{1,6}\s+/.test(line)) continue;
+    const m = COVER_LINE.exec(line);
+    if (!m) continue;
+    const key = m[1].trim();
+    const value = m[2].trim();
+    if (!key || !value) continue;
+    meta[COVER_FIELD_MAP[key] || key] = value;
+    valid++;
+  }
+  return valid ? meta : null;
+}
+
 /**
  * 解析 frontmatter 并按一级标题切页；正文首个一级标题与 meta.title 相同时去重。
+ * 无 frontmatter title 时，若首个章节符合封面元信息模板则解析为封面并从正文页移除。
  * @param {string} md
  * @param {number} [maxLevel]
  * @returns {{ meta: Record<string,string>, slides: { title: string, content: string }[] }}
@@ -106,6 +141,12 @@ export function splitMarkdownDeck(md, maxLevel = 1) {
         if (content) slides[0] = { title: first.title, content };
         else slides.shift();
       }
+    }
+  } else {
+    const chapter = parseCoverChapter(slides[0]);
+    if (chapter) {
+      Object.assign(meta, chapter);
+      slides.shift();
     }
   }
   return { meta, slides };

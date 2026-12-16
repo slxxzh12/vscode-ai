@@ -41,6 +41,7 @@ test('同级目录图片保留相对路径', () => {
 test('多页 Markdown 页面带 PPT 配置与内容', () => {
   const html = renderMarkdownDocument('# 一\n\n正文\n\n# 二\n\n正文', 't');
   assert.match(html, /"ppt":true/);
+  assert.match(html, /"filename":"t"/);
   assert.match(html, /"content":"# 一/);
   assert.match(html, /src="\/_mdv\/index\.js"/);
 });

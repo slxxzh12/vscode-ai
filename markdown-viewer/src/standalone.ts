@@ -4,6 +4,7 @@ import MarkdownViewer from './vue/MarkdownViewer.vue';
 type StandaloneConfig = {
   content?: string;
   html?: string;
+  filename?: string;
   theme?: 'dark' | 'light' | 'auto';
   locale?: 'zh-CN' | 'en';
   ppt?: boolean;
