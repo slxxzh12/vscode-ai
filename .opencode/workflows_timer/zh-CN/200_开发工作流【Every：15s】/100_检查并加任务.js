@@ -175,10 +175,17 @@
       var docsDir = String(p.solutionDir || '').trim();
       if (!docsDir) return null;
       var branch = String(cfg.baseBranch || 'master').trim() || 'master';
-      if (doPull) pullLatest(docsDir, branch);
       var startRaw = String(cfg.detectStartDate || '').trim() || localYmd();
       return getState(p.id).then(function (st) {
-        var targets = scanTargets(docsDir, startRaw, (st && st.items) || {});
+        var items = (st && st.items) || {};
+        var now = Date.now();
+        var busy = Object.keys(items).some(function (k) {
+          var it = items[k];
+          return it && (it.status === 'running' || isAutoRetryableFailure(it, now));
+        });
+        // 有作业运行中或即将自动重试失败项时不要 stash/reset，保留 Agent 现场供续接修复。
+        if (doPull && !busy) pullLatest(docsDir, branch);
+        var targets = scanTargets(docsDir, startRaw, items);
         return targets.reduce(function (chain, us) {
           return chain.then(function () { return run({ id: p.id, us: us }); });
         }, Promise.resolve());

@@ -21,6 +21,21 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
   const PAGE_SIZES = [50, 100, 200, 1000];
   const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
   const normPageSize = (v) => { const n = Math.trunc(Number(v)); return PAGE_SIZES.includes(n) ? n : 50; };
+  // 运行中作业的会话 ID 由执行器发现后写入 <jobId>.session；暴露到 result，任务列表运行期间即可显示并打开。
+  const decorateRunningJob = (job) => {
+    if (!job || Number(job.status) !== 3) return job;
+    let base = {};
+    try { base = job.result ? JSON.parse(job.result) : {}; } catch { base = {}; }
+    if (base.sessionId || base.agentSessionId || base.ngaSessionId) return job;
+    if (!store || typeof store.logPath !== 'function' || typeof store.logFileFor !== 'function') return job;
+    try {
+      const logFile = store.logPath(store.logFileFor(job.taskId, job.jobId));
+      const sessionFile = path.join(path.dirname(logFile), `${job.jobId}.session`);
+      const sid = fs.readFileSync(sessionFile, 'utf8').trim();
+      if (!sid) return job;
+      return { ...job, result: JSON.stringify({ ...base, agentSessionId: sid }) };
+    } catch { return job; }
+  };
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -54,7 +69,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const maxPage = Math.max(1, Math.ceil((summary.total || 0) / pageSize));
         const page = Math.min(normPage(url.searchParams.get('page')), maxPage);
         const offset = (page - 1) * pageSize;
-        const jobs = await queue.listJobs({ ...filters, limit: pageSize, offset });
+        const jobs = (await queue.listJobs({ ...filters, limit: pageSize, offset })).map(decorateRunningJob);
         return sendJson(res, 200, {
           jobs, summary, partitions: await queue.partitionStats(),
           topic: queue.topic, partitionCount: await queue.partitionCount(),
@@ -124,7 +139,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         if (!action && req.method === 'GET') {
           const job = await queue.getJob(id);
           if (!job) return sendJson(res, 404, { error: 'not-found' });
-          return sendJson(res, 200, { job, local: job.workIP === hostport });
+          return sendJson(res, 200, { job: decorateRunningJob(job), local: job.workIP === hostport });
         }
         if (action === 'report' && req.method === 'GET') {
           const job = await queue.getJob(id);

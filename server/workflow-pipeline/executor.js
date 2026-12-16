@@ -107,6 +107,9 @@ export function createCodegenExecutor({
       `自动合并：${c.autoMerge !== false ? '是' : '否'}`,
       `提交者分支用户：${branchUser || '（由工作流从方案提交者 git 用户名解析）'}`,
     ].join('\n');
+    const retryNote = (Number(prevItem.attempts) || 0) > 0 && prevItem.error
+      ? `\n\n上次执行失败（error=${prevItem.error}），当前是自动重试：请先检查当前工作区已有改动与 git 状态，沿着已有进度继续完成并修复该失败原因，不要从头重复已完成工作。`
+      : '';
     const untilArgs = workflowDelivery ? [] : [`--until=${deliveryFrom}`];
     const baseArgs = useSubtask
       ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, ...untilArgs]
@@ -134,6 +137,19 @@ export function createCodegenExecutor({
         fs.writeFileSync(sessionFile, String(sid), 'utf8');
       } catch { /* best-effort */ }
     };
+    // 重试（含自动重试）沿用上一次作业的 agent 会话：把旧 job 的会话 ID 种到本 job 的 session 文件，
+    // run-workflow-steps 第一步即用 --session 续接，让 Agent 基于已有对话/工作区识别状态并继续修复。
+    const prevJobId = String(prevItem.lastJobId || '').trim();
+    if (sessionFile && prevJobId && prevJobId !== job.jobId) {
+      const prevSessionFile = path.join(path.dirname(sessionFile), `${prevJobId}.session`);
+      try {
+        const prevSid = fs.readFileSync(prevSessionFile, 'utf8').trim();
+        if (prevSid) {
+          discoveredSessionId = prevSid;
+          writeSessionFile(prevSid);
+        }
+      } catch { /* no previous session */ }
+    }
     let discoveryBusy = false;
     const runDiscovery = async () => {
       if (!agentRegistry || !agentConfig) return discoveredSessionId;
@@ -163,7 +179,7 @@ export function createCodegenExecutor({
     };
     const discoveryTimers = [];
     if (agentRegistry && agentConfig) {
-      for (const ms of [15000, 60000, 300000]) {
+      for (const ms of [2000, 5000, 10000, 20000, 60000, 300000]) {
         const t = setTimeout(() => { void runDiscovery(); }, ms);
         t.unref?.();
         discoveryTimers.push(t);
@@ -175,7 +191,7 @@ export function createCodegenExecutor({
         ...baseArgs,
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
         `--cwd=${codeDir}`,
-        ...(useSubtask && !workflowDelivery ? [] : [`--context=${ctxText}`]),
+        ...(useSubtask && !workflowDelivery ? (retryNote ? [`--context=${ctxText}${retryNote}`] : []) : [`--context=${ctxText}${retryNote}`]),
         ...(effectiveAgent ? [`--agent-args=run --agent ${effectiveAgent} {prompt}`] : []),
       ],
       cwd: codeDir,
