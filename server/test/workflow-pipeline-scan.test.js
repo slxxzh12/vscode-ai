@@ -1,0 +1,80 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseUsDate, startDateDigits, hasDoneSuccess, listSolutionDirs, selectScanTargets } from '../workflow-pipeline/detect.js';
+
+function tmp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
+
+test('parseUsDate：解析 US 目录名日期（含旧 YYYY 年份、非法名）', () => {
+  assert.equal(parseUsDate('F0001-特性/US000002-20261216-方案'), '20261216');
+  assert.equal(parseUsDate('US000003-20261217-方案'), '20261217');
+  assert.equal(parseUsDate('US000004-2026-旧方案'), '20260101');
+  assert.equal(parseUsDate('US000005-20261340-非法日期'), '');
+  assert.equal(parseUsDate('not-a-us'), '');
+});
+
+test('startDateDigits：YYYY-MM-DD / YYYYMMDD 归一化为数字，非法为空', () => {
+  assert.equal(startDateDigits('2026-12-16'), '20261216');
+  assert.equal(startDateDigits('20261216'), '20261216');
+  assert.equal(startDateDigits('2026-02-30'), '');
+  assert.equal(startDateDigits(''), '');
+});
+
+test('hasDoneSuccess：仅 void.done 含 status=success 行才算完成', () => {
+  const d = tmp('wp-scan-done-');
+  assert.equal(hasDoneSuccess(d), false);
+  fs.writeFileSync(path.join(d, 'void.done'), 'us=US1\nstatus=failed\n', 'utf8');
+  assert.equal(hasDoneSuccess(d), false);
+  fs.writeFileSync(path.join(d, 'void.done'), 'us=US1\nstatus=success\n', 'utf8');
+  assert.equal(hasDoneSuccess(d), true);
+  fs.writeFileSync(path.join(d, 'void.done'), 'status = SUCCESS\n', 'utf8');
+  assert.equal(hasDoneSuccess(d), true);
+});
+
+test('listSolutionDirs / selectScanTargets：日期过滤、完成标记与 state 跳过', () => {
+  const root = tmp('wp-scan-');
+  const mk = (rel) => fs.mkdirSync(path.join(root, rel), { recursive: true });
+  mk('F0001-特性/US000001-20260101-旧方案');
+  mk('F0001-特性/US000002-20261216-当天方案');
+  mk('US000003-20261217-独立失败标记');
+  fs.writeFileSync(path.join(root, 'US000003-20261217-独立失败标记', 'void.done'), 'status=failed\n', 'utf8');
+  mk('US000004-20261217-已完成');
+  fs.writeFileSync(path.join(root, 'US000004-20261217-已完成', 'void.done'), 'status=success\n', 'utf8');
+  mk('US000005-20261217-排队中');
+  mk('US000006-20261217-已失败');
+  mk('US000007-20261217-运行中');
+  mk('US000008-20261217-已成功无标记');
+  mk('US000009-2026-旧年份');
+
+  assert.deepEqual(listSolutionDirs(root), [
+    'F0001-特性/US000001-20260101-旧方案',
+    'F0001-特性/US000002-20261216-当天方案',
+    'US000003-20261217-独立失败标记',
+    'US000004-20261217-已完成',
+    'US000005-20261217-排队中',
+    'US000006-20261217-已失败',
+    'US000007-20261217-运行中',
+    'US000008-20261217-已成功无标记',
+    'US000009-2026-旧年份',
+  ]);
+
+  const stateItems = {
+    'US000005-20261217-排队中': { status: 'pending' },
+    'US000006-20261217-已失败': { status: 'failed' },
+    'US000007-20261217-运行中': { status: 'running' },
+    'US000008-20261217-已成功无标记': { status: 'success' },
+  };
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-16', stateItems }), [
+    'F0001-特性/US000002-20261216-当天方案',
+    'US000003-20261217-独立失败标记',
+    'US000008-20261217-已成功无标记',
+  ]);
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-17', stateItems }), [
+    'US000003-20261217-独立失败标记',
+    'US000008-20261217-已成功无标记',
+  ]);
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '', stateItems }), []);
+  assert.deepEqual(selectScanTargets({ solutionDir: path.join(root, 'missing'), startDate: '2026-12-16', stateItems }), []);
+});

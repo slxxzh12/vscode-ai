@@ -1,4 +1,4 @@
-// 检测 Git offset → 逐仓逐 US 调 /api/pipeline/run 入队 codegen 作业。纯脚本，不经过 AI。
+// 按检测开始时间扫描方案目录 → 逐仓逐 US 调 /api/pipeline/run 入队 codegen 作业。纯脚本，不经过 AI。
 // 用法：node 100_检查并加任务.js [--port=33333]
 (function () {
   var { execFileSync } = require('node:child_process');
@@ -39,43 +39,82 @@
   function git(dir, a) {
     return execFileSync('git', ['-C', dir].concat(a), { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   }
-
-  var US_RE = /^US\d{6}-(?:\d{8}|\d{4})-/i;
+  function localYmd(d) {
+    d = d || new Date();
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function validYmd(ymd) {
+    var m = String(ymd || '').match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (!m) return false;
+    var y = Number(m[1]), mo = Number(m[2]), day = Number(m[3]);
+    var dt = new Date(Date.UTC(y, mo - 1, day));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === day;
+  }
+  var US_RE = /^US\d{6}-(\d{8}|\d{4})-/i;
   var F_RE = /^F\d{4}-/i;
-  function usRef(line) {
-    var segs = String(line || '').replace(/\\/g, '/').split('/').filter(Boolean);
-    if (!segs.length) return '';
-    if (US_RE.test(segs[0])) return segs[0];
-    if (F_RE.test(segs[0]) && segs[1] && US_RE.test(segs[1])) return segs[0] + '/' + segs[1];
-    return '';
+  function parseUsDate(us) {
+    var seg = String(us || '').replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+    var m = seg.match(US_RE);
+    if (!m) return '';
+    var ymd = m[1].length === 8 ? m[1] : (m[1] + '0101');
+    return validYmd(ymd) ? ymd : '';
   }
-  function readOffset(dir) {
-    try { var t = fs.readFileSync(path.join(dir, '.devflow-offset'), 'utf8').trim(); if (t) return t.split(/\s+/)[0]; } catch (e) { /* ignore */ }
-    try { return JSON.parse(fs.readFileSync(path.join(dir, '.devflow-monitor.json'), 'utf8')).lastCommit || ''; } catch (e) { return ''; }
+  function startDigits(raw) {
+    var s = String(raw || '').trim();
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (!m) return '';
+    var ymd = m[1] + m[2] + m[3];
+    return validYmd(ymd) ? ymd : '';
   }
-  function changedUs(dir, baseCommit) {
-    if (!baseCommit) return null;
-    var out;
-    try {
-      out = git(dir, ['-c', 'core.quotepath=false', 'log', '--reverse', '--relative', '--name-only', '--pretty=format:__C__', baseCommit + '..HEAD', '--', '.']);
-    } catch (e) { return null; }
-    var seen = {}, list = [];
-    out.split(/\r?\n/).forEach(function (line) {
-      line = line.trim();
-      if (!line || line === '__C__') return;
-      if (/(^|\/)(void\.done|doc-gate-failed\.json)$/i.test(line)) return;
-      var ref = usRef(line);
-      if (!ref || seen[ref]) return;
-      try { if (!fs.statSync(path.join(dir, ref)).isDirectory()) return; } catch (e) { return; }
-      seen[ref] = 1; list.push(ref);
+  function listUsDirs(root) {
+    var entries;
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { return []; }
+    var out = [];
+    entries.forEach(function (e) {
+      if (!e.isDirectory()) return;
+      if (US_RE.test(e.name)) { out.push(e.name); return; }
+      if (!F_RE.test(e.name)) return;
+      var children;
+      try { children = fs.readdirSync(path.join(root, e.name), { withFileTypes: true }); } catch (e) { return; }
+      children.forEach(function (c) {
+        if (c.isDirectory() && US_RE.test(c.name)) out.push(e.name + '/' + c.name);
+      });
     });
-    return list;
+    return out.sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+  }
+  function hasDoneSuccess(dir) {
+    try {
+      var txt = fs.readFileSync(path.join(dir, 'void.done'), 'utf8');
+      return txt.split(/\r?\n/).some(function (line) {
+        return /^[ \t]*status[ \t]*=[ \t]*success[ \t]*$/i.test(line);
+      });
+    } catch (e) { return false; }
+  }
+  function scanTargets(docsDir, startRaw, items) {
+    var start = startDigits(startRaw) || startDigits(localYmd());
+    if (!start) return [];
+    var out = [];
+    listUsDirs(docsDir).forEach(function (us) {
+      var date = parseUsDate(us);
+      if (!date || date < start) return;
+      if (hasDoneSuccess(path.join(docsDir, us))) return;
+      var st = items && items[us] ? items[us].status : '';
+      if (st === 'pending' || st === 'running' || st === 'failed') return;
+      out.push(us);
+    });
+    return out;
+  }
+  function getState(id) {
+    return fetch(base + '/api/pipeline/state?id=' + encodeURIComponent(id))
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .catch(function () { return {}; });
   }
   function post(p, body) {
     return fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); });
   }
-  // enqueue=false 时只打印计划（干跑），不改 offset、不入队。
+  // enqueue=false 时只打印计划（干跑），不改 state、不入队。
   function run(action) {
     if (doEnqueue) return post('/api/pipeline/run', action);
     console.log(JSON.stringify({ dryRun: true, action: action }));
@@ -103,15 +142,13 @@
           }
         } catch (e) { /* ignore */ }
       }
-      var head = '';
-      try { head = git(docsDir, ['rev-parse', 'HEAD']); } catch (e) { head = ''; }
-      var baseCommit = readOffset(docsDir);
-      if (!baseCommit) return run({ id: p.id, baseline: true, head: head });
-      var usList = changedUs(docsDir, baseCommit);
-      if (usList === null) return null;
-      return usList.reduce(function (chain, us) {
-        return chain.then(function () { return run({ id: p.id, us: us, head: head }); });
-      }, Promise.resolve());
+      var startRaw = String(cfg.detectStartDate || '').trim() || localYmd();
+      return getState(p.id).then(function (st) {
+        var targets = scanTargets(docsDir, startRaw, (st && st.items) || {});
+        return targets.reduce(function (chain, us) {
+          return chain.then(function () { return run({ id: p.id, us: us }); });
+        }, Promise.resolve());
+      });
     }));
   }).then(function () { console.log(JSON.stringify({ ok: true })); })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });

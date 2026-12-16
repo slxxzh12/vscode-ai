@@ -11,7 +11,7 @@ async function api(method: string, path: string, body?: unknown) {
   return data;
 }
 
-export interface PipelineConfig { autoDev: boolean; autoPr?: boolean; autoMerge: boolean; baseBranch?: string; gateCheck?: boolean }
+export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
 
 export interface PipelineEntry { id: string; name: string; solutionDir: string; codeDir: string; config: PipelineConfig }
 export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }

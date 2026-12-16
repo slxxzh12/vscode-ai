@@ -9,6 +9,7 @@ import { resetBaseline, markInterrupted } from './state.js';
 import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
+import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -42,9 +43,14 @@ function codegenTaskName(id, us) {
   return seg ? t('pipeline.codegen_task_name_us', { id, us: seg }) : t('pipeline.codegen_task_name', { id });
 }
 
+function localYmd(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
-  resolveBranchUser = () => '', logger = console,
+  resolveBranchUser = () => '', logger = console, today = () => localYmd(),
 }) {
   const activeId = () => registry.read().activeId;
   const config = {
@@ -62,7 +68,8 @@ export function createWorkflowPipelineMount({
       enabled: true, once: true, type: 'codegen',
       codegen: {
         id, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
-        base: c.base || 'master', autoPr: c.autoPr !== false, autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
+        base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
+        provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
       },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
@@ -148,11 +155,10 @@ export function createWorkflowPipelineMount({
     const partitionCount = await scheduler.queue.partitionCount();
     const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
     const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
-    const autoPr = cfg.autoPr !== false;
     const task = ensureCodegenTask(id, {
       us, docsDir, codeDir,
-      base: cfg.baseBranch, autoPr, autoMerge: autoPr && cfg.autoMerge !== false,
-      gateCheck: cfg.gateCheck, agent: cfg.agent,
+      base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
+      provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
       uniqueKey, partitionId, subtaskDir: sub.dir,
     });
     // 方案标题里的【Timer：YYYYMMDDHHmm[ss]】作为延迟入队时间：到点前作业不被领取。
@@ -205,7 +211,11 @@ export function createWorkflowPipelineMount({
           registry.update(activeId(), { name: body.name, solutionDir: body.solutionDir, codeDir: body.codeDir });
         }
         const before = config.read();
-        const next = config.write({ ...before, ...body });
+        let next = config.write({ ...before, ...body });
+        if (body && Object.prototype.hasOwnProperty.call(body, 'detectStartDate')
+          && String(body.detectStartDate ?? '').trim() === '' && next.watch && next.autoDev) {
+          next = config.write({ ...next, detectStartDate: today() });
+        }
         if (!before.autoDev && next.autoDev) {
           const entry = registry.get(activeId()) || {};
           if (entry.solutionDir) stateFor(activeId()).write(resetBaseline(entry.solutionDir, []));
@@ -219,7 +229,9 @@ export function createWorkflowPipelineMount({
         return sendJson(res, r.error ? 400 : 200, r);
       }
       if (p === '/api/pipeline/state' && req.method === 'GET') {
-        const store = stateFor(activeId());
+        const qid = String(url.searchParams.get('id') || '').trim();
+        if (qid && !registry.get(qid)) return sendJson(res, 404, { error: 'not-found' });
+        const store = stateFor(qid || activeId());
         const s = store.read();
         markInterrupted(s);
         store.write(s);
@@ -234,8 +246,12 @@ export function createWorkflowPipelineMount({
       if (p === '/api/pipeline/watch' && req.method === 'POST') {
         const body = await readBody(req);
         const cfg = config.read();
-        const next = config.write({ ...cfg, watch: body?.enabled !== false, ...(body?.enabled !== false ? { autoDev: true } : {}) });
-        return sendJson(res, 200, { running: !!(next.watch && next.autoDev), ...config.read() });
+        const on = body?.enabled !== false;
+        const patch = { ...cfg, watch: on, ...(on ? { autoDev: true } : {}) };
+        if (on && !cfg.detectStartDate) patch.detectStartDate = today();
+        const next = config.write(patch);
+        const saved = config.read();
+        return sendJson(res, 200, { running: !!(next.watch && next.autoDev), config: saved, ...saved });
       }
       if (p === '/api/pipeline/retry' && req.method === 'POST') {
         const body = await readBody(req);

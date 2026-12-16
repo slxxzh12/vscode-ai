@@ -14,6 +14,74 @@ export function usRefOfPath(rel) {
   return '';
 }
 
+function validYmd(ymd) {
+  const m = String(ymd || '').match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+// 从方案目录名解析日期（YYYYMMDD）；旧 YYYY 年份按 YYYY0101
+export function parseUsDate(name) {
+  const seg = String(name || '').replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+  const m = seg.match(/^US\d{6}-(\d{8}|\d{4})-/i);
+  if (!m) return '';
+  const raw = m[1];
+  const ymd = raw.length === 8 ? raw : `${raw}0101`;
+  return validYmd(ymd) ? ymd : '';
+}
+
+export function startDateDigits(raw) {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return '';
+  const ymd = `${m[1]}${m[2]}${m[3]}`;
+  return validYmd(ymd) ? ymd : '';
+}
+
+export function hasDoneSuccess(usDir) {
+  try {
+    const txt = fs.readFileSync(path.join(usDir, 'void.done'), 'utf8');
+    return txt.split(/\r?\n/).some((line) => /^[ \t]*status[ \t]*=[ \t]*success[ \t]*$/i.test(line));
+  } catch { return false; }
+}
+
+export function listSolutionDirs(solutionDir) {
+  let entries;
+  try { entries = fs.readdirSync(solutionDir, { withFileTypes: true }); } catch { return []; }
+  const out = [];
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    if (US_RE.test(e.name)) { out.push(e.name); continue; }
+    if (!FEATURE_RE.test(e.name)) continue;
+    let children;
+    try { children = fs.readdirSync(path.join(solutionDir, e.name), { withFileTypes: true }); } catch { continue; }
+    for (const c of children) {
+      if (c.isDirectory() && US_RE.test(c.name)) out.push(`${e.name}/${c.name}`);
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+// 按检测开始时间与完成/执行状态筛选需要入队的方案
+export function selectScanTargets({ solutionDir, startDate, stateItems = {} } = {}) {
+  const start = startDateDigits(startDate);
+  if (!start || !solutionDir) return [];
+  const out = [];
+  for (const us of listSolutionDirs(solutionDir)) {
+    const date = parseUsDate(us);
+    if (!date || date < start) continue;
+    if (hasDoneSuccess(path.join(solutionDir, us))) continue;
+    const status = stateItems?.[us]?.status;
+    if (status === 'pending' || status === 'running' || status === 'failed') continue;
+    out.push(us);
+  }
+  return out;
+}
+
 export async function docHead(dir) {
   try { return String(await runGitRaw(['-C', dir, 'rev-parse', 'HEAD'], { timeout: 15000 }) || '').trim(); }
   catch { return ''; }

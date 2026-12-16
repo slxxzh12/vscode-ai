@@ -3,25 +3,41 @@ import path from 'node:path';
 
 // agent：留空时使用工作流文件夹 .workflow.json 的 agent，未配置则走默认 agent。
 // workflow：代码生成按哪个工作流分步执行；deliveryFrom：从该步骤起交给 shell（AI 只跑它之前的 AI 步骤）。
+export const GIT_PROVIDERS = ['auto', 'gitee', 'github', 'gitlab', 'workflow'];
+
 export const DEFAULT_US_CONFIG = {
-  autoDev: false, autoPr: true, autoMerge: true, watch: false, baseBranch: 'master',
+  autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto',
+  detectStartDate: '',
   agent: '', workflow: '开发工作流', deliveryFrom: '提交代码',
   gateCheck: false,
 };
 
+// 检测开始时间归一化：接受 YYYY-MM-DD 或 YYYYMMDD，非法日期回退空串
+export function normalizeDetectStartDate(raw) {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return '';
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return '';
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 export function normalizeUsConfig(raw) {
   const autoDev = raw?.autoDev === true;
   const baseBranch = String(raw?.baseBranch ?? '').trim() || 'master';
+  const gitProviderRaw = String(raw?.gitProvider ?? '').trim().toLowerCase();
+  const gitProvider = GIT_PROVIDERS.includes(gitProviderRaw) ? gitProviderRaw : 'auto';
+  const detectStartDate = normalizeDetectStartDate(raw?.detectStartDate);
   const agent = String(raw?.agent ?? '').trim();
   const workflow = String(raw?.workflow ?? '').trim() || '开发工作流';
   const deliveryFrom = String(raw?.deliveryFrom ?? '').trim() || '提交代码';
-  const autoPr = raw?.autoPr !== false;
-  // 自动合并依赖先发起 PR/MR；未发起时不能合并。
-  const autoMerge = autoPr && raw?.autoMerge === true;
   // 方案门禁（pregate.json 校验）默认关闭；显式设 true 才开启。
   const gateCheck = raw?.gateCheck === true;
   // 方案监控依赖自动编码能力：自动开发关闭时监控也一并关闭。
-  return { autoDev, autoPr, autoMerge, watch: autoDev && raw?.watch === true, baseBranch, agent, workflow, deliveryFrom, gateCheck };
+  return { autoDev, autoMerge: raw?.autoMerge === true, watch: autoDev && raw?.watch === true, baseBranch, gitProvider, detectStartDate, agent, workflow, deliveryFrom, gateCheck };
 }
 
 export function createUsConfigStore({ file, logger = console } = {}) {

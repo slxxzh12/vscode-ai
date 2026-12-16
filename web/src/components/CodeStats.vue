@@ -66,7 +66,6 @@ let lastPromptedRoot = '';
 const docRunning = ref(false);
 const docError = ref('');
 const autoDev = ref(false);
-const autoPr = ref(true);
 const autoMerge = ref(false);
 const gateCheck = ref(false);
 const watchOn = ref(false);
@@ -79,6 +78,9 @@ const pipelines = ref<{ id: string; name: string; solutionDir: string; codeDir: 
 const activePipelineId = ref('');
 // 目标分支（默认 master）
 const baseBranch = ref('master');
+const gitProvider = ref('auto');
+const detectStartDate = ref('');
+let lastDetectStartDate = '';
 interface DocResult { dir: string; ok: boolean; code?: string; message?: string }
 const docResults = ref<DocResult[]>([]);
 const docHint = ref('');
@@ -197,24 +199,50 @@ async function loadAutoDev() {
   try {
     const cfg = await loadPipelineConfig();
     autoDev.value = cfg.autoDev;
-    autoPr.value = cfg.autoPr !== false;
     autoMerge.value = cfg.autoMerge;
     gateCheck.value = cfg.gateCheck === true;
     baseBranch.value = cfg.baseBranch || 'master';
+    gitProvider.value = cfg.gitProvider || 'auto';
+    detectStartDate.value = cfg.detectStartDate || '';
+    lastDetectStartDate = detectStartDate.value;
   } catch {
     autoDev.value = false;
-    autoPr.value = true;
     autoMerge.value = false;
     gateCheck.value = false;
+    gitProvider.value = 'auto';
+    detectStartDate.value = '';
+    lastDetectStartDate = '';
   }
 }
 async function saveBaseBranch() {
   const v = String(baseBranch.value || '').trim() || 'master';
   baseBranch.value = v;
   try {
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoPr: autoPr.value, autoMerge: autoMerge.value, baseBranch: v });
+    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, baseBranch: v, gitProvider: gitProvider.value, detectStartDate: detectStartDate.value });
     baseBranch.value = cfg.baseBranch || v;
+    if (cfg.gitProvider) gitProvider.value = cfg.gitProvider;
+    if (cfg.detectStartDate !== undefined) { detectStartDate.value = cfg.detectStartDate || ''; lastDetectStartDate = detectStartDate.value; }
   } catch {
+    docError.value = t('pipeline.config_failed');
+  }
+}
+async function saveDetectStartDate() {
+  const v = String(detectStartDate.value || '').trim();
+  try {
+    const cfg = await savePipelineConfig({ detectStartDate: v });
+    detectStartDate.value = cfg.detectStartDate || '';
+    lastDetectStartDate = detectStartDate.value;
+  } catch {
+    detectStartDate.value = lastDetectStartDate;
+    docError.value = t('pipeline.config_failed');
+  }
+}
+async function saveGitProvider() {
+  try {
+    const cfg = await savePipelineConfig({ gitProvider: gitProvider.value });
+    if (cfg.gitProvider) gitProvider.value = cfg.gitProvider;
+  } catch {
+    gitProvider.value = 'auto';
     docError.value = t('pipeline.config_failed');
   }
 }
@@ -303,7 +331,12 @@ async function toggleWatch() {
     watchOn.value = !!j.running;
     watchPending.value = Number(j.pending || 0);
     watchLastScan.value = Number(j.lastScanAt || 0);
-    if (j.config) { autoDev.value = !!j.config.autoDev; autoPr.value = j.config.autoPr !== false; autoMerge.value = !!j.config.autoMerge; gateCheck.value = j.config.gateCheck === true; }
+    if (j.config) {
+      autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge;
+      gateCheck.value = j.config.gateCheck === true; gitProvider.value = j.config.gitProvider || 'auto';
+      detectStartDate.value = j.config.detectStartDate || '';
+      lastDetectStartDate = detectStartDate.value;
+    }
     docHint.value = watchOn.value ? t('codestat.docs.watch_started') : t('codestat.docs.watch_stopped');
   } catch (e: any) {
     docError.value = t('pipeline.config_failed');
@@ -313,9 +346,8 @@ async function toggleWatch() {
 }
 async function toggleAutoDev(v: boolean) {
   try {
-    const cfg = await savePipelineConfig({ autoDev: v, autoPr: autoPr.value, autoMerge: autoMerge.value });
+    const cfg = await savePipelineConfig({ autoDev: v, autoMerge: autoMerge.value });
     autoDev.value = cfg.autoDev;
-    autoPr.value = cfg.autoPr !== false;
     autoMerge.value = cfg.autoMerge;
     await loadWatch();
   } catch {
@@ -323,24 +355,10 @@ async function toggleAutoDev(v: boolean) {
     docError.value = t('pipeline.config_failed');
   }
 }
-async function toggleAutoPr(v: boolean) {
-  try {
-    const merge = v ? autoMerge.value : false;
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoPr: v, autoMerge: merge });
-    autoDev.value = cfg.autoDev;
-    autoPr.value = cfg.autoPr !== false;
-    autoMerge.value = cfg.autoMerge;
-  } catch {
-    autoPr.value = !v;
-    docError.value = t('pipeline.config_failed');
-  }
-}
 async function toggleAutoMerge(v: boolean) {
   try {
-    const pr = v ? true : autoPr.value;
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoPr: pr, autoMerge: v });
+    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: v });
     autoDev.value = cfg.autoDev;
-    autoPr.value = cfg.autoPr !== false;
     autoMerge.value = cfg.autoMerge;
   } catch {
     autoMerge.value = !v;
@@ -350,15 +368,12 @@ async function toggleAutoMerge(v: boolean) {
 function onAutoDevChange(e: Event) {
   void toggleAutoDev((e.target as HTMLInputElement).checked);
 }
-function onAutoPrChange(e: Event) {
-  void toggleAutoPr((e.target as HTMLInputElement).checked);
-}
 function onAutoMergeChange(e: Event) {
   void toggleAutoMerge((e.target as HTMLInputElement).checked);
 }
 async function toggleGateCheck(v: boolean) {
   try {
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoPr: autoPr.value, autoMerge: autoMerge.value, gateCheck: v });
+    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, gateCheck: v });
     gateCheck.value = cfg.gateCheck === true;
   } catch {
     gateCheck.value = !v;
@@ -629,11 +644,7 @@ function remember(p: string) {
             <span>{{ $t('codestat.docs.auto_dev') }}</span>
           </label>
           <label class="docchk autodev" :class="{ dim: !autoDev }">
-            <input type="checkbox" :checked="autoPr" :disabled="!autoDev" @change="onAutoPrChange" />
-            <span>{{ $t('codestat.docs.auto_pr') }}</span>
-          </label>
-          <label class="docchk autodev" :class="{ dim: !autoDev || !autoPr }">
-            <input type="checkbox" :checked="autoMerge" :disabled="!autoDev || !autoPr" @change="onAutoMergeChange" />
+            <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
             <span>{{ $t('codestat.docs.auto_merge') }}</span>
           </label>
         </div>
@@ -643,13 +654,28 @@ function remember(p: string) {
         </label>
         <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
         <div class="dochint" :class="{ warn: !gateCheck }">{{ gateCheck ? $t('pipeline.gate_check_hint') : $t('pipeline.gate_check_off_hint') }}</div>
-        <div class="dochint">{{ $t('pipeline.auto_pr_hint') }}</div>
-        <div v-if="autoPr" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
+        <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
         <div class="docrow branchrow">
           <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>
           <input class="docinput" v-model="baseBranch" :placeholder="$t('pipeline.target_branch_ph')" @change="saveBaseBranch" />
         </div>
         <div class="dochint">{{ $t('pipeline.target_branch_hint') }}</div>
+        <div class="docrow branchrow">
+          <label class="docchk"><span>{{ $t('pipeline.git_provider') }}</span></label>
+          <select class="docinput docselect" v-model="gitProvider" @change="saveGitProvider">
+            <option value="auto">{{ $t('pipeline.git_provider_auto') }}</option>
+            <option value="gitee">Gitee</option>
+            <option value="github">GitHub</option>
+            <option value="gitlab">GitLab</option>
+            <option value="workflow">{{ $t('pipeline.git_provider_workflow') }}</option>
+          </select>
+        </div>
+        <div class="dochint">{{ $t('pipeline.git_provider_hint') }}</div>
+        <div class="docrow branchrow">
+          <label class="docchk"><span>{{ $t('pipeline.detect_start') }}</span></label>
+          <input class="docinput" type="date" v-model="detectStartDate" @change="saveDetectStartDate" />
+        </div>
+        <div class="dochint">{{ $t('pipeline.detect_start_hint') }}</div>
         <div class="docdefaults">
           <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
