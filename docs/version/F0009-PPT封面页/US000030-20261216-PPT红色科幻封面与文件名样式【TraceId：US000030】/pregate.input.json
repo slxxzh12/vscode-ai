@@ -1,0 +1,51 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-16T12:59:32",
+      "evidence": "40c60d7803b64362fcdd250c604d53d5842c4b04b14d5060268cc0721407b014",
+      "note": "记录需求澄清：新增 3 套红色科幻预设、样式按文件名推断（frontmatter background 优先）、首章节标准模板写汇报人/汇报时间/部门"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-16T12:59:32",
+      "evidence": "5aef3a6f651a6e1685d01bd7e2674c0726d5e0d2d1621fdb658a656593c55e2d",
+      "note": "0 blocking/must-fix；保持 frontmatter 兼容、红色 3 套与蓝色 3 套并存、文件名优先级与标准模板范围明确"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-16T12:59:32",
+      "evidence": "2ddea5131c68f8431bb8843333aa169bdf2ca0f4b6de18231e28455ec06ad5b0",
+      "note": "0 blocking/must-fix；文件名推断纯函数、首章节解析放 markdown-slides、消费方 filename 透传、双 CSS 同步、场景硬编码颜色参数化"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-16T12:59:32",
+      "evidence": "46f7f9481078b5233c4ff7ffead66fed07c9f017f0be3a07b2d8a312f5a3c8f3",
+      "note": "0 blocking/must-fix；红色 3 套色板、与蓝色预设区分、无蓝色残留、对比度/响应式/导出/无障碍沿用"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-16T12:59:32",
+      "evidence": "7f4b5c453147be446d44ce5aee9f33bce2c5e1c31c6b440c6b7a72a8fa6d8734",
+      "note": "方案设计/验收清单/UI设计/安全设计齐全；验收对应完整；无敏感信息与绝对路径；已登记 features.md"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}
