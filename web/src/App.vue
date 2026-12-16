@@ -1325,7 +1325,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames"
+    <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames" :live-session-ids="liveSessionIds"
       @close="messageSearchOpen = false" @open-message="onSearchOpenMessage" />
 
     <div v-if="addOpen" class="joinmask" @click.self="addOpen = false">

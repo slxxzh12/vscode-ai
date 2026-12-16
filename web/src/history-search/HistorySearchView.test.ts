@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import { t } from '../i18n';
@@ -50,6 +51,22 @@ describe('HistorySearchView', () => {
     const w = mountSearch({ messages: [messages[0]] });
     await w.find('.el-table__row').trigger('click');
     expect(w.emitted('open-message')?.[0]).toEqual([messages[0].text, 's1', '会话一']);
+  });
+
+  it('会话列展示活跃绿色呼吸灯与不活跃灰色圆点', async () => {
+    const w = mountSearch({
+      messages: [
+        { text: 'a', ts: Date.now(), sessionId: 's1', tabName: '活跃会话' },
+        { text: 'b', ts: Date.now() - 1000, sessionId: 's2', tabName: '空闲会话' },
+      ],
+      liveSessionIds: ['s1'],
+    });
+    await flushPromises();
+    await w.vm.$nextTick();
+    const dots = w.findAll('.hs-dot');
+    expect(dots).toHaveLength(2);
+    expect(dots[0].classes()).toContain('on');
+    expect(dots[1].classes()).not.toContain('on');
   });
 
   it('返回按钮 emit close', async () => {

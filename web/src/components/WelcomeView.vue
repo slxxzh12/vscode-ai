@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from 'vue';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
+import { ISSUES_URL } from '../marketApps';
 
 const props = withDefaults(defineProps<{ sessions?: RecentSession[] }>(), { sessions: () => [] });
 
-const RECENT_PAGE = 12;
-const recentLimit = ref(RECENT_PAGE);
+const RECENT_INITIAL = 10;
+const RECENT_PAGE = 20;
+const recentLimit = ref(RECENT_INITIAL);
 const shownSessions = computed(() => props.sessions.slice(0, recentLimit.value));
 function onMore() {
   if (recentLimit.value < props.sessions.length) recentLimit.value += RECENT_PAGE;
@@ -51,29 +53,28 @@ function shortCwd(p: string): string {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
 }
 
-const aiHost = ref('');
-const aiPort = ref(22300);
-const aiPrefix = ref('/ai');
-const aiSiteUrl = computed(() => {
-  const host = aiHost.value && aiHost.value !== '0.0.0.0' ? aiHost.value : location.hostname;
-  const rawPrefix = String(aiPrefix.value || '/ai').trim() || '/ai';
-  const prefix = (rawPrefix.startsWith('/') ? rawPrefix : `/${rawPrefix}`).replace(/\/+$/, '');
-  return `http://${host}:${aiPort.value}${prefix}/`;
-});
-function openAiSite() {
-  window.open(aiSiteUrl.value, '_blank', 'noopener');
+const staticSiteUrl = ref('');
+const staticSiteHref = computed(() => staticSiteUrl.value || '/api/demo-site/');
+function prefixOf(rule: any): string {
+  const s = String(rule?.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return s ? `/${s}` : '';
+}
+function openStaticSite() {
+  window.open(staticSiteHref.value, '_blank', 'noopener');
 }
 onMounted(async () => {
   try {
-    const r = await fetch('/api/ai-site/config');
+    const r = await fetch('/api/nginx/rules');
     const j: any = await r.json();
-    const c = j?.config;
-    if (c) {
-      if (c.listenHost) aiHost.value = String(c.listenHost);
-      if (Number(c.listenPort) > 0) aiPort.value = Number(c.listenPort);
-      if (c.pathPrefix) aiPrefix.value = String(c.pathPrefix);
-    }
-  } catch { /* keep defaults */ }
+    const sites = (Array.isArray(j?.items) ? j.items : []).filter((x: any) => x && x.staticDir && x.enabled !== false);
+    const rule = sites.find((x: any) => x.name === 'demo_ppt') || sites[0];
+    if (!rule) return;
+    const site = j?.site || {};
+    const host = site.listenHost && site.listenHost !== '0.0.0.0' ? String(site.listenHost) : location.hostname;
+    const port = Number(site.listenPort) || 22300;
+    const prefix = prefixOf(rule);
+    staticSiteUrl.value = `http://${host}:${port}${prefix}/`;
+  } catch { /* keep fallback */ }
 });
 </script>
 
@@ -83,19 +84,21 @@ onMounted(async () => {
       <div class="winner">
         <div class="whero">
           <div class="wbrand">
-            <svg class="wlogo" viewBox="0 0 64 64" aria-hidden="true">
-              <defs>
-                <radialGradient id="bhGlow" cx="50%" cy="50%" r="50%">
-                  <stop offset="55%" stop-color="#0a0f18" />
-                  <stop offset="72%" stop-color="#3b9cff" stop-opacity=".85" />
-                  <stop offset="100%" stop-color="#3b9cff" stop-opacity="0" />
-                </radialGradient>
-              </defs>
-              <circle cx="32" cy="32" r="30" fill="url(#bhGlow)" />
-              <circle cx="32" cy="32" r="15" fill="#05070c" />
-              <ellipse cx="32" cy="32" rx="27" ry="9" fill="none" stroke="#7ec8ff" stroke-width="2.5" opacity=".9" transform="rotate(-18 32 32)" />
-              <ellipse cx="32" cy="32" rx="23" ry="7" fill="none" stroke="#3b9cff" stroke-width="1.5" opacity=".6" transform="rotate(-18 32 32)" />
-            </svg>
+            <a class="wlogo-link" :href="ISSUES_URL" target="_blank" rel="noopener" :title="$t('term.about.feedback')" :aria-label="$t('term.about.feedback')">
+              <svg class="wlogo" viewBox="0 0 64 64" aria-hidden="true">
+                <defs>
+                  <radialGradient id="bhGlow" cx="50%" cy="50%" r="50%">
+                    <stop offset="55%" stop-color="#0a0f18" />
+                    <stop offset="72%" stop-color="#3b9cff" stop-opacity=".85" />
+                    <stop offset="100%" stop-color="#3b9cff" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+                <circle cx="32" cy="32" r="30" fill="url(#bhGlow)" />
+                <circle cx="32" cy="32" r="15" fill="#05070c" />
+                <ellipse cx="32" cy="32" rx="27" ry="9" fill="none" stroke="#7ec8ff" stroke-width="2.5" opacity=".9" transform="rotate(-18 32 32)" />
+                <ellipse cx="32" cy="32" rx="23" ry="7" fill="none" stroke="#3b9cff" stroke-width="1.5" opacity=".6" transform="rotate(-18 32 32)" />
+              </svg>
+            </a>
             <div class="wbrandname">{{ $t('brand.title') }}</div>
           </div>
           <div class="wtitle">{{ $t('welcome.title') }}</div>
@@ -115,11 +118,11 @@ onMounted(async () => {
                 <span class="whint">{{ $t('welcome.add_folder_hint') }}</span>
               </span>
             </button>
-            <button class="wprimary wsecondary waisite" @click="openAiSite">
+            <button class="wprimary wsecondary wstatic" @click="openStaticSite">
               <span class="wplus">🌐</span>
               <span class="wtext">
-                <span class="wmain">{{ $t('welcome.ai_site') }}</span>
-                <span class="whint">{{ aiSiteUrl }}</span>
+                <span class="wmain">{{ $t('welcome.static_site') }}</span>
+                <span class="whint">{{ staticSiteHref }}</span>
               </span>
             </button>
           </div>
@@ -179,7 +182,8 @@ onMounted(async () => {
 .winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .whero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; max-width: 640px; }
 .wbrand { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.wlogo { width: 68px; height: 68px; }
+.wlogo-link { display: inline-flex; }
+.wlogo { width: 68px; height: 68px; display: block; }
 .wbrandname { color: var(--tx1); font-size: 17px; font-weight: 700; letter-spacing: .5px; }
 .wtitle { color: var(--tx1); font-size: 20px; font-weight: 700; }
 .wsub { color: var(--tx3); font-size: 12px; line-height: 1.5; }
@@ -188,7 +192,7 @@ onMounted(async () => {
 .wprimary:hover { filter: brightness(1.08); }
 .wsecondary { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); }
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }
-.waisite .whint { word-break: break-all; text-align: left; }
+.wstatic .whint { word-break: break-all; text-align: left; }
 .wplus { font-size: 22px; line-height: 1; }
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .wmain { font-size: 15px; font-weight: 600; }
@@ -221,7 +225,8 @@ onMounted(async () => {
 .wrrow { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 10px; color: var(--tx2); cursor: pointer; font-family: inherit; box-sizing: border-box; transition: background .15s, border-color .15s, color .15s; }
 .wrrow:hover { background: var(--bg3); border-color: var(--bd); color: var(--tx1); }
 .wrdot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--tx6); }
-.wrdot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.wrdot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: wr-live-blink 1.2s ease-in-out infinite; }
+@keyframes wr-live-blink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.85); } }
 .wrbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .wrname { font-size: 13px; font-weight: 600; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wrmeta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--tx4); font-size: 11px; }

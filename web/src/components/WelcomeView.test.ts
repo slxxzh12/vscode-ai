@@ -10,13 +10,21 @@ function mount() { return mountC(WelcomeView); }
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('WelcomeView', () => {
-  it('首页展示 AI 网站入口并按监听端口拼接访问地址', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ config: { listenHost: '0.0.0.0', listenPort: 22345, pathPrefix: '/ai' } }) })));
+  it('首页展示静态网站展示入口并按站点端口拼接访问地址', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [{ name: 'demo_ppt', staticDir: 'C:/demo', sitePrefix: '/demo_ppt', enabled: true }], site: { listenHost: '127.0.0.1', listenPort: 22345 } }) })));
     const w = mount();
     await flushPromises();
-    const btn = w.find('.waisite');
+    const btn = w.find('.wstatic');
     expect(btn.exists()).toBe(true);
-    expect(btn.text()).toContain(`http://${location.hostname}:22345/ai/`);
+    expect(btn.text()).toContain('http://127.0.0.1:22345/demo_ppt/');
+    w.unmount();
+  });
+  it('黑洞图标链接到 Gitee issue 提交页面', () => {
+    const w = mount();
+    const link = w.find('.wlogo-link');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toBe('https://gitee.com/slxxzh12/vscode-ai/issues');
+    expect(link.attributes('target')).toBe('_blank');
     w.unmount();
   });
   it('渲染主按钮与工具卡片', () => {
@@ -37,6 +45,20 @@ describe('WelcomeView', () => {
     expect(tile).toBeTruthy();
     await tile!.trigger('click');
     expect(w.emitted('open-tool')?.[0]).toEqual(['yaml']);
+  });
+
+  it('右侧最近会话默认展示 10 个，加载更多每次再加 20 个', async () => {
+    const sessions = Array.from({ length: 35 }, (_, i) => ({
+      id: `s${i}`, name: `会话${i}`, updatedAt: 1000 + i, running: false, cwd: 'D:/work/a',
+    }));
+    const w = mountC(WelcomeView, { props: { sessions } });
+    expect(w.findAll('.wrrow')).toHaveLength(10);
+    await w.find('.wrmore').trigger('click');
+    expect(w.findAll('.wrrow')).toHaveLength(30);
+    await w.find('.wrmore').trigger('click');
+    expect(w.findAll('.wrrow')).toHaveLength(35);
+    await w.find('.wrmore').trigger('click');
+    expect(w.emitted('open-all-sessions')).toHaveLength(1);
   });
 
   it('右侧展示最近会话，点击 emit open-session', async () => {
