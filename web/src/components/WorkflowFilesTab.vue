@@ -12,8 +12,22 @@ interface TreeNode {
   children?: TreeNode[];
 }
 
-const props = defineProps<{ workflowId: string }>();
+const props = defineProps<{ workflowId: string; sessionId?: string; projectId?: string | null }>();
 const emit = defineEmits<{ (e: 'deleted'): void }>();
+
+function withContext(url: string): string {
+  const extra: string[] = [];
+  if (props.sessionId) extra.push(`sessionId=${encodeURIComponent(props.sessionId)}`);
+  if (props.projectId) extra.push(`projectId=${encodeURIComponent(props.projectId)}`);
+  if (!extra.length) return url;
+  return url + (url.includes('?') ? '&' : '?') + extra.join('&');
+}
+function contextParams(): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (props.sessionId) out.sessionId = props.sessionId;
+  if (props.projectId) out.projectId = props.projectId;
+  return out;
+}
 const tree = ref<TreeNode[]>([]);
 const selected = ref<TreeNode | null>(null);
 const content = ref('');
@@ -56,7 +70,7 @@ async function loadTree(keep = false) {
   }
   if (!props.workflowId) { tree.value = []; return; }
   try {
-    const res = await fetch(`/api/workflows-tree?workflowId=${encodeURIComponent(props.workflowId)}&local=1`);
+    const res = await fetch(withContext(`/api/workflows-tree?workflowId=${encodeURIComponent(props.workflowId)}&local=1`));
     const data = await res.json();
     const next = Array.isArray(data?.tree) ? data.tree : [];
     tree.value = next;
@@ -81,7 +95,7 @@ async function refresh() {
     await loadTree(true);
     const node = selected.value;
     if (!node || node.type !== 'file') return;
-    const res = await fetch(`/api/workflows-file?path=${encodeURIComponent(node.path)}&local=1`);
+    const res = await fetch(withContext(`/api/workflows-file?path=${encodeURIComponent(node.path)}&local=1`));
     if (!res.ok) return;
     const text = await res.text();
     if (text !== content.value) content.value = text;
@@ -98,7 +112,7 @@ async function reveal(node: TreeNode | null) {
     const res = await fetch('/api/workflows-reveal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: node.path, local: true }),
+      body: JSON.stringify({ path: node.path, local: true, ...contextParams() }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -114,7 +128,7 @@ async function openFile(node: TreeNode) {
   content.value = '';
   error.value = '';
   try {
-    const res = await fetch(`/api/workflows-file?path=${encodeURIComponent(node.path)}&local=1`);
+    const res = await fetch(withContext(`/api/workflows-file?path=${encodeURIComponent(node.path)}&local=1`));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     content.value = await res.text();
   } catch (e: any) {
@@ -130,7 +144,7 @@ async function removeFile(node: TreeNode) {
     const res = await fetch('/api/workflows-file-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: node.path, local: true }),
+      body: JSON.stringify({ path: node.path, local: true, ...contextParams() }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -179,7 +193,7 @@ async function onDrop(e: DragEvent, node: TreeNode) {
     const res = await fetch('/api/workflows-file-move', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: src.path, to, local: true }),
+      body: JSON.stringify({ from: src.path, to, local: true, ...contextParams() }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));

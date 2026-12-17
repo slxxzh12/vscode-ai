@@ -367,6 +367,32 @@ test('startAll 展开全部 stage 并全自动跑到 done', async () => {
   runner.stopAll();
 });
 
+test('prompt 步长时间无输出时定期发送心跳提示词并提醒完成标记，完成后自动下一步', async () => {
+  const W = [{ id: 'hb', label: 'HB', stages: [
+    { id: 'a', label: 'A', group: '', prompts: ['p-a'] },
+    { id: 'b', label: 'B', group: '', prompts: ['p-b'] },
+  ] }];
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({});
+  const runner = new WorkflowRunner({
+    sessionManager: sm, getWorkflows: () => W, heartbeatMs: 60,
+    doneMarker: (token) => `DONE>${token}`,
+  });
+  const res = runner.startAll({ workflowId: 'hb', sessionId: session.id });
+  const { runId } = res.run;
+  await new Promise((r) => setTimeout(r, 180));
+  const writes = instances[0].pty.writes;
+  assert.ok(writes.length >= 2, '应发送心跳提示词');
+  assert.ok(writes[1].includes('DONE>'), '心跳应提醒输出完成标记');
+  const beforeDone = instances[0].pty.writes.length;
+  instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
+  assert.equal(res.run.snapshot().steps[0].status, 'done');
+  assert.equal(res.run.snapshot().steps[1].status, 'running', '上一步完成后自动进入下一步');
+  assert.ok(instances[0].pty.writes.length > beforeDone, '下一步提示词应已写入');
+  runner.stopAll();
+});
+
 test('startAll 未知 workflow / 会话不存在返回 not-found', async () => {
   const { session, runner } = await makeAllRunner();
   assert.equal(runner.startAll({ workflowId: 'ghost', sessionId: session.id }).code, 'not-found');

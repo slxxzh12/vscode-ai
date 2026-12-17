@@ -182,14 +182,14 @@ if (isMain) {
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
   const stateFile = arg('state');
   const start = Math.max(0, Number(arg('start')) || 0);
-  const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
+  const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
   const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
   const steps = buildSteps(dir, workflow, { until, context, language });
   if (!steps.length) { console.error('工作流没有可执行提示词：', workflow); process.exit(2); }
-  if (start >= steps.length) { console.error(`起始步骤超出范围：${start}/${steps.length}`); process.exit(2); }
+  if (start > steps.length) { console.error(`起始步骤超出范围：${start}/${steps.length}`); process.exit(2); }
 
   const readSessionFile = () => {
     if (!sessionFile) return '';

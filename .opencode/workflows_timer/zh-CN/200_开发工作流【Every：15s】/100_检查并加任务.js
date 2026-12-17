@@ -123,16 +123,11 @@
       });
     } catch (e) { return false; }
   }
-  var MAX_AUTO_ATTEMPTS = 3;
-  var AUTO_RETRY_COOLDOWN_MS = 60 * 1000;
-  function isAutoRetryableFailure(it, now) {
+  var RETRY_COOLDOWN_MS = 60 * 1000;
+  function isCoolingDown(it, now) {
     if (!it || it.status !== 'failed') return false;
-    if (it.gateBlocked === true) return false;
-    if (/^doc-gate:/i.test(String(it.error || ''))) return false;
-    if ((Number(it.attempts) || 0) >= MAX_AUTO_ATTEMPTS) return false;
     var last = Number(it.finishedAt || it.lastRunAt || 0);
-    if (last && now - last < AUTO_RETRY_COOLDOWN_MS) return false;
-    return true;
+    return !!(last && now - last < RETRY_COOLDOWN_MS);
   }
   function scanTargets(docsDir, startRaw, items) {
     var start = startDigits(startRaw) || startDigits(localYmd());
@@ -146,7 +141,7 @@
       var it = items && items[us] ? items[us] : null;
       var st = it ? it.status : '';
       if (st === 'pending' || st === 'running') return;
-      if (st === 'failed' && !isAutoRetryableFailure(it, now)) return;
+      if (isCoolingDown(it, now)) return;
       out.push(us);
     });
     return out;
@@ -181,7 +176,7 @@
         var now = Date.now();
         var busy = Object.keys(items).some(function (k) {
           var it = items[k];
-          return it && (it.status === 'running' || isAutoRetryableFailure(it, now));
+          return it && (it.status === 'running' || isCoolingDown(it, now));
         });
         // 有作业运行中或即将自动重试失败项时不要 stash/reset，保留 Agent 现场供续接修复。
         if (doPull && !busy) pullLatest(docsDir, branch);

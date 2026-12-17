@@ -248,7 +248,7 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
       send(C2S.RESTORE, { sessionId: id, name: opts.name, ...(opts.agent ? { agent: opts.agent } : {}), requestId });
       return new Promise<SessionSummary | null>((resolve) => { restorePending.set(requestId, resolve); });
     },
-    createSession(input: { projectId?: string | null; cols?: number; rows?: number; kind?: 'agent' | 'shell'; agentId?: string | null; agentCmd?: string | null }) {
+    createSession(input: { projectId?: string | null; cwd?: string | null; cols?: number; rows?: number; kind?: 'agent' | 'shell'; agentId?: string | null; agentCmd?: string | null }) {
       send(C2S.CREATE, { ...input });
       return new Promise<SessionSummary>((resolve, reject) => { createdResolve = resolve; createdReject = reject; });
     },

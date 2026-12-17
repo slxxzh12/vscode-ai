@@ -54,7 +54,7 @@ function runScript(scriptFile, port) {
   });
 }
 
-test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 pending/running，失败项在上限内自动重试', async () => {
+test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 pending/running，失败项冷却后继续续接', async () => {
   const docs = tmp('wtimer-docs-');
   mkUs(docs, 'F0001-特性/US000001-20260101-旧方案', 'status=success\n');
   mkUs(docs, 'F0001-特性/US000002-20261216-当天方案');
@@ -65,6 +65,7 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
   mkUs(docs, 'US000007-20261216-等待重试');
   mkUs(docs, 'US000008-20261216-状态成功无标记');
   mkUs(docs, 'US000009-20261216-状态失败可重试');
+  mkUs(docs, 'US000010-20261216-刚失败冷却中');
 
   const pipelines = [
     { id: 'repo_a', name: 'A', solutionDir: docs, codeDir: docs, config: { watch: true, autoDev: true, baseBranch: 'master', detectStartDate: '2026-12-16' } },
@@ -78,6 +79,7 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
       'US000007-20261216-等待重试': { status: 'pending' },
       'US000008-20261216-状态成功无标记': { status: 'success' },
       'US000009-20261216-状态失败可重试': { status: 'failed', attempts: 1, error: 'ai-failed', finishedAt: 1 },
+      'US000010-20261216-刚失败冷却中': { status: 'failed', attempts: 1, error: 'ai-failed', finishedAt: Date.now() },
     },
   };
   const { server, port, calls } = await startStub({ pipelines, state });
@@ -88,6 +90,7 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
     assert.deepEqual(us, [
       'F0001-特性/US000002-20261216-当天方案',
       'US000003-20261217-直接方案',
+      'US000006-20261216-状态失败达到上限',
       'US000008-20261216-状态成功无标记',
       'US000009-20261216-状态失败可重试',
     ].sort());

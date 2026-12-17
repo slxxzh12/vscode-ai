@@ -152,6 +152,74 @@ test('recoverInterrupted：自动把 interrupted 项重新入队；running 但�
   assert.equal(st.items.US_RUN.status, 'running');
 });
 
+test('POST run：未完成方案已有上次 sessionId 时直接续接会话并发送未完成步骤，不新入队', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cont-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  const subtaskDir = path.join(dir, 'subtask');
+  fs.mkdirSync(subtaskDir, { recursive: true });
+  fs.writeFileSync(path.join(subtaskDir, '100_任务提示词.md'), '# p\n');
+  const stateFile = path.join(dir, 'state-repo_a.json');
+  const state = createStateStore({ file: stateFile });
+  const us = 'US_CONT-20261216-未完成';
+  state.write({ solutionDir: dir, baseline: [], revs: {}, items: { [us]: { status: 'failed', attempts: 1, lastJobId: 'j_prev', finishedAt: 1 } } });
+  const taskId = 'wpc_repo_a';
+  const logsDir = path.join(dir, 'logs');
+  fs.mkdirSync(path.join(logsDir, taskId), { recursive: true });
+  fs.writeFileSync(path.join(logsDir, taskId, 'j_prev.session'), 'ses_keep', 'utf8');
+  fs.mkdirSync(path.join(dir, 'tasks', taskId, 'j_prev'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tasks', taskId, 'j_prev', 'workflow-state.json'), JSON.stringify({ total: 3, failedIndex: 1, completedThrough: 0, sessionId: 'ses_keep', status: 'failed' }), 'utf8');
+  let enqueued = 0;
+  let captured = null;
+  let resolved = false;
+  const scheduler = {
+    store: {
+      getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
+      logFileFor: (id, runId) => path.join(id, runId + '.log'),
+      logPath: (rel) => path.join(logsDir, rel),
+      runDirFor: (id, runId) => path.join(dir, 'tasks', id, runId),
+      reportPath: () => path.join(dir, 'r.md'), reportFileFor: () => 'r.md',
+    },
+    queue: {
+      topic: 'scheduler.jobs', partitionCount: async () => 16,
+      enqueueTask: async () => { enqueued += 1; return { job: { jobId: 'j_new' } }; },
+      listJobs: async () => [],
+      getJob: async (id) => (id === 'j_prev' ? {
+        jobId: 'j_prev', status: 2, result: JSON.stringify({ agentSessionId: 'ses_keep' }),
+        paramStr: JSON.stringify({ task: { codegen: { id: 'repo_a', us, subtaskDir } } }),
+      } : null),
+    },
+    engine: { refreshAll() {}, manualRun: async () => {} },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: dir }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: dir }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: dir }),
+    configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({
+    dir, registry, scheduler, stateFor: () => state, workflowsDir, resolveBranchUser: () => 'u',
+    runCodegen: async (args) => { captured = args; resolved = true; return { ok: true }; },
+    aiBin: 'opencode', opencodeDataDir: path.join(dir, 'opencode-data'),
+  });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us, head: '' }), res);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(res.code, 200);
+  assert.equal(res.body.continued, true);
+  assert.equal(res.body.start, 1, '应从上次失败步骤继续');
+  assert.equal(res.body.sessionId, 'ses_keep');
+  assert.equal(resolved, true);
+  assert.equal(enqueued, 0, '续接会话不应再往任务队列新增作业');
+  assert.equal(captured.task.codegen.us, us);
+  assert.equal(captured.task.codegen.workflowStart, 1, '应带上未完成步骤起始索引');
+  assert.ok(captured.logPath.startsWith(logsDir), '日志与 session 文件仍落调度日志目录');
+  assert.ok(captured.stateFile.endsWith('workflow-state.json'));
+});
+
 test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp2-'));
   const workflowsDir = path.join(dir, 'workflows_timer');

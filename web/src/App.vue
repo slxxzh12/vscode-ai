@@ -1108,10 +1108,10 @@ async function processSessionParam() {
   rail.value = 'explorer';
   await openHistorySession(sid, undefined, agent);
 }
-function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanup' | 'about' | null = null) {
+function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanup' | 'about' | null = null, startup = false) {
   // 设置弹窗在 TerminalView 内，仅在「目录/历史」视图挂载；其他页（通讯录/统计/定时任务）需先切回目录
   if (rail.value !== 'explorer') { rail.value = 'explorer'; }
-  setTimeout(() => window.dispatchEvent(new CustomEvent('df-open-agent-settings', { detail: { firstRun, tab } })), 120);
+  setTimeout(() => window.dispatchEvent(new CustomEvent('df-open-agent-settings', { detail: { firstRun, tab, startup } })), 120);
 }
 onMounted(async () => {
   loadVersion();
@@ -1156,7 +1156,7 @@ onMounted(async () => {
     const needUpgradeAsk = !upgradeAsked.value;
     if (!showOpencodeInstall.value && (needUpgradeAsk || needFirstRun)) {
       try { localStorage.setItem(SETTINGS_AUTO_KEY, '1'); } catch { /* ignore */ }
-      openAgentSettings(needFirstRun);
+      openAgentSettings(needFirstRun, null, true);
     }
   });
   const sessionProjectsReady = loadSessionProjects();

@@ -296,6 +296,7 @@ export function createConsumer({
           const r = await runCodegen({
             task, job, run, ctx, runner, aiBin, opencodeDataDir,
             logPath, deadline, remaining, now, logger,
+            stateFile: path.join(ctx.outputDir, 'workflow-state.json'),
           });
           status = r && r.ok ? S.SUCCESS : S.FAILED;
           result = {

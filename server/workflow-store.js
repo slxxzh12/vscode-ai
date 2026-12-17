@@ -185,8 +185,7 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
   const out = [];
   const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
   const baseDir = resolveLangRoot(dir, requestedLang);
-  for (const wfName of listDirs(baseDir)) {
-    const wfDir = path.join(baseDir, wfName);
+  function readOne(wfName, wfDir) {
     const meta = readWorkflowMeta(wfDir);
     const configuredLang = normLang(meta.language);
     const effectiveLang = configuredLang || requestedLang;
@@ -250,13 +249,28 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
         });
       }
     }
-    out.push({
+    return {
       id: wfName,
       label: stripPrefix(wfName),
       priority: -prefixOf(wfName),
       ...(configuredLang ? { language: configuredLang } : {}),
       stages,
-    });
+    };
+  }
+  const langNames = listDirs(baseDir);
+  for (const wfName of langNames) out.push(readOne(wfName, path.join(baseDir, wfName)));
+  // 顶层语言目录存在时，也补充同级（根目录）直接放置的工作流；同名以语言目录为准。
+  if (baseDir !== dir) {
+    const seenLabels = new Set(out.map((w) => String(w.label || w.id).trim()));
+    const seenNames = new Set(langNames);
+    for (const wfName of listDirs(dir)) {
+      if (isLangDirName(wfName) || seenNames.has(wfName)) continue;
+      const wf = readOne(wfName, path.join(dir, wfName));
+      const key = String(wf.label || wf.id).trim();
+      if (seenLabels.has(key)) continue;
+      seenLabels.add(key);
+      out.push(wf);
+    }
   }
   return sortWorkflows(out);
 }

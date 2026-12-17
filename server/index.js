@@ -70,7 +70,8 @@ import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateSer
 import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
 import { syncTimerWorkflowTasks } from './workflow-timer-sync.js';
-import { localWorkflowDir, localWorkflowDirs, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
+import { syncLocalWorkflowState, workflowLabelKey } from './workflow-local-state.js';
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
@@ -328,50 +329,66 @@ const broadcastNginx = (ev) => {
 // ---- 由档案路径构建所有数据模块（不监听端口、不建 gateway）----
 // 项目级工作流：会话目录与服务启动目录下，同时读取 .opencode/workflows 与 .void/workflows
 // （.opencode 优先、打包只带它），合并进系统默认（同名以本地为准），本地优先排在最前；只读、不写盘。
-function workflowsForSession(ws, sessionId, logger = console, language = '') {
+function workflowProjectRoot(ws, projectId = '') {
+  if (!projectId) return '';
+  const hit = (ws?.projects?.listProjects?.() || []).find((p) => p && p.id === projectId);
+  return hit && hit.root ? hit.root : '';
+}
+
+// 收集工作流来源目录：当前会话 cwd、当前项目根目录、服务启动目录（去重、保持优先级）。
+function workflowBaseRoots(ws, sessionId, projectId = '') {
+  const dirs = [];
+  const add = (dir) => { if (dir && !dirs.includes(dir)) dirs.push(dir); };
+  if (sessionId) {
+    const session = ws?.sessionManager?.get(sessionId);
+    if (session && session.cwd) add(session.cwd);
+  }
+  add(workflowProjectRoot(ws, projectId));
+  add(process.cwd());
+  return dirs;
+}
+
+function workflowsForSession(ws, sessionId, logger = console, language = '', projectId = '') {
   const opts = language ? { language } : {};
   const base = ws?.workflowStore?.readAll(opts) || [];
   const dirs = [];
-  if (sessionId) {
-    const session = ws?.sessionManager?.get(sessionId);
-    if (session && session.cwd) dirs.push(...localWorkflowDirs(session.cwd));
+  const rootEntries = [];
+  for (const root of workflowBaseRoots(ws, sessionId, projectId)) {
+    const localDirs = localWorkflowDirs(root);
+    dirs.push(...localDirs);
+    const labels = readLocalWorkflows(localDirs, logger, opts).map(workflowLabelKey).filter(Boolean);
+    rootEntries.push({ key: root, labels });
   }
-  dirs.push(...localWorkflowDirs(process.cwd()));
-  return mergeLocalWorkflows(base, dirs, logger, opts);
+  const merged = mergeLocalWorkflows(base, dirs, logger, opts);
+  const stateFile = ws?.paths?.dir ? path.join(ws.paths.dir, 'workflows-local-state.json') : '';
+  const deleted = syncLocalWorkflowState({ file: stateFile, roots: rootEntries, logger });
+  return merged.filter((w) => (w.stages || []).length > 0 && !deleted.has(workflowLabelKey(w)));
 }
 
 // 工作流目录展示：优先用户项目内的 .opencode/workflows（打包后即包内工作目录），没有再回落到数据目录
-function localWorkflowRoot(ws, sessionId) {
-  const dirs = [];
-  if (sessionId) {
-    const session = ws?.sessionManager?.get(sessionId);
-    if (session && session.cwd) dirs.push(localWorkflowDir(session.cwd));
-  }
-  dirs.push(localWorkflowDir(process.cwd()));
-  for (const dir of dirs) {
+function localWorkflowRoot(ws, sessionId, projectId = '') {
+  for (const root of workflowBaseRoots(ws, sessionId, projectId)) {
+    const dir = localWorkflowDir(root);
     if (!dir) continue;
     try { if (fs.statSync(dir).isDirectory()) return dir; } catch { /* next */ }
   }
   return '';
 }
 
-function workflowDisplayRoot(ws, sessionId) {
-  return localWorkflowRoot(ws, sessionId) || ws?.workflowStore?.dir || '';
+function workflowDisplayRoot(ws, sessionId, projectId = '') {
+  return localWorkflowRoot(ws, sessionId, projectId) || ws?.workflowStore?.dir || '';
 }
 
-// 初始化基准目录：有会话且会话存在则用其 cwd，否则回落到服务启动目录
-function workflowInitBaseDir(ws, sessionId) {
-  if (sessionId) {
-    const session = ws?.sessionManager?.get(sessionId);
-    if (session && session.cwd) return session.cwd;
-  }
-  return process.cwd();
+// 初始化基准目录：有会话且会话存在则用其 cwd，否则用当前项目根，最后回落服务启动目录
+function workflowInitBaseDir(ws, sessionId, projectId = '') {
+  const roots = workflowBaseRoots(ws, sessionId, projectId);
+  return roots[0] || process.cwd();
 }
 
 // 在 <base>/.opencode/workflows 幂等初始化一个示例工作流（含示例提示词）。
 // 目录已存在且有工作流时不覆盖、不重复；否则创建目录并写入示例。
-function initLocalWorkflows(ws, sessionId) {
-  const base = workflowInitBaseDir(ws, sessionId);
+function initLocalWorkflows(ws, sessionId, projectId = '') {
+  const base = workflowInitBaseDir(ws, sessionId, projectId);
   const dir = localWorkflowDir(base);
   if (!dir) throw new Error('no-base-dir');
   const existing = readWorkflowsDir(dir, log);
@@ -391,9 +408,9 @@ function initLocalWorkflows(ws, sessionId) {
 // 编辑器操作 .opencode/workflows：只读源仍是同一目录，写操作（删除/移动/恢复默认）落在这里；
 // seed=false 避免打开编辑器时把默认工作流灌进 .void。
 const localWorkflowStores = new Map();
-function editorWorkflowStore(ws, sessionId, local) {
+function editorWorkflowStore(ws, sessionId, local, projectId = '') {
   if (!local) return ws?.workflowStore || null;
-  const dir = localWorkflowRoot(ws, sessionId);
+  const dir = localWorkflowRoot(ws, sessionId, projectId);
   if (!dir) return null;
   let store = localWorkflowStores.get(dir);
   if (!store) {
@@ -411,8 +428,8 @@ function editorWorkflowStore(ws, sessionId, local) {
 // 提示词增改落点：优先当前项目本地 .opencode/workflows（前端展示的本地工作流优先于默认工作流），
 // 本地找不到该工作流/阶段时回落到数据目录里的默认工作流。同名本地工作流会覆盖默认内容，
 // 而合并列表保留默认 id，所以除 id 外还要按 label 匹配一次。
-function promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId }) {
-  const localStore = editorWorkflowStore(ws, sessionId, true);
+function promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId, projectId = '' }) {
+  const localStore = editorWorkflowStore(ws, sessionId, true, projectId);
   const globalStore = ws?.workflowStore;
   const hit = resolveWorkflowSource(localStore?.readAll() || [], globalStore?.readAll() || [], {
     workflowId, workflowLabel, stageId,
@@ -1127,6 +1144,9 @@ function buildWorkspace({ paths, port }) {
     workflowsDir: paths.workflowsTimerDir,
     resolveBranchUser,
     logger: log,
+    runCodegen,
+    aiBin: agentBin || agent?.cmd || 'opencode',
+    opencodeDataDir: path.join(paths.dir, 'opencode-data'),
   });
 
   const postmanHistory = createPostmanHistory({ dir: paths.postmanDir });
@@ -1438,12 +1458,13 @@ const server = http.createServer(async (req, res) => {
   // 配置类接口永远可用（不依赖档案）
   if (url.pathname === '/api/workflows-xml' && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId') || '';
+    const projectId = url.searchParams.get('projectId') || '';
     const local = url.searchParams.get('local') === '1';
     const language = url.searchParams.get('lang') || '';
-    const localDir = local ? localWorkflowRoot(ws, sessionId) : '';
+    const localDir = local ? localWorkflowRoot(ws, sessionId, projectId) : '';
     const workflows = local
-      ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}) : [])
-      : (ws ? workflowsForSession(ws, sessionId, log, language) : []);
+      ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}).filter((w) => (w.stages || []).length > 0) : [])
+      : (ws ? workflowsForSession(ws, sessionId, log, language, projectId) : []);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ workflows }));
     return;
@@ -1488,10 +1509,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/workflows-tree' && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId') || '';
+    const projectId = url.searchParams.get('projectId') || '';
     const local = url.searchParams.get('local') === '1';
-    const store = editorWorkflowStore(ws, sessionId, local);
+    const store = editorWorkflowStore(ws, sessionId, local, projectId);
     const tree = store?.tree(url.searchParams.get('workflowId') || '') || [];
-    const root = local ? (store?.dir || '') : workflowDisplayRoot(ws, sessionId);
+    const root = local ? (store?.dir || '') : workflowDisplayRoot(ws, sessionId, projectId);
     let seedDir = '';
     try { if (fs.statSync(WORKFLOW_SEED_DIR).isDirectory()) seedDir = WORKFLOW_SEED_DIR; } catch { seedDir = ''; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1499,7 +1521,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/workflows-file' && req.method === 'GET') {
-    const store = editorWorkflowStore(ws, url.searchParams.get('sessionId') || '', url.searchParams.get('local') === '1');
+    const store = editorWorkflowStore(ws, url.searchParams.get('sessionId') || '', url.searchParams.get('local') === '1', url.searchParams.get('projectId') || '');
     if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
     try {
       const text = store.readFile(url.searchParams.get('path') || '');
@@ -1519,7 +1541,8 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const local = body.local === true;
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
-      const store = editorWorkflowStore(ws, sessionId, local);
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
+      const store = editorWorkflowStore(ws, sessionId, local, projectId);
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       const rel = typeof body.path === 'string' ? body.path : '';
       if (!rel) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'path required' })); return; }
@@ -1547,7 +1570,8 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const local = body.local === true;
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
-      const store = editorWorkflowStore(ws, sessionId, local);
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
+      const store = editorWorkflowStore(ws, sessionId, local, projectId);
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       const from = typeof body.from === 'string' ? body.from : '';
       const to = typeof body.to === 'string' ? body.to : '';
@@ -1587,12 +1611,13 @@ const server = http.createServer(async (req, res) => {
       }
       const rel = typeof body.path === 'string' ? body.path : '';
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       const local = body.local === true;
-      const store = editorWorkflowStore(ws, sessionId, local);
+      const store = editorWorkflowStore(ws, sessionId, local, projectId);
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       let abs = '';
       if (!rel) {
-        abs = local ? store.dir : workflowDisplayRoot(ws, sessionId);
+        abs = local ? store.dir : workflowDisplayRoot(ws, sessionId, projectId);
       } else {
         try { abs = store.absPath(rel); }
         catch { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'bad-path' })); return; }
@@ -1612,9 +1637,10 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       try {
         // 仅在服务端解析出的 <base>/.opencode/workflows 下写文件，拒绝前端传入的绝对路径
-        const result = initLocalWorkflows(ws, sessionId);
+        const result = initLocalWorkflows(ws, sessionId, projectId);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, root: result.root, workflows: result.workflows }));
       } catch (e) {
@@ -1939,7 +1965,8 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const local = body.local === true;
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
-      const store = editorWorkflowStore(ws, sessionId, local);
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
+      const store = editorWorkflowStore(ws, sessionId, local, projectId);
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
       const all = body.all === true;
@@ -1967,8 +1994,9 @@ const server = http.createServer(async (req, res) => {
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const local = body.local === true;
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
-      const store = editorWorkflowStore(ws, sessionId, local) || ws?.workflowStore || null;
+      const store = editorWorkflowStore(ws, sessionId, local, projectId) || ws?.workflowStore || null;
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       if (!workflowId) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'workflowId required' })); return; }
       const language = typeof body.language === 'string' ? body.language : '';
@@ -2009,17 +2037,18 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
       const stageId = typeof body.stageId === 'string' ? body.stageId : '';
       const workflowLabel = typeof body.workflowLabel === 'string' ? body.workflowLabel : '';
       const text = typeof body.text === 'string' ? body.text : '';
-      const target = promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId });
+      const target = promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId, projectId });
       const status = target ? target.store.addPrompt(target.workflowId, stageId, text).status : 'no-stage';
       if (status === 'ok') {
         for (const conn of (gateway?.conns || [])) conn.send({ type: S2C.CONFIG_CHANGED });
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ status, workflows: workflowsForSession(ws, sessionId, log) }));
+      res.end(JSON.stringify({ status, workflows: workflowsForSession(ws, sessionId, log, '', projectId) }));
     });
     return;
   }
@@ -2031,17 +2060,18 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+      const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       const workflowId = typeof body.workflowId === 'string' ? body.workflowId : '';
       const stageId = typeof body.stageId === 'string' ? body.stageId : '';
       const workflowLabel = typeof body.workflowLabel === 'string' ? body.workflowLabel : '';
       const text = typeof body.text === 'string' ? body.text : '';
-      const target = promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId });
+      const target = promptTargetStore(ws, sessionId, { workflowId, workflowLabel, stageId, projectId });
       const result = target ? target.store.updatePrompt(target.workflowId, stageId, Number(body.index), text) : { status: 'no-stage' };
       if (result.status === 'ok') {
         for (const conn of (gateway?.conns || [])) conn.send({ type: S2C.CONFIG_CHANGED });
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ status: result.status, workflows: workflowsForSession(ws, sessionId, log) }));
+      res.end(JSON.stringify({ status: result.status, workflows: workflowsForSession(ws, sessionId, log, '', projectId) }));
     });
     return;
   }

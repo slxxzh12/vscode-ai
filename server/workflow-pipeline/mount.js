@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { createPipelineRegistry } from '../pipeline/pipeline-store.js';
 import { detectDocDefaults } from '../pipeline/doc-defaults.js';
 import { fetchCodeRepo } from '../pipeline/code-repo-fetch.js';
@@ -8,6 +9,7 @@ import { writeOffset, commitOffset } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
 import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
+import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { t } from '../i18n.js';
@@ -51,6 +53,7 @@ function localYmd(d = new Date()) {
 export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console, today = () => localYmd(),
+  runCodegen = null, aiBin = 'opencode', opencodeDataDir = null,
 }) {
   const activeId = () => registry.read().activeId;
   const config = {
@@ -59,6 +62,148 @@ export function createWorkflowPipelineMount({
   };
 
   const subtaskRoot = workflowsDir ? path.join(path.dirname(workflowsDir), 'workflows_timer_subtask') : '';
+  const continuing = new Map();
+  const contKey = (id, us) => `${id}#${us}`;
+  const isContinuingJob = (jobId) => {
+    if (!jobId) return false;
+    for (const v of continuing.values()) if (v && v.jobId === jobId) return true;
+    return false;
+  };
+  const readJsonSafe = (file, fallback = null) => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  };
+  const sessionIdOfJob = (taskId, jobId, job) => {
+    const store = scheduler.store;
+    let r = {};
+    try { r = job && job.result ? JSON.parse(job.result) : {}; } catch { r = {}; }
+    const fromResult = String(r.agentSessionId || r.ngaSessionId || r.sessionId || '').trim();
+    if (fromResult) return fromResult;
+    try {
+      const file = path.join(path.dirname(store.logPath(store.logFileFor(taskId, jobId))), `${jobId}.session`);
+      return String(fs.readFileSync(file, 'utf8')).trim();
+    } catch { return ''; }
+  };
+  async function findPrevRun(id, us, item) {
+    const store = scheduler.store;
+    const taskId = checkTaskId(id);
+    const probe = async (jobId, job) => {
+      if (!jobId) return null;
+      const sid = sessionIdOfJob(taskId, jobId, job);
+      return sid ? { jobId, sessionId: sid, job: job || null } : null;
+    };
+    const lastId = item && item.lastJobId ? String(item.lastJobId) : '';
+    if (lastId) {
+      let job = null;
+      try { job = scheduler.queue && scheduler.queue.getJob ? await scheduler.queue.getJob(lastId) : null; } catch { job = null; }
+      const hit = await probe(lastId, job);
+      if (hit) return hit;
+    }
+    try {
+      if (!scheduler.queue || typeof scheduler.queue.listJobs !== 'function') return null;
+      const rows = await scheduler.queue.listJobs({ taskIds: [taskId], status: [1, 2], limit: 200 });
+      for (const job of rows || []) {
+        let snap = {};
+        try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
+        const cg = snap && snap.task && snap.task.codegen;
+        if (!cg || String(cg.us || '') !== String(us) || (cg.id && String(cg.id) !== String(id))) continue;
+        const hit = await probe(job.jobId, job);
+        if (hit) return hit;
+      }
+    } catch { /* fallback scan failed */ }
+    return null;
+  }
+  function resolveResumeStart(taskId, prevJobId) {
+    const store = scheduler.store;
+    const prevState = path.join(store.runDirFor(taskId, prevJobId), 'workflow-state.json');
+    const st = readJsonSafe(prevState, null);
+    if (st && typeof st === 'object') {
+      const total = Number(st.total) || 0;
+      if (Number.isInteger(st.failedIndex) && st.failedIndex >= 0) return { start: st.failedIndex, from: 'state' };
+      if (st.status === 'done' && total > 0) return { start: total, from: 'state' };
+      const through = Number.isInteger(st.completedThrough) ? st.completedThrough : -1;
+      if (through >= 0) return { start: Math.min(total || through + 1, through + 1), from: 'state' };
+    }
+    try {
+      const log = fs.readFileSync(store.logPath(store.logFileFor(taskId, prevJobId)), 'utf8');
+      const fails = [...log.matchAll(/第\s*(\d+)\s*步失败/g)];
+      if (log.includes('全部步骤完成')) {
+        const marks = [...log.matchAll(/\[run-workflow\]\s*\((\d+)\/(\d+)\)/g)];
+        const total = marks.length ? Number(marks[marks.length - 1][2]) : 0;
+        return { start: total, from: 'log' };
+      }
+      if (fails.length) return { start: Math.max(0, Number(fails[fails.length - 1][1]) - 1), from: 'log' };
+      const marks = [...log.matchAll(/\[run-workflow\]\s*\((\d+)\/(\d+)\)/g)];
+      if (marks.length) return { start: Math.max(0, Number(marks[marks.length - 1][1]) - 1), from: 'log' };
+    } catch { /* no log */ }
+    return { start: 0, from: 'none' };
+  }
+  async function startContinue({ id, us }) {
+    if (typeof runCodegen !== 'function') return null;
+    const key = contKey(id, us);
+    if (continuing.has(key)) return { ok: true, continued: true, deduped: true, jobId: continuing.get(key).jobId };
+    const entry = registry.get(id) || {};
+    const docsDir = String(entry.solutionDir || '').trim();
+    const codeDir = String(entry.codeDir || '').trim();
+    const cfg = registry.configStore(id).read();
+    if (!us || !docsDir || !codeDir) return null;
+    const store = scheduler.store;
+    const taskId = checkTaskId(id);
+    const s = stateFor(id).read();
+    const item = (s.items || {})[us] || null;
+    const prev = await findPrevRun(id, us, item);
+    if (!prev) return null;
+    let prevJob = prev.job;
+    if (!prevJob && scheduler.queue && scheduler.queue.getJob) {
+      try { prevJob = await scheduler.queue.getJob(prev.jobId); } catch { prevJob = null; }
+    }
+    let prevSnap = {};
+    try { prevSnap = prevJob && prevJob.paramStr ? JSON.parse(prevJob.paramStr) : {}; } catch { prevSnap = {}; }
+    const prevCg = prevSnap && prevSnap.task && prevSnap.task.codegen ? prevSnap.task.codegen : {};
+    let subtaskDir = String(prevCg.subtaskDir || '').trim();
+    if (!subtaskDir || !fs.existsSync(subtaskDir)) {
+      const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
+      const sub = createSubtaskWorkflow({
+        subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+      });
+      if (sub.error) return null;
+      subtaskDir = sub.dir;
+    }
+    const normPath = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const partitionCount = await scheduler.queue.partitionCount();
+    const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
+    const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
+    const { start } = resolveResumeStart(taskId, prev.jobId);
+    const task = ensureCodegenTask(id, {
+      us, docsDir, codeDir,
+      base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
+      provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
+      uniqueKey, partitionId, subtaskDir,
+      ...(start > 0 ? { workflowStart: start } : {}),
+    });
+    const jobId = 'j_' + crypto.randomBytes(8).toString('hex');
+    const logPath = store.logPath(store.logFileFor(taskId, jobId));
+    const stateFile = path.join(store.runDirFor(taskId, jobId), 'workflow-state.json');
+    const maxRun = Number(task.maxRunMilliSecond) > 0 ? Number(task.maxRunMilliSecond) : 60 * 60 * 1000;
+    continuing.set(key, { jobId, prevJobId: prev.jobId, sessionId: prev.sessionId, startedAt: Date.now() });
+    let p;
+    try {
+      p = runCodegen({
+        task, job: { jobId }, runner: createRunner(), logPath, remaining: () => maxRun,
+        aiBin, opencodeDataDir, stateFile,
+      });
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    Promise.resolve(p).catch((e) => {
+      try {
+        const cur = stateFor(id).read();
+        cur.items[us] = { ...(cur.items[us] || {}), status: 'failed', error: String((e && e.message) || e || 'continue-failed'), finishedAt: Date.now() };
+        stateFor(id).write(cur);
+      } catch { /* ignore */ }
+      logger?.warn?.('pipeline continue failed', (e && e.message) || e);
+    }).finally(() => { continuing.delete(key); });
+    return { ok: true, continued: true, deduped: false, jobId, sessionId: prev.sessionId, start };
+  }
 
   function ensureCodegenTask(id, c) {
     const store = scheduler.store;
@@ -71,6 +216,7 @@ export function createWorkflowPipelineMount({
         base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
         provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
+        ...(Number.isInteger(c.workflowStart) && c.workflowStart >= 0 ? { workflowStart: c.workflowStart } : {}),
       },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
       uniqueKey: c.uniqueKey,
@@ -94,6 +240,7 @@ export function createWorkflowPipelineMount({
       const targets = [];
       for (const [us, it] of Object.entries(s.items || {})) {
         if (!it) continue;
+        if (continuing.has(contKey(p.id, us)) || isContinuingJob(it.lastJobId)) continue;
         if (it.status === 'running') {
           let job = null;
           try { job = it.lastJobId && scheduler.queue.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
@@ -144,7 +291,28 @@ export function createWorkflowPipelineMount({
       }
       return { ok: true, baseline: true };
     }
-    if (!us || !docsDir || !codeDir) return { error: 'bad-args' };
+    if (!us || !codeDir) return { error: 'bad-args' };
+    const timerAtEarly = Number(parseTitleMarkers(us).timerAt) > 0 ? Number(parseTitleMarkers(us).timerAt) : 0;
+    const delayedEarly = timerAtEarly > Date.now();
+    // 该方案已有活跃队列作业 / 正在续接会话时直接去重，避免重复入队。
+    let curState = null;
+    try { curState = stateFor(id).read(); } catch { curState = null; }
+    const curItem = curState && curState.items ? curState.items[us] : null;
+    if (curItem && curItem.lastJobId) {
+      let job = null;
+      try { job = scheduler.queue && scheduler.queue.getJob ? await scheduler.queue.getJob(curItem.lastJobId) : null; } catch { job = null; }
+      const st = job ? Number(job.status) : -1;
+      if (st === 0 || st === 3 || st === 4) return { ok: true, deduped: true, job: curItem.lastJobId };
+    }
+    if (continuing.has(contKey(id, us))) {
+      return { ok: true, continued: true, deduped: true, jobId: continuing.get(contKey(id, us)).jobId };
+    }
+    // 未完成方案若有上次 agent 会话：不再新建队列作业，直接续接原会话发送未完成步骤提示词。
+    if (!delayedEarly && docsDir) {
+      const cont = await startContinue({ id, us });
+      if (cont) return cont;
+    }
+    if (!docsDir) return { error: 'bad-args' };
     const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
     const sub = createSubtaskWorkflow({
       subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
@@ -162,8 +330,8 @@ export function createWorkflowPipelineMount({
       uniqueKey, partitionId, subtaskDir: sub.dir,
     });
     // 方案标题里的【Timer：YYYYMMDDHHmm[ss]】作为延迟入队时间：到点前作业不被领取。
-    const timerAt = Number(parseTitleMarkers(us).timerAt) > 0 ? Number(parseTitleMarkers(us).timerAt) : 0;
-    const delayed = timerAt > Date.now();
+    const timerAt = timerAtEarly;
+    const delayed = delayedEarly;
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, {
       trigger: 'pipeline',
       ...(delayed ? { scheduledAt: timerAt, notBefore: timerAt } : {}),
@@ -248,8 +416,10 @@ export function createWorkflowPipelineMount({
         const s = store.read();
         // 仅把「对应作业已不在活跃状态」的 running 项标记 interrupted；
         // 作业仍在排队/运行/待审时不能被状态轮询误判为中断
-        for (const it of Object.values(s.items || {})) {
+        const sid = qid || activeId();
+        for (const [us, it] of Object.entries(s.items || {})) {
           if (!it || it.status !== 'running') continue;
+          if (continuing.has(contKey(sid, us)) || isContinuingJob(it.lastJobId)) continue;
           let job = null;
           try { job = it.lastJobId && scheduler.queue?.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
           const st = job ? Number(job.status) : -1;

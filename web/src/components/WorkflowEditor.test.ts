@@ -200,4 +200,27 @@ describe('WorkflowEditor', () => {
     expect(JSON.parse(String(call!.opt!.body))).toEqual({ local: true, sessionId: 's1' });
     w.unmount();
   });
+
+  it('传入 projectId 时本地请求也会携带它', async () => {
+    const calls: Array<{ url: string; opt?: RequestInit }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, opt?: RequestInit) => {
+      calls.push({ url: String(url), opt });
+      if (String(url).startsWith('/api/workflows-tree')) {
+        return okJson({ root: 'C:/p/.opencode/workflows', tree: [{ name: 'W1', type: 'dir', path: 'W1', abs: 'C:/p/.opencode/workflows/W1', children: [] }] });
+      }
+      if (String(url).startsWith('/api/workflows-xml')) {
+        return okJson({ workflows: [{ id: 'w1', label: 'W1', stages: [] }] });
+      }
+      return okJson({ ok: true });
+    }));
+    const w = mountC(WorkflowEditor, { props: { sessionId: 's1', projectId: 'p1' } });
+    await flushPromises();
+    await flushPromises();
+    expect(calls.some((c) => c.url.includes('local=1') && c.url.includes('projectId=p1'))).toBe(true);
+    await w.find('.weopen').trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(calls.some((c) => c.url.startsWith('/api/workflows-tree?workflowId=w1') && c.url.includes('projectId=p1'))).toBe(true);
+    w.unmount();
+  });
 });

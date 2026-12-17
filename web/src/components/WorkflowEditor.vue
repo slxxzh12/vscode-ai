@@ -5,7 +5,7 @@ import type { Workflow } from '../workflowModel';
 import WorkflowPreviewTab from './WorkflowPreviewTab.vue';
 import WorkflowFilesTab from './WorkflowFilesTab.vue';
 
-const props = defineProps<{ sessionId?: string }>();
+const props = defineProps<{ sessionId?: string; projectId?: string | null }>();
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>();
 const model = ref<Workflow[]>([]);
@@ -20,15 +20,21 @@ const dirOpen = ref(false);
 const seedDir = ref('');
 
 const sessionId = computed(() => String(props.sessionId || ''));
-// 会话 id 只在非空时附加，空会话（服务启动目录）保持原有请求形态
+const projectId = computed(() => String(props.projectId || ''));
+// 会话 id / 项目 id 只在非空时附加，空值时保持原有请求形态
 function withSession(url: string) {
-  const sid = sessionId.value;
-  if (!sid) return url;
-  return url + (url.includes('?') ? '&' : '?') + `sessionId=${encodeURIComponent(sid)}`;
+  const extra: string[] = [];
+  if (sessionId.value) extra.push(`sessionId=${encodeURIComponent(sessionId.value)}`);
+  if (projectId.value) extra.push(`projectId=${encodeURIComponent(projectId.value)}`);
+  if (!extra.length) return url;
+  return url + (url.includes('?') ? '&' : '?') + extra.join('&');
 }
-// 会话 id 只在非空时并入请求体，空会话保持原有 body 形态
+// 会话 id / 项目 id 只在非空时并入请求体，空值保持原有 body 形态
 function sessionParams() {
-  return sessionId.value ? { sessionId: sessionId.value } : {};
+  const out: Record<string, string> = {};
+  if (sessionId.value) out.sessionId = sessionId.value;
+  if (projectId.value) out.projectId = projectId.value;
+  return out;
 }
 
 const currentId = ref('');
@@ -277,7 +283,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); timer = null; });
                 <span v-else class="wedirpath empty">{{ $t('wfe.seed_dir_empty') }}</span>
               </div>
             </div>
-            <WorkflowFilesTab v-if="currentId" :workflow-id="currentId" @deleted="onDirDeleted" />
+            <WorkflowFilesTab v-if="currentId" :workflow-id="currentId" :session-id="sessionId" :project-id="projectId" @deleted="onDirDeleted" />
           </div>
           <template v-else>
             <div class="wepathbar">

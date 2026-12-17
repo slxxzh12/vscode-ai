@@ -22,6 +22,8 @@ export class GroupRun {
     this._buf = '';
     this._stall = 0;
     this._timer = null;
+    this._heartbeatTimer = null;
+    this._lastDataAt = 0;
     this.finalStatus = finalStatus;
   }
   _resetBuf() { this._buf = ''; this._stall = 0; }
@@ -61,6 +63,7 @@ export class GroupRun {
     const ok = this.runner.sm.write(this.sessionId, line + '\r');
     if (!ok) { this._fail('write failed'); return; }
     this._armTimeout();
+    this._armHeartbeat(i);
     this._emit();
   }
   _armTimeout() {
@@ -68,7 +71,38 @@ export class GroupRun {
     this._timer = setTimeout(() => this._fail('step timeout'), this.runner.stepTimeoutMs);
     this._timer.unref?.();
   }
-  _clearTimeout() { if (this._timer) { clearTimeout(this._timer); this._timer = null; } }
+  _heartbeatPrompt(i) {
+    const base = this.runner.heartbeatText ? String(this.runner.heartbeatText() || '') : '';
+    const step = this.steps[i];
+    if (!step || step.type === 'cmd') return base;
+    const marker = this.runner.doneMarker(this._token(i), { runId: this.runId, index: i });
+    return `${base}\n\n${marker}`;
+  }
+  _armHeartbeat(i) {
+    this._clearHeartbeat();
+    const step = this.steps[i];
+    const ms = Number(this.runner.heartbeatMs);
+    if (!step || step.type === 'cmd' || !Number.isFinite(ms) || ms <= 0) return;
+    this._lastDataAt = Date.now();
+    const tick = Math.max(20, Math.min(1000, Math.floor(ms / 4) || 20));
+    this._heartbeatTimer = setInterval(() => {
+      if (this.status !== 'running' || !this._current()) return;
+      const at = Date.now();
+      if (at - this._lastDataAt < ms) return;
+      this._lastDataAt = at;
+      const session = this.runner.sm.get(this.sessionId);
+      if (!session || !session.alive) return;
+      try { this.runner.sm.write(this.sessionId, `${this._heartbeatPrompt(i)}\r`); } catch { /* ignore */ }
+    }, tick);
+    this._heartbeatTimer.unref?.();
+  }
+  _clearHeartbeat() {
+    if (this._heartbeatTimer) { clearInterval(this._heartbeatTimer); this._heartbeatTimer = null; }
+  }
+  _clearTimeout() {
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    this._clearHeartbeat();
+  }
   _succeedStep(i, { honorManualPause = true } = {}) {
     const step = this.steps[i];
     step.status = 'done';
@@ -99,6 +133,7 @@ export class GroupRun {
     if (this.status !== 'running') return;
     const step = this._current();
     if (!step) return;
+    this._lastDataAt = Date.now();
     this._buf = appendBuffer(this._buf, chunk);
     const matched = step.type === 'cmd'
       ? matchCmdMarker(this._buf, this._marker(this.currentIndex))

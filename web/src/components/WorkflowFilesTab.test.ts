@@ -116,6 +116,32 @@ describe('WorkflowFilesTab', () => {
     vi.useRealTimers();
   });
 
+  it('传入 sessionId/projectId 时所有本地请求都携带它们', async () => {
+    const calls: Array<{ url: string; opt?: RequestInit }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, opt?: RequestInit) => {
+      calls.push({ url: String(url), opt });
+      if (String(url).startsWith('/api/workflows-tree')) return { ok: true, json: async () => ({ tree }) } as any;
+      if (String(url).startsWith('/api/workflows-file-delete')) return { ok: true, json: async () => ({ ok: true }) } as any;
+      if (String(url).startsWith('/api/workflows-file?')) return { ok: true, text: async () => 'x' } as any;
+      return { ok: false, json: async () => ({}) } as any;
+    }));
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const w = mountC(WorkflowFilesTab, { props: { workflowId: '100_A', sessionId: 's1', projectId: 'p1' } });
+    await flushPromises();
+    expect(calls[0].url).toContain('sessionId=s1');
+    expect(calls[0].url).toContain('projectId=p1');
+    await w.find('.wf-row.file').trigger('click');
+    await flushPromises();
+    const openCall = calls.find((c) => c.url.startsWith('/api/workflows-file?'));
+    expect(openCall?.url).toContain('sessionId=s1');
+    expect(openCall?.url).toContain('projectId=p1');
+    await w.find('.wf-del').trigger('click');
+    await flushPromises();
+    const delCall = calls.find((c) => c.url === '/api/workflows-file-delete');
+    expect(JSON.parse(String(delCall?.opt?.body))).toMatchObject({ sessionId: 's1', projectId: 'p1', local: true });
+    confirmSpy.mockRestore();
+  });
+
   it('没有 workflowId 时显示空状态', async () => {
     const w = mountC(WorkflowFilesTab, { props: { workflowId: '' } });
     await flushPromises();

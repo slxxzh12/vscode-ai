@@ -42,7 +42,7 @@ export function createCodegenExecutor({
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
-  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, opencodeDataDir }) {
+  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, opencodeDataDir, stateFile = '' }) {
     const c = task.codegen || {};
     const { id, us, docsDir, codeDir } = c;
     const base = c.base || 'master';
@@ -111,11 +111,16 @@ export function createCodegenExecutor({
       ? `\n\n上次执行失败（error=${prevItem.error}），当前是自动重试：请先检查当前工作区已有改动与 git 状态，沿着已有进度继续完成并修复该失败原因，不要从头重复已完成工作。`
       : '';
     const untilArgs = workflowDelivery ? [] : [`--until=${deliveryFrom}`];
+    const workflowStart = Number.isInteger(c.workflowStart) && c.workflowStart >= 0 ? c.workflowStart : 0;
+    const resumeArgs = [
+      ...(workflowStart > 0 ? [`--start=${workflowStart}`] : []),
+      ...(stateFile ? [`--state=${stateFile}`] : []),
+    ];
     const baseArgs = useSubtask
-      ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, ...untilArgs]
+      ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, ...untilArgs, ...resumeArgs]
       : (codegenWf
-          ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, ...untilArgs]
-          : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', ...untilArgs]);
+          ? [script, `--dir=${codegenWf.parentDir}`, `--workflow=${codegenWf.name}`, ...untilArgs, ...resumeArgs]
+          : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', ...untilArgs, ...resumeArgs]);
     const wfFolder = useSubtask ? subtaskDir : (codegenWf ? codegenWf.dir : '');
     const folderAgent = wfFolder ? String(readWorkflowMeta(wfFolder).agent || '').trim().replace(/[【】\s]/g, '') : '';
     const effectiveAgent = folderAgent || String(c.agent || '').trim();

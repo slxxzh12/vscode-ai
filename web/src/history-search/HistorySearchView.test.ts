@@ -19,9 +19,9 @@ const messages = Array.from({ length: 260 }, (_, i) => ({
 messages.push({ text: '最后一条部署脚本', ts: Date.now() - 999000, sessionId: 's2', tabName: '部署' });
 
 describe('HistorySearchView', () => {
-  it('表格分页展示历史消息，默认每页 50 条', () => {
+  it('表格分页展示历史消息，默认每页 100 条', () => {
     const w = mountSearch({ messages });
-    expect(w.findAll('.el-table__row')).toHaveLength(50);
+    expect(w.findAll('.el-table__row')).toHaveLength(100);
     expect(w.find('.hs-summary').text()).toContain(t('msgsearch.summary_all', { total: messages.length }));
     expect(w.find('.hs-table').exists()).toBe(true);
     expect(w.find('.hs-pager').exists()).toBe(true);
@@ -33,8 +33,8 @@ describe('HistorySearchView', () => {
     expect(pager.length).toBeGreaterThan(1);
     await pager[1].trigger('click');
     const rows = w.findAll('.el-table__row');
-    expect(rows).toHaveLength(50);
-    expect(rows[0].text()).toContain('历史消息 50');
+    expect(rows).toHaveLength(100);
+    expect(rows[0].text()).toContain('历史消息 100');
   });
 
   it('搜索框对全部历史消息过滤并高亮', async () => {

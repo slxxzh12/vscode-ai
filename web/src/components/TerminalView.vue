@@ -46,7 +46,7 @@ import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { useEnglishComposer } from '../useEnglishComposer';
 import { getComposerDraft, setComposerDraft, getLastComposerSid, setLastComposerSid } from '../composerDrafts';
 import { moveDateToEnd, withDateSuffix } from '../sessionName';
-import { middleEllipsis } from '../middleEllipsis';
+import { pickFolderPath } from '../pickFolder';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
@@ -90,11 +90,13 @@ let selSub: { dispose(): void } | null = null;
 let unsubList: (() => void) | null = null;
 let unsubCfg: (() => void) | null = null;
 let autoTried = false;
-const hasSelection = ref(false);
 const copiedSel = ref(false);
 let copySelTimer: ReturnType<typeof setTimeout> | null = null;
+let autoCopyTimer: ReturnType<typeof setTimeout> | null = null;
+let lastAutoCopiedText = '';
 let hostEl: HTMLDivElement | null = null;
 let selPressCleanup: (() => void) | null = null;
+let rightClickSelection = '';
 
 const activeFile = computed(() => (props.center.active.value?.kind === 'file' ? props.center.active.value : null));
 const activeTool = computed(() => (props.center.active.value?.kind === 'tool' ? props.center.active.value : null));
@@ -428,6 +430,7 @@ async function clearActiveAgents() {
 // 退出：与右上角关机共用同一流程（先确认，后端先结束所有 Agent/opencode 再退出服务）
 const { quitting, quitAll } = useServerQuit();
 const firstRunHint = ref(false);
+const startupHint = ref(false);
 const agentSecRef = ref<HTMLElement | null>(null);
 const upgradeSecRef = ref<HTMLElement | null>(null);
 // 刷新后恢复的页签数（设置面板即时生效，存 localStorage）
@@ -562,10 +565,28 @@ function persistPort(p: number) {
 async function confirmSettings() {
   portMsg.value = '';
   assocMsg.value = '';
+  const startup = startupHint.value || firstRunHint.value;
+  if (startup) {
+    // 启动提示用户确认时：顺便把当前安装路径的 void 命令注册进 PATH（幂等）。
+    try {
+      const res = await fetch('/api/void/install', { method: 'POST' });
+      const j: any = await res.json().catch(() => ({}));
+      if (res.ok && !j.unsupported) {
+        voidMsg.value = t(j.added ? 'term.void_registered' : 'term.void_already', { path: j.binDir || '' });
+      }
+    } catch { /* 注册 PATH 失败不阻断确定 */ }
+  }
   if (!assocLoadedOnce.value) await loadFileAssoc();
+  if (startup && assocAvailable.value) {
+    // Markdown 文件确保挂钩到本工具。
+    for (const ext of ['.md', '.markdown']) {
+      const item = assocExts.value.find((x) => x.ext === ext);
+      if (item) item.enabled = true;
+    }
+  }
   const sel = assocExts.value.filter((x) => x.enabled).map((x) => x.ext);
   const assocDirty = assocEnabled.value !== assocLoaded.value || sel.join(',') !== assocLoadedSel.value;
-  if (assocAvailable.value && (!assocPrompted.value || assocDirty)) {
+  if (assocAvailable.value && (!assocPrompted.value || assocDirty || (startup && assocEnabled.value))) {
     const r = await setFileAssoc(assocEnabled.value, sel);
     if (r) {
       assocEnabled.value = r.enabled;
@@ -621,6 +642,7 @@ function onOpenSettings(e: Event) {
   loadSettings();
   loadFileAssoc();
   firstRunHint.value = firstRun;
+  startupHint.value = !!detail.startup;
   // 首次启动先让用户在设置里看到「自动检查升级」勾选框（默认勾选），确认后才联网。
   if (firstRun || !upgradeAsked.value) {
     nextTick(() => (!upgradeAsked.value ? upgradeSecRef.value : agentSecRef.value)?.scrollIntoView({ block: 'start' }));
@@ -635,6 +657,7 @@ const lastNewAgentId = ref('');   // 新建弹框里上次选的（持久化）�
 const newName = ref('');
 const newNameEl = ref<HTMLInputElement | null>(null);
 const newNameError = ref('');
+const newCwd = ref('');
 const newChoices = computed(() => {
   const list = [
     { id: 'cmd', label: t('term.new_cmd'), cmd: '' },
@@ -654,6 +677,7 @@ function openNew() {
   newSelected.value = pref;
   newName.value = '';
   newNameError.value = '';
+  newCwd.value = props.projectRoot || '';
   newOpen.value = true;
   void nextTick(() => newNameEl.value?.focus());
 }
@@ -663,8 +687,17 @@ function openNewAgent() {
   newSelected.value = ids.includes(lastNewAgentId.value) ? lastNewAgentId.value : (ids.includes(agentId.value) ? agentId.value : (ids[0] || ''));
   newName.value = '';
   newNameError.value = '';
+  newCwd.value = props.projectRoot || '';
   newOpen.value = true;
   void nextTick(() => newNameEl.value?.focus());
+}
+async function pickNewCwd() {
+  try {
+    const picked = await pickFolderPath('/api/projects/pick');
+    if (picked) newCwd.value = picked;
+  } catch (e) {
+    alert((e as Error).message || String(e));
+  }
 }
 watch(newName, () => { if (newNameError.value) newNameError.value = ''; });
 function closeNew() { newOpen.value = false; }
@@ -689,18 +722,19 @@ async function createNew(id: string) {
   }
   // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
   const finalName = newAgentOnly.value ? withDateSuffix(name) : name;
+  const cwd = isAgent ? (newCwd.value.trim() || undefined) : undefined;
   newOpen.value = false;
   newName.value = '';
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
   if (newAgentOnly.value) {
     if (c && agents.value.some((a) => a.id === c.id)) { agentId.value = c.id; saveCfg(); }
-    await startAgent(true, finalName);
+    await startAgent(true, finalName, cwd);
     return;
   }
   let s: SessionSummary;
   try {
     s = await props.terminal.createSession({
-      projectId: props.projectId, cols: 80, rows: 24,
+      projectId: props.projectId, cwd, cols: 80, rows: 24,
       kind: isAgent ? 'agent' : 'shell', agentId: isAgent ? c.id : null, agentCmd: isAgent ? (c.cmd || null) : null,
     });
   } catch (e) {
@@ -779,7 +813,7 @@ function ensureAgentOrder() {
 function agentActive() {
   return !!agentSid.value && props.terminal.state.sessions.some((s) => s.id === agentSid.value && s.state === 'running');
 }
-async function startAgent(forceNew = false, name = '') {
+async function startAgent(forceNew = false, name = '', cwd = '') {
   const reusable = props.terminal.state.sessions.find((s) => s.id === agentSid.value) || null;
   if (reusable && agentActive() && canReuseAgentSession(reusable, agentId.value, props.projectId, forceNew)) {
     props.terminal.switchTo(reusable.id);
@@ -790,7 +824,7 @@ async function startAgent(forceNew = false, name = '') {
   let s: SessionSummary;
   try {
     s = await props.terminal.createSession({
-      projectId: pid, cols: 80, rows: 24,
+      projectId: pid, cwd: cwd.trim() || undefined, cols: 80, rows: 24,
       kind: 'agent', agentId: agentId.value, agentCmd: agentCmd.value,
     });
   } catch (e) {
@@ -1061,7 +1095,7 @@ function onComposerDragDown(e: MouseEvent) {
 // 切到任意会话页签都展开输入框（Agent 与非 Agent 会话均可输入）；无会话时保持最小化；用户仍可手动折叠/展开
 watch(() => props.terminal.state.activeSessionId, (id) => { if (id) composerMin.value = false; }, { immediate: true });
 
-const curWf = computed<WfDef>(() => wfDefs.value.find((w) => w.id === wfKind.value) || wfDefs.value[0] || buildFallbackWf()[0]);
+const curWf = computed<WfDef>(() => wfDefs.value.find((w) => w.id === wfKind.value) || wfDefs.value[0] || { id: '', label: '', stages: [] });
 const STAGES = computed(() => curWf.value.stages);
 const stageGroups = computed(() => {
   const out: { name: string; stages: StageDef[] }[] = [];
@@ -1276,7 +1310,10 @@ const promptsRoot = ref('');
 async function loadPromptsRoot() {
   try {
     const sid = props.terminal.state.activeSessionId || '';
-    const r = await fetch(`/api/workflows-tree?workflowId=&sessionId=${encodeURIComponent(sid)}`).then((x) => x.json());
+    const pid = props.projectId || '';
+    const q = [`workflowId=`, `sessionId=${encodeURIComponent(sid)}`];
+    if (pid) q.push(`projectId=${encodeURIComponent(pid)}`);
+    const r = await fetch(`/api/workflows-tree?${q.join('&')}`).then((x) => x.json());
     if (typeof r?.root === 'string') promptsRoot.value = r.root;
   } catch { /* ignore */ }
 }
@@ -1285,7 +1322,7 @@ async function openPromptsRoot() {
     await fetch('/api/workflows-reveal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '', sessionId: props.terminal.state.activeSessionId || '' }),
+      body: JSON.stringify({ path: '', sessionId: props.terminal.state.activeSessionId || '', ...(props.projectId ? { projectId: props.projectId } : {}) }),
     });
   } catch { /* ignore */ }
 }
@@ -1300,20 +1337,22 @@ async function loadWorkflows() {
     const sid = props.terminal.state.activeSessionId;
     const q = [`lang=${encodeURIComponent(locale.value)}`];
     if (sid) q.unshift(`sessionId=${encodeURIComponent(sid)}`);
+    if (props.projectId) q.push(`projectId=${encodeURIComponent(props.projectId)}`);
     const url = `/api/workflows-xml?${q.join('&')}`;
     const r = await fetch(url).then((x) => x.json());
-    if (Array.isArray(r?.workflows) && r.workflows.length) {
+    if (Array.isArray(r?.workflows)) {
       wfDefs.value = r.workflows;
-      if (!r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
+      if (r.workflows.length && !r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
     } else {
       wfDefs.value = buildFallbackWf();
     }
-  } catch { /* 用兜底 */ }
+  } catch { wfDefs.value = buildFallbackWf(); }
   // 默认选中当前工作流首阶段，展示其常用语
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
 }
 watch(locale, () => { void loadWorkflows(); });
+watch(() => props.projectId, () => { void loadWorkflows(); });
 async function sendToAgent(text: string) {
   const t = text.trim();
   if (!t) return;
@@ -1402,6 +1441,10 @@ function activeSession(): SessionSummary | null {
   if (!sid) return null;
   return props.terminal.state.sessions.find((s) => s.id === sid) || null;
 }
+const activeCwd = computed(() => {
+  const s = activeSession();
+  return (s && s.cwd) || props.projectRoot || '';
+});
 
 // 非翻译模式：回车直接把输入框内容送入当前会话
 async function submitComposer() {
@@ -1457,6 +1500,18 @@ function init() {
   term.open(hostRef.value);
   hostEl = hostRef.value;
   hostEl.addEventListener('mousedown', onHostMouseDownCapture, true);
+  hostEl.addEventListener('contextmenu', onHostContextMenu);
+  term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+    if (e.type !== 'keydown') return true;
+    const key = String(e.key || '').toLowerCase();
+    const copyKey = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'c';
+    if (copyKey && term?.hasSelection()) {
+      e.preventDefault();
+      void copySel();
+      return false;
+    }
+    return true;
+  });
   fit.fit();
   // 优先 WebGL 渲染器（DOM 渲染器在大块重画/改尺寸后会残留旧行）；不可用或上下文丢失时退回 DOM。
   try {
@@ -1475,11 +1530,16 @@ function init() {
   });
   resizeObserver.observe(hostRef.value!);
   dataSub = term.onData((d: string) => { props.terminal.input(d); });
-  selSub = term.onSelectionChange(() => { hasSelection.value = !!term?.hasSelection(); });
+  selSub = term.onSelectionChange(onTermSelectionChange);
+  window.addEventListener('mouseup', onSelectionMouseUp);
   props.terminal.bindIO({
     output: (d) => { term?.write(d, () => scheduleOutputRepaint()); },
     replay: (d) => { term?.clear(); term?.write(d); requestAnimationFrame(() => { onResize(); scheduleRepaint(60); }); },
   });
+  // 中心区用 v-if 切换（如从任务队列/定时任务返回终端）会重建终端并重新绑定 IO；
+  // 切走期间已发过的 START/REPLAY 会丢失，重新绑定后必须再请求一次当前会话回放。
+  const mountSid = props.terminal.state.activeSessionId;
+  if (mountSid && props.terminal.state.status === 'open') props.terminal.switchTo(mountSid);
   watch(() => props.terminal.state.status, (s) => {
     if (s === 'reconnecting') term?.write('\x1b[33m' + t('term.disconnected') + '\x1b[0m\r\n');
   });
@@ -1640,19 +1700,27 @@ watch(isDark, (d) => { if (term) { term.options.theme = termTheme(d); requestAni
 
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 
-function replayMouseEvent(type: 'mousedown' | 'mouseup', src: MouseEvent, target: HTMLElement, forceSelect: boolean, buttons: number) {
+type ReplayMouseOptions = { forceSelect?: boolean; buttons?: number; detail?: number };
+
+function replayMouseEvent(type: 'mousedown' | 'mouseup' | 'mousemove', src: MouseEvent, target: EventTarget, opts: ReplayMouseOptions = {}) {
   target.dispatchEvent(new MouseEvent(type, {
     bubbles: true, cancelable: true, view: window,
     clientX: src.clientX, clientY: src.clientY,
     screenX: src.screenX, screenY: src.screenY,
-    button: src.button, buttons, detail: src.detail,
-    shiftKey: forceSelect && !IS_MAC,
-    altKey: forceSelect && IS_MAC,
+    button: src.button, buttons: opts.buttons ?? 0, detail: opts.detail ?? src.detail,
+    shiftKey: opts.forceSelect ? !IS_MAC : src.shiftKey,
+    altKey: opts.forceSelect ? IS_MAC : src.altKey,
     ctrlKey: src.ctrlKey, metaKey: src.metaKey,
   }));
 }
 
+function startForcedSelection(down: MouseEvent, moveEvent: MouseEvent, xtermEl: HTMLElement) {
+  replayMouseEvent('mousedown', down, xtermEl, { forceSelect: true, buttons: 1, detail: 1 });
+  replayMouseEvent('mousemove', moveEvent, document, { buttons: 1, detail: 1 });
+}
+
 function onHostMouseDownCapture(e: MouseEvent) {
+  if (e.button === 2) { rightClickSelection = term?.getSelection() || ''; return; }
   if (!e.isTrusted || e.button !== 0) return;
   if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
   if (!term?.element || !term.element.contains(e.target as Node)) return;
@@ -1677,17 +1745,17 @@ function onHostMouseDownCapture(e: MouseEvent) {
     if (selecting || ev.buttons !== 1) return;
     if (Math.abs(ev.clientX - startX) <= 4 && Math.abs(ev.clientY - startY) <= 4) return;
     selecting = true;
-    replayMouseEvent('mousedown', down, xtermEl, true, 1);
+    startForcedSelection(down, ev, xtermEl);
   };
   const up = (ev: MouseEvent) => {
     cleanup();
     if (selecting) return;
-    replayMouseEvent('mousedown', down, xtermEl, false, 1);
-    replayMouseEvent('mouseup', ev, xtermEl, false, 0);
+    replayMouseEvent('mousedown', down, xtermEl, { buttons: 1 });
+    replayMouseEvent('mouseup', ev, xtermEl, { buttons: 0 });
   };
   if (down.detail >= 2) {
     selecting = true;
-    replayMouseEvent('mousedown', down, xtermEl, true, 1);
+    replayMouseEvent('mousedown', down, xtermEl, { forceSelect: true, buttons: 1 });
   }
   selPressCleanup = cleanup;
   window.addEventListener('mousemove', move, true);
@@ -1695,12 +1763,73 @@ function onHostMouseDownCapture(e: MouseEvent) {
   window.addEventListener('blur', cleanup);
 }
 
-async function copySel() {
-  const ok = await copyText(term?.getSelection() ?? '');
-  if (!ok) return;
+function showCopiedHint() {
   copiedSel.value = true;
   if (copySelTimer) clearTimeout(copySelTimer);
-  copySelTimer = setTimeout(() => { copiedSel.value = false; copySelTimer = null; }, 1500);
+  copySelTimer = setTimeout(() => {
+    copiedSel.value = false;
+    copySelTimer = null;
+  }, 1500);
+}
+
+async function copySelection(text: string): Promise<boolean> {
+  if (!text) return false;
+  const ok = await copyText(text);
+  if (ok) showCopiedHint();
+  return ok;
+}
+
+function clearAutoCopy() {
+  if (autoCopyTimer) {
+    clearTimeout(autoCopyTimer);
+    autoCopyTimer = null;
+  }
+}
+
+function flushAutoCopy() {
+  clearAutoCopy();
+  const text = term?.getSelection() ?? '';
+  if (!text.trim() || text === lastAutoCopiedText) return;
+  lastAutoCopiedText = text;
+  void copySelection(text).then((ok) => {
+    if (!ok && lastAutoCopiedText === text) lastAutoCopiedText = '';
+  });
+}
+
+function onTermSelectionChange() {
+  const text = term?.getSelection() ?? '';
+  if (!text.trim()) {
+    lastAutoCopiedText = '';
+    clearAutoCopy();
+    return;
+  }
+  if (text === lastAutoCopiedText) return;
+  clearAutoCopy();
+  autoCopyTimer = setTimeout(() => {
+    autoCopyTimer = null;
+    flushAutoCopy();
+  }, 160);
+}
+
+function onSelectionMouseUp() {
+  flushAutoCopy();
+}
+
+function onHostContextMenu(e: MouseEvent) {
+  e.preventDefault();
+  const text = term?.getSelection() || rightClickSelection;
+  rightClickSelection = '';
+  if (!text) return;
+  lastAutoCopiedText = text;
+  void copySelection(text);
+}
+
+async function copySel() {
+  const text = term?.getSelection() ?? '';
+  if (!text) return;
+  lastAutoCopiedText = text;
+  const ok = await copySelection(text);
+  if (!ok) lastAutoCopiedText = '';
 }
 function onTabClick(id: string) {
   const t = props.center.tabs.value.find((x) => x.id === id);
@@ -1733,6 +1862,7 @@ watch(settingsOpen, (open, was) => {
     // 关闭设置面板时确认勾选状态：勾选才联网，之后不再反复确认。
     if (!upgradeAsked.value) confirmUpgradeChoice();
     firstRunHint.value = false;
+    startupHint.value = false;
     window.dispatchEvent(new Event('df-settings-closed'));
   }
 });
@@ -1790,6 +1920,8 @@ onBeforeUnmount(() => {
   if (autoCompactTimer) { clearTimeout(autoCompactTimer); autoCompactTimer = null; }
   stopMemoryPolling();
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
+  if (autoCopyTimer) { clearTimeout(autoCopyTimer); autoCopyTimer = null; }
+  window.removeEventListener('mouseup', onSelectionMouseUp);
   if (repaintTimer) { clearTimeout(repaintTimer); repaintTimer = null; }
   if (repaintRaf) { cancelAnimationFrame(repaintRaf); repaintRaf = 0; }
   if (outputRepaintTimer) { clearTimeout(outputRepaintTimer); outputRepaintTimer = null; }
@@ -1799,6 +1931,7 @@ onBeforeUnmount(() => {
   selPressCleanup?.();
   selPressCleanup = null;
   hostEl?.removeEventListener('mousedown', onHostMouseDownCapture, true);
+  hostEl?.removeEventListener('contextmenu', onHostContextMenu);
   hostEl = null;
   selSub?.dispose();
   selSub = null;
@@ -1829,9 +1962,12 @@ onBeforeUnmount(() => {
             <span class="ni-cmd">{{ c.cmd || $t('term.default_shell') }}</span>
           </button>
         </div>
-        <div v-if="newAgentOnly && projectRoot" class="newdir">
-          <span class="newdir-label">{{ $t('term.new_agent_dir') }}</span>
-          <span class="newdir-path" :title="projectRoot">{{ middleEllipsis(projectRoot, 46) }}</span>
+        <div v-if="newSelected !== 'cmd'" class="newdir">
+          <span class="newdir-label">{{ $t('term.cwd_label') }}</span>
+          <div class="newdir-row">
+            <input v-model="newCwd" class="newdir-input" :title="newCwd" :placeholder="$t('term.cwd_label')" />
+            <button type="button" class="newdir-pick" @click="pickNewCwd">{{ $t('top.choose') }}</button>
+          </div>
         </div>
         <div class="newfoot">
           <button type="button" class="newok" @click="createNew(newSelected)">{{ $t('term.new_confirm') }}</button>
@@ -2072,9 +2208,15 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-show="isSessionView" class="term-wrap">
-      <div class="term-layer" ref="hostRef" />
-      <button class="copyfloat" :disabled="!hasSelection" :title="$t('term.copy_sel')" @mousedown.stop @click="copySel">{{ copiedSel ? $t('term.copied') : $t('term.copy_sel') }}</button>
-      <button class="refreshfloat" :title="$t('term.refresh_view')" @mousedown.stop @click="manualRefresh">↻</button>
+      <div v-if="activeCwd" class="term-cwd">
+        <span class="term-cwd-label">{{ $t('term.cwd_label') }}</span>
+        <span class="term-cwd-path" :title="activeCwd">{{ activeCwd }}</span>
+      </div>
+      <div class="term-stage">
+        <div class="term-layer" ref="hostRef" />
+        <div v-if="copiedSel" class="copytip" role="status" aria-live="polite">{{ $t('term.copied') }}</div>
+        <button class="refreshfloat" :title="$t('term.refresh_view')" @mousedown.stop @click="manualRefresh">↻</button>
+      </div>
     </div>
     <div v-show="props.center.activeKind.value === 'file'" class="file-layer">
       <FilePreview v-if="activeFile && activeFile.projectId && activeFile.path"
@@ -2287,7 +2429,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
   </div>
-  <WorkflowEditor v-if="editorOpen" :session-id="terminal.state.activeSessionId || ''" @close="editorOpen = false" @saved="loadWorkflows" />
+  <WorkflowEditor v-if="editorOpen" :session-id="terminal.state.activeSessionId || ''" :project-id="projectId" @close="editorOpen = false" @saved="loadWorkflows" />
   <UpdateCheckDialog
     :open="checkOpen"
     :current="appVersion"
@@ -2450,9 +2592,13 @@ onBeforeUnmount(() => {
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
 .newlist { display: flex; flex-direction: column; padding: 8px; gap: 4px; }
-.newdir { display: flex; align-items: center; gap: 8px; padding: 0 14px 8px; font-size: 12px; min-width: 0; }
-.newdir-label { color: var(--tx4); flex: none; }
-.newdir-path { color: var(--tx2); font-family: ui-monospace, Consolas, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.newdir { display: flex; flex-direction: column; gap: 4px; margin: 0 8px 8px; padding: 8px 10px; min-width: 0; border: 1px solid color-mix(in srgb, var(--ac) 45%, var(--bd)); border-radius: 6px; background: color-mix(in srgb, var(--ac) 10%, var(--bg2)); }
+.newdir-label { color: var(--tx3); font-size: 11px; flex: none; }
+.newdir-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.newdir-input { flex: 1 1 auto; min-width: 0; background: var(--bg4); color: var(--tx1); border: 1px solid var(--bd); border-radius: 6px; padding: 6px 8px; font-size: 13px; font-weight: 600; font-family: ui-monospace, Consolas, monospace; outline: none; }
+.newdir-input:focus { border-color: var(--ac2); }
+.newdir-pick { flex: none; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 0 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.newdir-pick:hover { border-color: var(--ac2); color: var(--ac2); }
 .newfoot { padding: 4px 12px 12px; }
 .newok { width: 100%; background: var(--ac); color: #fff; border: none; border-radius: 6px; padding: 9px 12px; font-size: 13px; cursor: pointer; }
 .newok:hover { filter: brightness(1.08); }
@@ -2483,11 +2629,13 @@ onBeforeUnmount(() => {
 .tab .x:hover { color: var(--err); }
 .new { background: none; border: none; color: var(--ac2); cursor: pointer; flex: none; margin-left: 4px; }
 .net { margin-left: auto; color: var(--warn); flex: none; }
-.term-wrap { flex: 1; min-height: 0; position: relative; display: flex; }
+.term-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.term-cwd { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--bd2); background: var(--bg2); color: var(--tx3); font-size: 12px; min-width: 0; }
+.term-cwd-label { flex: none; color: var(--tx4); }
+.term-cwd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--tx2); }
+.term-stage { flex: 1; min-height: 0; position: relative; display: flex; }
 .term-layer { flex: 1; padding: 2px 6px; overflow: hidden; min-height: 0; }
-.copyfloat { position: absolute; top: 8px; right: 46px; z-index: 3; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 8px; line-height: 18px; font-size: 11px; cursor: pointer; }
-.copyfloat:hover:not(:disabled) { border-color: var(--ac2); color: var(--ac2); }
-.copyfloat:disabled { opacity: .4; cursor: default; pointer-events: none; }
+.copytip { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 2px 10px; line-height: 18px; font-size: 11px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 20%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); color: var(--tx1); pointer-events: none; }
 .refreshfloat { position: absolute; top: 8px; right: 14px; z-index: 3; width: 24px; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 0; line-height: 18px; font-size: 13px; text-align: center; cursor: pointer; }
 .refreshfloat:hover { border-color: var(--ac2); color: var(--ac2); }
 .file-layer { flex: 1; min-height: 0; overflow: hidden; }

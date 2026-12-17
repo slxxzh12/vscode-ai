@@ -3,6 +3,9 @@ import { buildMarkerCmd } from './pty-runner.js';
 import { appendBuffer, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './workflow-marker.js';
 import { expandGroupSteps, expandAllSteps } from '@devflow/shared/workflow-group';
 import { GroupRun } from './workflow-group-run.js';
+import { t } from './i18n.js';
+
+export const DEFAULT_HEARTBEAT_MS = 2 * 60 * 1000;
 
 const runId = () => 'run_' + crypto.randomBytes(4).toString('hex');
 
@@ -113,11 +116,13 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, doneMarker = null, logger = console }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, logger = console }) {
     this.sm = sessionManager;
     this.workflows = workflows;
     this.getWorkflows = getWorkflows;
     this.stepTimeoutMs = stepTimeoutMs;
+    this.heartbeatMs = heartbeatMs;
+    this.heartbeatText = () => t('workflow.heartbeat');
     // 完成指令里不能出现连续的 token 本身：TUI 会把输入回显到输出流，明文 token 会被自己的回显误命中而抢跑。
     // 因此把 token 拆成三段、用分隔符隔开表述，只有 Agent 真正回答时才出现连续 token（见 _token 的拼法）。
     this.doneMarker = doneMarker || ((token, info = {}) => {
