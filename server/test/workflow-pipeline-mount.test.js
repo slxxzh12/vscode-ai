@@ -220,6 +220,125 @@ test('POST run：未完成方案已有上次 sessionId 时直接续接会话并�
   assert.ok(captured.stateFile.endsWith('workflow-state.json'));
 });
 
+function initScheduler(dir, opts = {}) {
+  const state = { tasks: new Map(), enqueued: [], jobs: new Map() };
+  return {
+    state,
+    scheduler: {
+      store: {
+        getTask: (id) => state.tasks.get(id) || null,
+        ensureTask: (id, input) => { state.tasks.set(id, { ...input, id }); return { created: true }; },
+        updateTask: (id, patch) => { state.tasks.set(id, { ...(state.tasks.get(id) || { id }), ...patch }); },
+        logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+        runDirFor: (id, runId) => path.join(dir, 'tasks', id, runId),
+      },
+      queue: {
+        topic: 'scheduler.jobs', partitionCount: async () => 16,
+        enqueueTask: opts.enqueueTask || (async (task, o) => { state.enqueued.push({ task, opts: o }); return { job: { jobId: 'j_init1' } }; }),
+        listJobs: opts.listJobs || (async () => []),
+        getJob: opts.getJob || (async () => null),
+      },
+      engine: { refreshAll() {}, manualRun: async () => {} },
+    },
+  };
+}
+const EMPTY_REGISTRY = {
+  read: () => ({ activeId: 'repo_a', pipelines: [] }),
+  active: () => ({}), get: () => null,
+  configStore: () => ({ read: () => ({}), write: (c) => c }),
+  add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+};
+
+test('POST /api/pipeline/init 入队 init 任务；非法 base 返回 400', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler, state } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', { base }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.jobId, 'j_init1');
+  assert.equal(res.body.taskId, state.enqueued[0].task.id);
+  assert.equal(res.body.deduped, false);
+  assert.equal(state.enqueued.length, 1);
+  const task = state.enqueued[0].task;
+  assert.equal(task.type, 'init');
+  assert.equal(task.init.base, path.resolve(base));
+  assert.ok(task.uniqueKey.startsWith('init:'));
+  assert.equal(state.tasks.size, 1);
+
+  const bad1 = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', {}), bad1);
+  assert.equal(bad1.code, 400);
+  assert.equal(bad1.body.error, 'bad-base');
+  const bad2 = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', { base: path.join(dir, 'missing') }), bad2);
+  assert.equal(bad2.code, 400);
+});
+
+test('POST /api/pipeline/init 同 base 活跃作业去重；GET status 返回阶段并支持按 base 查询', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init2-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const job = { jobId: 'j_active', taskId: 'wpi_x', status: 3, result: JSON.stringify({ phases: [{ id: 'readme', status: 'done' }] }) };
+  const { scheduler } = initScheduler(dir, {
+    enqueueTask: async () => ({ error: 'unique-conflict' }),
+    listJobs: async () => [{ jobId: 'j_active', status: 3, createTime: 10 }],
+    getJob: async (id) => (id === 'j_active' ? job : null),
+  });
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', { base }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.deduped, true);
+  assert.equal(res.body.jobId, 'j_active');
+  assert.ok(res.body.taskId);
+
+  const st = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status?jobId=j_active'), st);
+  assert.equal(st.code, 200);
+  assert.equal(st.body.jobId, 'j_active');
+  assert.equal(st.body.taskId, 'wpi_x');
+  assert.equal(st.body.status, 3);
+  assert.deepEqual(st.body.result.phases.map((p) => p.id), ['readme']);
+
+  const byBase = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status?base=' + encodeURIComponent(base)), byBase);
+  assert.equal(byBase.code, 200);
+  assert.equal(byBase.body.jobId, 'j_active');
+
+  const noArgs = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status'), noArgs);
+  assert.equal(noArgs.code, 400);
+  const badId = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status?jobId=bad'), badId);
+  assert.equal(badId.code, 400);
+  const notFound = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status?jobId=j_nope'), notFound);
+  assert.equal(notFound.code, 404);
+});
+
+test('GET /api/pipeline/init/status 运行中读取 init-progress.json', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init3-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const runDir = path.join(dir, 'tasks', 'wpi_x', 'j_run');
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'init-progress.json'), JSON.stringify({
+    base, phases: [{ id: 'readme', status: 'done' }, { id: 'clone', status: 'pending' }],
+  }), 'utf8');
+  const { scheduler } = initScheduler(dir, {
+    getJob: async (id) => (id === 'j_run' ? { jobId: 'j_run', taskId: 'wpi_x', status: 3, result: null } : null),
+  });
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/status?jobId=j_run'), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.result.phases[0].status, 'done');
+});
+
 test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp2-'));
   const workflowsDir = path.join(dir, 'workflows_timer');

@@ -93,6 +93,19 @@ test('normalizeRule：静态目录规则不等上游，强制前缀路径且目�
   assert.equal(root.pathPrefix, '');
 });
 
+test('normalizeRule：默认静态目录保存空 staticDir 与 defaultStatic 标记', () => {
+  const r = normalizeRule({ name: 'static', mode: 'path', staticDir: '', defaultStatic: true, sitePrefix: '/void', enabled: true });
+  assert.equal(r.staticDir, '');
+  assert.equal(r.defaultStatic, true);
+  assert.equal(r.mode, 'path');
+  assert.equal(r.sitePrefix, '/void');
+  assert.equal(r.pathPrefix, '/void');
+  assert.equal(r.listenPort, 0);
+  assert.equal(r.target.host, '');
+  assert.equal(r.enabled, true);
+  assert.throws(() => normalizeRule({ name: 'x', mode: 'path', staticDir: '', defaultStatic: false, sitePrefix: '/void', enabled: true }), (e) => e.code === 'bad-request');
+});
+
 test('normalizeRule：静态网站前缀归一化，留空挂根路径，非静态规则忽略', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-prefix-'));
   const base = { name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18082, staticDir: dir, enabled: true, sitePrefix: '/site' };

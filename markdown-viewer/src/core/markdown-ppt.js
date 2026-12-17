@@ -187,12 +187,21 @@ export function createPptPresenter(options) {
     if (exportBtn) exportBtn.disabled = busy || !size;
   }
 
-  // 封面页 / 内容页给正文容器加类，交给 CSS 切换铺满封面或科幻内容版式。
+  // 封面页 / 内容页给正文容器与根节点加类，交给 CSS 切换铺满封面或内容版式。
   function applySlideKind() {
     const kind = typeof opts.slideKind === 'function' ? opts.slideKind(index) : 'content';
     const isCover = kind === 'cover';
     body.classList.toggle('df-ppt-body--cover', isCover);
     body.classList.toggle('df-ppt-body--content', !isCover);
+    root.classList.toggle('is-cover', isCover);
+    root.classList.toggle('is-content', !isCover);
+  }
+
+  function clearSlideKind() {
+    body.classList.remove('df-ppt-body--cover');
+    body.classList.remove('df-ppt-body--content');
+    root.classList.remove('is-cover');
+    root.classList.remove('is-content');
   }
 
   async function render() {
@@ -206,8 +215,7 @@ export function createPptPresenter(options) {
       release();
       body.innerHTML = '';
       delete body.dataset.dfPending;
-      body.classList.remove('df-ppt-body--cover');
-      body.classList.remove('df-ppt-body--content');
+      clearSlideKind();
       return;
     }
     applySlideKind();
@@ -345,8 +353,7 @@ export function createPptPresenter(options) {
     release();
     body.innerHTML = '';
     delete body.dataset.dfPending;
-    body.classList.remove('df-ppt-body--cover');
-    body.classList.remove('df-ppt-body--content');
+    clearSlideKind();
     root.hidden = true;
     doc.documentElement.style.overflow = prevOverflow;
     if (opts.onClose) opts.onClose(restore !== false);

@@ -75,11 +75,13 @@ export function parseDevflowConfig(xml) {
         const resume = decode(attr(m[1], 'resume'));
         const statsCmd = decode(attr(m[1], 'statsCmd'));
         const skillsDir = decode(attr(m[1], 'skillsDir'));
+        const runArgs = decode(attr(m[1], 'runArgs'));
         if (resumeCmd) agent.resumeCmd = resumeCmd;
         if (resumeDiscover) agent.resumeDiscover = resumeDiscover;
         if (resume) agent.resume = resume;
         if (statsCmd) agent.statsCmd = statsCmd;
         if (skillsDir) agent.skillsDir = skillsDir;
+        if (runArgs) agent.runArgs = runArgs;
         found.push(agent);
       }
     }
@@ -105,6 +107,7 @@ function agentTag(a) {
   if (a.resume) attrs.push(`resume="${escXml(a.resume)}"`);
   if (a.statsCmd) attrs.push(`statsCmd="${escXml(a.statsCmd)}"`);
   if (a.skillsDir) attrs.push(`skillsDir="${escXml(a.skillsDir)}"`);
+  if (a.runArgs) attrs.push(`runArgs="${escXml(a.runArgs)}"`);
   return `<agent ${attrs.join(' ')} />`;
 }
 

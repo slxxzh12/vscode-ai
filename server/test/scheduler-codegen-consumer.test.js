@@ -29,3 +29,50 @@ test('codegen 分支调用 runCodegen 并据 ok 置状态', async () => {
   assert.equal(called, true);
   assert.equal(queue._last.status, S.SUCCESS);
 });
+
+test('init 分支调用 runInit 并据 ok 置状态', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-init-'));
+  const store = new SchedulerStore({ dir: path.join(dir, 'sched'), logger: { warn() {}, error() {} } });
+  const job = { jobId: 'j_2', maxRunMilliSecond: 60000, trigger: 'manual' };
+  const task = { id: 'wpi_x', name: 'init', type: 'init', init: { base: dir }, runCwd: dir, uniqueKey: null };
+  const queue = {
+    parseParam: async () => ({ task, trigger: 'manual' }),
+    getJob: async () => ({ status: S.RUNNING }),
+    complete: async (_id, patch) => { queue._last = patch; },
+    applyCallback: async () => ({}),
+  };
+  let captured = null;
+  const consumer = createConsumer({
+    queue, store,
+    runner: { run: async () => ({ exitCode: 0 }), stop() {} },
+    worker: { hostport: '127.0.0.1:1', id: 'w' }, logger: { warn() {}, error() {} },
+    runInit: async (args) => { captured = args; return { ok: true, result: { base: dir, phases: [{ id: 'readme', status: 'done' }] } }; },
+  });
+  await consumer.execute(job);
+  assert.ok(captured, '应调用 runInit');
+  assert.equal(captured.ctx.outputDir.startsWith(store.dir), true);
+  assert.equal(queue._last.status, S.SUCCESS);
+  assert.equal(queue._last.result.phases[0].id, 'readme');
+});
+
+test('init 分支 runInit 失败置 FAILED', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-init-f-'));
+  const store = new SchedulerStore({ dir: path.join(dir, 'sched'), logger: { warn() {}, error() {} } });
+  const job = { jobId: 'j_3', maxRunMilliSecond: 60000, trigger: 'manual' };
+  const task = { id: 'wpi_x', name: 'init', type: 'init', init: { base: dir }, runCwd: dir, uniqueKey: null };
+  const queue = {
+    parseParam: async () => ({ task, trigger: 'manual' }),
+    getJob: async () => ({ status: S.RUNNING }),
+    complete: async (_id, patch) => { queue._last = patch; },
+    applyCallback: async () => ({}),
+  };
+  const consumer = createConsumer({
+    queue, store,
+    runner: { run: async () => ({ exitCode: 0 }), stop() {} },
+    worker: { hostport: '127.0.0.1:1', id: 'w' }, logger: { warn() {}, error() {} },
+    runInit: async () => ({ ok: false, error: 'generate: boom', result: { phases: [] } }),
+  });
+  await consumer.execute(job);
+  assert.equal(queue._last.status, S.FAILED);
+  assert.equal(queue._last.result.error, 'generate: boom');
+});

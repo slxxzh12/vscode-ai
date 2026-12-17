@@ -1,0 +1,217 @@
+openapi: 3.0.3
+info:
+  title: DevFlow 代码仓智能初始化接口
+  version: 1.0.0
+  description: 提交「agent 读取 README → clone/pull 全部代码仓 → 创建文档目录与规范（不写 demo）→ 初始化工作流分步生成知识库与 .opencode 配置」初始化作业，并查询作业阶段状态。
+paths:
+  /api/pipeline/init:
+    post:
+      summary: 提交代码仓智能初始化作业
+      description: 按 base 目录提交一个 type=init 的调度作业；同一 base 已有活跃作业时去重复用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitRequest'
+      responses:
+        '200':
+          description: 已入队或去重复用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InitResponse'
+        '400':
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 服务端内部错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/pipeline/init/status:
+    get:
+      summary: 查询初始化作业状态
+      parameters:
+        - name: jobId
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^j_[A-Za-z0-9]+$'
+          description: 初始化作业 ID；与 base 至少提供一个
+        - name: base
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 文档仓根目录；提供 base 时返回该 base 最近一次初始化作业
+      responses:
+        '200':
+          description: 作业状态与阶段结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InitStatus'
+        '400':
+          description: 参数非法（缺少参数或 jobId 格式错误）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 作业不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    InitRequest:
+      type: object
+      required: [base]
+      properties:
+        base:
+          type: string
+          description: 文档仓根目录的本地绝对路径（可由前端从目录选择器取得）
+    InitResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          example: true
+        jobId:
+          type: string
+          example: j_1a2b3c4d5e6f7a8b
+        taskId:
+          type: string
+          nullable: true
+          description: 初始化任务模板 ID（wpi_...），用于界面跳转任务队列
+        deduped:
+          type: boolean
+          description: true 表示命中同一 base 的活跃作业，未新建作业
+    InitStatus:
+      type: object
+      properties:
+        jobId:
+          type: string
+        taskId:
+          type: string
+          nullable: true
+        status:
+          type: integer
+          description: 调度作业状态：0排队 1成功 2失败 3调度中 4待审
+        result:
+          type: object
+          properties:
+            ok:
+              type: boolean
+            base:
+              type: string
+            agentSessionId:
+              type: string
+              description: 生成阶段 agent 会话 ID（用于任务队列打开会话）
+            agentId:
+              type: string
+              description: 生成阶段使用的 agent 标识
+            phases:
+              type: array
+              items:
+                $ref: '#/components/schemas/InitPhase'
+            warnings:
+              type: array
+              items:
+                type: string
+            errors:
+              type: array
+              items:
+                type: string
+    InitPhase:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+          enum: [readme, clone, init, generate]
+        status:
+          type: string
+          enum: [done, fallback, skipped, failed]
+        source:
+          type: string
+          enum: [agent, regex, none]
+          description: 仅 readme 阶段使用
+        reason:
+          type: string
+          nullable: true
+          enum: [no-readme, no-url, bad-url, no-code, 'some-repos-failed', origin-mismatch, target-occupied, null]
+        error:
+          type: string
+          nullable: true
+        urls:
+          type: array
+          items:
+            type: string
+          description: 仅 readme 阶段使用
+        codeDir:
+          type: string
+          description: 仅 clone 阶段使用
+        repos:
+          type: array
+          description: 仅 clone 阶段使用
+          items:
+            $ref: '#/components/schemas/RepoResult'
+        createdDirs:
+          type: integer
+        created:
+          type: integer
+          description: 兼容保留字段；不再生成样例，恒为 0
+        skipped:
+          type: integer
+          description: 兼容保留字段；不再生成样例，恒为 0
+        sessionId:
+          type: string
+          description: 仅 generate 阶段使用；工作流生成阶段 agent 会话 ID
+        agents:
+          type: object
+        rules:
+          type: object
+          properties:
+            copied:
+              type: integer
+            skipped:
+              type: integer
+    RepoResult:
+      type: object
+      properties:
+        url:
+          type: string
+          nullable: true
+        name:
+          type: string
+        path:
+          type: string
+        action:
+          type: string
+          enum: [cloned, pulled, exists, skipped, failed]
+        reason:
+          type: string
+          nullable: true
+          enum: [origin-mismatch, target-occupied, null]
+        originMismatch:
+          type: boolean
+        error:
+          type: string
+          nullable: true
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: bad-base
+        message:
+          type: string
+          nullable: true

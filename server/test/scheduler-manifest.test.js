@@ -91,6 +91,21 @@ test('fromManifest 校验 format/version', () => {
   assert.throws(() => fromManifest(null, dir), (e) => e.code === 'bad-manifest');
 });
 
+test('toManifest init 保留 init.base 并从 manifest 还原', () => {
+  const dir = tmpDir();
+  const task = {
+    id: 't_init', name: 'init', enabled: true, type: 'init', cwd: dir,
+    init: { base: path.join(dir, 'docs-repo') },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  };
+  const m = toManifest(task, dir);
+  assert.equal(m.type, 'init');
+  assert.deepEqual(m.init, { base: path.join(dir, 'docs-repo') });
+  const back = fromManifest(m, dir);
+  assert.equal(back.type, 'init');
+  assert.deepEqual(back.init, { base: path.join(dir, 'docs-repo') });
+});
+
 test('scanManifests 递归查找并跳过忽略目录', () => {
   const root = tmpDir();
   fs.mkdirSync(path.join(root, 'a', 'b'), { recursive: true });

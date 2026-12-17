@@ -10,6 +10,20 @@ export interface DocDefaultsResult {
   error?: string;
 }
 
+// 用户误选文档目录本身（.../docs、.../document 等）时，自动提升到其上一级作为文档仓根目录。
+export function normalizeDocRoot(input: string): string {
+  const s = String(input || '').trim();
+  if (!s) return '';
+  const trimmed = s.replace(/[\\/]+$/, '');
+  if (!trimmed) return s;
+  const m = trimmed.match(/^(.*[\\/])(?:docs?|documents?)$/i);
+  if (!m) return trimmed;
+  const parent = m[1].replace(/[\\/]+$/, '');
+  if (!parent) return m[1];
+  if (/^[A-Za-z]:$/.test(parent)) return parent + (trimmed.includes('\\') ? '\\' : '/');
+  return parent;
+}
+
 export function joinRoot(root: string, rel: string): string {
   const base = String(root || '').replace(/[\\/]+$/, '');
   const sep = base.includes('\\') ? '\\' : '/';

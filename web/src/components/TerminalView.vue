@@ -51,6 +51,7 @@ import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
 import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
+import { oscColorReply, termTheme } from '../terminalTheme';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
@@ -100,6 +101,7 @@ let selPressCleanup: (() => void) | null = null;
 let rightClickSelection = '';
 let selOverlayEl: HTMLDivElement | null = null;
 let selOverlaySubs: { dispose(): void }[] = [];
+let oscSubs: { dispose(): void }[] = [];
 
 const activeFile = computed(() => (props.center.active.value?.kind === 'file' ? props.center.active.value : null));
 const activeTool = computed(() => (props.center.active.value?.kind === 'tool' ? props.center.active.value : null));
@@ -1496,11 +1498,20 @@ function init() {
   term = new Terminal({
     cursorBlink: true, fontSize: 13, fontFamily: 'Consolas, "Courier New", monospace',
     macOptionClickForcesSelection: true,
-    theme: termTheme(isDark.value),
+    // 终端固定深色：CLI/TUI 基本以深色终端为前提，避免浅色界面下出现黑白背景混杂
+    theme: termTheme(true),
   });
   fit = new FitAddon();
   term.loadAddon(fit);
   term.open(hostRef.value);
+  for (const code of [10, 11, 12]) {
+    oscSubs.push(term.parser.registerOscHandler(code, (data: string) => {
+      const reply = oscColorReply(code, data, true);
+      if (!reply) return false;
+      props.terminal.input(reply);
+      return true;
+    }));
+  }
   hostEl = hostRef.value;
   hostEl.addEventListener('mousedown', onHostMouseDownCapture, true);
   hostEl.addEventListener('contextmenu', onHostContextMenu);
@@ -1695,16 +1706,6 @@ function onRefreshKey(e: KeyboardEvent) {
 }
 // 选区高亮改为自绘（按左右分栏逐行截断），原生选区背景设透明避免整行横跨到右侧提示栏。
 const SELECTION_COLOR_DARK = '#2f6feb66';
-const SELECTION_COLOR_LIGHT = '#93c5fd99';
-function termTheme(dark: boolean) {
-  const base = dark
-    ? { background: '#0e1116', foreground: '#d5dae1', cursor: '#6aa2ff', selectionBackground: '#00000000' }
-    : { background: '#ffffff', foreground: '#1f2937', cursor: '#2563eb', selectionBackground: '#00000000' };
-  // 浅色（白天）背景：把 PowerShell 命令行高亮的黄改为黑色；深色保持原黄色
-  if (dark) return base;
-  return { ...base, yellow: '#111111', brightYellow: '#000000' };
-}
-watch(isDark, (d) => { if (term) { term.options.theme = termTheme(d); requestAnimationFrame(() => { onResize(); updateSelectionOverlay(); }); } });
 
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 
@@ -1844,7 +1845,7 @@ function updateSelectionOverlay() {
   const gutter = detectPaneGutterForScreen();
   const spans = selectionRowSpans(pos, gutter, cols);
   const viewportY = term.buffer.active.viewportY;
-  const color = isDark.value ? SELECTION_COLOR_DARK : SELECTION_COLOR_LIGHT;
+  const color = SELECTION_COLOR_DARK;
   const frag = document.createDocumentFragment();
   for (const span of spans) {
     const row = span.row - viewportY;
@@ -2057,6 +2058,8 @@ onBeforeUnmount(() => {
   selSub = null;
   for (const s of selOverlaySubs) s.dispose();
   selOverlaySubs = [];
+  for (const s of oscSubs) s.dispose();
+  oscSubs = [];
   selOverlayEl?.remove();
   selOverlayEl = null;
   dataSub?.dispose();
@@ -2748,7 +2751,7 @@ onBeforeUnmount(() => {
 .term-cwd { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--bd2); background: var(--bg2); color: var(--tx3); font-size: 12px; min-width: 0; }
 .term-cwd-label { flex: none; color: var(--tx4); }
 .term-cwd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--tx2); }
-.term-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.term-stage { flex: 1; min-height: 0; position: relative; display: flex; background: #0e1116; }
 .term-layer { flex: 1; padding: 2px 6px; overflow: hidden; min-height: 0; }
 .copytip { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 2px 10px; line-height: 18px; font-size: 11px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 20%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); color: var(--tx1); pointer-events: none; }
 .refreshfloat { position: absolute; top: 8px; right: 14px; z-index: 3; width: 24px; background: color-mix(in srgb, var(--bg4) 85%, transparent); border: 1px solid var(--bd); color: var(--tx3); border-radius: 6px; padding: 2px 0; line-height: 18px; font-size: 13px; text-align: center; cursor: pointer; }

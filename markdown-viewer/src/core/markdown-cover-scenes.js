@@ -9,6 +9,10 @@ const PALETTES = {
   'sci-fi-red-hud': { kind: 'hud', accent: '#ff4d4d', accent2: '#ff6a3d', deep: '#140306' },
   'sci-fi-red-orbit': { kind: 'orbit', accent: '#ff4f5e', accent2: '#ff8a5c', deep: '#120206' },
   'sci-fi-red-circuit': { kind: 'circuit', accent: '#ff3b30', accent2: '#ff7a45', deep: '#120404' },
+  'astro-mars': { kind: 'mars', accent: '#ff7a45', accent2: '#ffb36b', deep: '#140604' },
+  'astro-saturn': { kind: 'saturn', accent: '#f0c674', accent2: '#c9a7ff', deep: '#080611' },
+  'astro-moon': { kind: 'moon', accent: '#cfd8e8', accent2: '#8fa6c8', deep: '#060911' },
+  'astro-comet': { kind: 'comet', accent: '#7ff0ff', accent2: '#c9a7ff', deep: '#030812' },
 };
 
 function hashSeed(text) {
@@ -261,9 +265,139 @@ function circuitScene(rng, palette) {
   return out.join('');
 }
 
+function marsScene(rng, palette) {
+  const a = palette.accent;
+  const a2 = palette.accent2;
+  const out = [svgOpen('mars')];
+  out.push(
+    `<defs><radialGradient id="df-cover-mars-body" cx="32%" cy="28%" r="80%">`
+    + `<stop offset="0" stop-color="${a2}" stop-opacity="0.95"/>`
+    + `<stop offset="0.48" stop-color="${a}" stop-opacity="0.8"/>`
+    + `<stop offset="1" stop-color="${palette.deep}" stop-opacity="0.98"/>`
+    + '</radialGradient>'
+    + `<linearGradient id="df-cover-mars-haze" x1="0" y1="0" x2="1" y2="0">`
+    + `<stop offset="0" stop-color="${a}" stop-opacity="0"/>`
+    + `<stop offset="0.5" stop-color="${a}" stop-opacity="0.18"/>`
+    + `<stop offset="1" stop-color="${a2}" stop-opacity="0"/>`
+    + '</linearGradient></defs>',
+  );
+  out.push(stars(rng, 110, a2, 0.2));
+  out.push(`<circle cx="1270" cy="600" r="360" fill="url(#df-cover-mars-body)"/>`);
+  out.push(`<circle cx="1270" cy="600" r="360" fill="none" stroke="${a}" stroke-width="2" opacity="0.55"/>`);
+  const craters = [
+    [1130, 440, 56], [1400, 500, 42], [1260, 720, 64], [1030, 690, 36],
+    [1480, 720, 28], [1180, 820, 30], [1360, 330, 24], [1530, 590, 20],
+  ];
+  out.push('<g fill="none" stroke="' + a2 + '" opacity="0.32">');
+  for (const [cx, cy, r] of craters) {
+    out.push(`<circle cx="${cx}" cy="${cy}" r="${r}" stroke-width="2"/>`);
+    out.push(`<ellipse cx="${cx + r * 0.08}" cy="${cy + r * 0.06}" rx="${r * 0.82}" ry="${r * 0.6}" stroke-width="1" opacity="0.6"/>`);
+  }
+  out.push('</g>');
+  out.push(`<ellipse cx="1270" cy="600" rx="430" ry="120" fill="none" stroke="${a}" stroke-width="2" opacity="0.35" transform="rotate(-16 1270 600)"/>`);
+  out.push(`<path d="M0 720 C360 620 700 680 1000 560" fill="none" stroke="${a2}" stroke-width="2" opacity="0.28"/>`);
+  out.push(`<path d="M760 0 H1600 V900 H1320 L900 300 Z" fill="url(#df-cover-mars-haze)" opacity="0.6"/>`);
+  out.push(cornerBrackets(a, 34, 92));
+  out.push('</svg>');
+  return out.join('');
+}
+
+function saturnScene(rng, palette) {
+  const a = palette.accent;
+  const a2 = palette.accent2;
+  const out = [svgOpen('saturn')];
+  out.push(
+    `<defs><radialGradient id="df-cover-saturn-body" cx="34%" cy="30%" r="78%">`
+    + `<stop offset="0" stop-color="${a2}" stop-opacity="0.92"/>`
+    + `<stop offset="0.5" stop-color="${a}" stop-opacity="0.78"/>`
+    + `<stop offset="1" stop-color="${palette.deep}" stop-opacity="0.98"/>`
+    + '</radialGradient></defs>',
+  );
+  out.push(stars(rng, 120, a, 0.22));
+  out.push(`<g transform="rotate(-18 1240 560)">`);
+  out.push(`<ellipse cx="1240" cy="560" rx="520" ry="128" fill="none" stroke="${a}" stroke-width="22" opacity="0.24"/>`);
+  out.push(`<ellipse cx="1240" cy="560" rx="590" ry="148" fill="none" stroke="${a2}" stroke-width="6" opacity="0.42"/>`);
+  out.push(`<circle cx="1240" cy="560" r="260" fill="url(#df-cover-saturn-body)"/>`);
+  out.push(`<circle cx="1240" cy="560" r="260" fill="none" stroke="${a}" stroke-width="2" opacity="0.6"/>`);
+  out.push(`<path d="M1010 520 C1120 480 1360 480 1470 520" fill="none" stroke="${a2}" stroke-width="10" opacity="0.2"/>`);
+  out.push(`<path d="M1000 600 C1130 640 1350 640 1480 600" fill="none" stroke="${a}" stroke-width="8" opacity="0.18"/>`);
+  out.push(`<path d="M600 560 A640 165 0 0 1 1400 530" fill="none" stroke="${a}" stroke-width="8" opacity="0.55"/>`);
+  out.push(`</g>`);
+  out.push(`<circle cx="1010" cy="820" r="42" fill="${a2}" opacity="0.35"/>`);
+  out.push(`<circle cx="1010" cy="820" r="70" fill="none" stroke="${a2}" stroke-width="1.5" opacity="0.3" stroke-dasharray="4 10"/>`);
+  out.push(cornerBrackets(a, 34, 92));
+  out.push('</svg>');
+  return out.join('');
+}
+
+function moonScene(rng, palette) {
+  const a = palette.accent;
+  const a2 = palette.accent2;
+  const out = [svgOpen('moon')];
+  out.push(
+    `<defs><radialGradient id="df-cover-moon-body" cx="34%" cy="28%" r="78%">`
+    + `<stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>`
+    + `<stop offset="0.45" stop-color="${a}" stop-opacity="0.72"/>`
+    + `<stop offset="1" stop-color="${palette.deep}" stop-opacity="0.98"/>`
+    + '</radialGradient></defs>',
+  );
+  out.push(stars(rng, 90, a, 0.24));
+  out.push(`<circle cx="1280" cy="520" r="330" fill="url(#df-cover-moon-body)"/>`);
+  out.push(`<circle cx="1280" cy="520" r="330" fill="none" stroke="${a}" stroke-width="2" opacity="0.45"/>`);
+  const craters = [
+    [1160, 380, 54], [1400, 430, 38], [1280, 650, 70], [1080, 600, 32],
+    [1460, 640, 44], [1220, 760, 26], [1370, 300, 22], [1500, 520, 18],
+  ];
+  out.push('<g fill="none" stroke="' + a2 + '" opacity="0.35">');
+  for (const [cx, cy, r] of craters) {
+    out.push(`<circle cx="${cx}" cy="${cy}" r="${r}" stroke-width="2"/>`);
+    out.push(`<path d="M${cx - r * 0.6} ${cy} Q${cx} ${cy - r * 0.45} ${cx + r * 0.6} ${cy}" fill="none" stroke-width="1.2" opacity="0.55"/>`);
+  }
+  out.push('</g>');
+  out.push(`<ellipse cx="1280" cy="520" rx="520" ry="160" fill="none" stroke="${a2}" stroke-width="1.5" opacity="0.26" transform="rotate(-14 1280 520)"/>`);
+  out.push(`<circle cx="1790" cy="610" r="16" fill="${a}" opacity="0.8"/>`);
+  out.push(`<circle cx="1790" cy="610" r="46" fill="none" stroke="${a}" stroke-width="1.2" opacity="0.35"/>`);
+  out.push(cornerBrackets(a, 34, 92));
+  out.push('</svg>');
+  return out.join('');
+}
+
+function cometScene(rng, palette) {
+  const a = palette.accent;
+  const a2 = palette.accent2;
+  const out = [svgOpen('comet')];
+  out.push(
+    `<defs><linearGradient id="df-cover-comet-tail" x1="1" y1="0" x2="0" y2="1">`
+    + `<stop offset="0" stop-color="${a}" stop-opacity="0.85"/>`
+    + `<stop offset="0.45" stop-color="${a2}" stop-opacity="0.4"/>`
+    + `<stop offset="1" stop-color="${a2}" stop-opacity="0"/>`
+    + '</linearGradient>'
+    + `<radialGradient id="df-cover-comet-head" cx="50%" cy="50%" r="50%">`
+    + `<stop offset="0" stop-color="#ffffff" stop-opacity="0.98"/>`
+    + `<stop offset="0.4" stop-color="${a}" stop-opacity="0.85"/>`
+    + `<stop offset="1" stop-color="${a}" stop-opacity="0"/>`
+    + '</radialGradient></defs>',
+  );
+  out.push(stars(rng, 130, a, 0.24));
+  out.push(`<path d="M1320 320 C1120 430 820 620 320 830 C760 500 1060 350 1320 320 Z" fill="url(#df-cover-comet-tail)" opacity="0.72"/>`);
+  out.push(`<path d="M1320 320 C1160 480 900 680 520 850 C900 580 1150 420 1320 320 Z" fill="url(#df-cover-comet-tail)" opacity="0.48"/>`);
+  out.push(`<path d="M1320 320 C1180 380 980 500 700 650" fill="none" stroke="${a}" stroke-width="3" opacity="0.55"/>`);
+  out.push(`<path d="M1320 320 C1100 460 850 610 560 760" fill="none" stroke="${a2}" stroke-width="2" opacity="0.4" stroke-dasharray="8 14"/>`);
+  out.push(`<circle cx="1330" cy="315" r="74" fill="url(#df-cover-comet-head)"/>`);
+  out.push(`<circle cx="1330" cy="315" r="26" fill="#ffffff" opacity="0.85"/>`);
+  out.push(`<circle cx="1330" cy="315" r="120" fill="none" stroke="${a}" stroke-width="1.5" opacity="0.3" stroke-dasharray="3 12"/>`);
+  const rocks = [[1450, 620, 5], [1080, 430, 4], [900, 250, 3], [1510, 180, 4], [760, 720, 3]];
+  out.push('<g fill="' + a2 + '">');
+  for (const [x, y, r] of rocks) out.push(`<circle cx="${x}" cy="${y}" r="${r}" opacity="0.6"/>`);
+  out.push('</g>');
+  out.push(cornerBrackets(a, 34, 92));
+  out.push('</svg>');
+  return out.join('');
+}
+
 /**
  * 生成封面场景内联 SVG。
- * @param {string} preset 预设名（蓝/红各 hud / orbit / circuit 共 6 套）
+ * @param {string} preset 预设名（科幻 6 套 + 天文 4 套）
  * @returns {string} SVG 字符串；未知预设或图片背景返回空字符串
  */
 export function buildCoverScene(preset) {
@@ -273,5 +407,9 @@ export function buildCoverScene(preset) {
   const rng = makeRng(hashSeed(key));
   if (palette.kind === 'hud') return hudScene(rng, palette);
   if (palette.kind === 'orbit') return orbitScene(rng, palette);
-  return circuitScene(rng, palette);
+  if (palette.kind === 'circuit') return circuitScene(rng, palette);
+  if (palette.kind === 'mars') return marsScene(rng, palette);
+  if (palette.kind === 'saturn') return saturnScene(rng, palette);
+  if (palette.kind === 'moon') return moonScene(rng, palette);
+  return cometScene(rng, palette);
 }

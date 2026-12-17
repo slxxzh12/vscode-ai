@@ -180,4 +180,28 @@ describe('JobsView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('ses_failed', 'developer');
     expect(w.find('.job-drawer').exists()).toBe(false);
   }, 15000);
+
+  it('文档仓初始化作业记录会话后可点击标题跳转到 agent 会话', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_init', status: 1, partitionId: 0, createTime: 60, lastUpdateTime: 60,
+          methodName: 'init',
+          result: JSON.stringify({ ok: true, agentSessionId: 'ses_init', agentId: 'nga' }),
+          paramStr: '{"task":{"name":"代码仓智能初始化","type":"init"}}',
+        }], summary: { queued: 0, running: 0, pending: 0, success: 1, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const link = w.find('.task-title-link');
+    expect(link.exists()).toBe(true);
+    await link.trigger('click');
+    await flushPromises();
+    expect(onOpenSession).toHaveBeenCalledWith('ses_init', 'nga');
+    expect(w.find('.job-drawer').exists()).toBe(false);
+  }, 15000);
 });

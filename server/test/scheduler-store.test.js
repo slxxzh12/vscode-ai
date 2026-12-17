@@ -23,6 +23,30 @@ test('validateTask 校验各字段', () => {
   assert.ok(validateTask({ name: 'docs', type: 'docs', schedule: { mode: 'interval', interval: { every: 1, unit: 'minute' } } }).ok);
   assert.ok(validateTask(shellTask({ language: 'zh-CN' })).ok);
   assert.equal(validateTask(shellTask({ language: 'fr' })).error, 'language invalid');
+  const initSchedule = { mode: 'interval', interval: { every: 365, unit: 'day' } };
+  assert.ok(validateTask({ name: 'init', type: 'init', init: { base: tmpDir() }, schedule: initSchedule }).ok);
+  assert.equal(validateTask({ name: 'init', type: 'init', init: {}, schedule: initSchedule }).error, 'init.base required');
+});
+
+test('init 任务可落库并写入/读取 manifest，重启后仍保留', () => {
+  const dir = tmpDir();
+  const base = tmpDir();
+  const store = new SchedulerStore({ dir });
+  const input = {
+    name: '代码仓智能初始化', enabled: true, once: true, type: 'init', init: { base },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } }, uniqueKey: `init:${base}`,
+  };
+  const r = store.ensureTask('wpi_test', input);
+  assert.ok(r.task);
+  assert.equal(r.task.type, 'init');
+  assert.deepEqual(r.task.init, { base });
+  const reloaded = new SchedulerStore({ dir });
+  const task = reloaded.getTask('wpi_test');
+  assert.ok(task);
+  assert.deepEqual(task.init, { base });
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifests', 'wpi_test', 'void_manifest.json'), 'utf8'));
+  assert.equal(manifest.type, 'init');
+  assert.deepEqual(manifest.init, { base });
 });
 
 test('任务语言字段：默认继承为 null，可设置并归一化', () => {

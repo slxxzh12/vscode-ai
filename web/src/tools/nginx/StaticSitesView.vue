@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { DEFAULT_STATIC_SITE_PREFIX } from '@devflow/shared';
 import { t } from '../../i18n';
 import { useNginx, emptyRule, type NginxRule } from './useNginx';
 import StaticSiteCard from './StaticSiteCard.vue';
@@ -9,23 +10,24 @@ const draft = ref<{ key: string; rule: NginxRule } | null>(null);
 const highlightId = ref('');
 let timer: ReturnType<typeof setInterval> | null = null;
 
-const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir));
+const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir || !!r.defaultStatic));
 
 function nextPrefix(): string {
   const used = new Set(api.rules.value
-    .filter((r) => !!r.staticDir)
-    .map((r) => String(r.sitePrefix || '').toLowerCase()));
+    .filter((r) => !!r.staticDir || !!r.defaultStatic)
+    .map((r) => String(r.sitePrefix || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase())
+    .filter(Boolean)
+    .map((s) => `/${s}`));
   let n = 1;
-  let prefix = '/site';
-  while (used.has(prefix)) { n += 1; prefix = `/site${n}`; }
+  let prefix = DEFAULT_STATIC_SITE_PREFIX;
+  while (used.has(prefix)) { n += 1; prefix = `${DEFAULT_STATIC_SITE_PREFIX}${n}`; }
   return prefix;
 }
 
 function newSite() {
-  const rootTaken = api.rules.value.some((r) => !!r.staticDir && !String(r.sitePrefix || '').trim());
   draft.value = {
     key: `static-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: rootTaken ? nextPrefix() : '', spaFallback: true },
+    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: nextPrefix(), spaFallback: true },
   };
 }
 function onSaved(rule: NginxRule) {

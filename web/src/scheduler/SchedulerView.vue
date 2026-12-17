@@ -75,6 +75,7 @@ function taskIcon(t: TaskView): string {
   if (t.type === 'shell') return '⌘';
   if (t.type === 'ai') return t.ai?.source === 'file' ? '📄' : '🤖';
   if (t.type === 'docs') return '🔄';
+  if (t.type === 'init') return '🧠';
   return '·';
 }
 function openCreate() {

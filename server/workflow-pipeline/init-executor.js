@@ -1,0 +1,507 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { exec } from 'node:child_process';
+import { detectDocsDir, detectDocDefaults } from '../pipeline/doc-defaults.js';
+import {
+  detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, extractRepoUrls, fetchCodeRepos,
+} from '../pipeline/code-repo-fetch.js';
+import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
+import { buildReadmePrompt, buildInitTaskPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { ensureDocsAgents } from '../docs-agents.js';
+import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
+import { isClaudeAgent, isOpencodeAgent, discoverAgentSessionId } from '../agent-resume.js';
+import { resolveLangRoot } from '../workflow-store.js';
+
+const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
+export const INIT_WF_NAME = '500_\u6587\u6863\u4ed3\u521d\u59cb\u5316\u5de5\u4f5c\u6d41';
+const INIT_WF_FALLBACK_ROOT = path.join(path.dirname(SERVER_DIR), '.opencode', 'workflows');
+
+function isDir(p) {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
+
+function findWorkflowInBase(base) {
+  if (!base || !isDir(base)) return '';
+  const direct = path.join(base, INIT_WF_NAME);
+  if (isDir(direct)) return direct;
+  let entries = [];
+  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return ''; }
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    if (!/\u521d\u59cb\u5316\u5de5\u4f5c\u6d41/.test(e.name)) continue;
+    const cand = path.join(base, e.name);
+    if (isDir(cand)) return cand;
+  }
+  return '';
+}
+
+function expandLangRoots(root) {
+  const out = [];
+  if (!root) return out;
+  const preferred = resolveLangRoot(root);
+  if (preferred) out.push(preferred);
+  if (root !== preferred) out.push(root);
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { entries = []; }
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    if (!/^(zh|zh-cn|en)$/i.test(e.name)) continue;
+    const p = path.join(root, e.name);
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+// \u5b9a\u4f4d\u521d\u59cb\u5316\u5de5\u4f5c\u6d41\u76ee\u5f55\uff1a\u4f18\u5148\u5f53\u524d\u7aef\u53e3 workflows \u76ee\u5f55\uff08\u5148\u5f53\u524d\u8bed\u8a00\uff0c\u518d\u5176\u5b83\u8bed\u8a00\uff09\uff0c\u518d\u56de\u9000\u5305\u5185\u9ed8\u8ba4 workflows\u3002
+export function findInitWorkflowDir({ workflowsDir = '' } = {}) {
+  const roots = [];
+  if (workflowsDir) roots.push(...expandLangRoots(workflowsDir));
+  roots.push(...expandLangRoots(INIT_WF_FALLBACK_ROOT));
+  const seen = new Set();
+  for (const root of roots) {
+    const key = path.resolve(root).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const hit = findWorkflowInBase(root);
+    if (hit) return hit;
+  }
+  return '';
+}
+
+function copyTree(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dest = path.join(to, entry.name);
+    if (entry.isDirectory()) copyTree(src, dest);
+    else if (entry.isFile()) fs.copyFileSync(src, dest);
+  }
+}
+
+function renderTemplate(text, vars) {
+  return String(text || '').replace(/\{\{(\w+)\}\}/g, (all, key) => (
+    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : all
+  ));
+}
+
+// \u751f\u6210\u672c\u6b21\u521d\u59cb\u5316\u7684\u4e34\u65f6\u5de5\u4f5c\u6d41\u5feb\u7167\uff1a\u590d\u5236\u5de5\u4f5c\u6d41\u6b65\u9aa4\u3001\u66ff\u6362\u8def\u5f84\u5360\u4f4d\u7b26\uff0c\u5e76\u5199\u5165\u5e26\u771f\u5b9e\u8def\u5f84\u7684\u4efb\u52a1\u63d0\u793a\u8bcd\u3002
+export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDir, repos = [] } = {}) {
+  const wfDir = path.join(destRoot, INIT_WF_NAME);
+  copyTree(sourceDir, wfDir);
+  const repoList = Array.isArray(repos) ? repos.filter(Boolean) : [];
+  const vars = {
+    base,
+    docsDir,
+    docsPath: `${String(base || '').replace(/[\\/]+$/, '')}/${docsDir}`,
+    codeDir,
+    codeRoot: codeDir,
+    reposList: repoList.length ? repoList.map((r) => `- ${r}`).join('\n') : '- \uff08\u65e0\uff09',
+  };
+  for (const name of fs.readdirSync(wfDir)) {
+    if (!name.toLowerCase().endsWith('.md')) continue;
+    if (/^100_.*\.md$/i.test(name)) {
+      fs.rmSync(path.join(wfDir, name), { force: true });
+      continue;
+    }
+    const file = path.join(wfDir, name);
+    const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, renderTemplate(text, vars), 'utf8');
+  }
+  const taskPrompt = buildInitTaskPrompt({ base, docsDir, codeDir, repos: repoList });
+  fs.writeFileSync(path.join(wfDir, '100_\u4efb\u52a1\u63d0\u793a\u8bcd.md'), renderTemplate(taskPrompt, vars), 'utf8');
+  return { dir: wfDir, parentDir: destRoot, name: INIT_WF_NAME };
+}
+
+function extractSessionIdFromText(text) {
+  const m = String(text || '').match(/"sessionID"\s*:\s*"([^"]+)"/);
+  return m ? m[1] : '';
+}
+
+// README \u65e0\u4ee3\u7801\u4ed3\u5730\u5740\u65f6\uff1a\u82e5 <base> \u672c\u8eab\u662f git \u4ed3\u5e93\uff0c\u89c6\u4e3a\u6587\u6863\u4e0e\u4ee3\u7801\u540c\u4ed3\uff08\u4ee3\u7801\u6839=<base>\uff09\uff1b
+// \u5426\u5219\u82e5 <base>/code \u5df2\u5b58\u5728\u4e14\u975e\u7a7a\uff0c\u590d\u7528\u4e3a\u4ee3\u7801\u6839\u3002
+function detectExistingCode(base, codeDir) {
+  try {
+    if (fs.existsSync(path.join(base, '.git'))) return { kind: 'root', path: base, name: '.' };
+  } catch { /* ignore */ }
+  if (isDir(codeDir)) {
+    try {
+      if (fs.readdirSync(codeDir).length > 0) return { kind: 'code-dir', path: codeDir, name: 'code' };
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function sanitizeErr(text) {
+  return String(text == null ? '' : text)
+    .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***@')
+    .trim()
+    .slice(0, 500);
+}
+
+function resolveRunArgsTemplate(agent) {
+  const custom = String(agent?.runArgs || '').trim();
+  if (custom) return custom;
+  if (agent && isClaudeAgent(agent)) return '-p {prompt}';
+  if (agent && isOpencodeAgent(agent)) return 'run {prompt}';
+  return 'run {prompt}';
+}
+
+function buildAgentArgs(template, prompt) {
+  const tokens = String(template || 'run {prompt}').trim().split(/\s+/).filter(Boolean);
+  const hasPrompt = tokens.some((t) => t.includes('{prompt}'));
+  const args = tokens.map((t) => (t === '{prompt}' ? prompt : t.replace(/\{prompt\}/g, prompt)));
+  if (!hasPrompt) args.push(prompt);
+  return args;
+}
+
+function dedupeUrls(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const url = validateRemoteUrl(raw);
+    if (!url) continue;
+    const key = normalizeRemote(url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(url);
+  }
+  return out;
+}
+
+export function createInitExecutor({
+  logger = console, fetchRepos = fetchCodeRepos, resolveAgent = () => null, workflowsDir = '',
+  agentRegistry = null, discover = discoverAgentSessionId,
+} = {}) {
+  return async function runInit({
+    task, job, runner, ctx = null, aiBin = 'opencode', opencodeDataDir = null, logPath = '', remaining = () => 0,
+  } = {}) {
+    const baseRaw = String(task?.init?.base || '').trim();
+    const base = baseRaw ? path.resolve(baseRaw) : '';
+    const phases = [];
+    const warnings = [];
+    const errors = [];
+    let sessionInfo = {};
+    const progressDir = ctx && ctx.outputDir ? String(ctx.outputDir) : '';
+    const writeProgress = () => {
+      if (!progressDir) return;
+      try {
+        fs.mkdirSync(progressDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(progressDir, 'init-progress.json'),
+          JSON.stringify({ ok: false, base, phases, warnings, errors }, null, 2),
+          'utf8',
+        );
+      } catch { /* best-effort */ }
+    };
+    const pushPhase = (p) => {
+      const i = phases.findIndex((x) => x.id === p.id);
+      if (i >= 0) phases[i] = p;
+      else phases.push(p);
+      writeProgress();
+    };
+    if (!base || !isDir(base)) {
+      return {
+        ok: false,
+        error: 'bad-base',
+        result: { ok: false, base: base || '', phases, warnings, errors: ['bad-base'] },
+      };
+    }
+
+    const resolveAgentCfg = () => {
+      try { return typeof resolveAgent === 'function' ? resolveAgent() : null; } catch { return null; }
+    };
+    const runAgent = async (prompt, { cwd, timeoutMs }) => {
+      const agentCfg = resolveAgentCfg();
+      const bin = String(agentCfg?.cmd || aiBin || 'opencode').trim();
+      const argsTpl = resolveRunArgsTemplate(agentCfg);
+      const spec = {
+        bin,
+        args: buildAgentArgs(argsTpl, prompt),
+        cwd,
+        env: {
+          ...AGENT_ENV,
+          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+        },
+      };
+      const duration = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 0;
+      return runner.run({ runId: job?.jobId || 'init', spec, logPath, timeoutMs: duration });
+    };
+    const timeoutFor = () => {
+      try {
+        const v = Number(remaining());
+        return Number.isFinite(v) && v > 0 ? v : 0;
+      } catch { return 0; }
+    };
+
+    const docsDir = detectDocsDir(base);
+    const readme = detectReadmeRepoUrl(base);
+    let urls = [];
+    if (!readme) {
+      pushPhase({ id: 'readme', status: 'skipped', reason: 'no-readme', source: 'none', urls: [], error: null });
+    } else {
+      let agentUrls = [];
+      let agentError = null;
+      try {
+        const readmeRel = path.relative(base, readme.file).split(path.sep).join('/');
+        const res = await runAgent(buildReadmePrompt(readmeRel), { cwd: base, timeoutMs: timeoutFor() });
+        if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
+          agentUrls = dedupeUrls(parseAgentRepoUrls(res.stdout));
+        } else {
+          agentError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
+          if (agentError) warnings.push(`readme-agent: ${agentError}`);
+        }
+      } catch (e) {
+        agentError = sanitizeErr(e?.message || e);
+        warnings.push(`readme-agent: ${agentError}`);
+      }
+      if (agentUrls.length) {
+        urls = agentUrls;
+        pushPhase({ id: 'readme', status: 'done', source: 'agent', urls, error: null });
+      } else {
+        const regexUrls = dedupeUrls(extractRepoUrls(readme.text || ''));
+        if (regexUrls.length) {
+          urls = regexUrls;
+          pushPhase({ id: 'readme', status: 'fallback', source: 'regex', urls, error: agentError });
+        } else {
+          const reason = readme.hasCandidate ? 'bad-url' : 'no-url';
+          pushPhase({ id: 'readme', status: 'skipped', reason, source: 'none', urls: [], error: agentError });
+        }
+      }
+    }
+
+    const codeDir = path.join(base, 'code');
+    let effectiveCodeDir = codeDir;
+    let repoResults = [];
+    let legacyCodeRepo = false;
+    let existingCode = null;
+    if (!urls.length) {
+      const readmePhase = phases.find((p) => p.id === 'readme') || {};
+      existingCode = detectExistingCode(base, codeDir);
+      if (existingCode) {
+        effectiveCodeDir = existingCode.path;
+        repoResults = [{
+          url: null, name: existingCode.name, path: existingCode.path,
+          action: 'exists', reason: null, error: null, originMismatch: false,
+        }];
+      }
+      pushPhase({
+        id: 'clone', status: 'skipped',
+        reason: readmePhase.reason === 'bad-url' ? 'bad-url' : (readmePhase.reason || 'no-url'),
+        codeDir: effectiveCodeDir, repos: repoResults, error: null,
+      });
+    } else {
+      const r = await fetchRepos(base, urls, { logger });
+      if (!r.ok) {
+        const err = r.error || 'clone-failed';
+        errors.push(`clone: ${err}`);
+        pushPhase({ id: 'clone', status: 'failed', codeDir: r.path || codeDir, repos: [], error: err });
+      } else {
+        repoResults = Array.isArray(r.results) ? r.results : [];
+        legacyCodeRepo = !!r.legacyCodeRepo;
+        effectiveCodeDir = r.codeDir || codeDir;
+        const failed = repoResults.filter((x) => x && x.action === 'failed');
+        for (const f of failed) errors.push(`clone ${f.name || f.url || ''}: ${f.error || 'failed'}`.trim());
+        pushPhase({
+          id: 'clone',
+          status: failed.length ? 'failed' : 'done',
+          codeDir: effectiveCodeDir,
+          repos: repoResults.map((x) => ({
+            url: x.url || null,
+            name: x.name || null,
+            path: x.path || null,
+            action: x.action || 'failed',
+            reason: x.reason || null,
+            originMismatch: !!x.originMismatch,
+            error: x.error || null,
+            ...(x.message ? { message: sanitizeErr(x.message) } : {}),
+          })),
+          error: failed.length ? 'some-repos-failed' : null,
+        });
+      }
+    }
+
+    const availableRepos = repoResults.filter((x) => x && ['cloned', 'pulled', 'exists'].includes(x.action));
+    const repoNames = availableRepos.map((x) => x.name).filter(Boolean);
+    const hasCode = repoNames.length > 0 || legacyCodeRepo || !!existingCode;
+
+    const defaults = detectDocDefaults(base, { create: true });
+    if (defaults.error) {
+      errors.push(`init: ${defaults.error}`);
+      pushPhase({
+        id: 'init', status: 'failed', createdDirs: 0, created: 0, skipped: 0,
+        agents: null, rules: { copied: 0, skipped: 0 }, error: defaults.error,
+      });
+    } else {
+      const agents = ensureDocsAgents(base);
+      let rules = { copied: 0, skipped: 0 };
+      const ruleSources = [];
+      if (legacyCodeRepo) ruleSources.push(effectiveCodeDir);
+      for (const repo of availableRepos) {
+        if (repo.path && path.resolve(repo.path) !== base) ruleSources.push(repo.path);
+      }
+      for (const src of ruleSources) {
+        const rr = syncAgentsRules(src, defaults.paths.rules);
+        if (rr && rr.ok) {
+          rules.copied += Number(rr.copied) || 0;
+          rules.skipped += Number(rr.skipped) || 0;
+        } else {
+          rules.skipped += 1;
+        }
+      }
+      const initFailed = agents?.ok === false;
+      if (initFailed) errors.push(`init: ${agents?.error || 'agents-failed'}`);
+      pushPhase({
+        id: 'init',
+        status: initFailed ? 'failed' : 'done',
+        createdDirs: Array.isArray(defaults.created) ? defaults.created.length : 0,
+        created: 0,
+        skipped: 0,
+        agents,
+        rules,
+        error: initFailed ? (agents?.error || 'agents-failed') : null,
+      });
+    }
+
+    if (!hasCode) {
+      pushPhase({ id: 'generate', status: 'skipped', reason: 'no-code', error: null });
+    } else {
+      const sourceDir = findInitWorkflowDir({ workflowsDir });
+      if (!sourceDir) {
+        const err = 'no-init-workflow';
+        errors.push(`generate: ${err}`);
+        pushPhase({ id: 'generate', status: 'failed', error: err });
+      } else {
+        pushPhase({ id: 'generate', status: 'running', error: null });
+        let scratchRoot = progressDir;
+        if (!scratchRoot) {
+          try { scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-')); } catch { scratchRoot = ''; }
+        }
+        let wf = null;
+        try {
+          wf = prepareInitWorkflow({
+            sourceDir,
+            destRoot: path.join(scratchRoot, 'workflows'),
+            base,
+            docsDir,
+            codeDir: effectiveCodeDir,
+            repos: existingCode ? ['.'] : (repoNames.length ? repoNames : ['.']),
+          });
+        } catch (e) {
+          const err = sanitizeErr(e?.message || e);
+          errors.push(`generate: ${err}`);
+          pushPhase({ id: 'generate', status: 'failed', error: err });
+        }
+        if (wf) {
+          const agentCfg = resolveAgentCfg();
+          const agentBin = String(agentCfg?.cmd || aiBin || 'opencode').trim();
+          const argsTpl = resolveRunArgsTemplate(agentCfg);
+          const stateFile = path.join(scratchRoot, 'workflow-state.json');
+          const sessionFile = path.join(scratchRoot, `${job?.jobId || 'init'}.session`);
+          const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
+          const launchAt = Date.now();
+          let discoveredSessionId = '';
+          let discoveryBusy = false;
+          const runDiscovery = async () => {
+            if (!agentRegistry || !agentCfg) return discoveredSessionId;
+            if (discoveryBusy) return discoveredSessionId;
+            discoveryBusy = true;
+            try {
+              const sid = await discover({
+                agent: agentCfg, cwd: base, since: launchAt, exclude: null,
+                run: (command, { cwd, timeoutMs = 20000 } = {}) => new Promise((resolve) => {
+                  try {
+                    exec(command, {
+                      cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+                      env: withAgentEnv({ ...process.env, ...agentEnv }),
+                    }, (err, stdout) => resolve(err && !stdout ? null : String(stdout || '')));
+                  } catch { resolve(null); }
+                }),
+              });
+              if (!sid) return discoveredSessionId;
+              discoveredSessionId = sid;
+              try { fs.writeFileSync(sessionFile, sid, 'utf8'); } catch { /* ignore */ }
+              agentRegistry.attachSession?.(job?.jobId || '', sid, {
+                source: 'init', agentId: agentCfg.id || '', agentCmd: agentCfg.cmd || '',
+                cwd: base, env: agentEnv, name: String(task?.init?.base || base),
+              });
+              return sid;
+            } catch { return discoveredSessionId; } finally { discoveryBusy = false; }
+          };
+          const discoveryTimers = [];
+          if (agentRegistry && agentCfg) {
+            try {
+              agentRegistry.recordLaunch?.({
+                source: 'init', jobId: job?.jobId || '', agentId: agentCfg.id || '', agentCmd: agentCfg.cmd || '',
+                cwd: base, env: agentEnv, name: String(task?.init?.base || base), startedAt: launchAt,
+              });
+            } catch { /* ignore */ }
+            for (const ms of [2000, 5000, 10000, 20000, 60000, 300000]) {
+              const t = setTimeout(() => { void runDiscovery(); }, ms);
+              t.unref?.();
+              discoveryTimers.push(t);
+            }
+          }
+          const spec = {
+            bin: process.execPath,
+            args: [
+              RUN_WORKFLOW_STEPS,
+              `--dir=${wf.parentDir}`,
+              `--workflow=${wf.name}`,
+              `--cwd=${base}`,
+              `--state=${stateFile}`,
+              `--session-file=${sessionFile}`,
+              `--agent=${agentBin}`,
+              `--agent-args=${argsTpl}`,
+            ],
+            cwd: base,
+            env: {
+              ...AGENT_ENV,
+              ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+            },
+          };
+          try {
+            const res = await runner.run({ runId: job?.jobId || 'init', spec, logPath, timeoutMs: timeoutFor() });
+            for (const t of discoveryTimers) clearTimeout(t);
+            await runDiscovery();
+            let wfState = null;
+            try { wfState = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { wfState = null; }
+            let sid = String((wfState && wfState.sessionId) || '').trim();
+            if (!sid) {
+              try { sid = String(fs.readFileSync(sessionFile, 'utf8') || '').trim(); } catch { sid = ''; }
+            }
+            if (!sid) sid = discoveredSessionId;
+            if (!sid) sid = extractSessionIdFromText(res?.stdout);
+            if (sid) {
+              sessionInfo = {
+                agentSessionId: sid,
+                ...(agentCfg?.id ? { agentId: String(agentCfg.id) } : {}),
+              };
+            }
+            if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
+              pushPhase({ id: 'generate', status: 'done', error: null, ...(sid ? { sessionId: sid } : {}) });
+            } else {
+              const err = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
+              errors.push(`generate: ${err}`);
+              pushPhase({ id: 'generate', status: 'failed', error: err, ...(sid ? { sessionId: sid } : {}) });
+            }
+          } catch (e) {
+            for (const t of discoveryTimers) clearTimeout(t);
+            const err = sanitizeErr(e?.message || e);
+            errors.push(`generate: ${err}`);
+            pushPhase({ id: 'generate', status: 'failed', error: err });
+          }
+        }
+      }
+    }
+
+    const ok = errors.length === 0;
+    return {
+      ok,
+      error: ok ? null : errors[0],
+      result: { ok, base, phases, warnings, errors, ...sessionInfo },
+    };
+  };
+}

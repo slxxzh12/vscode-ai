@@ -7,8 +7,11 @@ import {
   validateRemoteUrl,
   normalizeRemote,
   extractRepoUrl,
+  extractRepoUrls,
+  deriveRepoName,
   detectReadmeRepoUrl,
   fetchCodeRepo,
+  fetchCodeRepos,
 } from '../pipeline/code-repo-fetch.js';
 
 function tmpBase() {
@@ -235,6 +238,112 @@ test('fetchCodeRepo：clone 失败返回 clone-failed', async () => {
   const r = await fetchCodeRepo(base, { git });
   assert.equal(r.ok, false);
   assert.equal(r.error, 'clone-failed');
+});
+
+test('extractRepoUrls：提取全部合法地址并按仓库去重', () => {
+  const text = [
+    '[a](https://github.com/owner/a.git)',
+    'and git@gitee.com:team/b.git',
+    'dup https://github.com/owner/a',
+    'bad file:///tmp/x and ftp://host/x',
+    'plain https://github.com/owner/c',
+  ].join('\n');
+  assert.deepEqual(extractRepoUrls(text), [
+    'https://github.com/owner/a.git',
+    'git@gitee.com:team/b.git',
+    'https://github.com/owner/c',
+  ]);
+  assert.deepEqual(extractRepoUrls('no urls'), []);
+});
+
+test('deriveRepoName：安全化仓库名', () => {
+  assert.equal(deriveRepoName('https://github.com/owner/my-repo.git'), 'my-repo');
+  assert.equal(deriveRepoName('git@gitee.com:team/app.git'), 'app');
+  assert.equal(deriveRepoName('https://example.com/x/weird%20name/'), 'weird-20name');
+  assert.equal(deriveRepoName('https://example.com/'), 'repo');
+});
+
+test('fetchCodeRepos：多仓 clone 到 <base>/code/<name>，同名追加序号', async () => {
+  const base = tmpBase();
+  const git = makeGit();
+  const r = await fetchCodeRepos(base, [
+    'https://github.com/a/repo.git',
+    'https://github.com/b/repo.git',
+    'https://github.com/c/other',
+  ], { git });
+  assert.equal(r.ok, true);
+  assert.equal(r.codeDir, path.join(base, 'code'));
+  assert.deepEqual(r.results.map((x) => [x.name, x.action, x.path]), [
+    ['repo', 'cloned', path.join(base, 'code', 'repo')],
+    ['repo-2', 'cloned', path.join(base, 'code', 'repo-2')],
+    ['other', 'cloned', path.join(base, 'code', 'other')],
+  ]);
+  const clones = git.calls.filter((c) => c.args[0] === 'clone');
+  assert.equal(clones.length, 3);
+  assert.deepEqual(clones[0].args, ['clone', '--', 'https://github.com/a/repo.git', path.join(base, 'code', 'repo')]);
+});
+
+test('fetchCodeRepos：已有同源仓库 pull；origin 不匹配/占用目录跳过不覆盖', async () => {
+  const base = tmpBase();
+  const codeDir = path.join(base, 'code');
+  fs.mkdirSync(path.join(codeDir, 'same'), { recursive: true });
+  fs.mkdirSync(path.join(codeDir, 'diff'), { recursive: true });
+  fs.mkdirSync(path.join(codeDir, 'occupied'), { recursive: true });
+  fs.writeFileSync(path.join(codeDir, 'occupied', 'keep.txt'), 'x', 'utf8');
+  const repos = new Map([
+    [path.join(codeDir, 'same'), 'git@github.com:owner/same.git'],
+    [path.join(codeDir, 'diff'), 'https://github.com/other/diff.git'],
+  ]);
+  const git = makeGit({ repos });
+  const r = await fetchCodeRepos(base, [
+    'https://github.com/owner/same.git',
+    'https://github.com/owner/diff.git',
+    'https://github.com/owner/occupied.git',
+    'file:///tmp/bad',
+  ], { git });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.results.map((x) => [x.name, x.action, x.reason || null]), [
+    ['same', 'pulled', null],
+    ['diff', 'skipped', 'origin-mismatch'],
+    ['occupied', 'skipped', 'target-occupied'],
+    [null, 'skipped', 'bad-url'],
+  ]);
+  assert.equal(fs.readFileSync(path.join(codeDir, 'occupied', 'keep.txt'), 'utf8'), 'x');
+  assert.equal(git.calls.some((c) => c.args[0] === 'clone'), false);
+  const diff = r.results.find((x) => x.name === 'diff');
+  assert.equal(diff.originMismatch, true);
+});
+
+test('fetchCodeRepos：兼容旧 <base>/code 本身为 git 仓库', async () => {
+  const base = tmpBase();
+  const codeDir = path.join(base, 'code');
+  fs.mkdirSync(codeDir, { recursive: true });
+  const git = makeGit({ repos: new Map([[codeDir, 'https://github.com/owner/old.git']]) });
+  const r = await fetchCodeRepos(base, ['https://github.com/owner/new.git'], { git });
+  assert.equal(r.ok, true);
+  assert.equal(r.legacyCodeRepo, true);
+  assert.equal(r.results[0].path, path.join(codeDir, 'new'));
+  assert.equal(r.results[0].action, 'cloned');
+});
+
+test('fetchCodeRepos：clone 失败记录 failed 但继续其它仓库', async () => {
+  const base = tmpBase();
+  let n = 0;
+  async function git(args, opts = {}) {
+    if (args[0] === '-C' && args[2] === 'rev-parse') return { code: 128, stdout: '', stderr: '' };
+    if (args[0] === '-C' && args[2] === 'remote') return { code: 1, stdout: '', stderr: '' };
+    if (args[0] === 'clone') {
+      n += 1;
+      return n === 1 ? { code: 128, stdout: '', stderr: 'fatal: bad' } : { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  }
+  const r = await fetchCodeRepos(base, ['https://github.com/owner/bad1.git', 'https://github.com/owner/good.git'], { git });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.results.map((x) => [x.name, x.action, x.error || null]), [
+    ['bad1', 'failed', 'clone-failed'],
+    ['good', 'cloned', null],
+  ]);
 });
 
 test('fetchCodeRepo：pull 失败返回 pull-failed 且不泄露令牌', async () => {

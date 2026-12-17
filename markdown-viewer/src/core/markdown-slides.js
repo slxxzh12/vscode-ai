@@ -83,11 +83,14 @@ export function parseFrontmatter(text) {
   return { meta, body: lines.slice(close + 1).join('\n'), hasFrontmatter: true };
 }
 
-// —— 首章节封面元信息：一级标题 + 至少一条「键：值」行（汇报人/汇报时间/部门 映射为封面字段）——
+// —— 首章节封面元信息：一级标题 + 至少一条「键：值」行（汇报人/汇报时间(日期)/部门/小组 映射为封面字段）——
 const COVER_FIELD_MAP = {
   汇报人: 'author',
   汇报时间: 'date',
+  日期: 'date',
+  汇报日期: 'date',
   部门: 'company',
+  小组: 'team',
 };
 const COVER_LINE = /^\s*([^:：\s#][^:：]*?)\s*[:：]\s*(.*?)\s*$/;
 

@@ -7,7 +7,7 @@ import { DOC_SLOTS } from './doc-update-store.js';
 import { updateGitDirs } from './git-update.js';
 import { initDocSamples, SAMPLE_SLOTS } from './doc-samples.js';
 import { ensureDocsAgents, docsRepoRootOf } from './docs-agents.js';
-import { detectDocDefaults } from './pipeline/doc-defaults.js';
+import { detectDocDefaults, normalizeDocRoot } from './pipeline/doc-defaults.js';
 import { collectCodeStats } from './code-count.js';
 import { scanSecrets } from './secret-scan.js';
 import { createCodeGroups } from './code-groups.js';
@@ -595,13 +595,18 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         let state = docUpdateStore ? docUpdateStore.read() : null;
         let createdDirs = 0;
         if (state && docUpdateStore) {
-          const root = String(state.base?.path || state.code?.path || state.solution?.path || docsRepoRootOf(state) || '').trim();
+          const rawRoot = String(state.base?.path || state.code?.path || state.solution?.path || docsRepoRootOf(state) || '').trim();
+          const root = normalizeDocRoot(rawRoot);
           if (root) {
             const d = detectDocDefaults(root, { create: true });
             if (!d.error) {
               createdDirs = Array.isArray(d.created) ? d.created.length : 0;
               let changed = false;
-              const rootNorm = path.resolve(root);
+              if (state.base && typeof state.base === 'object' && state.base.path !== d.root) {
+                state.base.path = d.root;
+                changed = true;
+              }
+              const rootNorm = path.resolve(d.root);
               for (const slot of SAMPLE_SLOTS) {
                 if (!state[slot] || typeof state[slot] !== 'object') state[slot] = { path: '', selected: false };
                 const cur = String(state[slot].path || '').trim();

@@ -37,7 +37,9 @@ test('初始化样例：向勾选的知识/经验/方案/流程/skills/rules 写
   assert.ok(fs.existsSync(path.join(dirs.experience, 'demo', '01-经验-权限校验.md')));
   assert.ok(fs.existsSync(path.join(dirs.solution, 'US000001-20260315-增加一个用户管理系统', '02-方案设计.md')));
   assert.ok(fs.existsSync(path.join(dirs.workflow, 'demo', '标准开发流程.md')));
-  assert.ok(fs.existsSync(path.join(dirs.skills, 'demo', '示例技能-接口联调.md')));
+  const sampleSkill = fs.readFileSync(path.join(dirs.skills, 'demo', 'SKILL.md'), 'utf8');
+  assert.ok(sampleSkill.startsWith('---\nname:'));
+  assert.match(sampleSkill, /description:/);
   assert.ok(fs.existsSync(path.join(dirs.rules, 'demo', '示例规则-代码提交规范.md')));
   assert.equal(fs.existsSync(path.join(dirs.code, 'demo')), false);
 });

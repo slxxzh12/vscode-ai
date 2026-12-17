@@ -21,6 +21,7 @@ import { createDocUpdateStore, selectedDocDirs } from './doc-update-store.js';
 import { createPipelineRegistry } from './pipeline/pipeline-store.js';
 import { createStateStore } from './workflow-pipeline/state.js';
 import { createCodegenExecutor } from './workflow-pipeline/executor.js';
+import { createInitExecutor } from './workflow-pipeline/init-executor.js';
 import { createWorkflowPipelineMount } from './workflow-pipeline/mount.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
 import { buildDocsAgentsSection } from './docs-agents.js';
@@ -589,6 +590,12 @@ function buildWorkspace({ paths, port }) {
     agentRegistry: agentSessionRegistry,
     logger: log,
   });
+  const runInit = createInitExecutor({
+    logger: log,
+    resolveAgent: () => defaultAgent(),
+    workflowsDir: paths.workflowsDir,
+    agentRegistry: agentSessionRegistry,
+  });
   const composerPrefs = createComposerPrefs({ file: paths.composerPrefsFile, logger: log });
   const sessionProjects = createSessionProjects({ file: paths.sessionProjectsFile, logger: log });
   const windowState = createWindowState({ file: paths.windowStateFile, logger: log });
@@ -1040,6 +1047,7 @@ function buildWorkspace({ paths, port }) {
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
     runCodegen,
+    runInit,
     onJobEvent: (evt, payload) => {
       broadcastSched(evt === 'run-end' ? SchedulerS2C.SCHED_RUN_END : SchedulerS2C.SCHED_RUN_START, payload);
     },
@@ -1182,7 +1190,7 @@ function buildWorkspace({ paths, port }) {
     onRulesChanged: () => aiSite?.apply?.(),
     getSiteInfo: () => {
       const c = aiSite?.configStore?.get?.();
-      return c ? { listenHost: c.listenHost, listenPort: c.listenPort } : null;
+      return c ? { listenHost: c.listenHost, listenPort: c.listenPort, defaultStaticDir: defaultPptRoot } : null;
     },
   });
   const reportMount = createReportMount({ store: proxyStore, logger: log });
@@ -1219,7 +1227,7 @@ function buildWorkspace({ paths, port }) {
     webDist: path.join(APP_DIR, 'web', 'dist'),
     logger: log,
     staticDispatch: (req, res, url) => proxyEngine.dispatchStatic(req, res, url),
-    hasStaticSites: () => proxyStore.list().some((r) => r.staticDir && r.enabled),
+    hasStaticSites: () => proxyStore.list().some((r) => (r.staticDir || r.defaultStatic) && r.enabled),
     hasBuiltinStatic: () => { try { return fs.statSync(defaultPptRoot).isDirectory(); } catch { return false; } },
     isPrefixTaken: (prefix) => proxyStore.list().some((r) => r.mode === 'path' && prefixOverlap(prefix, r.pathPrefix)),
     onRunState: (st) => {

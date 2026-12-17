@@ -30,7 +30,7 @@ export function taskTypeLabel(type: string): string {
 }
 
 export function taskTypeTagType(type: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' {
-  if (type === 'ai') return 'primary';
+  if (type === 'ai' || type === 'init') return 'primary';
   if (type === 'shell') return 'success';
   if (type === 'docs') return 'warning';
   return 'info';

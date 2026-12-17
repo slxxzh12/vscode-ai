@@ -7,9 +7,10 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, fetchCodeRepo, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline } from '../pipeline';
-import { detectDocDefaults } from '../docDefaults';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult } from '../pipeline';
+import { detectDocDefaults, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
+import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
 import GitStat from './GitStat.vue';
 import RealCodeStat from './RealCodeStat.vue';
 import SecretScan from './SecretScan.vue';
@@ -86,6 +87,51 @@ const docResults = ref<DocResult[]>([]);
 const docHint = ref('');
 const docInitRunning = ref(false);
 const docInitHint = ref('');
+const initPhases = ref<InitPhase[]>([]);
+const initWarnings = ref<string[]>([]);
+const initErrors = ref<string[]>([]);
+const initJobId = ref('');
+const initTaskId = ref('');
+const initBasePath = ref('');
+let initGen = 0;
+const INIT_PHASE_IDS: InitPhase['id'][] = ['readme', 'clone', 'init', 'generate'];
+function defaultInitPhases(): InitPhase[] {
+  return INIT_PHASE_IDS.map((id) => ({ id, status: 'pending' }));
+}
+function normalizeInitPhases(list?: InitPhase[]): InitPhase[] {
+  const byId = new Map((list || []).map((p) => [p.id, p]));
+  return INIT_PHASE_IDS.map((id) => byId.get(id) || { id, status: 'pending' });
+}
+function stopInitPolling() {
+  initGen += 1;
+}
+function sleep(ms: number) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function initPhaseDetail(p: InitPhase): string {
+  if (p.status === 'failed') return p.error ? String(p.error) : '';
+  if (p.status === 'skipped') {
+    const reason = p.reason || '';
+    return reason ? t('codestat.docs.code_reason.' + reason) : '';
+  }
+  if (p.id === 'readme') {
+    const n = Array.isArray(p.urls) ? p.urls.length : 0;
+    const srcKey = p.source === 'agent' || p.source === 'regex' ? 'codestat.docs.init_source.' + p.source : '';
+    return n ? t('codestat.docs.init_summary_readme', { count: n, source: srcKey ? t(srcKey) : '' }) : '';
+  }
+  if (p.id === 'clone') {
+    const repos = Array.isArray(p.repos) ? p.repos : [];
+    const count = (a: string) => repos.filter((r) => r.action === a).length;
+    return t('codestat.docs.init_summary_clone', {
+      cloned: count('cloned'), pulled: count('pulled'), exists: count('exists'), skipped: count('skipped'), failed: count('failed'),
+    });
+  }
+  if (p.id === 'init') {
+    return t('codestat.docs.init_summary_init', {
+      dirs: Number(p.createdDirs) || 0,
+      rules: Number(p.rules?.copied) || 0,
+    });
+  }
+  return '';
+}
 function saveDocState() { void persistDocState(); }
 async function persistDocState() {
   try { localStorage.setItem(docKey, JSON.stringify(docState.value)); } catch { /* ignore */ }
@@ -108,75 +154,178 @@ async function persistDocState() {
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
-// 选中/修改文档仓根目录后：先回填已存在的知识库等子目录，再从 README 识别并拉取代码仓。
+// 选中/修改文档仓根目录后：按新根重新计算并回填下方各目录（保留已有勾选，已识别的目录自动勾选）。
 async function autoFillFromBase(root: string) {
-  if (!root || root === lastPromptedRoot) return;
+  const normalized = normalizeDocRoot(root);
+  if (!normalized || normalized === lastPromptedRoot) return;
   let r;
-  try { r = await detectDocDefaults(root, { create: false }); } catch { return; }
-  const hits = DOC_SLOTS.filter((s) => s !== 'code' && r.detected?.[s] && r.paths?.[s]);
-  if (!hits.length) return;   // 没有已存在的文档目录，不填
-  lastPromptedRoot = root;
+  try { r = await detectDocDefaults(normalized, { create: false }); } catch { return; }
+  if (r.error) return;
+  lastPromptedRoot = normalized;
   let filled = 0;
-  for (const s of hits) {
-    if (String(docState.value[s].path || '').trim() !== r.paths[s]) filled += 1;
-    docState.value[s].path = r.paths[s];
-    docState.value[s].selected = true;
+  for (const s of DOC_SLOTS) {
+    const next = String(r.paths?.[s] || '').trim();
+    if (!next) continue;
+    if (String(docState.value[s].path || '').trim() !== next) filled += 1;
+    docState.value[s].path = next;
+    if (r.detected?.[s]) docState.value[s].selected = true;
   }
   if (filled) docHint.value = t('codestat.docs.autofill_done', { n: filled });
 }
 
-function codeErrText(r: { error?: string; message?: string | null }): string {
-  const code = r.error || '';
-  const key = 'codestat.docs.code_err.' + code;
-  const label = t(key);
-  return label === key ? (r.message || code) : label;
+function applyInitSnapshot(s: { taskId?: string | null; result?: InitJobResult }) {
+  if (s.taskId) initTaskId.value = String(s.taskId);
+  const res = s.result || {};
+  if (Array.isArray(res.phases) && res.phases.length) initPhases.value = normalizeInitPhases(res.phases);
+  if (Array.isArray(res.warnings)) initWarnings.value = res.warnings;
+  if (Array.isArray(res.errors)) initErrors.value = res.errors;
+  return res;
 }
-
-// 读取 <base>/docs/readme.md 识别代码仓地址：外层已有代码则复用/不 clone，没有才 clone 到 <base>/code。
-async function fetchCodeFromReadme(baseInput: string) {
-  const root = String(baseInput || '').trim();
-  if (!root) { codeFetchError.value = t('codestat.docs.defaults_need_root'); return; }
-  codeFetching.value = true;
-  codeFetchError.value = '';
-  codeFetchHint.value = '';
+async function pollInitJob(jobId: string, gen: number): Promise<InitJobResult | null> {
+  for (;;) {
+    if (gen !== initGen) return null;
+    const s = await getInitStatus({ jobId });
+    const res = applyInitSnapshot(s);
+    const st = Number(s.status);
+    if (st !== 0 && st !== 3 && st !== 4) return res;
+    await sleep(1500);
+  }
+}
+async function finalizeInit(final: InitJobResult | null, persist: boolean) {
+  const phases = normalizeInitPhases(final?.phases);
+  initPhases.value = phases;
+  const clonePhase = phases.find((p) => p.id === 'clone');
+  const codeDir = String(clonePhase?.codeDir || '').trim();
+  if (codeDir) {
+    docState.value.code.path = codeDir;
+    docState.value.code.selected = true;
+  }
+  const errs = Array.isArray(final?.errors) ? final.errors : [];
+  const warns = Array.isArray(final?.warnings) ? final.warnings : [];
+  initErrors.value = errs;
+  initWarnings.value = warns;
+  docInitHint.value = errs.length ? t('codestat.docs.init_job_failed', { count: errs.length }) : t('codestat.docs.init_job_done');
+  if (errs.length) docError.value = errs.join('; ');
+  if (warns.length && !errs.length) codeFetchHint.value = warns.join('; ');
+  if (!persist) return;
+  await persistDocState();
   try {
-    const r = await fetchCodeRepo(root, { layout: codeLayout.value });
-    if (r.error) {
-      codeFetchError.value = t('codestat.docs.code_fetch_failed', { msg: codeErrText(r) });
-      return;
+    const st = await fetch('/api/doc-update').then((x) => (x.ok ? x.json() : null));
+    if (st) {
+      const cur = docState.value;
+      const next = normalizeDocState(st, props.projectRoot || '');
+      const curBase = String(cur.base.path || '').trim();
+      if (curBase) { next.base.path = curBase; next.base.selected = true; }
+      for (const s of DOC_SLOTS) {
+        const p = String(cur[s]?.path || '').trim();
+        if (p) { next[s].path = p; next[s].selected = !!cur[s].selected; }
+      }
+      if (codeDir) { next.code.path = codeDir; next.code.selected = true; }
+      docState.value = next;
     }
-    if (r.layout) codeLayout.value = r.layout;
-    if (r.path) {
-      docState.value.code.path = r.path;
-      docState.value.code.selected = true;
-    }
-    if (r.originMismatch) {
-      codeFetchHint.value = t('codestat.docs.code_fetch_mismatch', { origin: r.origin || '', url: r.expectedUrl || '' });
-      return;
-    }
-    if (r.action === 'skipped') {
-      codeFetchHint.value = t('codestat.docs.code_fetch_skipped', {
-        reason: t('codestat.docs.code_reason.' + (r.reason || 'no-url')),
-      });
-      return;
-    }
-    codeFetchHint.value = t('codestat.docs.code_fetch_done', {
-      url: r.url || '',
-      action: t('codestat.docs.code_action.' + (r.action || 'exists')),
-    });
+  } catch { /* ignore refresh failure */ }
+}
+function openInitTask() {
+  if (!initJobId.value && !initTaskId.value) return;
+  requestSchedulerOpen({
+    ...(initTaskId.value ? { taskId: initTaskId.value } : {}),
+    ...(initJobId.value ? { jobId: initJobId.value } : {}),
+  });
+}
+// 页面刷新后按当前 base 恢复初始化进度与作业入口；运行中则继续轮询。
+async function restoreInit(baseInput?: string) {
+  const root = normalizeDocRoot(String(baseInput ?? docState.value.base.path ?? '').trim());
+  if (!root || codeFetching.value) return;
+  stopInitPolling();
+  const gen = initGen;
+  let s;
+  try { s = await getInitStatus({ base: root }); } catch { return; }
+  if (gen !== initGen || !s?.jobId) return;
+  initJobId.value = String(s.jobId);
+  initBasePath.value = root;
+  applyInitSnapshot(s);
+  if (!initPhases.value.length) initPhases.value = defaultInitPhases();
+  const st = Number(s.status);
+  if (st !== 0 && st !== 3 && st !== 4) {
+    await finalizeInit(s.result || null, false);
+    return;
+  }
+  codeFetching.value = true;
+  docInitRunning.value = true;
+  codeFetchError.value = '';
+  docError.value = '';
+  try {
+    const final = await pollInitJob(String(s.jobId), gen);
+    if (!final || gen !== initGen) return;
+    await finalizeInit(final, true);
   } catch (e: any) {
+    if (gen !== initGen) return;
     codeFetchError.value = t('codestat.docs.code_fetch_failed', { msg: e?.message || String(e) });
   } finally {
-    codeFetching.value = false;
+    if (gen === initGen) {
+      codeFetching.value = false;
+      docInitRunning.value = false;
+    }
+  }
+}
+// 智能初始化：agent 读取 README 全部代码仓地址 → clone/pull 到 <base>/code → 文档目录初始化 → 初始化工作流按代码仓生成知识库与 .opencode 配置。
+async function runSmartInit(baseInput?: string) {
+  const raw = String(baseInput ?? docState.value.base.path ?? '').trim();
+  const root = normalizeDocRoot(raw);
+  if (!root) { codeFetchError.value = t('codestat.docs.defaults_need_root'); return; }
+  if (root !== docState.value.base.path) docState.value.base.path = root;
+  if (codeFetching.value && initBasePath.value === root && initJobId.value) return;
+  stopInitPolling();
+  const gen = initGen;
+  codeFetching.value = true;
+  docInitRunning.value = true;
+  codeFetchError.value = '';
+  codeFetchHint.value = '';
+  docError.value = '';
+  docInitHint.value = '';
+  initWarnings.value = [];
+  initErrors.value = [];
+  initJobId.value = '';
+  initTaskId.value = '';
+  initBasePath.value = root;
+  initPhases.value = defaultInitPhases();
+  let jobId = '';
+  try {
+    const r = await startInit(root);
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) initTaskId.value = String(r.taskId);
+    jobId = String(r.jobId || '');
+    initJobId.value = jobId;
+    if (!jobId && !r.deduped) throw new Error('no-job');
+    if (r.deduped && !jobId) {
+      const byBase = await getInitStatus({ base: root });
+      applyInitSnapshot(byBase);
+      jobId = String(byBase.jobId || '');
+      initJobId.value = jobId;
+      if (!jobId) throw new Error('no-job');
+    }
+    const final = await pollInitJob(jobId, gen);
+    if (!final || gen !== initGen) return;
+    await finalizeInit(final, true);
+  } catch (e: any) {
+    if (gen !== initGen) return;
+    codeFetchError.value = t('codestat.docs.code_fetch_failed', { msg: e?.message || String(e) });
+  } finally {
+    if (gen === initGen) {
+      codeFetching.value = false;
+      docInitRunning.value = false;
+    }
   }
 }
 
 async function onBaseChange() {
-  const root = docState.value.base.path.trim();
+  const root = normalizeDocRoot(docState.value.base.path);
+  if (docState.value.base.path !== root) docState.value.base.path = root;
   if (!root) return;
-  await persistDocState();
+  docState.value.base.selected = true;
   await autoFillFromBase(root);
-  await fetchCodeFromReadme(root);
+  await persistDocState();
+  void runSmartInit(root);
 }
 
 async function pickDocDir(slot: DocSlot | 'base') {
@@ -188,7 +337,7 @@ async function pickDocDir(slot: DocSlot | 'base') {
       return;
     }
     if (r.path) {
-      docState.value[slot].path = r.path;
+      docState.value[slot].path = slot === 'base' ? normalizeDocRoot(r.path) : r.path;
       if (slot === 'base') void onBaseChange();
     }
   } catch (e: any) {
@@ -389,9 +538,10 @@ function agentsHint(r: any): string {
   return a.action === 'created' || a.action === 'prepended' || a.action === 'appended' ? ' · ' + t('codestat.docs.init_agents') : '';
 }
 async function applyDocDefaults() {
-  const root = docState.value.base.path.trim() || docState.value.code.path.trim() || docState.value.solution.path.trim();
+  const root = normalizeDocRoot(docState.value.base.path.trim() || docState.value.code.path.trim() || docState.value.solution.path.trim());
   if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
   try {
+    if (docState.value.base.path.trim() !== root) docState.value.base.path = root;
     const r = await detectDocDefaults(root, { create: true });
     const paths = r.paths;
     if (paths.base) docState.value.base.path = paths.base;
@@ -405,8 +555,7 @@ async function applyDocDefaults() {
     docHint.value = t('codestat.docs.defaults_done_created', { created: r.created?.length || 0 }) + agentsHint(r);
     lastPromptedRoot = docState.value.base.path.trim();
     await persistDocState();
-    // 初始化当前目录没有代码时，按 README 地址 clone 到 <根>/code。
-    await fetchCodeFromReadme(docState.value.base.path);
+    void runSmartInit(docState.value.base.path);
   } catch (e: any) {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
   }
@@ -418,27 +567,13 @@ onMounted(() => {
   watchTimer = setInterval(() => { void loadWatch(); }, 5000);
 });
 async function runInitSamples() {
+  const base = normalizeDocRoot(docState.value.base.path);
+  if (docState.value.base.path !== base) docState.value.base.path = base;
+  if (base && base !== lastPromptedRoot) await autoFillFromBase(base);
   const hasPath = !!docState.value.base.path.trim() || DOC_SLOTS.some((s) => docState.value[s].path.trim());
   if (!hasPath) { docError.value = t('codestat.docs.init_need'); return; }
-  docInitRunning.value = true;
-  docError.value = '';
-  docInitHint.value = '';
   await persistDocState();   // 同步给后台定时任务使用
-  try {
-    const res = await fetch('/api/doc-update/init-samples', { method: 'POST' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const r = await res.json();
-    docInitHint.value = t('codestat.docs.init_done', { dirs: r?.createdDirs || 0, created: r?.created || 0, skipped: r?.skipped || 0 }) + agentsHint(r);
-    if (r?.failed) docError.value = t('codestat.docs.init_failed', { failed: r.failed });
-    try {
-      const st = await fetch('/api/doc-update').then((x) => (x.ok ? x.json() : null));
-      if (st) docState.value = normalizeDocState(st, props.projectRoot || '');
-    } catch { /* 忽略刷新失败，保留当前选择 */ }
-  } catch (e: any) {
-    docError.value = String(e?.message || e);
-  } finally {
-    docInitRunning.value = false;
-  }
+  await runSmartInit(base || docState.value.base.path);
 }
 async function runDocUpdate() {
   const list = selectedDocDirs(docState.value);
@@ -479,6 +614,8 @@ onMounted(async () => {
     docState.value = normalizeDocState(serverHas ? r : localRaw, props.projectRoot || '');
   } catch { docState.value = normalizeDocState(localRaw, props.projectRoot || ''); }
   if (!serverHas && localRaw) void persistDocState();   // 老的本机选择迁移到服务端，供定时任务使用
+  const restoreBase = normalizeDocRoot(docState.value.base.path);
+  if (restoreBase) void restoreInit(restoreBase);
   try {
     const a = JSON.parse(localStorage.getItem(recentKey) || '[]');
     recents.value = Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 20) : [];
@@ -519,7 +656,7 @@ watch(dirs, () => {
   autoSaveTimer = setTimeout(persistDirs, 400);
 }, { deep: true });
 
-onBeforeUnmount(() => { clearTimeout(autoSaveTimer); clearTimeout(docSaveTimer); if (watchTimer) clearInterval(watchTimer); unsubs.forEach((u) => u()); });
+onBeforeUnmount(() => { clearTimeout(autoSaveTimer); clearTimeout(docSaveTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
 
 function addDir() { pickIndex.value = -1; pickPath.value = ''; pickError.value = ''; pickOpen.value = true; }
 function removeDir(i: number) {
@@ -718,8 +855,8 @@ function remember(p: string) {
               <option value="subdir">{{ $t('codestat.docs.layout_subdir') }}</option>
               <option value="root">{{ $t('codestat.docs.layout_root') }}</option>
             </select>
-            <button class="pick" :disabled="codeFetching || !docState.base.path.trim()" @click="fetchCodeFromReadme(docState.base.path)">
-              {{ codeFetching ? $t('codestat.docs.code_fetching') : $t('codestat.docs.code_fetch') }}
+            <button class="pick" :disabled="codeFetching || docInitRunning || !docState.base.path.trim()" @click="runSmartInit(docState.base.path)">
+              {{ (codeFetching || docInitRunning) ? $t('codestat.docs.code_fetching') : $t('codestat.docs.code_fetch') }}
             </button>
           </div>
           <div class="dochint">{{ $t('codestat.docs.code_hint') }}</div>
@@ -739,6 +876,20 @@ function remember(p: string) {
             </div>
             <div class="dochint slotdesc">{{ $t('codestat.docs.desc.' + s) }}</div>
           </template>
+        </div>
+        <div v-if="initPhases.length || initJobId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span>{{ $t('codestat.docs.init_progress') }}</span>
+            <button v-if="initJobId || initTaskId" type="button" class="initprogress-link" @click="openInitTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+          <div v-for="p in initPhases" :key="p.id" class="initphase" :class="'st-' + p.status">
+            <span class="initdot" aria-hidden="true"></span>
+            <span class="initphase-name">{{ $t('codestat.docs.init_phase_' + p.id) }}</span>
+            <span class="initphase-st">{{ $t('codestat.docs.init_status.' + p.status) }}</span>
+            <span v-if="initPhaseDetail(p)" class="initphase-detail">{{ initPhaseDetail(p) }}</span>
+          </div>
         </div>
         <div class="docbigbtns">
           <button class="bigbtn" :disabled="docInitRunning || docRunning" @click="runInitSamples">
@@ -867,6 +1018,20 @@ function remember(p: string) {
 .branchrow .docchk { min-width: 90px; }
 .docdone { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .docerr { color: var(--err); font-size: 12px; }
+.initprogress { border: 1px solid var(--bd2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg1); }
+.initprogress-title { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tx2); margin-bottom: 6px; }
+.initprogress-link { background: none; border: 0; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font: inherit; font-weight: 600; }
+.initprogress-link:hover { text-decoration: underline; }
+.initphase { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.7; color: var(--tx2); }
+.initdot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); flex: none; align-self: center; }
+.initphase.st-done .initdot { background: var(--ok, #16a34a); }
+.initphase.st-fallback .initdot { background: var(--warn, #d97706); }
+.initphase.st-failed .initdot { background: var(--err, #dc2626); }
+.initphase.st-skipped .initdot { background: var(--tx3); }
+.initphase.st-running .initdot, .initphase.st-pending .initdot { background: var(--ac2, #3b82f6); }
+.initphase-name { color: var(--tx1); }
+.initphase-st { color: var(--tx3); }
+.initphase-detail { color: var(--tx3); word-break: break-word; flex: 1 1 100%; }
 .docres { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--bd2); padding-top: 8px; }
 .docresrow { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.5; }
 .docstatus { flex: none; width: 44px; font-weight: 700; }

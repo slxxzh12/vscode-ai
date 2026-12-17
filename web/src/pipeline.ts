@@ -89,3 +89,65 @@ export async function fetchCodeRepo(
   });
   return res.json().catch(() => ({}));
 }
+
+export interface InitRepoResult {
+  url: string | null;
+  name: string | null;
+  path: string | null;
+  action: 'cloned' | 'pulled' | 'exists' | 'skipped' | 'failed';
+  reason?: string | null;
+  originMismatch?: boolean;
+  error?: string | null;
+  message?: string;
+}
+
+export interface InitPhase {
+  id: 'readme' | 'clone' | 'init' | 'generate';
+  status: 'pending' | 'done' | 'fallback' | 'skipped' | 'failed';
+  reason?: string | null;
+  error?: string | null;
+  source?: 'agent' | 'regex' | 'none';
+  urls?: string[];
+  codeDir?: string;
+  repos?: InitRepoResult[];
+  createdDirs?: number;
+  created?: number;
+  skipped?: number;
+  agents?: unknown;
+  rules?: { copied?: number; skipped?: number };
+}
+
+export interface InitJobResult {
+  ok?: boolean;
+  base?: string;
+  phases?: InitPhase[];
+  warnings?: string[];
+  errors?: string[];
+}
+
+export interface InitStartResult {
+  ok?: boolean;
+  jobId?: string | null;
+  taskId?: string | null;
+  deduped?: boolean;
+  error?: string;
+}
+
+export interface InitStatusResult {
+  jobId?: string;
+  taskId?: string | null;
+  status?: number;
+  result?: InitJobResult;
+  error?: string;
+}
+
+export function startInit(base: string): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/init', { base });
+}
+
+export function getInitStatus(opts: { jobId?: string; base?: string }): Promise<InitStatusResult> {
+  const q = new URLSearchParams();
+  if (opts.jobId) q.set('jobId', opts.jobId);
+  else if (opts.base) q.set('base', opts.base);
+  return api('GET', `/api/pipeline/init/status?${q.toString()}`);
+}

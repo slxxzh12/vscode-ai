@@ -2,12 +2,19 @@
 
 ## 文件命名
 
-- 一个技能一个文件：`NN-技能名.md`，例如 `01-接口联调.md`。
-- 技能变大时改为目录，目录内保留 `README.md`。
+- 每个技能一个目录：`<skill-name>/SKILL.md`，例如 `api-joint-debug/SKILL.md`。
+- `SKILL.md` 必须以 YAML frontmatter 开头，至少包含 `name` 与 `description`。
+
+```yaml
+---
+name: api-joint-debug
+description: Check API contract consistency between docs and implementation.
+---
+```
 
 ## 文档结构
 
-1. 名称：技能叫什么。
+1. 名称：技能叫什么（与 frontmatter `name` 一致）。
 2. 适用场景：什么时候用，什么时候不用。
 3. 输入：需要的参数、上下文、文件。
 4. 前置条件：环境、权限、依赖。

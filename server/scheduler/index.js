@@ -19,7 +19,7 @@ export function createScheduler({
   opencodeDataDir = null, manifestRoot = null,
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
-  operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null,
+  operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
   const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
@@ -182,7 +182,7 @@ export function createScheduler({
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
-        aiBin: agentCmd, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen,
+        aiBin: agentCmd, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });
       registry.start({

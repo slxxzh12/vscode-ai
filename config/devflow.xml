@@ -25,6 +25,7 @@
     - resumeDiscover="命令"：在该会话 cwd 下执行，stdout 去空白即 agent 会话 id；缺省仅 opencode 有内建发现。
     - resumeCmd="命令模板"：恢复时注入终端；含 {id} 用发现的 id 替换，不含则原样执行（如 xxx --continue）。
     - statsCmd="命令模板"：本机用量采集命令，{days} 替换为天数；缺省回退 <cmd> stats --days {days}。
+    - runArgs="参数模板"：非交互执行（初始化等）的参数模板，{prompt} 替换为提示词；缺省 opencode 系为 "run {prompt}"、Claude 系为 "-p {prompt}"。
     示例（真值按本机 CLI 填写，勿写密钥）：
       <agent id="claudecode" name="ClaudeCode" cmd="claudecode" statsCmd="claudecode stats --days {days}" resumeCmd="claudecode --resume {id}" resumeDiscover="<列出最近会话 id 的命令>" />
       <agent id="nga" name="nga" cmd="nga" resume="opencode" />

@@ -6,7 +6,11 @@ export type CoverPreset =
   | 'sci-fi-circuit'
   | 'sci-fi-red-hud'
   | 'sci-fi-red-orbit'
-  | 'sci-fi-red-circuit';
+  | 'sci-fi-red-circuit'
+  | 'astro-mars'
+  | 'astro-saturn'
+  | 'astro-moon'
+  | 'astro-comet';
 
 export interface CoverBackgroundOptions {
   filename?: string;

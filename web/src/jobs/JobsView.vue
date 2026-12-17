@@ -67,7 +67,7 @@ function openDetail(row: Job) {
 function isAiJob(job: Job): boolean {
   const task = paramOf(job).task || {};
   const type = String(task.type || job.methodName || '');
-  return type === 'ai' || type === 'codegen';
+  return type === 'ai' || type === 'codegen' || type === 'init';
 }
 function openRow(row: Job) {
   if (isAiJob(row) || sessionIdOf(row)) { void openExecution(row); return; }

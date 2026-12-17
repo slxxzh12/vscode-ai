@@ -1,3 +1,12 @@
+---
+title: Manus-AI-Native 构建开发工作流的理念洞察报告
+author: Greg Brockman（格雷格·布罗克曼）
+date: 2026-12-16
+company: OpenAI 研究部（OpenAI Research）
+team: Agent 研究组（Agent Research Team）
+background: sci-fi-hud
+---
+
 # Manus-AI-Native 构建开发工作流的理念洞察报告
 
 

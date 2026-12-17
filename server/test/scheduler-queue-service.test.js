@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSqliteDriver } from '../scheduler/queue/driver-sqlite.js';
 import { createRepository } from '../scheduler/queue/repository.js';
-import { createQueueService } from '../scheduler/queue/service.js';
+import { createQueueService, buildSnapshot } from '../scheduler/queue/service.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
 
 const task = {
@@ -22,6 +22,17 @@ async function setup() {
   const svc = createQueueService({ repo, now: () => t, topic: 'scheduler.jobs' });
   return { svc, repo, driver, tick: (n = 1) => { t += n; } };
 }
+
+test('buildSnapshot 保留 init 任务参数', () => {
+  const initTask = {
+    id: 'wpi_1', name: 'init', type: 'init', enabled: true,
+    init: { base: 'C:/docs-repo' },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  };
+  const snap = buildSnapshot(initTask, 'manual', null, null);
+  assert.equal(snap.task.type, 'init');
+  assert.deepEqual(snap.task.init, { base: 'C:/docs-repo' });
+});
 
 test('定时入队：排队状态、快照、partition', async () => {
   const { svc, driver } = await setup();

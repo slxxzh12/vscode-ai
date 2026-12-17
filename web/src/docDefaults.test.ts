@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { defaultDocPaths, joinRoot, detectDocDefaults } from './docDefaults';
+import { defaultDocPaths, joinRoot, detectDocDefaults, normalizeDocRoot } from './docDefaults';
 
 function ok(data: unknown) { return { ok: true, statusText: 'OK', json: async () => data } as any; }
 
@@ -27,6 +27,16 @@ describe('docDefaults', () => {
     expect(p.solution).toBe('/work/devflow/docs/version');
     expect(p.skills).toBe('/work/devflow/.opencode/skills');
     expect(p.rules).toBe('/work/devflow/.opencode/rules');
+  });
+
+  it('选中 docs/document 等文档目录时自动提升到上一级', () => {
+    expect(normalizeDocRoot('D:\\repo\\docs')).toBe('D:\\repo');
+    expect(normalizeDocRoot('D:\\repo\\document\\')).toBe('D:\\repo');
+    expect(normalizeDocRoot('/repo/documents')).toBe('/repo');
+    expect(normalizeDocRoot('D:\\repo\\docs\\version')).toBe('D:\\repo\\docs\\version');
+    expect(normalizeDocRoot('D:\\repo')).toBe('D:\\repo');
+    expect(normalizeDocRoot('/docs')).toBe('/');
+    expect(normalizeDocRoot('D:\\docs')).toBe('D:\\');
   });
 
   it('调用后端识别仓库里的配置目录', async () => {

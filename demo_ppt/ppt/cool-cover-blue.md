@@ -1,13 +1,13 @@
 ---
 title: DevFlow 2.0 产品发布
 subtitle: 把 AI 编织进每一次协作
-author: 平台研发团队
-date: 2026-11-28
-company: 某某科技
+author: Sam Altman（山姆·奥特曼）
+date: 2026-12-16
+company: OpenAI 研究部（OpenAI Research）
+team: GPT 研究组（GPT Research Team）
 logo: ../markdown_data/sample-image.svg
 background: sci-fi-hud
 version: v2.0
-department: Platform
 ---
 
 # 1 一句话价值

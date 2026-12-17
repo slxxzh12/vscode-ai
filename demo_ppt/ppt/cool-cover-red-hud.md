@@ -1,7 +1,8 @@
 # 红色警戒产品发布
-汇报人：平台研发团队
+汇报人：Satya Nadella（萨提亚·纳德拉）
 汇报时间：2026-12-16
-部门：平台研发部
+部门：Microsoft AI 产品部（Microsoft AI Product）
+小组：Copilot 研发组（Copilot Team）
 版本：v1.0
 
 # 1 一句话价值

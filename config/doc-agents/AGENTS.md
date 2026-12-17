@@ -18,8 +18,8 @@
 | `docs/knowledge/` | 知识库 | 长期稳定的领域知识、术语、模型、背景 | 单个需求的方案 |
 | `docs/memory/` | 经验库 | 已发生的踩坑、根因、解决方案与预防 | 稳定知识、通用流程 |
 | `docs/learn/` | 工作流 | 团队研发/评审/发布/排障等流程规范 | 需求方案、一次性的复盘 |
-| `skills/` | 技能仓库 | 可复用的能力说明与可执行步骤 | 背景知识、硬性规则 |
-| `docs/rules/` | 规则仓库 | 必须遵守、尽量可自动检查的约束 | 流程叙述、经验记录 |
+| `.opencode/skills/` | 技能仓库 | 可复用的能力说明与可执行步骤（`<skill-name>/SKILL.md`） | 背景知识、硬性规则 |
+| `.opencode/rules/` | 规则仓库 | 必须遵守、尽量可自动检查的约束 | 流程叙述、经验记录 |
 
 归档判断：
 
@@ -27,8 +27,26 @@
 2. 长期有效的事实与术语 → `docs/knowledge/`。
 3. 踩坑与复盘 → `docs/memory/`。
 4. 做事步骤与协作流程 → `docs/learn/`。
-5. 可被重复调用的能力 → `skills/`。
-6. 不能违反的硬性约束 → `docs/rules/`。
+5. 可被重复调用的能力 → `.opencode/skills/`。
+6. 不能违反的硬性约束 → `.opencode/rules/`。
+
+技能与 agent 格式：
+- 技能：`.opencode/skills/<skill-name>/SKILL.md`，文件必须以 YAML frontmatter 开头（`name`、`description`），正文写清适用场景、输入、可执行步骤、输出与检查清单。
+- agent：`.opencode/agents/<name>.md`，文件以 YAML frontmatter 开头（`name`、`description`、`mode`）。
+
+### 规范要求与规则索引
+
+根 `AGENTS.md`（本文件）是总入口，必须写清规范要求与规则位置：
+- 目录规范：各目录放什么/不放什么见上表与归档判断。
+- 规则（必须遵守、可自动检查的约束）：`.opencode/rules/`（代码仓 `AGENTS.md` 引用的规则文件同步到此）。
+- 技能（可复用能力说明）：`.opencode/skills/<skill-name>/SKILL.md`。
+- Agent 定义：`.opencode/agents/<name>.md`。
+- 工作流提示词：`.opencode/workflows/`。
+
+### 编码与提交要求（根 `AGENTS.md` 与各代码仓 `AGENTS.md` 必须写清）
+
+- 编码要求：动手前先读 `.opencode/rules/` 与仓库规范；沿用现有目录结构、命名与代码风格；只做需求相关改动，不做无关重构；补齐或更新单元测试；完成后运行项目规定的 typecheck / test / lint / build；用户可见文案支持国际化（中英词条同步）；禁止写死密钥、令牌、口令与绝对路径；代码改动同步更新相关文档。
+- 提交要求：提交前先看 `git status` / `git diff`，只暂存本次改动涉及的文件，不提交临时文件、构建产物、日志、敏感信息与 `env/`；提交前执行测试、类型检查、i18n/敏感信息扫描等检查清单；提交信息简洁说明单一改动（如 `feat(scope): ...`、`fix(scope): ...`）；未经明确要求不自动 `commit` / `push`；不强制推送、不改写历史；遵守仓库的提交钩子、分支与 PR/MR 合并门禁。
 
 拿不准时优先放知识库或经验库，并在文档里链接到对应方案；不要新建平行目录。
 
@@ -85,7 +103,7 @@
    - 示例：`US000001-20260315-增加一个用户管理系统`。
 3. 一个 US 一个文件夹；编号与日期确定后不要改名，改名会被识别为新的 US。
 4. 方案名称不要以 `US` 开头，也不要加额外前缀；不能包含 `/ \ : * ? " < > |`。
-5. 自动检测只认默认目录（`docs/version`、`docs/knowledge`、`docs/memory`、`docs/learn`、`skills`、`docs/rules`）。若改用自定义目录，必须在「代码统计 → 代码生成流水线」里勾选并填写对应路径。
+5. 自动检测只认默认目录（`docs/version`、`docs/knowledge`、`docs/memory`、`docs/learn`、`.opencode/skills`、`.opencode/rules`）。若改用自定义目录，必须在「代码统计 → 代码生成流水线」里勾选并填写对应路径。
 6. 代码生成依赖构建命令：`05-构建发布.md` 必须给出 `test` / `build`（`package` 可选）的命令代码块；也可用方案根目录的 `pipeline.json`（`{"test":"...","build":"...","package":"..."}`）或 `01-需求分析.md` 的 frontmatter 提供。缺少 `build` 会导致该方案开发失败。
 
 ### 编写要求

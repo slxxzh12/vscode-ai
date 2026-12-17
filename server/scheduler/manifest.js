@@ -74,6 +74,7 @@ export function toManifest(task, dir, runtime = null) {
     m.ai = { ...(task.ai || {}) };
     if (task.filePath) m.filePath = toRel(task.filePath, dir);
   }
+  if (task.type === 'init') m.init = { ...(task.init || {}) };
   m.runtime = pickRuntime(runtime);
   return m;
 }
@@ -103,6 +104,7 @@ export function fromManifest(obj, dir) {
     task.ai = { ...(obj.ai || {}) };
     if (obj.filePath) task.filePath = toAbs(obj.filePath, dir);
   }
+  if (obj.type === 'init') task.init = { ...(obj.init || {}) };
   return task;
 }
 

@@ -8,10 +8,10 @@ import {
 } from '@devflow/shared/markdown-cover';
 
 describe('resolveCoverBackground', () => {
-  it('空值/缺省回落默认 sci-fi-hud', () => {
-    expect(resolveCoverBackground(undefined)).toEqual({ bg: 'sci-fi-hud', image: '' });
-    expect(resolveCoverBackground('')).toEqual({ bg: 'sci-fi-hud', image: '' });
-    expect(resolveCoverBackground('   ')).toEqual({ bg: 'sci-fi-hud', image: '' });
+  it('空值/缺省回落默认 astro-mars（cool-cover-astronomy-mars.md）', () => {
+    expect(resolveCoverBackground(undefined)).toEqual({ bg: 'astro-mars', image: '' });
+    expect(resolveCoverBackground('')).toEqual({ bg: 'astro-mars', image: '' });
+    expect(resolveCoverBackground('   ')).toEqual({ bg: 'astro-mars', image: '' });
   });
 
   it('三套新预设大小写与空白不敏感', () => {
@@ -31,7 +31,7 @@ describe('resolveCoverBackground', () => {
     expect(resolveCoverBackground(' Img/Bg-Photo.JPG ')).toEqual({ bg: 'image', image: 'Img/Bg-Photo.JPG' });
   });
 
-  it('导出六套预设清单（蓝 3 + 红 3）', () => {
+  it('导出预设清单（科幻 6 套 + 天文 4 套）', () => {
     expect(COVER_PRESETS).toEqual([
       'sci-fi-hud',
       'sci-fi-orbit',
@@ -39,6 +39,10 @@ describe('resolveCoverBackground', () => {
       'sci-fi-red-hud',
       'sci-fi-red-orbit',
       'sci-fi-red-circuit',
+      'astro-mars',
+      'astro-saturn',
+      'astro-moon',
+      'astro-comet',
     ]);
   });
 
@@ -66,7 +70,7 @@ describe('resolveCoverBackground', () => {
       bg: 'sci-fi-orbit',
       image: '',
     });
-    expect(resolveCoverBackground('', { filename: 'plain.md' })).toEqual({ bg: 'sci-fi-hud', image: '' });
+    expect(resolveCoverBackground('', { filename: 'plain.md' })).toEqual({ bg: 'astro-mars', image: '' });
   });
 });
 
@@ -78,6 +82,10 @@ describe('inferCoverBackground', () => {
     expect(inferCoverBackground('a-hud.md')).toBe('sci-fi-hud');
     expect(inferCoverBackground('a-orbit.md')).toBe('sci-fi-orbit');
     expect(inferCoverBackground('a-circuit.md')).toBe('sci-fi-circuit');
+    expect(inferCoverBackground('cool-cover-astronomy-mars.md')).toBe('astro-mars');
+    expect(inferCoverBackground('cool-cover-astronomy-saturn.md')).toBe('astro-saturn');
+    expect(inferCoverBackground('cool-cover-astronomy-moon.md')).toBe('astro-moon');
+    expect(inferCoverBackground('cool-cover-astronomy-comet.md')).toBe('astro-comet');
   });
 
   it('按固定优先级取第一个命中关键词', () => {
@@ -113,7 +121,7 @@ describe('coverTitleSize', () => {
 });
 
 describe('buildCoverHtml', () => {
-  it('默认 sci-fi-hud 背景、HUD 场景并渲染各字段', () => {
+  it('默认 astro-mars 背景、mars 场景并渲染各字段', () => {
     const html = buildCoverHtml({
       title: '标题',
       subtitle: '副标题',
@@ -124,10 +132,10 @@ describe('buildCoverHtml', () => {
       version: 'v1',
     });
     expect(html).toContain('class="df-ppt-cover"');
-    expect(html).toContain('data-bg="sci-fi-hud"');
+    expect(html).toContain('data-bg="astro-mars"');
     expect(html).toContain('data-title-size="xl"');
     expect(html).toContain('df-ppt-cover-geo');
-    expect(html).toContain('data-scene="hud"');
+    expect(html).toContain('data-scene="mars"');
     expect(html).toContain('df-ppt-cover-scene-svg');
     expect(html).toContain('标题');
     expect(html).toContain('副标题');
@@ -148,6 +156,10 @@ describe('buildCoverHtml', () => {
       'sci-fi-red-hud': 'hud',
       'sci-fi-red-orbit': 'orbit',
       'sci-fi-red-circuit': 'circuit',
+      'astro-mars': 'mars',
+      'astro-saturn': 'saturn',
+      'astro-moon': 'moon',
+      'astro-comet': 'comet',
     };
     for (const [bg, scene] of Object.entries(expected)) {
       const a = buildCoverHtml({ title: 't', background: bg });
@@ -180,7 +192,7 @@ describe('buildCoverHtml', () => {
     const orbit = buildCoverHtml({ title: 't' }, { filename: 'report_orbit.md' });
     expect(orbit).toContain('data-bg="sci-fi-orbit"');
     expect(orbit).toContain('data-scene="orbit"');
-    expect(buildCoverHtml({ title: 't' }, { filename: 'plain.md' })).toContain('data-bg="sci-fi-hud"');
+    expect(buildCoverHtml({ title: 't' }, { filename: 'plain.md' })).toContain('data-bg="astro-mars"');
   });
 
   it('场景 SVG 不包含用户输入文本', () => {

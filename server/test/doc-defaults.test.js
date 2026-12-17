@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectDocDefaults } from '../pipeline/doc-defaults.js';
+import { detectDocDefaults, normalizeDocRoot } from '../pipeline/doc-defaults.js';
 
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'df-doc-defaults-'));
@@ -104,4 +104,21 @@ test('doc-defaults：没有任何文档目录时回退到默认 docs', () => {
   const r = detectDocDefaults(root, { create: true });
   assert.equal(r.docsDir, 'docs');
   assert.ok(fs.statSync(path.join(root, 'docs', 'knowledge')).isDirectory());
+});
+
+test('doc-defaults：normalizeDocRoot 命中 docs/document 结尾自动取上一级', () => {
+  assert.equal(normalizeDocRoot('D:\\repo\\docs'), 'D:\\repo');
+  assert.equal(normalizeDocRoot('D:\\repo\\document\\'), 'D:\\repo');
+  assert.equal(normalizeDocRoot('/repo/documents'), '/repo');
+  assert.equal(normalizeDocRoot('D:\\docs'), 'D:\\');
+  assert.equal(normalizeDocRoot('/repo/docs/version'), '/repo/docs/version');
+});
+
+test('doc-defaults：传入文档目录本身时按上一级仓库根识别', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'docs', 'knowledge'), { recursive: true });
+  const r = detectDocDefaults(path.join(root, 'docs'));
+  assert.equal(r.root, root);
+  assert.equal(r.docsDir, 'docs');
+  assert.equal(r.paths.knowledge, path.join(root, 'docs', 'knowledge'));
 });

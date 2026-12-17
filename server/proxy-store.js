@@ -49,12 +49,13 @@ export function normalizeRule(input) {
   const host = String(t.host || '').trim();
   const port = Number(t.port);
   let staticDir = String(input?.staticDir || '').trim();
+  const defaultStatic = !staticDir && !!input?.defaultStatic;
   if (staticDir) {
     staticDir = path.resolve(staticDir);
     let st = null;
     try { st = fs.statSync(staticDir); } catch { /* missing */ }
     if (!st || !st.isDirectory()) throw err('bad-static-dir', 'static dir missing');
-  } else {
+  } else if (!defaultStatic) {
     staticDir = '';
     if (!host) throw err('bad-request', 'target host required');
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw err('bad-request', 'bad target port');
@@ -111,18 +112,20 @@ export function normalizeRule(input) {
   }
 
   let staticPrefix = '';
-  if (staticDir) {
+  if (staticDir || defaultStatic) {
     staticPrefix = normalizeSitePrefix(input?.sitePrefix);
     if (staticPrefix && RESERVED_PREFIXES.some((p) => staticPrefix === p || staticPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
   }
 
   const directStatus = Number(input?.directStatus);
   const directContentType = String(input?.directContentType || '').trim() || 'application/json; charset=utf-8';
+  const isStatic = !!(staticDir || defaultStatic);
   const base = {
-    name, mode: staticDir ? 'path' : mode, listenHost,
+    name, mode: isStatic ? 'path' : mode, listenHost,
     staticDir,
+    defaultStatic,
     sitePrefix: staticPrefix,
-    spaFallback: input?.spaFallback === undefined ? !!staticDir : !!input.spaFallback,
+    spaFallback: input?.spaFallback === undefined ? isStatic : !!input.spaFallback,
     showTree: !!input?.showTree,
     target: {
       protocol,
@@ -146,7 +149,7 @@ export function normalizeRule(input) {
     enabled: !!input?.enabled,
   };
 
-  if (staticDir) {
+  if (isStatic) {
     return { ...base, mode: 'path', listenHost: '0.0.0.0', listenPort: 0, pathPrefix: staticPrefix, stripPrefix: true };
   }
 
@@ -220,10 +223,10 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       changed = true;
     }
     const usedStaticPrefixes = new Set(items
-      .filter((x) => x && !x.staticDir && x.mode === 'path' && x.pathPrefix)
+      .filter((x) => x && !x.staticDir && !x.defaultStatic && x.mode === 'path' && x.pathPrefix)
       .map((x) => String(x.pathPrefix)));
     items = items.map((x) => {
-      if (x && x.staticDir) {
+      if (x && (x.staticDir || x.defaultStatic)) {
         const legacyEmpty = !String(x.sitePrefix || '').trim() && !String(x.pathPrefix || '').trim();
         let prefix = legacyStaticPrefix(x);
         if (!prefix && !legacyEmpty) {

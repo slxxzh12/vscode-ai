@@ -39,6 +39,22 @@ function readBody(req, limit = 1024 * 1024) {
 
 function checkTaskId(id) { return 'wpc_' + String(id || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40); }
 
+function normBasePath(base) {
+  const resolved = path.resolve(String(base || '').trim());
+  return process.platform === 'win32' ? resolved.replace(/\\/g, '/').toLowerCase() : resolved;
+}
+
+function initTaskId(base) {
+  return 'wpi_' + crypto.createHash('sha1').update(normBasePath(base)).digest('hex').slice(0, 16);
+}
+
+function parseJobResult(job) {
+  try {
+    const r = job && job.result ? JSON.parse(job.result) : {};
+    return r && typeof r === 'object' ? r : {};
+  } catch { return {}; }
+}
+
 // 任务名带上方案名（US 目录名最后一级，含编号与名称），便于在任务队列里区分不同方案。
 function codegenTaskName(id, us) {
   const seg = String(us || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
@@ -125,8 +141,8 @@ export function createWorkflowPipelineMount({
     }
     try {
       const log = fs.readFileSync(store.logPath(store.logFileFor(taskId, prevJobId)), 'utf8');
-      const fails = [...log.matchAll(/第\s*(\d+)\s*步失败/g)];
-      if (log.includes('全部步骤完成')) {
+      const fails = [...log.matchAll(/\u7b2c\s*(\d+)\s*\u6b65\u5931\u8d25/g)];
+      if (log.includes('\u5168\u90e8\u6b65\u9aa4\u5b8c\u6210')) {
         const marks = [...log.matchAll(/\[run-workflow\]\s*\((\d+)\/(\d+)\)/g)];
         const total = marks.length ? Number(marks[marks.length - 1][2]) : 0;
         return { start: total, from: 'log' };
@@ -203,6 +219,50 @@ export function createWorkflowPipelineMount({
       logger?.warn?.('pipeline continue failed', (e && e.message) || e);
     }).finally(() => { continuing.delete(key); });
     return { ok: true, continued: true, deduped: false, jobId, sessionId: prev.sessionId, start };
+  }
+
+  function ensureInitTask(base) {
+    const store = scheduler.store;
+    const resolved = path.resolve(String(base || '').trim());
+    const tid = initTaskId(resolved);
+    const input = {
+      name: t('pipeline.init_task_name'),
+      enabled: true, once: true, type: 'init',
+      init: { base: resolved },
+      schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+      uniqueKey: 'init:' + normBasePath(resolved),
+      maxRunMilliSecond: 60 * 60 * 1000,
+    };
+    if (store.getTask(tid)) store.updateTask(tid, input);
+    else store.ensureTask(tid, input);
+    return store.getTask(tid) || { ...input, id: tid };
+  }
+
+  async function findActiveInitJob(taskId) {
+    try {
+      if (!scheduler.queue || typeof scheduler.queue.listJobs !== 'function') return null;
+      const rows = await scheduler.queue.listJobs({ taskIds: [taskId], status: [0, 3, 4], limit: 20 });
+      return (rows || [])[0] || null;
+    } catch { return null; }
+  }
+
+  async function enqueueInit(baseInput) {
+    const raw = String(baseInput || '').trim();
+    if (!raw) return { error: 'bad-base' };
+    const resolved = path.resolve(raw);
+    let isDirBase = false;
+    try { isDirBase = fs.statSync(resolved).isDirectory(); } catch { isDirBase = false; }
+    if (!isDirBase) return { error: 'bad-base' };
+    const task = ensureInitTask(resolved);
+    const partitionCount = await scheduler.queue.partitionCount();
+    const partitionId = hashPartition(scheduler.queue.topic, `init:${normBasePath(resolved)}`, partitionCount);
+    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
+    if (enq && enq.error === 'unique-conflict') {
+      const active = await findActiveInitJob(task.id);
+      return { ok: true, deduped: true, jobId: active ? active.jobId : null, taskId: task.id };
+    }
+    if (enq && enq.error) return { error: enq.error };
+    return { ok: true, deduped: false, jobId: enq?.job?.jobId || null, taskId: task.id };
   }
 
   function ensureCodegenTask(id, c) {
@@ -384,6 +444,47 @@ export function createWorkflowPipelineMount({
         if (!base) return sendJson(res, 400, { error: 'bad-base' });
         const r = await fetchCodeRepo(base, { url: body?.url, layout: body?.layout, logger });
         return sendJson(res, r.ok ? 200 : 400, r);
+      }
+      if (p === '/api/pipeline/init' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await enqueueInit(body?.base);
+        if (r.error) return sendJson(res, r.error === 'bad-base' ? 400 : 500, r);
+        return sendJson(res, 200, r);
+      }
+      if (p === '/api/pipeline/init/status' && req.method === 'GET') {
+        const jobId = String(url.searchParams.get('jobId') || '').trim();
+        const base = String(url.searchParams.get('base') || '').trim();
+        if (!jobId && !base) return sendJson(res, 400, { error: 'bad-args' });
+        let job = null;
+        if (jobId) {
+          if (!/^j_[A-Za-z0-9]+$/.test(jobId)) return sendJson(res, 400, { error: 'bad-args' });
+          try { job = scheduler.queue.getJob ? await scheduler.queue.getJob(jobId) : null; } catch { job = null; }
+        } else {
+          const taskId = initTaskId(base);
+          try {
+            const rows = scheduler.queue.listJobs
+              ? await scheduler.queue.listJobs({ taskIds: [taskId], limit: 20 })
+              : [];
+            job = (rows || []).slice().sort((a, b) => (Number(b.createTime) || 0) - (Number(a.createTime) || 0))[0] || null;
+          } catch { job = null; }
+        }
+        if (!job) return sendJson(res, 404, { error: 'not-found' });
+        let result = parseJobResult(job);
+        if (!Array.isArray(result.phases) || !result.phases.length) {
+          try {
+            const pf = path.join(scheduler.store.runDirFor(job.taskId, job.jobId), 'init-progress.json');
+            const p = JSON.parse(fs.readFileSync(pf, 'utf8'));
+            if (p && typeof p === 'object' && Array.isArray(p.phases)) {
+              result = { ...p, ...result, phases: result.phases?.length ? result.phases : p.phases };
+            }
+          } catch { /* no progress file */ }
+        }
+        return sendJson(res, 200, {
+          jobId: job.jobId,
+          taskId: job.taskId || null,
+          status: Number(job.status),
+          result,
+        });
       }
       if (p === '/api/pipeline/config' && req.method === 'GET') return sendJson(res, 200, config.read());
       if (p === '/api/pipeline/config' && req.method === 'POST') {

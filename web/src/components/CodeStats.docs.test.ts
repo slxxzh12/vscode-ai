@@ -5,6 +5,7 @@ import { ElMessageBox } from 'element-plus';
 import { mountC } from '../test-utils';
 import CodeStats from './CodeStats.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
+import { pendingSchedulerOpen, clearSchedulerOpen } from '../scheduler/schedulerIntent';
 
 const PIPE_STATE = {
   solutionDir: 'D:/sol',
@@ -96,6 +97,126 @@ describe('CodeStats 代码生成流水线', () => {
     expect(call).toBeTruthy();
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ id: 'repo_a' });
 
+    w.unmount();
+  });
+
+  it('文档仓根目录选中 docs 结尾自动提升到上一级并同步下方目录', async () => {
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/defaults')) {
+        return ok({
+          root: 'D:/repo', docsDir: 'docs',
+          paths: {
+            base: 'D:/repo', code: 'D:/repo/code',
+            knowledge: 'D:/repo/docs/knowledge', solution: 'D:/repo/docs/version',
+            workflow: 'D:/repo/docs/learn', experience: 'D:/repo/docs/memory',
+            skills: 'D:/repo/.opencode/skills', rules: 'D:/repo/.opencode/rules',
+          },
+          detected: {},
+        });
+      }
+      if (u.startsWith('/api/pipeline/init/status')) {
+        return ok({
+          jobId: 'j_init', status: 1,
+          result: {
+            ok: true, base: 'D:/repo',
+            phases: [
+              { id: 'readme', status: 'done', source: 'agent', urls: ['https://github.com/o/r.git'] },
+              { id: 'clone', status: 'done', codeDir: 'D:/repo/code', repos: [{ name: 'r', action: 'cloned' }] },
+              { id: 'init', status: 'done', createdDirs: 7, created: 5, skipped: 0, rules: { copied: 0 } },
+              { id: 'generate', status: 'done' },
+            ],
+            warnings: [], errors: [],
+          },
+        });
+      }
+      if (u.startsWith('/api/pipeline/init')) return ok({ ok: true, jobId: 'j_init', deduped: false });
+      if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/old', selected: true } });
+      if (u.startsWith('/api/code/prefs')) return ok({});
+      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
+      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises();
+    await flushPromises();
+    const inputs = w.findAll('.docinput');
+    const baseInput = inputs.find((i) => (i.element as HTMLInputElement).value === 'D:/old');
+    expect(baseInput).toBeTruthy();
+    await baseInput!.setValue('D:/repo/docs');
+    await baseInput!.trigger('change');
+    await flushPromises();
+    await flushPromises();
+    expect((baseInput!.element as HTMLInputElement).value).toBe('D:/repo');
+    const call = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/defaults'));
+    expect(String(call?.[0])).toContain('root=D%3A%2Frepo');
+    const values = w.findAll('.docinput').map((i) => (i.element as HTMLInputElement).value);
+    expect(values).toContain('D:/repo/docs/knowledge');
+    expect(values).toContain('D:/repo/docs/version');
+    expect(values).toContain('D:/repo/docs/learn');
+    expect(values).toContain('D:/repo/docs/memory');
+    expect(values).toContain('D:/repo/.opencode/skills');
+    expect(values).toContain('D:/repo/code');
+    const initCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
+    expect(initCall).toBeTruthy();
+    expect(JSON.parse(String(initCall?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.initprogress').exists()).toBe(true);
+    expect(w.find('.initprogress').text()).toContain('Initialization progress');
+    w.unmount();
+  });
+
+  it('刷新后按 base 恢复初始化进度，并可点击跳转到任务队列作业', async () => {
+    clearSchedulerOpen();
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '默认', solutionDir: 'D:/repo/docs/version', codeDir: 'D:/repo/code' }] });
+      if (u.startsWith('/api/pipeline/init/status')) {
+        return ok({
+          jobId: 'j_init', taskId: 'wpi_x', status: 1,
+          result: {
+            ok: true, base: 'D:/repo',
+            phases: [
+              { id: 'readme', status: 'done', source: 'agent', urls: ['https://github.com/o/r.git'] },
+              { id: 'clone', status: 'done', codeDir: 'D:/repo/code', repos: [{ name: 'r', action: 'cloned' }] },
+              { id: 'init', status: 'done', createdDirs: 7, rules: { copied: 0 } },
+              { id: 'generate', status: 'done' },
+            ],
+            warnings: [], errors: [],
+          },
+        });
+      }
+      if (u.startsWith('/api/pipeline/init')) return ok({ ok: true, jobId: 'j_new', deduped: false });
+      if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/repo', selected: true } });
+      if (u.startsWith('/api/code/prefs')) return ok({});
+      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
+      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises();
+    await flushPromises();
+    const statusCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init/status'));
+    expect(statusCall).toBeTruthy();
+    expect(String(statusCall?.[0])).toContain('base=D%3A%2Frepo');
+    const initPost = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
+    expect(initPost).toBeFalsy();
+    expect(w.find('.initprogress').exists()).toBe(true);
+    const link = w.find('.initprogress-link');
+    expect(link.exists()).toBe(true);
+    await link.trigger('click');
+    expect(pendingSchedulerOpen.value).toEqual({ taskId: 'wpi_x', jobId: 'j_init' });
+    clearSchedulerOpen();
     w.unmount();
   });
 

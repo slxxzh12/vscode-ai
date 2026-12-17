@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { DEFAULT_STATIC_SITE_PREFIX } from '@devflow/shared';
 import { WsFrameParser } from './proxy-ws-frames.js';
 import { serveStatic } from './proxy-static.js';
 import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
@@ -394,10 +395,14 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
 
   function matchPath(pathname) { return !!findPathRule(pathname); }
 
+  function effectiveStaticDir(rule) {
+    return String(rule?.staticDir || '') || (rule?.defaultStatic ? defaultPptRoot : '');
+  }
+
   function findStaticRule(pathname) {
     let best = null;
     for (const { rule } of instances.values()) {
-      if (!rule.staticDir || !rule.enabled) continue;
+      if (!effectiveStaticDir(rule) || !rule.enabled) continue;
       const prefix = String(rule.sitePrefix || rule.pathPrefix || '');
       if (prefix && !matchPrefix(prefix, pathname)) continue;
       if (!best || prefix.length > best.prefix.length) best = { rule, prefix };
@@ -405,14 +410,23 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     return best;
   }
 
-  const BUILTIN_PPT_PREFIX = '/demo_ppt';
-  function matchesBuiltinPpt(pathname) {
-    return !!defaultPptRoot && matchPrefix(BUILTIN_PPT_PREFIX, String(pathname || '/'));
+  const BUILTIN_PPT_PREFIX = DEFAULT_STATIC_SITE_PREFIX;
+  const LEGACY_BUILTIN_PPT_PREFIX = '/demo_ppt';
+  // 默认静态网站前缀固定为 /void，动态指向当前软件包内的 demo_ppt（不落盘，换包自动跟随）
+  function builtinPptPrefix(pathname) {
+    if (!defaultPptRoot) return '';
+    const p = String(pathname || '/');
+    if (matchPrefix(LEGACY_BUILTIN_PPT_PREFIX, p)) return LEGACY_BUILTIN_PPT_PREFIX;
+    if (matchPrefix(BUILTIN_PPT_PREFIX, p)) return BUILTIN_PPT_PREFIX;
+    return '';
   }
-  function builtinPptRule() {
+  function matchesBuiltinPpt(pathname) {
+    return !!builtinPptPrefix(pathname);
+  }
+  function builtinPptRule(prefix = BUILTIN_PPT_PREFIX) {
     return {
       id: '__demo_ppt', name: 'demo_ppt', mode: 'path', listenHost: '0.0.0.0', listenPort: 0,
-      pathPrefix: BUILTIN_PPT_PREFIX, sitePrefix: '', stripPrefix: true, staticDir: defaultPptRoot,
+      pathPrefix: prefix, sitePrefix: '', stripPrefix: true, staticDir: defaultPptRoot,
       spaFallback: true, showTree: false,
       target: { protocol: 'http', host: '', port: 0 },
       tlsInsecure: true, preserveHost: true, headers: [], rewrites: [],
@@ -429,17 +443,18 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     }
     const hit = findStaticRule(pathname);
     if (hit && hit.prefix) {
-      const rule = { ...hit.rule, mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
+      const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
       proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
-    if (matchesBuiltinPpt(pathname)) {
-      const rule = builtinPptRule();
+    const builtinPrefix = builtinPptPrefix(pathname);
+    if (builtinPrefix) {
+      const rule = builtinPptRule(builtinPrefix);
       proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     if (hit) {
-      const rule = { ...hit.rule, mode: 'path', pathPrefix: '', stripPrefix: true, sitePrefix: '' };
+      const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: '', stripPrefix: true, sitePrefix: '' };
       proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
@@ -458,7 +473,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     const rule = findPathRule(pathname);
     if (!rule) return;
     socket.__proxied = true;
-    if (rule.staticDir) {
+    if (effectiveStaticDir(rule)) {
       socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
       socket.destroy();
       return;
@@ -469,7 +484,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   function listen(rule) {
     const srv = http.createServer((req, res) => proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) }));
     srv.on('upgrade', (req, socket, head) => {
-      if (rule.staticDir) {
+      if (effectiveStaticDir(rule)) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
@@ -487,9 +502,10 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     instances.set(rule.id, entry);
     if (!rule.enabled) { emitStatus(rule.id); return; }
     try {
-      if (rule.staticDir) {
+      const staticDir = effectiveStaticDir(rule);
+      if (staticDir) {
         let st = null;
-        try { st = fs.statSync(rule.staticDir); } catch { /* missing */ }
+        try { st = fs.statSync(staticDir); } catch { /* missing */ }
         if (!st || !st.isDirectory()) {
           const e = new Error('static dir missing');
           e.code = 'bad-static-dir';

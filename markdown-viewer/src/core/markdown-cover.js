@@ -1,7 +1,8 @@
 // Markdown PPT 封面页：把 frontmatter / 首章节元数据渲染成封面 HTML（纯字符串，不依赖 DOM）。
 // 背景用 data-bg 交给 CSS：6 套科幻预设（3 蓝 + 3 红）走深空场景（内联 SVG 由 scenes 模块确定性生成），
 // 旧 tech-* 预设统一映射到 sci-fi-hud，其它非空值按自定义图片背景处理（不叠加场景）。
-// 未显式写 background 时按文件名关键词推断预设；标题按视觉宽度输出 data-title-size（xl/lg/md），字号与排版交给 CSS。
+// 未显式写 background 时按文件名关键词推断预设，未命中默认 astro-mars（对应 cool-cover-astronomy-mars.md）；
+// 标题按视觉宽度输出 data-title-size（xl/lg/md），字号与排版交给 CSS。
 
 import { buildCoverScene } from './markdown-cover-scenes.js';
 
@@ -12,10 +13,15 @@ export const COVER_PRESETS = [
   'sci-fi-red-hud',
   'sci-fi-red-orbit',
   'sci-fi-red-circuit',
+  'astro-mars',
+  'astro-saturn',
+  'astro-moon',
+  'astro-comet',
 ];
-const DEFAULT_BG = 'sci-fi-hud';
+const DEFAULT_BG = 'astro-mars';
+const LEGACY_BG = 'sci-fi-hud';
 
-// 文件名关键词推断：顺序即优先级（red-* 优先于对应蓝色关键词）。
+// 文件名关键词推断：顺序即优先级（red-* 优先于对应蓝色关键词，天文关键词可带 astro- 前缀）。
 const FILENAME_KEYWORDS = [
   ['red-hud', 'sci-fi-red-hud'],
   ['red-orbit', 'sci-fi-red-orbit'],
@@ -23,6 +29,14 @@ const FILENAME_KEYWORDS = [
   ['hud', 'sci-fi-hud'],
   ['orbit', 'sci-fi-orbit'],
   ['circuit', 'sci-fi-circuit'],
+  ['astro-mars', 'astro-mars'],
+  ['astro-saturn', 'astro-saturn'],
+  ['astro-moon', 'astro-moon'],
+  ['astro-comet', 'astro-comet'],
+  ['mars', 'astro-mars'],
+  ['saturn', 'astro-saturn'],
+  ['moon', 'astro-moon'],
+  ['comet', 'astro-comet'],
 ];
 
 // 旧预设名（F0009 旧版）：统一映射到默认新风格，避免旧文档裂图或样式残留。
@@ -35,7 +49,7 @@ const LEGACY_PRESETS = new Set([
   'tech-cyan',
 ]);
 
-const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'logo', 'background']);
+const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'department', 'team', 'logo', 'background']);
 
 function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -64,10 +78,10 @@ export function inferCoverBackground(filename) {
 
 /**
  * 解析 background：显式值优先（预设含旧名映射 → 其它非空值为 image）；
- * 显式值为空时按 options.filename 推断预设；仍未命中则回落默认 sci-fi-hud。
+ * 显式值为空时按 options.filename 推断预设；仍未命中则回落默认 astro-mars（cool-cover-astronomy-mars.md）。
  * @param {unknown} raw
  * @param {{ filename?: string }} [options]
- * @returns {{ bg: 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | 'sci-fi-red-hud' | 'sci-fi-red-orbit' | 'sci-fi-red-circuit' | 'image', image: string }}
+ * @returns {{ bg: 'sci-fi-hud' | 'sci-fi-orbit' | 'sci-fi-circuit' | 'sci-fi-red-hud' | 'sci-fi-red-orbit' | 'sci-fi-red-circuit' | 'astro-mars' | 'astro-saturn' | 'astro-moon' | 'astro-comet' | 'image', image: string }}
  */
 export function resolveCoverBackground(raw, options) {
   const value = typeof raw === 'string' ? raw.trim() : '';
@@ -77,7 +91,7 @@ export function resolveCoverBackground(raw, options) {
   }
   const lower = value.toLowerCase();
   if (COVER_PRESETS.includes(lower)) return { bg: lower, image: '' };
-  if (LEGACY_PRESETS.has(lower)) return { bg: DEFAULT_BG, image: '' };
+  if (LEGACY_PRESETS.has(lower)) return { bg: LEGACY_BG, image: '' };
   return { bg: 'image', image: value };
 }
 
@@ -138,11 +152,12 @@ export function buildCoverHtml(meta, options) {
   out.push('<div class="df-ppt-cover-inner">');
   if (m.title) out.push(`<h1 class="df-ppt-cover-title">${escapeHtml(m.title)}</h1>`);
   if (m.subtitle) out.push(`<p class="df-ppt-cover-subtitle">${escapeHtml(m.subtitle)}</p>`);
-  const metaBits = [m.author, m.date, m.company]
-    .filter((v) => typeof v === 'string' && v.trim())
-    .map(escapeHtml);
+  const rawBits = [m.author, m.date, m.company, m.department, m.team]
+    .filter((v) => typeof v === 'string' && v.trim());
+  const metaBits = [...new Set(rawBits.map((v) => v.trim()))].map(escapeHtml);
   if (metaBits.length) {
-    out.push(`<div class="df-ppt-cover-meta">${metaBits.join('<span class="df-ppt-cover-dot">·</span>')}</div>`);
+    const items = metaBits.map((v) => `<span class="df-ppt-cover-meta-item">${v}</span>`).join('');
+    out.push(`<div class="df-ppt-cover-meta">${items}</div>`);
   }
   out.push('</div>');
 

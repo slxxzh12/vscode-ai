@@ -5,6 +5,20 @@ import path from 'node:path';
 export const DOCS_DIR_NAMES = ['docs', 'doc', 'document', 'documents'];
 const DOCS_FALLBACK = 'docs';
 
+// 误选成文档目录本身（.../docs、.../document 等）时，自动提升到其上一级作为文档仓根目录。
+export function normalizeDocRoot(input) {
+  const s = String(input || '').trim();
+  if (!s) return '';
+  const trimmed = s.replace(/[\\/]+$/, '');
+  if (!trimmed) return s;
+  const m = trimmed.match(/^(.*[\\/])(?:docs?|documents?)$/i);
+  if (!m) return trimmed;
+  const parent = m[1].replace(/[\\/]+$/, '');
+  if (!parent) return m[1];
+  if (/^[A-Za-z]:$/.test(parent)) return parent + (trimmed.includes('\\') ? '\\' : '/');
+  return parent;
+}
+
 const WORKFLOW_EXTRA = ['.opencode/workflows', '.void/workflows', 'workflow'];
 const SKILLS_CANDIDATES = ['.opencode/skills', '.opencode/skill', '.claude/skills', '.void/skills', 'skills'];
 const RULES_EXTRA = ['.opencode/rules', '.opencode/rule', '.claude/rules', '.void/rules'];
@@ -32,7 +46,7 @@ export function detectDocsDir(root) {
 // skills/rules 默认在 <root>/.opencode/*。docsDir 为命中的文档目录名（docs/doc/document/documents）。
 // 返回 paths 含 base 与 7 个实际目录。
 export function detectDocDefaults(root, { create = false } = {}) {
-  const base = path.resolve(String(root || ''));
+  const base = path.resolve(normalizeDocRoot(root));
   if (!isDir(base)) return { error: 'bad-root' };
   const docsDir = detectDocsDir(base);
   const inDocs = (rel) => `${docsDir}/${rel}`;

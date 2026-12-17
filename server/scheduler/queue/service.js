@@ -43,6 +43,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       // codegen 携带单 US 执行所需的 us/docsDir/codeDir 等，二者都必须进快照，否则会丢。
       noAi: task.type === 'shell' ? task.noAi === true : undefined,
       codegen: task.type === 'codegen' ? { ...(task.codegen || {}) } : undefined,
+      init: task.type === 'init' ? { ...(task.init || {}) } : undefined,
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
       uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,

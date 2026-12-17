@@ -1,13 +1,13 @@
 ---
 title: 可观测性运营月报
 subtitle: 指标 · 日志 · 链路
-author: SRE 团队
-date: 2026-11-28
-company: 某某科技
+author: Demis Hassabis（戴密斯·哈萨比斯）
+date: 2026-12-16
+company: Google DeepMind 研究部（Google DeepMind Research）
+team: Gemini 模型组（Gemini Team）
 logo: ../markdown_data/sample-image.svg
 background: sci-fi-circuit
-version: 2026-11
-department: SRE
+version: 2026-12
 ---
 
 # 1 本月结论

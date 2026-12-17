@@ -23,6 +23,7 @@ const emit = defineEmits<{ (e: 'saved', rule: NginxRule): void; (e: 'deleted'): 
 const root = ref<HTMLElement | null>(null);
 const id = ref(props.rule.id || '');
 const form = ref<NginxRule>(toForm(props.rule));
+const useDefaultDir = ref(!!props.rule.defaultStatic);
 const collapsed = ref(false);
 const busy = ref(false);
 const msg = ref('');
@@ -44,6 +45,14 @@ const sitePrefixOf = computed(() => {
   return s ? `/${s}` : '';
 });
 const sharedSite = computed(() => props.api.site?.value || null);
+const defaultDir = computed(() => String(sharedSite.value?.defaultStaticDir || ''));
+const dirText = computed({
+  get: () => (useDefaultDir.value ? defaultDir.value : form.value.staticDir),
+  set: (v: string) => {
+    useDefaultDir.value = false;
+    form.value = { ...form.value, staticDir: v };
+  },
+});
 const accessUrl = computed(() => {
   const r = props.rule;
   if (!r.id) return '';
@@ -76,21 +85,34 @@ async function pickDir() {
     const r = await props.api.pickFolder();
     if (r.error) { msg.value = pickErrorText(r); return; }
     if (r.cancelled || !r.path) return;
+    useDefaultDir.value = false;
     form.value = { ...form.value, staticDir: r.path };
   } catch (e) { msg.value = String((e as Error)?.message || e); }
 }
 
+function restoreDefaultDir() {
+  if (!defaultDir.value) return;
+  useDefaultDir.value = true;
+  msg.value = '';
+}
+function clearDir() {
+  useDefaultDir.value = false;
+  form.value = { ...form.value, staticDir: '' };
+}
+
 async function doSave() {
   if (!form.value.name.trim()) { msg.value = t('nginx.required_name'); return; }
-  if (!form.value.staticDir) { msg.value = t('static_site.pick_first'); return; }
+  const hasDir = useDefaultDir.value ? !!defaultDir.value : !!form.value.staticDir;
+  if (!hasDir) { msg.value = t('static_site.pick_first'); return; }
   busy.value = true; msg.value = '';
   try {
     if (isDefaultName(form.value.name)) form.value = { ...form.value, name: t('static_site.default_name') };
-    const payload = { ...form.value };
+    const payload = { ...form.value, staticDir: useDefaultDir.value ? '' : form.value.staticDir, defaultStatic: useDefaultDir.value };
     if (!payload.id) payload.enabled = true;
     const saved = await props.api.save(payload);
     id.value = saved.id || '';
     form.value = toForm(saved);
+    useDefaultDir.value = !!saved.defaultStatic;
     msg.value = t('nginx.saved_ok');
     emit('saved', saved);
   } catch (e) { msg.value = nginxErrText(e); } finally { busy.value = false; }
@@ -155,9 +177,10 @@ function statusText() {
       <div class="sshint">{{ $t('static_site.prefix_hint') }}</div>
 
       <div class="ssrow">
-        <label class="ssdir">{{ $t('static_site.root_dir') }}<input v-model="form.staticDir" class="ssin" data-field="static-dir" :placeholder="$t('nginx.static_dir_ph')" /></label>
+        <label class="ssdir">{{ $t('static_site.root_dir') }}<input v-model="dirText" class="ssin" data-field="static-dir" :placeholder="$t('nginx.static_dir_ph')" /></label>
         <button class="ssbtn" @click="pickDir">{{ $t('nginx.pick_dir') }}</button>
-        <button v-if="form.staticDir" class="ssbtn" @click="form.staticDir = ''">{{ $t('nginx.clear_dir') }}</button>
+        <button class="ssbtn" :disabled="!defaultDir" @click="restoreDefaultDir">{{ $t('static_site.restore_default_dir') }}</button>
+        <button v-if="useDefaultDir || form.staticDir" class="ssbtn" @click="clearDir">{{ $t('nginx.clear_dir') }}</button>
       </div>
       <div class="sshint">{{ $t('static_site.root_hint') }}</div>
       <label class="sschk"><input v-model="form.spaFallback" type="checkbox" data-field="spa-fallback" />{{ $t('static_site.spa') }}</label>

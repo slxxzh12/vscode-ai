@@ -848,12 +848,13 @@ test('静态规则目录缺失时状态标记为 error(bad-static-dir)', async (
   engine.stop(rule.id);
 });
 
-test('未配置 demo_ppt 时默认直出当前包 demo_ppt 目录', async () => {
+test('未配置 demo_ppt 时默认在 /void 直出当前包 demo_ppt 目录', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-builtin-ppt-'));
   fs.writeFileSync(path.join(dir, 'index.html'), '<h1>default ppt</h1>');
   fs.writeFileSync(path.join(dir, 'a.txt'), 'hello');
   const store = { list: () => [], get: () => null };
   const engine = createProxyEngine({ store, capture: null, logger: console, defaultPptRoot: dir });
+  assert.equal(engine.matchStaticPath('/void/'), true);
   assert.equal(engine.matchStaticPath('/demo_ppt/'), true);
   assert.equal(engine.matchStaticPath('/other'), false);
   const srv = http.createServer((req, res) => {
@@ -862,15 +863,18 @@ test('未配置 demo_ppt 时默认直出当前包 demo_ppt 目录', async () => 
   });
   const port = await listen(srv);
   try {
-    const home = await fetch(`http://127.0.0.1:${port}/demo_ppt/`);
+    const home = await fetch(`http://127.0.0.1:${port}/void/`);
     assert.equal(home.status, 200);
     assert.match(await home.text(), /<h1>default ppt<\/h1>/);
-    const file = await fetch(`http://127.0.0.1:${port}/demo_ppt/a.txt`);
+    const file = await fetch(`http://127.0.0.1:${port}/void/a.txt`);
     assert.equal(file.status, 200);
     assert.equal(await file.text(), 'hello');
-    const noSlash = await fetch(`http://127.0.0.1:${port}/demo_ppt`, { redirect: 'manual' });
+    const noSlash = await fetch(`http://127.0.0.1:${port}/void`, { redirect: 'manual' });
     assert.equal(noSlash.status, 301);
-    assert.equal(noSlash.headers.get('location'), '/demo_ppt/');
+    assert.equal(noSlash.headers.get('location'), '/void/');
+    const legacy = await fetch(`http://127.0.0.1:${port}/demo_ppt/a.txt`);
+    assert.equal(legacy.status, 200);
+    assert.equal(await legacy.text(), 'hello');
     const outside = await fetch(`http://127.0.0.1:${port}/other`);
     assert.equal(outside.status, 404);
   } finally {
@@ -891,7 +895,7 @@ test('共享站点 dispatchStatic 下 Markdown 页能加载根路径 /_mdv 资�
   const port = await listen(srv);
   try {
     const base = `http://127.0.0.1:${port}`;
-    const page = await fetch(`${base}/demo_ppt/ppt/cover.md`);
+    const page = await fetch(`${base}/void/ppt/cover.md`);
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type'), /text\/html/);
     const html = await page.text();

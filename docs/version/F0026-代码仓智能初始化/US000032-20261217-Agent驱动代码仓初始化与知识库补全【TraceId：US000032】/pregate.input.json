@@ -1,0 +1,51 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-17T17:38:08",
+      "evidence": "8649d9bbe4c5603fbe2ae6ce0a8a3b28391d86316096316da54a00903f2ea58b",
+      "note": "需求已澄清：agent 读 README 全部仓库地址并 clone 到 code/<name>、现有初始化照常跑、agent 生成/合并知识库与 agents/.opencode/AGENTS.md、统一初始化任务、自动+按钮触发、失败回退与降级、已存在只追加不删除"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-17T17:38:08",
+      "evidence": "977b96752583037d376eee5ae5845506a82a38e66d72d1daf092e04739e7af19",
+      "note": "0 blocking/must-fix；范围明确（不改 executor/不迁移/不自动提交），价值为一次初始化完成多仓+知识库+agents+.opencode"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-17T17:38:08",
+      "evidence": "3c150ff80aa65a4e5910e537f28f12d5a98651d0691869ab07ce2ccdd094d4e5",
+      "note": "0 blocking/must-fix；已补 detectReadmeRepoUrl 返回 text、作业 ok=errors 空、状态按 base 查最近作业、前端完成回填 codeDir 并 persistDocState、applyDocDefaults 统一走 runSmartInit"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-17T17:38:08",
+      "evidence": "0bccb61dec411ad84d85d1ed7693a7d50f4df8436ac46b2419c7cb7269cacd53",
+      "note": "0 blocking/must-fix；进度区四阶段状态含文本不依赖颜色、按钮运行态禁用、轮询清理、窄屏单列、i18n 中英词条清单"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-17T17:38:08",
+      "evidence": "6a278bcff53056d9687863220e186701f937683ce199b83331bb70dcaa2f2548",
+      "note": "方案设计/验收清单/api.yaml/安全设计/UI设计齐全；验收对应完整；无敏感信息与写死绝对路径；已登记 F0026/US000032"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}

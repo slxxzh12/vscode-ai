@@ -12,7 +12,7 @@ function loadTab(): ProxyTab {
     const v = sessionStorage.getItem(KEY);
     if (v === 'llm' || v === 'ai' || v === 'nginx' || v === 'static') return v;
   } catch { /* ignore */ }
-  return 'llm';
+  return 'static';
 }
 const tab = ref<ProxyTab>(loadTab());
 
@@ -31,9 +31,9 @@ watch(pendingProxyTab, (v) => {
 <template>
   <div class="hub">
     <el-tabs :model-value="tab" class="hubtabs" @tab-change="(n: string | number) => setTab(n as ProxyTab)">
-      <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>
-      <el-tab-pane :label="$t('proxy.tabs.ai')" name="ai"><AiSiteView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.static')" name="static"><StaticSitesView /></el-tab-pane>
+      <el-tab-pane :label="$t('proxy.tabs.ai')" name="ai"><AiSiteView /></el-tab-pane>
+      <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.nginx')" name="nginx"><NginxTool /></el-tab-pane>
     </el-tabs>
   </div>

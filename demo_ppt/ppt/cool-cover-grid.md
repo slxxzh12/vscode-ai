@@ -1,13 +1,13 @@
 ---
 title: 云原生迁移工程路线图
 subtitle: 从单体到弹性架构的 12 个月计划
-author: 基础架构组
-date: 2026-11-28
-company: 某某科技
+author: Dario Amodei（达里奥·阿莫代伊）
+date: 2026-12-16
+company: Anthropic 模型研究部（Anthropic Research）
+team: Claude 安全研究组（Claude Safety Team）
 logo: ../markdown_data/sample-image.svg
 background: sci-fi-orbit
 version: v1.3
-department: Infrastructure
 ---
 
 # 1 迁移目标

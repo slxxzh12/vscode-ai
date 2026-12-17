@@ -24,6 +24,7 @@ export interface NginxRule {
   pathPrefix: string;
   stripPrefix: boolean;
   staticDir: string;
+  defaultStatic?: boolean;
   sitePrefix: string;
   spaFallback: boolean;
   showTree: boolean;
@@ -90,7 +91,7 @@ export function deepseekFlashRule(): NginxRule {
   };
 }
 
-export interface NginxSiteInfo { listenHost?: string; listenPort?: number }
+export interface NginxSiteInfo { listenHost?: string; listenPort?: number; defaultStaticDir?: string }
 export interface NginxApi {
   rules: Ref<NginxRule[]>;
   status: Ref<Record<string, NginxStatus>>;

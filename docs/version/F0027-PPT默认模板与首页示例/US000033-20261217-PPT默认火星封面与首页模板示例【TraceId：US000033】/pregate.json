@@ -1,0 +1,55 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-17T21:01:23",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-17T21:00:00",
+      "evidence": "b932b5982bf7a556268b1be52ca96c23d1d278b3832c46191dcd6d28bcdb85ff",
+      "note": "已确认：默认封面 astro-mars + 首页 PPT 模板示例区块 3 张 demo 卡片与提示"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-17T21:00:00",
+      "evidence": "16f20cf447c2b968b30f467a06b3c0c3f066bbf047c73e3caa97a1f39608fdf5",
+      "note": "0 blocking；范围限定默认封面/首页示例/文档测试"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-17T21:00:00",
+      "evidence": "e12ff0ba8a8cc0737a3df68c5a0cc00e2db3f972746d771f73be59cd48c266f6",
+      "note": "0 blocking；DEFAULT_BG 与 LEGACY_BG 分离保留 tech-* 兼容；纯前端展示与 i18n"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-17T21:00:00",
+      "evidence": "d4b024e26b67de72fc796b40ad476ec77bc17d405a3600483bfd3b005deec34b",
+      "note": "0 blocking；卡片网格、响应式、aria、中英词条"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-17T21:00:00",
+      "evidence": "8473f40b5a16c931ea060c52f9d1b2ec3692b8b1769d8b6c234706862ff5ec62",
+      "note": "方案设计/验收清单/UI设计齐全；已登记 F0027"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0,
+  "planHash": "a40f6d65f16fc874df1fd1004772c0a425fe5ed4455237bb0219fc0f635a312f",
+  "planDir": "docs/version/F0027-PPT默认模板与首页示例/US000033-20261217-PPT默认火星封面与首页模板示例【TraceId：US000033】"
+}

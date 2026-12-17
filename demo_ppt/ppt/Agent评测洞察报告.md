@@ -1,4 +1,8 @@
 # Agent 评测洞察报告
+汇报人：Mustafa Suleyman（穆斯塔法·苏莱曼）
+日期：2026-12-16
+部门：Microsoft AI 基础模型部（Microsoft AI Foundation Models）
+小组：MAI 评测组（MAI Evaluation Team）
 
 # 1 评测是 Agent 的核心，要同时看结果、过程与成本
 
