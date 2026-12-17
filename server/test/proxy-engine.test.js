@@ -801,6 +801,115 @@ test('静态规则不走主服务路径，由共享站点 dispatchStatic 按固�
   }
 });
 
+test('根路径静态网站：dispatchStatic 直接按站点根路径直出', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxy-root-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<h1>root home</h1>');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello');
+  const rule = {
+    id: 'static-root', name: 'root', mode: 'path', listenHost: '0.0.0.0', listenPort: 0,
+    pathPrefix: '', sitePrefix: '', stripPrefix: true, staticDir: dir,
+    target: { protocol: 'http', host: '', port: 0 },
+    tlsInsecure: true, headers: [], responseHeaders: [], capture: false, enabled: true,
+  };
+  const store = { list: () => [rule], get: () => rule };
+  const engine = createProxyEngine({ store, capture: null, logger: console });
+  await engine.start(rule);
+  assert.equal(engine.matchPath('/'), false);
+  const srv = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (!engine.dispatchStatic(req, res, url)) { res.writeHead(404); res.end('nf'); }
+  });
+  const port = await listen(srv);
+  try {
+    const home = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(home.status, 200);
+    assert.match(await home.text(), /<h1>root home<\/h1>/);
+    const file = await fetch(`http://127.0.0.1:${port}/a.txt`);
+    assert.equal(file.status, 200);
+    assert.equal(await file.text(), 'hello');
+  } finally {
+    engine.stop(rule.id);
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('静态规则目录缺失时状态标记为 error(bad-static-dir)', async () => {
+  const rule = {
+    id: 'static-missing', name: 'missing', mode: 'path', listenHost: '0.0.0.0', listenPort: 0,
+    pathPrefix: '', sitePrefix: '', stripPrefix: true, staticDir: path.join(os.tmpdir(), 'df-missing-dir-should-not-exist'),
+    target: { protocol: 'http', host: '', port: 0 },
+    tlsInsecure: true, headers: [], responseHeaders: [], capture: false, enabled: true,
+  };
+  const store = { list: () => [rule], get: () => rule };
+  const engine = createProxyEngine({ store, capture: null, logger: console });
+  await engine.start(rule);
+  assert.equal(engine.status()[rule.id].status, 'error');
+  assert.equal(engine.status()[rule.id].error, 'bad-static-dir');
+  engine.stop(rule.id);
+});
+
+test('未配置 demo_ppt 时默认直出当前包 demo_ppt 目录', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-builtin-ppt-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<h1>default ppt</h1>');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello');
+  const store = { list: () => [], get: () => null };
+  const engine = createProxyEngine({ store, capture: null, logger: console, defaultPptRoot: dir });
+  assert.equal(engine.matchStaticPath('/demo_ppt/'), true);
+  assert.equal(engine.matchStaticPath('/other'), false);
+  const srv = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (!engine.dispatchStatic(req, res, url)) { res.writeHead(404); res.end('nf'); }
+  });
+  const port = await listen(srv);
+  try {
+    const home = await fetch(`http://127.0.0.1:${port}/demo_ppt/`);
+    assert.equal(home.status, 200);
+    assert.match(await home.text(), /<h1>default ppt<\/h1>/);
+    const file = await fetch(`http://127.0.0.1:${port}/demo_ppt/a.txt`);
+    assert.equal(file.status, 200);
+    assert.equal(await file.text(), 'hello');
+    const noSlash = await fetch(`http://127.0.0.1:${port}/demo_ppt`, { redirect: 'manual' });
+    assert.equal(noSlash.status, 301);
+    assert.equal(noSlash.headers.get('location'), '/demo_ppt/');
+    const outside = await fetch(`http://127.0.0.1:${port}/other`);
+    assert.equal(outside.status, 404);
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('共享站点 dispatchStatic 下 Markdown 页能加载根路径 /_mdv 资源', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-shared-mdv-'));
+  fs.mkdirSync(path.join(dir, 'ppt'));
+  fs.writeFileSync(path.join(dir, 'ppt', 'cover.md'), '# Cover\n');
+  const store = { list: () => [], get: () => null };
+  const engine = createProxyEngine({ store, capture: null, logger: console, defaultPptRoot: dir });
+  const srv = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (!engine.dispatchStatic(req, res, url)) { res.writeHead(404); res.end('nf'); }
+  });
+  const port = await listen(srv);
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const page = await fetch(`${base}/demo_ppt/ppt/cover.md`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    const html = await page.text();
+    assert.match(html, /<article class="md-body md-page" data-mdv>/);
+    assert.match(html, /src="\/_mdv\/index\.js"/);
+    assert.match(mdvConfig(html).content, /# Cover/);
+    const client = await fetch(`${base}/_mdv/index.js`);
+    assert.equal(client.status, 200);
+    assert.match(client.headers.get('content-type'), /javascript/);
+    const style = await fetch(`${base}/_mdv/style.css`);
+    assert.equal(style.status, 200);
+    assert.match(style.headers.get('content-type'), /css/);
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise((r) => srv.close(r));
+  }
+});
+
 test('静态目录中的 CSV 渲染为表格页', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxy-csv-'));
   fs.writeFileSync(path.join(dir, 'data.csv'), 'name,age\r\nAlice,28\r\nBob,34\r\n');

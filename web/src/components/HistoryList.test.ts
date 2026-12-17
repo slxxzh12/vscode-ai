@@ -246,7 +246,7 @@ describe('HistoryList', () => {
     expect(names).not.toContain('2026-11-28 ShellB');
   });
 
-  it('全部会话：会话名下方展示工作路径，末尾文件夹名始终可见', async () => {
+  it('全部会话：会话名下方完整展示工作路径，不省略', async () => {
     const created = new Date(2026, 10, 28, 9, 0, 0).getTime();
     const cwd = 'D:\\work\\repo\\alpha';
     const w = mount({
@@ -257,11 +257,10 @@ describe('HistoryList', () => {
     const cwdEl = w.find('.tcwd');
     expect(cwdEl.exists()).toBe(true);
     expect(cwdEl.attributes('title')).toBe(cwd);
-    expect(w.find('.tcwd-last').text()).toBe('alpha');
-    expect(cwdEl.text()).toContain('D:\\work\\repo\\');
+    expect(cwdEl.text()).toBe(cwd);
   });
 
-  it('全部会话（平铺）：消息下方也展示所属会话目录', async () => {
+  it('全部会话（平铺）：消息下方完整展示所属会话目录，不省略', async () => {
     const cwd = 'D:\\work\\repo\\beta';
     const w = mount({
       tab: 'messages', filter: false,
@@ -272,7 +271,7 @@ describe('HistoryList', () => {
     const cwdEl = w.find('.mcwd');
     expect(cwdEl.exists()).toBe(true);
     expect(cwdEl.attributes('title')).toBe(cwd);
-    expect(w.find('.mcwd .tcwd-last').text()).toBe('beta');
+    expect(cwdEl.text()).toBe(cwd);
   });
 
   it('工作目录不存在时加中划线标识', async () => {
@@ -300,7 +299,7 @@ describe('HistoryList', () => {
     });
     await w.vm.$nextTick();
     expect(w.find('.mcwd').exists()).toBe(true);
-    expect(w.find('.mcwd .tcwd-last').text()).toBe('gamma');
+    expect(w.find('.mcwd').text()).toBe(cwd);
   });
 
   it('仅当前会话：仍是平铺消息', async () => {

@@ -65,6 +65,17 @@ describe('HistorySearchView', () => {
     expect(rows[0].find('.hlm').text()).toBe('部署');
   });
 
+  it('目录列完整展示会话路径，不省略', async () => {
+    const cwd = 'D:\\work\\very\\long\\repo\\alpha\\sub';
+    const w = mountSearch({
+      messages: [{ text: 'a', ts: Date.now(), sessionId: 's1', tabName: '会话' }],
+      sessions: [{ id: 's1', name: '会话', cwd }],
+    });
+    await flushPromises();
+    await w.vm.$nextTick();
+    expect(w.find('.hs-cwd').text()).toBe(cwd);
+  });
+
   it('点击表格行 emit open-message 并携带会话信息', async () => {
     const w = mountSearch({ messages: [messages[0]] });
     await w.find('.el-table__row').trigger('click');

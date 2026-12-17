@@ -50,6 +50,7 @@ import { pickFolderPath } from '../pickFolder';
 import { pickRestoredAgent, restoredAgentIds, latestMessageBySession } from '../sessionRestore';
 import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRetiredAgent, resolveAgentSelection } from '../agentTarget';
 import { copyText } from '../clipboard';
+import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
@@ -97,6 +98,8 @@ let lastAutoCopiedText = '';
 let hostEl: HTMLDivElement | null = null;
 let selPressCleanup: (() => void) | null = null;
 let rightClickSelection = '';
+let selOverlayEl: HTMLDivElement | null = null;
+let selOverlaySubs: { dispose(): void }[] = [];
 
 const activeFile = computed(() => (props.center.active.value?.kind === 'file' ? props.center.active.value : null));
 const activeTool = computed(() => (props.center.active.value?.kind === 'tool' ? props.center.active.value : null));
@@ -1531,6 +1534,8 @@ function init() {
   resizeObserver.observe(hostRef.value!);
   dataSub = term.onData((d: string) => { props.terminal.input(d); });
   selSub = term.onSelectionChange(onTermSelectionChange);
+  selOverlaySubs.push(term.onScroll(() => updateSelectionOverlay()));
+  selOverlaySubs.push(term.onResize(() => updateSelectionOverlay()));
   window.addEventListener('mouseup', onSelectionMouseUp);
   props.terminal.bindIO({
     output: (d) => { term?.write(d, () => scheduleOutputRepaint()); },
@@ -1688,15 +1693,18 @@ function onRefreshKey(e: KeyboardEvent) {
     manualRefresh();
   }
 }
+// 选区高亮改为自绘（按左右分栏逐行截断），原生选区背景设透明避免整行横跨到右侧提示栏。
+const SELECTION_COLOR_DARK = '#2f6feb66';
+const SELECTION_COLOR_LIGHT = '#93c5fd99';
 function termTheme(dark: boolean) {
   const base = dark
-    ? { background: '#0e1116', foreground: '#d5dae1', cursor: '#6aa2ff', selectionBackground: '#2f6feb66' }
-    : { background: '#ffffff', foreground: '#1f2937', cursor: '#2563eb', selectionBackground: '#93c5fd99' };
+    ? { background: '#0e1116', foreground: '#d5dae1', cursor: '#6aa2ff', selectionBackground: '#00000000' }
+    : { background: '#ffffff', foreground: '#1f2937', cursor: '#2563eb', selectionBackground: '#00000000' };
   // 浅色（白天）背景：把 PowerShell 命令行高亮的黄改为黑色；深色保持原黄色
   if (dark) return base;
   return { ...base, yellow: '#111111', brightYellow: '#000000' };
 }
-watch(isDark, (d) => { if (term) { term.options.theme = termTheme(d); requestAnimationFrame(() => onResize()); } });
+watch(isDark, (d) => { if (term) { term.options.theme = termTheme(d); requestAnimationFrame(() => { onResize(); updateSelectionOverlay(); }); } });
 
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 
@@ -1720,7 +1728,7 @@ function startForcedSelection(down: MouseEvent, moveEvent: MouseEvent, xtermEl: 
 }
 
 function onHostMouseDownCapture(e: MouseEvent) {
-  if (e.button === 2) { rightClickSelection = term?.getSelection() || ''; return; }
+  if (e.button === 2) { rightClickSelection = selectionTextForCopy(); return; }
   if (!e.isTrusted || e.button !== 0) return;
   if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
   if (!term?.element || !term.element.contains(e.target as Node)) return;
@@ -1763,6 +1771,116 @@ function onHostMouseDownCapture(e: MouseEvent) {
   window.addEventListener('blur', cleanup);
 }
 
+function detectPaneGutterForScreen(): PaneGutter | null {
+  if (!term) return null;
+  const buffer = term.buffer.active;
+  const cols = term.cols;
+  const rows: boolean[][] = [];
+  for (let r = 0; r < term.rows; r++) {
+    const line = buffer.getLine(buffer.viewportY + r);
+    const row = new Array<boolean>(cols).fill(false);
+    if (line) {
+      for (let c = 0; c < cols; c++) {
+        const cell = line.getCell(c);
+        if (!cell) continue;
+        const width = cell.getWidth();
+        const chars = cell.getChars();
+        if (width === 0 || (chars !== '' && chars !== ' ' && chars !== '\u00a0')) row[c] = true;
+      }
+    }
+    rows.push(row);
+  }
+  return findPaneGutter(cols, rows);
+}
+
+function currentSelectionRange(): { start: { x: number; y: number }; end: { x: number; y: number } } | null {
+  const model = (term as any)?._core?._selectionService?._model as {
+    finalSelectionStart?: [number, number];
+    finalSelectionEnd?: [number, number];
+  } | undefined;
+  const s = model?.finalSelectionStart;
+  const e = model?.finalSelectionEnd;
+  if (s && e) return { start: { x: s[0], y: s[1] }, end: { x: e[0], y: e[1] } };
+  try {
+    const pos = term?.getSelectionPosition();
+    return pos ? { start: pos.start, end: pos.end } : null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureSelectionOverlay(): HTMLDivElement | null {
+  if (selOverlayEl) return selOverlayEl;
+  if (!term?.element) return null;
+  const screen = term.element.querySelector('.xterm-screen') as HTMLElement | null;
+  if (!screen) return null;
+  const el = document.createElement('div');
+  el.className = 'term-sel-overlay';
+  el.style.position = 'absolute';
+  el.style.left = '0';
+  el.style.top = '0';
+  el.style.right = '0';
+  el.style.bottom = '0';
+  el.style.pointerEvents = 'none';
+  el.style.zIndex = '4';
+  screen.appendChild(el);
+  selOverlayEl = el;
+  return el;
+}
+
+function updateSelectionOverlay() {
+  if (!term) return;
+  const overlay = ensureSelectionOverlay();
+  if (!overlay) return;
+  const pos = term.hasSelection() ? currentSelectionRange() : null;
+  if (!pos) { overlay.replaceChildren(); return; }
+  const right = overlay.parentElement;
+  if (!right) return;
+  const cols = term.cols;
+  const rows = term.rows;
+  const cellW = right.clientWidth / cols;
+  const cellH = right.clientHeight / rows;
+  if (!(cellW > 0) || !(cellH > 0)) return;
+  const gutter = detectPaneGutterForScreen();
+  const spans = selectionRowSpans(pos, gutter, cols);
+  const viewportY = term.buffer.active.viewportY;
+  const color = isDark.value ? SELECTION_COLOR_DARK : SELECTION_COLOR_LIGHT;
+  const frag = document.createDocumentFragment();
+  for (const span of spans) {
+    const row = span.row - viewportY;
+    if (row < 0 || row >= rows) continue;
+    const width = (span.to - span.from) * cellW;
+    if (width <= 0) continue;
+    const d = document.createElement('div');
+    d.style.position = 'absolute';
+    d.style.left = `${span.from * cellW}px`;
+    d.style.top = `${row * cellH}px`;
+    d.style.width = `${width}px`;
+    d.style.height = `${cellH}px`;
+    d.style.background = color;
+    frag.appendChild(d);
+  }
+  overlay.replaceChildren(frag);
+}
+
+function selectionTextForCopy(): string {
+  if (!term) return '';
+  const fallback = term.getSelection();
+  if (!fallback) return '';
+  const pos = currentSelectionRange();
+  if (!pos) return fallback;
+  const gutter = detectPaneGutterForScreen();
+  if (!gutter) return fallback;
+  const buffer = term.buffer.active;
+  const spans = rowSpansForCopy(pos, gutter);
+  const rows = spans.map((span) => {
+    const line = buffer.getLine(span.row);
+    return { text: line ? line.translateToString(true, span.from, span.to) : '', isWrapped: !!line?.isWrapped };
+  });
+  const eol = /Win/i.test(navigator.platform || navigator.userAgent) ? '\r\n' : '\n';
+  return joinCopyRows(rows, eol);
+}
+
 function showCopiedHint() {
   copiedSel.value = true;
   if (copySelTimer) clearTimeout(copySelTimer);
@@ -1788,7 +1906,7 @@ function clearAutoCopy() {
 
 function flushAutoCopy() {
   clearAutoCopy();
-  const text = term?.getSelection() ?? '';
+  const text = selectionTextForCopy();
   if (!text.trim() || text === lastAutoCopiedText) return;
   lastAutoCopiedText = text;
   void copySelection(text).then((ok) => {
@@ -1797,7 +1915,8 @@ function flushAutoCopy() {
 }
 
 function onTermSelectionChange() {
-  const text = term?.getSelection() ?? '';
+  updateSelectionOverlay();
+  const text = selectionTextForCopy();
   if (!text.trim()) {
     lastAutoCopiedText = '';
     clearAutoCopy();
@@ -1812,12 +1931,13 @@ function onTermSelectionChange() {
 }
 
 function onSelectionMouseUp() {
+  updateSelectionOverlay();
   flushAutoCopy();
 }
 
 function onHostContextMenu(e: MouseEvent) {
   e.preventDefault();
-  const text = term?.getSelection() || rightClickSelection;
+  const text = term?.getSelection() ? selectionTextForCopy() : rightClickSelection;
   rightClickSelection = '';
   if (!text) return;
   lastAutoCopiedText = text;
@@ -1825,7 +1945,7 @@ function onHostContextMenu(e: MouseEvent) {
 }
 
 async function copySel() {
-  const text = term?.getSelection() ?? '';
+  const text = selectionTextForCopy();
   if (!text) return;
   lastAutoCopiedText = text;
   const ok = await copySelection(text);
@@ -1935,6 +2055,10 @@ onBeforeUnmount(() => {
   hostEl = null;
   selSub?.dispose();
   selSub = null;
+  for (const s of selOverlaySubs) s.dispose();
+  selOverlaySubs = [];
+  selOverlayEl?.remove();
+  selOverlayEl = null;
   dataSub?.dispose();
   webgl?.dispose();
   webgl = null;
@@ -2583,7 +2707,7 @@ onBeforeUnmount(() => {
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
 .newlist { display: flex; flex-direction: column; padding: 8px; gap: 4px; }
-.newdir { display: flex; flex-direction: column; gap: 4px; margin: 0 8px 8px; padding: 8px 10px; min-width: 0; border: 1px solid color-mix(in srgb, var(--ac) 45%, var(--bd)); border-radius: 6px; background: color-mix(in srgb, var(--ac) 10%, var(--bg2)); }
+.newdir { display: flex; flex-direction: column; gap: 4px; margin: 0 8px 8px; padding: 8px 10px; min-width: 0; border: 1px solid var(--bd); border-radius: 6px; }
 .newdir-label { color: var(--tx3); font-size: 11px; flex: none; }
 .newdir-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .newdir-input { flex: 1 1 auto; min-width: 0; background: var(--bg4); color: var(--tx1); border: 1px solid var(--bd); border-radius: 6px; padding: 6px 8px; font-size: 13px; font-weight: 600; font-family: ui-monospace, Consolas, monospace; outline: none; }

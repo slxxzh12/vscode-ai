@@ -555,17 +555,15 @@ function maybeResolveBootSideTab() {
 }
 let lastSeenMessage = msgHistory.messages.value[0] || null;
 let messageSwitchReady = false;
+let firstUserMessageHandled = false;
 watch(() => msgHistory.messages.value[0], (first) => {
   if (!messageSwitchReady || !first || first === lastSeenMessage) return;
   lastSeenMessage = first;
-  // 只有「当前展示目录」且用户发出该会话的第一条消息时才跳到消息页签；其他情况不跳转
+  if (firstUserMessageHandled) return;
+  firstUserMessageHandled = true;
+  // 只在用户第一次发消息时把左侧从「目录」自动切到「消息」页签；之后发送不再自动切换
   if (rail.value !== 'explorer' || historyTab.value !== 'tree') return;
-  const rest = msgHistory.messages.value.slice(1);
-  const sid = first.sessionId || '';
-  const firstForSession = sid
-    ? !rest.some((m) => m.sessionId === sid)
-    : !rest.some((m) => m.text === first.text);
-  if (firstForSession) historyTab.value = 'messages';
+  historyTab.value = 'messages';
 });
 function currentWindowState() {
   return {
@@ -1178,6 +1176,7 @@ onMounted(async () => {
   const historyReady = msgHistory.load();
   void Promise.allSettled([sessionProjectsReady, historyReady]).then(() => {
     lastSeenMessage = msgHistory.messages.value[0] || null;
+    firstUserMessageHandled = msgHistory.messages.value.length > 0;
     messageSwitchReady = true;
     bootSideDataReady = true;
     maybeResolveBootSideTab();

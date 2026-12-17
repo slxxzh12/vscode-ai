@@ -1172,11 +1172,11 @@ function buildWorkspace({ paths, port }) {
   const prefixOverlap = (a, b) => !!a && !!b && (a === b || String(a).startsWith(String(b) + '/') || String(b).startsWith(String(a) + '/'));
   const proxyStore = createProxyStore({
     file: path.join(paths.proxyDir, 'rules.json'), reservedPorts: [port, LLM_RELAY_PORT, DEFAULT_AI_SITE_PORT], seed: [deepseekFlashSample()],
-    defaultStaticRoot: path.join(APP_DIR, 'demo_ppt'),
     isPrefixTaken: (prefix) => prefixOverlap(prefix, aiSite?.configStore?.get?.().pathPrefix),
   });
+  const defaultPptRoot = path.join(APP_DIR, 'demo_ppt');
   const proxyCapture = createProxyCapture({ rootDir: paths.proxyCapturesDir, onEvent: broadcastNginx });
-  const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log });
+  const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log, defaultPptRoot });
   const proxyMount = createProxyMount({
     store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log,
     onRulesChanged: () => aiSite?.apply?.(),
@@ -1220,6 +1220,7 @@ function buildWorkspace({ paths, port }) {
     logger: log,
     staticDispatch: (req, res, url) => proxyEngine.dispatchStatic(req, res, url),
     hasStaticSites: () => proxyStore.list().some((r) => r.staticDir && r.enabled),
+    hasBuiltinStatic: () => { try { return fs.statSync(defaultPptRoot).isDirectory(); } catch { return false; } },
     isPrefixTaken: (prefix) => proxyStore.list().some((r) => r.mode === 'path' && prefixOverlap(prefix, r.pathPrefix)),
     onRunState: (st) => {
       const jobId = `ai_${st.id}`;

@@ -7,6 +7,7 @@ import TreeView from './TreeView.vue';
 import { projectTreeSource } from '../tree/projectTreeSource';
 import { moveDateToEnd, sessionDisplayLabel } from '../sessionName';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
+import { splitPathForEllipsis } from '../pathEllipsis';
 
 export interface HistoryEntry { projectId: string; path: string; name: string; projName: string; ts: number; }
 export type SideTab = 'files' | 'messages' | 'tree';
@@ -264,16 +265,8 @@ const treeShown = computed<SessionNode[]>(() => treeNodes.value.slice(0, treeLim
 function nodeRows(n: SessionNode) { return withDaySeps(n.messages, (m) => m.ts); }
 function openNode(n: SessionNode) { if (n.sessionId) emit('open-session', n.sessionId, n.label); }
 function editNode(n: SessionNode) { if (n.sessionId) emit('edit-session', n.sessionId, n.label); }
-function cwdBase(p: string): string {
-  const s = String(p || '').replace(/[\\/]+$/, '');
-  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-  return i >= 0 ? s.slice(i + 1) : s;
-}
-function cwdParent(p: string): string {
-  const s = String(p || '').replace(/[\\/]+$/, '');
-  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-  return i > 0 ? s.slice(0, i + 1) : '';
-}
+function cwdHead(p: string): string { return splitPathForEllipsis(p).head; }
+function cwdTail(p: string): string { return splitPathForEllipsis(p).tail; }
 </script>
 
 <template>
@@ -342,7 +335,7 @@ function cwdParent(p: string): string {
                       </span>
                     </span>
                     <span v-if="n.cwd" class="tcwd" :class="{ 'cwd-missing': n.cwdExists === false }" :title="n.cwd">
-                      <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
+                      <span class="cwd-head">{{ cwdHead(n.cwd) }}</span><span class="cwd-tail">{{ cwdTail(n.cwd) }}</span>
                     </span>
                   </span>
                   <span v-if="n.messages.length" class="tcount">{{ $t('hist.tree.count', { n: n.messages.length }) }}</span>
@@ -385,7 +378,7 @@ function cwdParent(p: string): string {
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
                 <span v-if="cwdOfMessage(row.item)" class="mcwd" :class="{ 'cwd-missing': cwdMissingOfMessage(row.item) }" :title="cwdOfMessage(row.item)">
-                  <span class="tcwd-parent">{{ cwdParent(cwdOfMessage(row.item)) }}</span><span class="tcwd-last">{{ cwdBase(cwdOfMessage(row.item)) }}</span>
+                  <span class="cwd-head">{{ cwdHead(cwdOfMessage(row.item)) }}</span><span class="cwd-tail">{{ cwdTail(cwdOfMessage(row.item)) }}</span>
                 </span>
               </span>
               <PromptCollectAddon class="mpc" :text="row.item.text" />
@@ -444,7 +437,7 @@ function cwdParent(p: string): string {
 .mbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mtext { color: var(--tx1); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .mmeta { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
-.mcwd { display: flex; min-width: 0; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.mcwd { display: flex; min-width: 0; max-width: 100%; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
 .cwd-missing { text-decoration: line-through; text-decoration-thickness: 1px; }
 .mtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 180px; overflow: hidden; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
 .mtab-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -480,9 +473,9 @@ function cwdParent(p: string): string {
 .ttitle { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: nowrap; }
 .tname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--tx1); font-size: 12px; overflow: hidden; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
 .tname-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tcwd { display: flex; min-width: 0; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.tcwd-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; unicode-bidi: plaintext; }
-.tcwd-last { flex: none; color: var(--tx4); }
+.tcwd { display: flex; min-width: 0; max-width: 100%; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.cwd-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwd-tail { flex: 0 0 auto; white-space: nowrap; color: var(--tx4); }
 .tcount { color: var(--tx6); font-size: 10px; flex: none; }
 .topen, .tedit { flex: none; color: var(--tx5); border: 1px solid var(--bd); border-radius: 4px; padding: 0 8px; font-size: 11px; line-height: 16px; }
 .topen:hover, .tedit:hover { color: var(--ac2); border-color: var(--ac2); }

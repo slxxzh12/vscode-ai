@@ -113,8 +113,7 @@ export function normalizeRule(input) {
   let staticPrefix = '';
   if (staticDir) {
     staticPrefix = normalizeSitePrefix(input?.sitePrefix);
-    if (!staticPrefix) throw err('bad-request', 'prefix required');
-    if (RESERVED_PREFIXES.some((p) => staticPrefix === p || staticPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
+    if (staticPrefix && RESERVED_PREFIXES.some((p) => staticPrefix === p || staticPrefix.startsWith(p + '/'))) throw err('bad-request', 'reserved prefix');
   }
 
   const directStatus = Number(input?.directStatus);
@@ -190,15 +189,11 @@ function legacyStaticPrefix(x) {
   try { return normalizeSitePrefix(parts.join('/')); } catch { return ''; }
 }
 
-export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefixTaken = () => false, defaultStaticRoot = '' }) {
+export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefixTaken = () => false }) {
   const reserved = reservedPorts.map(Number);
   let items = null;
   let meta = {};
   let loadedMtimeMs = 0;
-
-  function prefixClash(a, b) {
-    return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
-  }
 
   function fileMtimeMs() {
     try { return fs.statSync(file).mtimeMs; } catch { return 0; }
@@ -216,16 +211,31 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
     // 错误的 /v1→/v2 或空改写 → 换成 /rest/v1 → /v1 样例
     // 静态网站统一挂共享站点端口：强制固定前缀路径模式，保留前缀并去掉独立监听口
     let changed = false;
+    // 内置 demo_ppt 不再写入配置（改由站点端口按当前包目录动态直出）；清理旧版本自动生成的 demo_ppt 规则
+    if (meta.demoPptSeeded) {
+      items = items.filter((x) => !(x && x.staticDir && x.name === 'demo_ppt'
+        && (x.sitePrefix === '/demo_ppt' || x.pathPrefix === '/demo_ppt')));
+      meta = { ...meta };
+      delete meta.demoPptSeeded;
+      changed = true;
+    }
     const usedStaticPrefixes = new Set(items
       .filter((x) => x && !x.staticDir && x.mode === 'path' && x.pathPrefix)
       .map((x) => String(x.pathPrefix)));
     items = items.map((x) => {
       if (x && x.staticDir) {
+        const legacyEmpty = !String(x.sitePrefix || '').trim() && !String(x.pathPrefix || '').trim();
         let prefix = legacyStaticPrefix(x);
-        if (!prefix || RESERVED_PREFIXES.some((p) => prefix === p || prefix.startsWith(p + '/'))) {
+        if (!prefix && !legacyEmpty) {
           prefix = `/site-${String(x.id || '').slice(0, 4) || 'new'}`;
         }
-        while (usedStaticPrefixes.has(prefix)) prefix = `${prefix}-${String(x.id || '').slice(0, 4) || 'x'}`;
+        if (prefix && RESERVED_PREFIXES.some((p) => prefix === p || prefix.startsWith(p + '/'))) {
+          prefix = `/site-${String(x.id || '').slice(0, 4) || 'new'}`;
+        }
+        if (!prefix && usedStaticPrefixes.has('')) {
+          prefix = `/site-${String(x.id || '').slice(0, 4) || 'new'}`;
+        }
+        while (prefix && usedStaticPrefixes.has(prefix)) prefix = `${prefix}-${String(x.id || '').slice(0, 4) || 'x'}`;
         usedStaticPrefixes.add(prefix);
         const patch = {};
         if (x.mode !== 'path') patch.mode = 'path';
@@ -259,19 +269,6 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       changed = true;
       return { ...x, ...patch, updatedAt: nowIso() };
     });
-    if (defaultStaticRoot && !meta.demoPptSeeded) {
-      meta = { ...meta, demoPptSeeded: true };
-      changed = true;
-      let dirOk = false;
-      try { dirOk = fs.statSync(defaultStaticRoot).isDirectory(); } catch { dirOk = false; }
-      const prefix = '/demo_ppt';
-      const sameDir = items.some((x) => x && x.staticDir && path.resolve(x.staticDir) === path.resolve(defaultStaticRoot));
-      const clash = items.some((x) => x && x.mode === 'path' && x.pathPrefix && prefixClash(String(x.pathPrefix), prefix));
-      if (dirOk && !sameDir && !clash) {
-        const rule = normalizeRule({ name: 'demo_ppt', sitePrefix: prefix, staticDir: defaultStaticRoot, enabled: true });
-        items.push({ id: crypto.randomUUID(), ...rule, createdAt: nowIso(), updatedAt: nowIso() });
-      }
-    }
     if (changed) persist();
     return items;
   }
@@ -317,10 +314,13 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
         && x.listenHost === rule.listenHost && x.listenPort === rule.listenPort);
       if (clash) throw err('port-in-use', 'listen port conflict');
     } else {
-      const clash = others.some((x) => x.mode === 'path'
-        && (x.pathPrefix === rule.pathPrefix
-          || x.pathPrefix.startsWith(rule.pathPrefix + '/')
-          || rule.pathPrefix.startsWith(x.pathPrefix + '/')));
+      const a = String(rule.pathPrefix || '');
+      const clash = others.some((x) => {
+        if (x.mode !== 'path') return false;
+        const b = String(x.pathPrefix || '');
+        if (!a || !b) return a === b;
+        return a === b || b.startsWith(a + '/') || a.startsWith(b + '/');
+      });
       if (clash) throw err('bad-request', 'prefix conflict');
       if (isPrefixTaken(rule.pathPrefix, selfId)) throw err('bad-request', 'prefix conflict');
     }

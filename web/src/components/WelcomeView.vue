@@ -3,10 +3,11 @@ import { computed, onMounted, ref } from 'vue';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
 import { ISSUES_URL } from '../marketApps';
+import { splitPathForEllipsis } from '../pathEllipsis';
 
 const props = withDefaults(defineProps<{ sessions?: RecentSession[] }>(), { sessions: () => [] });
 
-const RECENT_INITIAL = 10;
+const RECENT_INITIAL = 11;
 const RECENT_PAGE = 20;
 const recentLimit = ref(RECENT_INITIAL);
 const shownSessions = computed(() => props.sessions.slice(0, recentLimit.value));
@@ -37,6 +38,8 @@ const ROWS = (() => {
 })();
 
 function pad(n: number): string { return String(n).padStart(2, '0'); }
+function cwdHead(p: string): string { return splitPathForEllipsis(p).head; }
+function cwdTail(p: string): string { return splitPathForEllipsis(p).tail; }
 function fmtTime(ts: number): string {
   if (!ts) return '';
   const d = new Date(ts);
@@ -47,14 +50,14 @@ function fmtTime(ts: number): string {
   const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
   return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
 }
-function shortCwd(p: string): string {
-  const parts = String(p || '').replace(/\\/g, '/').split('/').filter(Boolean);
-  if (!parts.length) return '';
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
-}
 
-const staticSiteUrl = ref('');
-const staticSiteHref = computed(() => staticSiteUrl.value || '/api/demo-site/');
+const DEFAULT_SITE_PORT = 22300;
+function defaultPptUrl(): string {
+  const host = location.hostname || '127.0.0.1';
+  return `http://${host}:${DEFAULT_SITE_PORT}/demo_ppt/`;
+}
+const staticSiteUrl = ref(defaultPptUrl());
+const staticSiteHref = computed(() => staticSiteUrl.value || defaultPptUrl());
 function prefixOf(rule: any): string {
   const s = String(rule?.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   return s ? `/${s}` : '';
@@ -66,15 +69,16 @@ onMounted(async () => {
   try {
     const r = await fetch('/api/nginx/rules');
     const j: any = await r.json();
-    const sites = (Array.isArray(j?.items) ? j.items : []).filter((x: any) => x && x.staticDir && x.enabled !== false);
+    const status = j?.status && typeof j.status === 'object' ? j.status : {};
+    const sites = (Array.isArray(j?.items) ? j.items : []).filter((x: any) => x && x.staticDir && x.enabled !== false && status[x.id]?.status !== 'error');
     const rule = sites.find((x: any) => x.name === 'demo_ppt') || sites[0];
-    if (!rule) return;
     const site = j?.site || {};
     const host = site.listenHost && site.listenHost !== '0.0.0.0' ? String(site.listenHost) : location.hostname;
-    const port = Number(site.listenPort) || 22300;
-    const prefix = prefixOf(rule);
-    staticSiteUrl.value = `http://${host}:${port}${prefix}/`;
-  } catch { /* keep fallback */ }
+    const port = Number(site.listenPort) || DEFAULT_SITE_PORT;
+    staticSiteUrl.value = rule
+      ? `http://${host}:${port}${prefixOf(rule)}/`
+      : `http://${host}:${port}/demo_ppt/`;
+  } catch { /* keep default current-package ppt url */ }
 });
 </script>
 
@@ -161,7 +165,7 @@ onMounted(async () => {
           <span class="wrbody">
             <span class="wrname">{{ s.name }}</span>
             <span class="wrmeta">
-              <span v-if="s.cwd" class="wrcwd" :title="s.cwd">{{ shortCwd(s.cwd) }}</span>
+              <span v-if="s.cwd" class="wrcwd" :title="s.cwd"><span class="wrcwd-head">{{ cwdHead(s.cwd) }}</span><span class="wrcwd-tail">{{ cwdTail(s.cwd) }}</span></span>
               <span class="wrtime">{{ fmtTime(s.updatedAt) }}</span>
             </span>
           </span>
@@ -228,7 +232,9 @@ onMounted(async () => {
 .wrbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .wrname { font-size: 13px; font-weight: 600; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wrmeta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--tx4); font-size: 11px; }
-.wrcwd { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrcwd { flex: 1; min-width: 0; display: flex; white-space: nowrap; }
+.wrcwd-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wrcwd-tail { flex: 0 0 auto; white-space: nowrap; }
 .wrtime { flex: none; font-variant-numeric: tabular-nums; }
 .wrmore { flex: none; width: 100%; background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--ac2); padding: 8px 10px; font-size: 12px; cursor: pointer; }
 .wrmore:hover { border-color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }

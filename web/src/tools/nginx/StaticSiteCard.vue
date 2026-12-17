@@ -82,7 +82,6 @@ async function pickDir() {
 
 async function doSave() {
   if (!form.value.name.trim()) { msg.value = t('nginx.required_name'); return; }
-  if (!String(form.value.sitePrefix || '').trim()) { msg.value = t('nginx.err_bad_prefix'); return; }
   if (!form.value.staticDir) { msg.value = t('static_site.pick_first'); return; }
   busy.value = true; msg.value = '';
   try {

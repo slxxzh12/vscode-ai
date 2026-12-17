@@ -19,6 +19,26 @@ describe('WelcomeView', () => {
     expect(btn.text()).toContain('http://127.0.0.1:22345/demo_ppt/');
     w.unmount();
   });
+  it('静态网站目录缺失（状态 error）时回退到当前包 demo_ppt 地址', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({
+      items: [{ id: 'bad', name: '静态网站', staticDir: 'C:/missing', sitePrefix: '', enabled: true }],
+      status: { bad: { status: 'error', error: 'bad-static-dir' } },
+      site: { listenHost: '127.0.0.1', listenPort: 22345 },
+    }) })));
+    const w = mount();
+    await flushPromises();
+    const btn = w.find('.wstatic');
+    expect(btn.text()).toContain('http://127.0.0.1:22345/demo_ppt/');
+    w.unmount();
+  });
+  it('未配置静态网站时默认展示当前包 demo_ppt 地址', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [], site: { listenHost: '0.0.0.0', listenPort: 22345 } }) })));
+    const w = mount();
+    await flushPromises();
+    const btn = w.find('.wstatic');
+    expect(btn.text()).toContain(`http://${location.hostname}:22345/demo_ppt/`);
+    w.unmount();
+  });
   it('黑洞图标链接到 Gitee issue 提交页面', () => {
     const w = mount();
     const link = w.find('.wlogo-link');
@@ -47,18 +67,24 @@ describe('WelcomeView', () => {
     expect(w.emitted('open-tool')?.[0]).toEqual(['yaml']);
   });
 
-  it('右侧最近会话默认展示 10 个，加载更多每次再加 20 个', async () => {
+  it('右侧最近会话默认展示 11 个，加载更多每次再加 20 个', async () => {
     const sessions = Array.from({ length: 35 }, (_, i) => ({
       id: `s${i}`, name: `会话${i}`, updatedAt: 1000 + i, running: false, cwd: 'D:/work/a',
     }));
     const w = mountC(WelcomeView, { props: { sessions } });
-    expect(w.findAll('.wrrow')).toHaveLength(10);
+    expect(w.findAll('.wrrow')).toHaveLength(11);
     await w.find('.wrmore').trigger('click');
-    expect(w.findAll('.wrrow')).toHaveLength(30);
+    expect(w.findAll('.wrrow')).toHaveLength(31);
     await w.find('.wrmore').trigger('click');
     expect(w.findAll('.wrrow')).toHaveLength(35);
     await w.find('.wrmore').trigger('click');
     expect(w.emitted('open-all-sessions')).toHaveLength(1);
+  });
+
+  it('右侧最近会话完整展示路径，不省略', () => {
+    const cwd = 'D:\\work\\very\\long\\repo\\alpha';
+    const w = mountC(WelcomeView, { props: { sessions: [{ id: 's1', name: '会话一', updatedAt: Date.now(), running: false, cwd }] } });
+    expect(w.find('.wrcwd').text()).toBe(cwd);
   });
 
   it('右侧展示最近会话，点击 emit open-session', async () => {

@@ -22,9 +22,10 @@ function nextPrefix(): string {
 }
 
 function newSite() {
+  const rootTaken = api.rules.value.some((r) => !!r.staticDir && !String(r.sitePrefix || '').trim());
   draft.value = {
     key: `static-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: nextPrefix(), spaFallback: true },
+    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: rootTaken ? nextPrefix() : '', spaFallback: true },
   };
 }
 function onSaved(rule: NginxRule) {

@@ -4,6 +4,7 @@ import type { HistoryMessage } from '../useMessageHistory';
 import { moveDateToEnd } from '../sessionName';
 import { t } from '../i18n';
 import { filterHistoryMessages, highlightText, sortMessagesByTimeDesc, type HighlightSeg } from './historySearch';
+import { splitPathForEllipsis } from '../pathEllipsis';
 
 export interface HistorySearchSession {
   id: string;
@@ -63,17 +64,14 @@ function fmtTime(ts: number): string {
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-function shortCwd(p: string): string {
-  const parts = String(p || '').replace(/\\/g, '/').split('/').filter(Boolean);
-  if (!parts.length) return '';
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
-}
 
 interface MessageRow {
   msg: HistoryMessage;
   segs: HighlightSeg[];
   label: string;
   cwd: string;
+  cwdHead: string;
+  cwdTail: string;
 }
 
 const PAGE_SIZE = 100;
@@ -81,12 +79,18 @@ const page = ref(1);
 
 const orderedMessages = computed(() => sortMessagesByTimeDesc(props.messages || []));
 const filtered = computed(() => filterHistoryMessages(orderedMessages.value, query.value));
-const rows = computed<MessageRow[]>(() => filtered.value.map((m) => ({
-  msg: m,
-  segs: highlightText(m.text, query.value),
-  label: sessionLabel(m),
-  cwd: sessionCwd(m),
-})));
+const rows = computed<MessageRow[]>(() => filtered.value.map((m) => {
+  const cwd = sessionCwd(m);
+  const parts = splitPathForEllipsis(cwd);
+  return {
+    msg: m,
+    segs: highlightText(m.text, query.value),
+    label: sessionLabel(m),
+    cwd,
+    cwdHead: parts.head,
+    cwdTail: parts.tail,
+  };
+}));
 const pagedRows = computed(() => {
   const start = (page.value - 1) * PAGE_SIZE;
   return rows.value.slice(start, start + PAGE_SIZE);
@@ -176,9 +180,9 @@ onBeforeUnmount(() => {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('msgsearch.col_cwd')" min-width="140" show-overflow-tooltip>
+            <el-table-column :label="$t('msgsearch.col_cwd')" min-width="140">
               <template #default="{ row }">
-                <span v-if="row.cwd" class="hs-cwd" :title="row.cwd">{{ shortCwd(row.cwd) }}</span>
+                <span v-if="row.cwd" class="hs-cwd" :title="row.cwd"><span class="hs-cwd-head">{{ row.cwdHead }}</span><span class="hs-cwd-tail">{{ row.cwdTail }}</span></span>
               </template>
             </el-table-column>
             <el-table-column :label="$t('msgsearch.col_time')" width="140">
@@ -226,7 +230,9 @@ onBeforeUnmount(() => {
 .hs-dot.on { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: hs-live-blink 1.2s ease-in-out infinite; }
 @keyframes hs-live-blink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.85); } }
 .hs-session-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hs-cwd { color: var(--tx3); font-size: 12px; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.hs-cwd { display: flex; min-width: 0; max-width: 100%; color: var(--tx3); font-size: 12px; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.hs-cwd-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-cwd-tail { flex: 0 0 auto; white-space: nowrap; }
 .hs-time { color: var(--tx4); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; font-family: Consolas, monospace; }
 .hs-pager { flex: none; width: 100%; display: flex; justify-content: flex-end; padding: 8px 0 12px; }
 .hlm { background: color-mix(in srgb, var(--ac) 40%, transparent); border-radius: 2px; }

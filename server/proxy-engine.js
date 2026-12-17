@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { WsFrameParser } from './proxy-ws-frames.js';
 import { serveStatic } from './proxy-static.js';
+import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
 
 const LOG_LIMIT = 500;
 const REPLACE_MAX_BODY = 20 * 1024 * 1024;
@@ -361,7 +363,7 @@ export function proxyWs({ rule, req, socket, head, capture, logger = null }) {
   upstreamReq.end();
 }
 
-export function createProxyEngine({ store, capture = null, logger = console, httpServer = null, onEvent = () => {}, rulesPollMs = 60_000 }) {
+export function createProxyEngine({ store, capture = null, logger = console, httpServer = null, onEvent = () => {}, rulesPollMs = 60_000, defaultPptRoot = '' }) {
   const instances = new Map(); // id -> { rule, server, status, error }
   const logs = new Map();      // id -> entry[]
 
@@ -397,18 +399,51 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     for (const { rule } of instances.values()) {
       if (!rule.staticDir || !rule.enabled) continue;
       const prefix = String(rule.sitePrefix || rule.pathPrefix || '');
-      if (!prefix || !matchPrefix(prefix, pathname)) continue;
+      if (prefix && !matchPrefix(prefix, pathname)) continue;
       if (!best || prefix.length > best.prefix.length) best = { rule, prefix };
     }
     return best;
   }
 
+  const BUILTIN_PPT_PREFIX = '/demo_ppt';
+  function matchesBuiltinPpt(pathname) {
+    return !!defaultPptRoot && matchPrefix(BUILTIN_PPT_PREFIX, String(pathname || '/'));
+  }
+  function builtinPptRule() {
+    return {
+      id: '__demo_ppt', name: 'demo_ppt', mode: 'path', listenHost: '0.0.0.0', listenPort: 0,
+      pathPrefix: BUILTIN_PPT_PREFIX, sitePrefix: '', stripPrefix: true, staticDir: defaultPptRoot,
+      spaFallback: true, showTree: false,
+      target: { protocol: 'http', host: '', port: 0 },
+      tlsInsecure: true, preserveHost: true, headers: [], rewrites: [],
+      responseReplace: [], locationReplace: [], responseHeaders: [],
+      directResponse: false, capture: false, enabled: true,
+    };
+  }
+
   function dispatchStatic(req, res, url) {
-    const hit = findStaticRule(String((url && url.pathname) || '/'));
-    if (!hit) return false;
-    const rule = { ...hit.rule, mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
-    proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
-    return true;
+    const pathname = String((url && url.pathname) || '/');
+    if (isMarkdownViewerAsset(pathname)) {
+      serveMarkdownViewerAsset(req, res, pathname);
+      return true;
+    }
+    const hit = findStaticRule(pathname);
+    if (hit && hit.prefix) {
+      const rule = { ...hit.rule, mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
+      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      return true;
+    }
+    if (matchesBuiltinPpt(pathname)) {
+      const rule = builtinPptRule();
+      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      return true;
+    }
+    if (hit) {
+      const rule = { ...hit.rule, mode: 'path', pathPrefix: '', stripPrefix: true, sitePrefix: '' };
+      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      return true;
+    }
+    return false;
   }
 
   function handleHttp(req, res, url) {
@@ -452,11 +487,22 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     instances.set(rule.id, entry);
     if (!rule.enabled) { emitStatus(rule.id); return; }
     try {
+      if (rule.staticDir) {
+        let st = null;
+        try { st = fs.statSync(rule.staticDir); } catch { /* missing */ }
+        if (!st || !st.isDirectory()) {
+          const e = new Error('static dir missing');
+          e.code = 'bad-static-dir';
+          throw e;
+        }
+      }
       if (rule.mode === 'port') entry.server = await listen(rule);
       entry.status = 'running';
     } catch (e) {
       entry.status = 'error';
-      entry.error = e && e.code === 'EADDRINUSE' ? 'port-in-use' : String((e && e.message) || e);
+      entry.error = e && e.code === 'EADDRINUSE'
+        ? 'port-in-use'
+        : (e && e.code === 'bad-static-dir' ? 'bad-static-dir' : String((e && e.message) || e));
       logger.warn?.(`proxy rule ${rule.id} failed: ${entry.error}`);
     }
     emitStatus(rule.id);
@@ -509,7 +555,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   if (httpServer) httpServer.on('upgrade', onUpgrade);
 
   return {
-    start, stop, apply, remove, status, matchPath, handleHttp, dispatchStatic, matchStaticPath: (p) => !!findStaticRule(p), onUpgrade, startEnabled, reloadAll,
+    start, stop, apply, remove, status, matchPath, handleHttp, dispatchStatic, matchStaticPath: (p) => !!findStaticRule(p) || matchesBuiltinPpt(p), onUpgrade, startEnabled, reloadAll,
     logs: (id) => logs.get(id) || [],
     _instanceServer: (id) => (instances.get(id) || {}).server,
   };
