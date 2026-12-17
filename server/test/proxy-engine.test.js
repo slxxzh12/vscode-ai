@@ -6,6 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildForwardPath, forwardHeaders, matchPrefix, createProxyEngine } from '../proxy-engine.js';
 
+function mdvConfig(html) {
+  const m = /<script type="application\/json" id="mdv-config">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(m, 'mdv-config should exist');
+  return JSON.parse(m[1]);
+}
+
 const RULE = {
   id: 'r1', name: 'r', mode: 'path', listenHost: '127.0.0.1', listenPort: 0,
   pathPrefix: '/app1', stripPrefix: true, target: { protocol: 'http', host: '127.0.0.1', port: 9 },
@@ -599,13 +605,15 @@ test('静态目录中的 Markdown 渲染为 HTML 页面', async () => {
   assert.match(res.headers.get('content-type'), /text\/html/);
   const html = await res.text();
   assert.match(html, /<article class="md-body md-page" data-mdv>/);
-  assert.match(html, /<h1>Title<\/h1>/);
-  assert.match(html, /<strong>bold<\/strong>/);
-  assert.match(html, /class="hljs/);
-  assert.doesNotMatch(html, /^# Title/);
   assert.match(html, /href="\/_mdv\/style\.css"/);
   assert.match(html, /id="mdv-config"/);
   assert.match(html, /src="\/_mdv\/index\.js"/);
+  assert.match(html, /<noscript>/);
+  assert.doesNotMatch(html, /<h1>Title<\/h1>/);
+  assert.doesNotMatch(html, /class="hljs/);
+  const config = mdvConfig(html);
+  assert.match(config.content, /^# Title/);
+  assert.match(config.content, /\*\*bold\*\*/);
   engine.stop(rule.id);
 });
 
@@ -626,13 +634,14 @@ test('Markdown 图表页加载 Mermaid 脚本（相对路径直出）', async ()
   const res = await fetch(`http://127.0.0.1:${port}/doc/chart.md`);
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /class="mermaid"/);
+  const config = mdvConfig(html);
+  assert.match(config.content, /```mermaid/);
   assert.match(html, /href="\/_mdv\/style\.css"/);
   assert.match(html, /src="\/_mdv\/index\.js"/);
   const client = await fetch(`http://127.0.0.1:${port}/_mdv/index.js`);
   assert.equal(client.status, 200);
   assert.match(client.headers.get('content-type'), /javascript/);
-  assert.match(await client.text(), /import\s+["']\.\/chunks\//);
+  assert.match(await client.text(), /import\s*["']\.\/chunks\//);
   const style = await fetch(`http://127.0.0.1:${port}/_mdv/style.css`);
   assert.equal(style.status, 200);
   assert.match(style.headers.get('content-type'), /css/);
@@ -655,7 +664,8 @@ test('Mermaid row 图块也会加载 Mermaid 本体脚本', async () => {
   const res = await fetch(`http://127.0.0.1:${port}/row.md`);
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /class="mermaid mermaid-side"/);
+  const config = mdvConfig(html);
+  assert.match(config.content, /```mermaid row/);
   assert.match(html, /src="\/_mdv\/index\.js"/);
   engine.stop(rule.id);
 });
@@ -675,7 +685,8 @@ test('静态目录以 index.md 作为首页渲染', async () => {
   const port = engine._instanceServer(rule.id).address().port;
   const res = await fetch(`http://127.0.0.1:${port}/`);
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /<h1>Home<\/h1>/);
+  const html = await res.text();
+  assert.equal(mdvConfig(html).content.trim(), '# Home');
   engine.stop(rule.id);
 });
 

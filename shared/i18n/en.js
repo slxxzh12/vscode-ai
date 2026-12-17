@@ -736,6 +736,7 @@ export const messages = {
   'git.status.renamed': 'Renamed',
   'markdown.mermaid_error': 'Mermaid render failed: {msg}',
   'markdown.data_error': 'Data script failed: {msg}',
+  'markdown.need_js': 'JavaScript is required to view this Markdown document.',
   'wf.select_session': 'Create or select a terminal session first',
   'wf.next': 'Next ▶',
   'wf.abort': 'Abort',

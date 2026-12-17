@@ -1,5 +1,9 @@
+import 'element-plus/dist/index.css';
+import 'element-plus/theme-chalk/dark/css-vars.css';
 import { createApp, h } from 'vue';
 import MarkdownViewer from './vue/MarkdownViewer.vue';
+import { extractStyleBlocks } from './core/markdown-css.js';
+import { splitMarkdownSlides } from './core/markdown-slides.js';
 
 type StandaloneConfig = {
   content?: string;
@@ -20,13 +24,31 @@ function readConfig(): StandaloneConfig {
   }
 }
 
+// PPT 与否由客户端按共享切页逻辑判定，与服务端页面壳解耦。
+function isPptContent(content: string): boolean {
+  const { markdown } = extractStyleBlocks(content || '');
+  return splitMarkdownSlides(markdown).length > 1;
+}
+
 function mountOne(root: HTMLElement) {
   const cfg = readConfig();
-  const html = cfg.html ?? root.innerHTML;
+  const content = cfg.content ?? '';
+  const html = cfg.html;
+  const ppt = cfg.ppt ?? isPptContent(content);
   const host = document.createElement('div');
+  host.className = 'md-page';
   root.replaceWith(host);
   createApp({
-    render: () => h(MarkdownViewer, { ...cfg, html }),
+    render: () =>
+      h(MarkdownViewer, {
+        content,
+        ...(html ? { html } : {}),
+        filename: cfg.filename,
+        theme: cfg.theme || 'auto',
+        locale: cfg.locale || 'zh-CN',
+        ppt,
+        pageStyleBlocks: true,
+      }),
   }).mount(host);
 }
 

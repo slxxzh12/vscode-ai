@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import { esbuildMinifyPlugin } from '../scripts/esbuild-minify-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function configPort(): number {
@@ -16,7 +17,7 @@ function configPort(): number {
 const PORT = Number(process.env.DEVFLOW_PORT || configPort());
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), esbuildMinifyPlugin()],
   server: {
     watch: { ignored: ['**/*.tmp', '**/node_modules/**'] },
     proxy: {
@@ -26,6 +27,10 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // 压缩由 esbuildMinifyPlugin 完成（跳过内置 vite:esbuild-transpile 的大 chunk 临时文件路径）。
+    target: 'esnext',
+    minify: false,
+    cssMinify: 'esbuild',
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
