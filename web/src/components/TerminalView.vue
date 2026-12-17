@@ -1234,7 +1234,7 @@ function clearWorkflowRun() {
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
 }
-// 执行完成后提供「清理」按钮（见模板 clear-run），直接在运行条上清除执行状态。
+// 执行完成后在「执行」按钮旁提供「清除格式」按钮（见模板 clearfmt），清除执行状态。
 // 执行中：高亮阶段跟随当前运行步骤，让下方节点/提示条跟着进度前进
 watch(() => wfRun.value, (r) => {
   if (!r || r.workflowId !== wfKind.value) return;
@@ -2302,11 +2302,11 @@ onBeforeUnmount(() => {
           >{{ wfAllRunning ? '■' : '▶' }} {{ wfAllRunning ? $t('term.wfrun.stop') : $t('term.wfrun.run') }}</button>
           <button
             v-if="wfRun && !wfAllRunning"
-            class="wfbtn clear-run"
-            :title="$t('wf.clear')"
+            class="wfbtn clearfmt"
+            :title="$t('term.clear_format')"
             @mousedown.stop
             @click="clearWorkflowRun"
-          >🧹 {{ $t('wf.clear') }}</button>
+          >{{ $t('term.clear_format') }}</button>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
@@ -2374,14 +2374,6 @@ onBeforeUnmount(() => {
               @click="onChipClick(c)"
             ><span class="cdot" />{{ chipText(c.text) }}</button>
           </div>
-          <button
-            v-if="wfDefs.length"
-            class="wfbtn clearfmt"
-            :disabled="!wfRun"
-            :title="$t('term.clear_format')"
-            @mousedown.stop
-            @click="clearWorkflowRun"
-          >{{ $t('term.clear_format') }}</button>
         </div>
         <div class="cwrap">
           <div class="cinputwrap">

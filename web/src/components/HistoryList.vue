@@ -336,8 +336,10 @@ function cwdParent(p: string): string {
                   </svg>
                   <span class="tinfo">
                     <span class="ttitle">
-                      <span class="live-dot" :class="{ on: isLiveSession(n.sessionId) }" :title="isLiveSession(n.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(n.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
-                      <span class="tname" :class="nodeSessionClass(n)"><span v-for="(s, si) in segments(n.label)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+                      <span class="tname" :class="nodeSessionClass(n)">
+                        <span class="live-dot" :class="{ on: isLiveSession(n.sessionId) }" :title="isLiveSession(n.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(n.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
+                        <span class="tname-tx"><span v-for="(s, si) in segments(n.label)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+                      </span>
                     </span>
                     <span v-if="n.cwd" class="tcwd" :class="{ 'cwd-missing': n.cwdExists === false }" :title="n.cwd">
                       <span class="tcwd-parent">{{ cwdParent(n.cwd) }}</span><span class="tcwd-last">{{ cwdBase(n.cwd) }}</span>
@@ -375,8 +377,11 @@ function cwdParent(p: string): string {
               <span class="mbody">
                 <span class="mtext"><span v-for="(s, si) in segments(row.item.text)" :key="si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                 <span class="mmeta">
-                  <span class="live-dot" :class="{ on: isLiveSession(row.item.sessionId) }" :title="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
-                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)"><span v-for="(s, si) in segments(moveDateToEnd(row.item.tabName))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+                  <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">
+                    <span class="live-dot" :class="{ on: isLiveSession(row.item.sessionId) }" :title="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
+                    <span class="mtab-tx"><span v-for="(s, si) in segments(moveDateToEnd(row.item.tabName))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+                  </span>
+                  <span v-else-if="row.item.sessionId" class="live-dot" :class="{ on: isLiveSession(row.item.sessionId) }" :title="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>
                 </span>
                 <span v-if="cwdOfMessage(row.item)" class="mcwd" :class="{ 'cwd-missing': cwdMissingOfMessage(row.item) }" :title="cwdOfMessage(row.item)">
@@ -438,10 +443,11 @@ function cwdParent(p: string): string {
 .mrow:hover .mpc { opacity: 1; }
 .mbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mtext { color: var(--tx1); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-.mmeta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mmeta { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
 .mcwd { display: flex; min-width: 0; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .cwd-missing { text-decoration: line-through; text-decoration-thickness: 1px; }
-.mtab { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
+.mtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 180px; overflow: hidden; white-space: nowrap; color: var(--sc, var(--ac2)); background: color-mix(in srgb, var(--sc, var(--ac2)) 20%, transparent); border-radius: 8px; padding: 0 8px; font-size: 10px; line-height: 16px; }
+.mtab-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mtab.clickable { cursor: pointer; }
 .mtab.clickable:hover { text-decoration: underline; }
 .more { display: block; width: 100%; background: none; border: none; cursor: pointer; color: var(--tx5); font-size: 11px; text-align: center; padding: 10px; }
@@ -471,8 +477,9 @@ function cwdParent(p: string): string {
 .live-dot.on { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: live-blink 1.2s ease-in-out infinite; }
 @keyframes live-blink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.85); } }
 .tinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.ttitle { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.tname { flex: 1 1 auto; min-width: 0; color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
+.ttitle { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: nowrap; }
+.tname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--tx1); font-size: 12px; overflow: hidden; white-space: nowrap; border-radius: 4px; padding: 0 6px; background: color-mix(in srgb, var(--sc, transparent) 16%, transparent); }
+.tname-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcwd { display: flex; min-width: 0; padding: 0 6px; color: var(--tx5); font-size: 10px; line-height: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .tcwd-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; unicode-bidi: plaintext; }
 .tcwd-last { flex: none; color: var(--tx4); }
