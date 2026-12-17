@@ -302,6 +302,7 @@ const NEW_WINDOW = (() => {
   } catch { return false; }
 })();
 const historyTab = ref<HistoryTab>('tree');
+const messageSearchOpen = ref(false);
 type StatTab = 'code' | 'token' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('docs');
 
@@ -309,6 +310,7 @@ const statTab = ref<StatTab>('docs');
 const RAILS = ['explorer', 'stat', 'scheduler', 'proxy', 'mobile'];
 const TOOL_IDS = MINI_TOOLS.map((m) => m.id);
 const SIDE_TABS = ['messages', 'files', 'tree'];
+const MSGSEARCH_HASH = '#msgsearch';
 function parseHashSegs(): string[] {
   try { return decodeURIComponent(window.location.hash.replace(/^#/, '')).split('/').filter(Boolean); }
   catch { return []; }
@@ -331,6 +333,11 @@ function hashToolOf(): ToolId | null {
 }
 function applyHash() {
   const [r, sub] = parseHashSegs();
+  if (r === 'msgsearch') {
+    messageSearchOpen.value = true;
+    return;
+  }
+  messageSearchOpen.value = false;
   const historyAlias = r === 'history';
   if (r === 'tools') {
     const tool = hashToolOf();
@@ -367,6 +374,7 @@ function applyHash() {
   if (r === 'stat') statTab.value = sub === 'group' ? 'token' : (sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'docs');
 }
 function currentHash() {
+  if (messageSearchOpen.value) return MSGSEARCH_HASH;
   if (rail.value === 'explorer') {
     const a = center.active.value;
     if (a?.kind === 'tool' && a.tool) return `#tools/${a.tool}`;
@@ -389,7 +397,7 @@ function pushToolHash(id: string) {
     window.history.pushState({}, '', window.location.pathname + window.location.search + next);
   }
 }
-watch([rail, historyTab, statTab, () => center.activeId.value], syncHash);
+watch([rail, historyTab, statTab, () => center.activeId.value, messageSearchOpen], syncHash);
 watch(pendingSchedulerOpen, (v) => { if (v) rail.value = 'scheduler'; });
 const msgHistory = useMessageHistory();
 
@@ -501,13 +509,18 @@ function openAllSessions() {
   msgFilter.value = false;
   msgAllStyle.value = 'tree';
 }
-const messageSearchOpen = ref(false);
 function openMessageSearch() {
   rail.value = 'explorer';
+  if (window.location.hash !== MSGSEARCH_HASH) {
+    window.history.pushState({}, '', window.location.pathname + window.location.search + MSGSEARCH_HASH);
+  }
   messageSearchOpen.value = true;
 }
-function onSearchOpenMessage(text: string, sessionId?: string, tabName?: string) {
+function closeMessageSearch() {
   messageSearchOpen.value = false;
+}
+function onSearchOpenMessage(text: string, sessionId?: string, tabName?: string) {
+  closeMessageSearch();
   onOpenMessage(text, sessionId, tabName);
 }
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
@@ -1326,7 +1339,7 @@ onBeforeUnmount(() => {
     </div>
 
     <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames" :live-session-ids="liveSessionIds"
-      @close="messageSearchOpen = false" @open-message="onSearchOpenMessage" />
+      @close="closeMessageSearch" @open-message="onSearchOpenMessage" />
 
     <div v-if="addOpen" class="joinmask" @click.self="addOpen = false">
       <div class="addcard">

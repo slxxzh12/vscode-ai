@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { HistoryMessage } from '../useMessageHistory';
 import { moveDateToEnd } from '../sessionName';
 import { t } from '../i18n';
-import { filterHistoryMessages, highlightText, type HighlightSeg } from './historySearch';
+import { filterHistoryMessages, highlightText, sortMessagesByTimeDesc, type HighlightSeg } from './historySearch';
 
 export interface HistorySearchSession {
   id: string;
@@ -79,7 +79,8 @@ interface MessageRow {
 const PAGE_SIZE = 100;
 const page = ref(1);
 
-const filtered = computed(() => filterHistoryMessages(props.messages || [], query.value));
+const orderedMessages = computed(() => sortMessagesByTimeDesc(props.messages || []));
+const filtered = computed(() => filterHistoryMessages(orderedMessages.value, query.value));
 const rows = computed<MessageRow[]>(() => filtered.value.map((m) => ({
   msg: m,
   segs: highlightText(m.text, query.value),

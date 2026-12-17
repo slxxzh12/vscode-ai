@@ -44,6 +44,10 @@ export function tokenizeQuery(query: string): string[] {
   return [...new Set(out)];
 }
 
+export function sortMessagesByTimeDesc(messages: HistoryMessage[]): HistoryMessage[] {
+  return [...messages].sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+}
+
 export function filterHistoryMessages(messages: HistoryMessage[], query: string): HistoryMessage[] {
   const tokens = tokenizeQuery(query);
   if (!tokens.length) return messages;

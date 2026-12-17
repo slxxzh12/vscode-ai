@@ -37,6 +37,24 @@ describe('HistorySearchView', () => {
     expect(rows[0].text()).toContain('历史消息 100');
   });
 
+  it('按时间倒序展示消息（最新在前）', async () => {
+    const w = mountSearch({
+      messages: [
+        { text: '最旧', ts: 1000, sessionId: 's1', tabName: '会话' },
+        { text: '最新', ts: 3000, sessionId: 's1', tabName: '会话' },
+        { text: '中间', ts: 2000, sessionId: 's1', tabName: '会话' },
+      ],
+    });
+    await flushPromises();
+    await w.vm.$nextTick();
+    const rows = w.findAll('.el-table__row');
+    expect(rows.map((r) => r.text())).toEqual([
+      expect.stringContaining('最新'),
+      expect.stringContaining('中间'),
+      expect.stringContaining('最旧'),
+    ]);
+  });
+
   it('搜索框对全部历史消息过滤并高亮', async () => {
     const w = mountSearch({ messages });
     const input = w.find('input');

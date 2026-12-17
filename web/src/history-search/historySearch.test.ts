@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
-import { tokenizeQuery, filterHistoryMessages, highlightText } from './historySearch';
+import { tokenizeQuery, filterHistoryMessages, highlightText, sortMessagesByTimeDesc } from './historySearch';
 import type { HistoryMessage } from '../useMessageHistory';
 
 const msg = (text: string, extra: Partial<HistoryMessage> = {}): HistoryMessage => ({ text, ts: 1, ...extra });
@@ -32,6 +32,16 @@ describe('historySearch', () => {
   it('也匹配会话页签名', () => {
     const out = filterHistoryMessages([msg('hello', { tabName: '部署脚本' })], '部署');
     expect(out).toHaveLength(1);
+  });
+
+  it('按时间倒序排序（最新在前，缺失 ts 视作 0）', () => {
+    const list = [
+      msg('old', { ts: 1000 }),
+      msg('new', { ts: 3000 }),
+      msg('none', { ts: 0 }),
+      msg('mid', { ts: 2000 }),
+    ];
+    expect(sortMessagesByTimeDesc(list).map((m) => m.text)).toEqual(['new', 'mid', 'old', 'none']);
   });
 
   it('高亮命中片段', () => {
