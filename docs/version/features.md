@@ -28,6 +28,7 @@
 | F0022 | F0022-统一用户授权/US000026-20261214-AI工具网站与LLM中转站统一用户授权【TraceId：US000026】 | 统一用户授权 | 把「AI 工具网站」与「LLM 中转站」的用户授权收口为一套：统一身份键 `employeeId`、一套用户/令牌存储与签发校验、一个 token 两处通用（不区分服务权限）、旧 token 立即全部重发、合并为一个「用户授权」管理页、JWT secret 存独立明文文件 `<数据目录>/auth/secret.json` |
 | F0023 | F0023-移除bat文件关联/US000028-20261216-文件关联不挂钩bat文件【TraceId：US000028】 | 移除 bat 文件关联与 PPT 控件自动隐藏 | 文件关联可选扩展名移除 `.bat`（设置面板不再出现 `.bat` 勾选）；偏好 rev=5 迁移剔除 `.bat`；`launch.ps1` 在 apply/remove 时清理 `.bat` 的 Void 注册表登记，使 `.bat` 恢复 Windows 系统默认方式打开；PPT 演示时顶部标题栏与底部翻页栏 3 秒无操作自动隐藏，指针移入顶部/底部区域重新展示 |
 | F0024 | F0024-方案检测开始时间/US000029-20261216-按开始时间扫描未完成方案【TraceId：US000029】 | 方案检测开始时间 | 每条流水线新增可界面配置的 `detectStartDate`（方案目录名日期 `>=` 起始日期参与检测；首次开始监控默认当天，运行中修改立即生效）；15 秒检测脚本改为全量扫描方案目录：`void.done` 含 `status=success` 视为完成跳过，pending/running/failed 跳过（失败等手动重试），其余入队；移除 Git offset 增量检测依赖 |
+| F0025 | F0025-静态网站Markdown统一渲染/US000031-20261217-静态网站Markdown复用编辑器渲染管线【TraceId：US000031】 | 静态网站 Markdown 统一渲染 | 静态网站 `.md` 页与编辑器预览共用 `@devflow/markdown-viewer` 同一套渲染/增强/样式管线：服务端只输出页面壳与原文，客户端用共享渲染器渲染（DOMPurify 消毒、样式块、主题、Element Plus 表格、Mermaid/ECharts/X6、PPT），消除两套渲染实现与 Element Plus CSS 缺失等视觉差异 |
 
 ## 规则
 

@@ -1,0 +1,51 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-17T09:37:03",
+      "evidence": "77dffddfe7b992759b3986be104bff2e2b09a7f35dd4c7ba0156df54f353502e",
+      "note": "确认需求：静态网站 Markdown 与编辑器预览共用同一套代码，服务端只输出壳与原文、客户端共享管线渲染"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-17T09:37:03",
+      "evidence": "6a290db4d4703c5c3736ddd4e5cfd05434722f283ea3943a4e335baba741e67d",
+      "note": "0 blocking/must-fix；范围聚焦静态站 Markdown 统一渲染与单一实现，明确不做 SSR/编辑交互/非 Markdown 页面"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-17T09:37:03",
+      "evidence": "a00f55ea1f53b38e14d4752060112091938f1cabb2fa7f3ed6de0dd06a360dab",
+      "note": "0 blocking/must-fix；共享 render/增强/样式收敛至 markdown-viewer，保留 sourcePos/assetMap/预览交互，静态页壳化与测试拆分可执行"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-17T09:37:03",
+      "evidence": "c1c9ee2e9a33cfd2ae4975a01ab249042c4afae74556f0a9d560535dc7c45503",
+      "note": "0 blocking/must-fix；统一内容样式、Element Plus 表格样式入包、主题解析与版心/树面板/响应式/可访问性已明确"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-17T09:37:03",
+      "evidence": "e56bf9347c5f2224031ca1c3d66e34097353eab708cdd0b32f7463afa8fb8dae",
+      "note": "已完成特性登记、方案设计/验收清单/UI设计/安全设计，验收项与设计点一一对应，无敏感信息与绝对路径"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}
