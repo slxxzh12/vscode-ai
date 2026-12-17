@@ -143,6 +143,7 @@ Markdown 预览（应用内文件预览、记事本 / Markdown 工具、静态�
 - **PPT 展示**：Markdown 预览点击「PPT 模式」进入演示（静态网站页面同样支持），只按一级标题自动分页（二级及以下标题留在同一页）；支持上一页 / 下一页、全屏，以及方向键 / PageUp / PageDown / 空格（Shift+空格上一页）/ Home / End 翻页、Esc 退出；在输入框中打字时不会误翻页。底部「隐藏翻页」按钮会隐藏整个翻页栏（本次改用键盘翻页），重新打开 PPT 即恢复。每页中的表格与图表都会正常渲染。
 - **数据脚本图表**：`mermaid-data` 代码块可读取同目录 CSV / JSON，处理后返回 Mermaid 源码生成图表。
 - **统一主题**：Mermaid 图表使用蓝色科技配色，深色 / 浅色主题均适配（不使用粉 / 紫），并收紧节点与层级间距、按容器宽度自适应。
+- **静态网站 Markdown 页面**：静态网站托管的 `.md` / `.markdown` 文件（含目录 `index.md`、左侧文件树与报表导出文档）改为在浏览器端使用与应用内 Markdown 预览相同的渲染管线和内容样式，Element Plus 表格、Mermaid / ECharts / 流程图、`<style>` 样式块、frontmatter 处理与 PPT 演示的外观和行为保持一致。同源静态页跟随应用端保存的浅色 / 深色主题（`devflow-theme`），未设置时回退到系统配色；相对图片和链接按当前页面地址解析。查看内容需要启用 JavaScript，禁用时页面显示本地化提示而非空白页。
 
 示例见 `demo_ppt/markdown_data/`（`charts.md`、`mermaid-line-pie.md`、`mermaid-flowchart.md`、`flowchart-two-subgraphs.md` 等）；`demo_ppt/multi-slide-charts-sample.md` 是完整的多页 PPT 示例。
 

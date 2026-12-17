@@ -50,18 +50,23 @@ function mtimeOf(file) {
 
 const srcDir = path.join(PKG, "src");
 const pkgJson = path.join(PKG, "package.json");
+const minifyPlugin = path.join(ROOT, "scripts", "esbuild-minify-plugin.mjs");
 const mainNewest = Math.max(
   ...[
     srcDir,
     pkgJson,
     path.join(PKG, "tsconfig.json"),
     path.join(PKG, "vite.config.ts"),
+    minifyPlugin,
   ].map(newestMtime),
 );
 const standaloneNewest = Math.max(
-  ...[srcDir, pkgJson, path.join(PKG, "vite.standalone.config.ts")].map(
-    newestMtime,
-  ),
+  ...[
+    srcDir,
+    pkgJson,
+    path.join(PKG, "vite.standalone.config.ts"),
+    minifyPlugin,
+  ].map(newestMtime),
 );
 
 const mainFresh =

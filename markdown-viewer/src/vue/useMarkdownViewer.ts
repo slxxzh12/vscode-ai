@@ -2,11 +2,11 @@ import { nextTick, onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
 import { enhanceMarkdown as enhanceShared, type MermaidLike } from '../core/markdown-client.js';
 import { loadEcharts } from '../core/charts-loader';
 import { renderMarkdown, type RenderOptions } from '../core/render';
-import { parseFrontmatter } from '../core/markdown-slides.js';
 import { resolveMessages, translate, type MarkdownLocale, type MarkdownMessages } from '../core/i18n';
+import { resolveMarkdownTheme, watchMarkdownTheme, type MarkdownTheme } from '../core/theme';
 import { applyTableAttrs, createElementTableRenderer, extractTable } from './table-renderer';
 
-export type MarkdownTheme = 'dark' | 'light' | 'auto';
+export type { MarkdownTheme } from '../core/theme';
 
 export interface MarkdownViewerOptions extends Omit<RenderOptions, 'html'> {
   content?: string;
@@ -22,18 +22,13 @@ export interface MarkdownViewerOptions extends Omit<RenderOptions, 'html'> {
 
 type Item = { host: HTMLElement; dispose(): void };
 
-function resolvedTheme(theme: MarkdownTheme): 'dark' | 'light' {
-  if (theme === 'dark' || theme === 'light') return theme;
-  if (typeof window === 'undefined') return 'dark';
-  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-}
-
 export function useMarkdownViewer(
   el: Ref<HTMLElement | null>,
   options: () => MarkdownViewerOptions,
 ): { enhance: () => Promise<void>; dispose: () => void } {
   let items: Item[] = [];
   let disposed = false;
+  let stopThemeWatch: (() => void) | null = null;
 
   const dispose = () => {
     for (const item of items) {
@@ -56,7 +51,7 @@ export function useMarkdownViewer(
     const opts = options();
     const locale = opts.locale || 'zh-CN';
     const messages = resolveMessages(locale, opts.messages);
-    const theme = resolvedTheme(opts.theme || 'auto');
+    const theme = resolveMarkdownTheme(opts.theme || 'auto');
     const renderer = createElementTableRenderer(() => locale, () => messages);
 
     const result = await enhanceShared(el.value, {
@@ -96,16 +91,29 @@ export function useMarkdownViewer(
       sanitize: opts.sanitize,
       assetSrc: opts.assetSrc,
       extraStyleBlocks: opts.extraStyleBlocks,
+      sourcePos: opts.sourcePos,
+      preserveSourceAttrs: opts.preserveSourceAttrs,
+      frontmatter: opts.frontmatter,
+      fileDir: opts.fileDir,
+      pageStyleBlocks: opts.pageStyleBlocks,
     };
-    el.value.innerHTML = opts.html || renderMarkdown(parseFrontmatter(opts.content || '').body, renderOptions);
+    dispose();
+    el.value.innerHTML = opts.html || renderMarkdown(opts.content || '', renderOptions);
     await enhance();
   };
 
-  onMounted(render);
+  onMounted(() => {
+    void render();
+    stopThemeWatch = watchMarkdownTheme(() => options().theme || 'auto', () => {
+      if (!disposed) void render();
+    });
+  });
   watch(() => options(), render, { deep: true });
 
   onBeforeUnmount(() => {
     disposed = true;
+    stopThemeWatch?.();
+    stopThemeWatch = null;
     dispose();
   });
 

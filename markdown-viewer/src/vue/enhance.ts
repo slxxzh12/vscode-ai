@@ -1,6 +1,7 @@
 import { enhanceMarkdown as enhanceShared, type MermaidLike } from '../core/markdown-client.js';
 import { loadEcharts } from '../core/charts-loader';
 import { resolveMessages, translate, type MarkdownLocale, type MarkdownMessages } from '../core/i18n';
+import { resolveMarkdownTheme } from '../core/theme';
 import { applyTableAttrs, createElementTableRenderer, extractTable } from './table-renderer';
 
 type Item = { host: HTMLElement; dispose(): void };
@@ -40,13 +41,14 @@ export async function enhanceElementMarkdown(
   disposeElementMarkdown(container);
   const locale = options.locale || 'zh-CN';
   const messages = resolveMessages(locale, options.messages);
+  const theme = options.theme || resolveMarkdownTheme('auto');
   const renderer = createElementTableRenderer(() => locale, () => messages);
   const items = await enhanceShared(container, {
     loadEcharts,
     loadFlowX6: () => import('../core/markdown-flowchart-x6.js'),
     loadMermaid: async () => (await import('mermaid')).default as unknown as MermaidLike,
-    theme: options.theme === 'light' ? 'default' : 'dark',
-    dark: options.theme !== 'light',
+    theme: theme === 'light' ? 'default' : 'dark',
+    dark: theme === 'dark',
     errorText: (msg) => translate(messages, 'markdown.mermaid_error', { msg }),
     dataErrorText: (msg) => translate(messages, 'markdown.data_error', { msg }),
     readAsset: options.readAsset,

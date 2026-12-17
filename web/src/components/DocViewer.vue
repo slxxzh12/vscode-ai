@@ -7,7 +7,7 @@ import { undo, redo, historyField } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { useTheme } from '../theme';
 import { cmLangFor } from '../cmLang';
-import '@devflow/shared/markdown.css';
+import '@devflow/markdown-viewer/style.css';
 import { useProjects, type FileMeta } from '../useProjects';
 import type { DocSource, DocReadResult } from '../tools/doc/docSource';
 import { t, locale } from '../i18n';
@@ -21,14 +21,13 @@ import { editableBlockFromSelection } from '../md-sync/inlineSourceMap';
 import { createInlineEditHistory } from '../md-sync/inlineEditHistory';
 import { serializeEditableBlock } from '../md-sync/inlinePageEdit';
 import { makeReadAsset } from '../markdownAssets';
-import { splitMarkdownDeck, maskFrontmatter, type MarkdownSlide } from '../markdownSlides';
+import { splitMarkdownDeck, type MarkdownSlide } from '../markdownSlides';
 import { buildCoverHtml } from '@devflow/shared/markdown-cover';
 import { attachCoverFx } from '@devflow/shared/markdown-cover-fx';
 import { extractStyleBlocks, type MarkdownStyleBlock } from '@devflow/shared/markdown-css';
 import { replaceMermaidBlock } from '@devflow/shared/markdown-flowchart-model';
 import { createPptPresenter, type PptPresenter } from '@devflow/shared/markdown-ppt';
 import { exportPptx, pptFileName } from '@devflow/shared/markdown-ppt-export';
-import '@devflow/shared/markdown-ppt.css';
 import { captureViewportPng, pptBackground } from '../snapshot';
 import { parseCurlCommands } from '../curl';
 import CurlView from './CurlView.vue';
@@ -679,11 +678,16 @@ function destroyEditor() {
   view = null;
 }
 watch(isDark, () => {
-  if (!view) return;
-  const doc = view.state.doc.toString();
-  destroyEditor();
-  mountEditor(doc);
-  requestMeasure();
+  if (view) {
+    const doc = view.state.doc.toString();
+    destroyEditor();
+    mountEditor(doc);
+    requestMeasure();
+  }
+  // 预览里的表格/图表按新主题重新渲染与增强
+  if (isMd.value && status.value === 'ok' && (viewMode.value === 'preview' || viewMode.value === 'split')) {
+    void applyPreview();
+  }
 });
 function requestMeasure() {
   requestAnimationFrame(() => { view?.requestMeasure(); });
@@ -830,7 +834,7 @@ async function applyPreview() {
       const refs = collectAssetRefs(raw.value, fileDirOf(props.path), true);
       if (refs.length) assetMap = await props.source.resolveMarkdownAssets(refs);
     }
-    mdHtml.value = renderMarkdown(maskFrontmatter(raw.value), {
+    mdHtml.value = renderMarkdown(raw.value, {
       projectId: props.source.markdownImageBase?.projectId || '',
       fileDir: fileDirOf(props.path),
       assetMap,

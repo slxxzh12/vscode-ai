@@ -1,4 +1,4 @@
-import { enhanceElementMarkdown, disposeElementMarkdown } from '@devflow/markdown-viewer';
+import { enhanceElementMarkdown, disposeElementMarkdown, resolveMarkdownTheme } from '@devflow/markdown-viewer';
 import { locale, t } from '../i18n';
 
 export function disposeMarkdown(container: HTMLElement): void {
@@ -11,7 +11,7 @@ export async function enhanceMarkdown(
 ): Promise<void> {
   await enhanceElementMarkdown(container, {
     locale: locale.value === 'en' ? 'en' : 'zh-CN',
-    theme: opts.theme || (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'),
+    theme: opts.theme || resolveMarkdownTheme('auto'),
     readAsset: opts.readAsset,
     messages: {
       'markdown.mermaid_error': t('markdown.mermaid_error', { msg: '{msg}' }),

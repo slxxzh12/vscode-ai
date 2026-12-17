@@ -2,16 +2,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderMarkdownDocument } from '../markdown-page.js';
 
-test('mermaid-data 页面注入 markdown-viewer 资源', () => {
-  const html = renderMarkdownDocument('```mermaid-data\nreturn "pie title X\\n  \\"a\\" : 1"\n```', 't');
-  assert.match(html, /class="mermaid-data"/);
-  assert.match(html, /data-mdv/);
+function readConfig(html) {
+  const m = /<script type="application\/json" id="mdv-config">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(m, 'mdv-config should exist');
+  return JSON.parse(m[1]);
+}
+
+test('页面壳只注入配置原文与 markdown-viewer 资源', () => {
+  const md = '```mermaid-data\nreturn "pie title X\\n  \\"a\\" : 1"\n```';
+  const html = renderMarkdownDocument(md, 't');
+  const config = readConfig(html);
+  assert.equal(config.content, md);
+  assert.equal(config.filename, 't');
+  assert.equal(config.theme, 'auto');
+  assert.ok(config.locale === 'zh-CN' || config.locale === 'en');
+  assert.match(html, /class="md-body md-page" data-mdv/);
   assert.match(html, /href="\/_mdv\/style\.css"/);
   assert.match(html, /id="mdv-config"/);
   assert.match(html, /src="\/_mdv\/index\.js"/);
+  assert.match(html, /<noscript>/);
+  assert.doesNotMatch(html, /class="mermaid-data"/);
 });
 
-test('Markdown 样式按内容作用域注入，页面级样式进入 head', () => {
+test('样式块不再由服务端渲染，原文完整进入配置', () => {
   const md = [
     '# 标题',
     '<style>.a { animation: fade 1s; }</style>',
@@ -19,39 +32,40 @@ test('Markdown 样式按内容作用域注入，页面级样式进入 head', () 
     '<div class="a">x</div>',
   ].join('\n');
   const html = renderMarkdownDocument(md, 't');
-  assert.match(html, /@scope \(\.md-body\)/);
-  assert.match(html, /body \{ background: #000; \}/);
-  assert.match(html, /<div class="a">x<\/div>/);
+  const config = readConfig(html);
+  assert.equal(config.content, md);
+  assert.doesNotMatch(html, /@scope/);
+  assert.doesNotMatch(html, /<h1>标题<\/h1>/);
 });
 
-test('流程图页面注入 markdown-viewer 脚本', () => {
-  const html = renderMarkdownDocument('```mermaid\nflowchart TD\n  A-->B\n```', 't');
-  assert.match(html, /data-mdv/);
-  assert.match(html, /src="\/_mdv\/index\.js"/);
+test('普通文档不再包含服务端渲染正文', () => {
+  const html = renderMarkdownDocument('# 标题\n\n正文', 't');
+  const config = readConfig(html);
+  assert.equal(config.content, '# 标题\n\n正文');
+  assert.doesNotMatch(html, /<h1>/);
+  assert.doesNotMatch(html, /<p>/);
 });
 
-test('同级目录图片保留相对路径', () => {
-  const html = renderMarkdownDocument(
-    '# t\n\n![pic](sample-image.svg)\n\n<img src="sample-image.svg" alt="x">',
-    't',
-  );
-  assert.equal((html.match(/<img src="sample-image.svg"/g) || []).length, 2);
+test('配置内容里的 < 被转义，避免提前闭合 script 与 XSS', () => {
+  const md = '<script>alert(1)</script><img src=x onerror=alert(1)>';
+  const html = renderMarkdownDocument(md, 't');
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /\\u003cscript>/);
+  const config = readConfig(html);
+  assert.equal(config.content, md);
+  assert.doesNotMatch(html, /<img src=x/);
 });
 
-test('多页 Markdown 页面带 PPT 配置与内容', () => {
-  const html = renderMarkdownDocument('# 一\n\n正文\n\n# 二\n\n正文', 't');
-  assert.match(html, /"ppt":true/);
-  assert.match(html, /"filename":"t"/);
-  assert.match(html, /"content":"# 一/);
-  assert.match(html, /src="\/_mdv\/index\.js"/);
+test('标题被 HTML 转义', () => {
+  const html = renderMarkdownDocument('x', '<t&t>');
+  assert.match(html, /<title>&lt;t&amp;t&gt;<\/title>/);
 });
 
-test('静态页移除脚本并保留内联 SVG', () => {
-  const html = renderMarkdownDocument(
-    '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg><script>x</script>',
-    't',
-  );
-  assert.match(html, /<svg/);
-  assert.match(html, /<circle/);
-  assert.doesNotMatch(html, /<script>x<\/script>/);
+test('空文档与 CRLF 原文仍输出可挂载页面壳', () => {
+  const empty = renderMarkdownDocument('', 'empty.md');
+  assert.equal(readConfig(empty).content, '');
+  assert.match(empty, /data-mdv/);
+  assert.match(empty, /<noscript>/);
+  const crlf = '# A\r\n\r\nB';
+  assert.equal(readConfig(renderMarkdownDocument(crlf, 'crlf.md')).content, crlf);
 });

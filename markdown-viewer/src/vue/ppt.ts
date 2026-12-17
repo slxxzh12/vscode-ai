@@ -1,5 +1,6 @@
 import { createPptPresenter, type PptPresenter } from '../core/markdown-ppt.js';
 import { exportPptx, pptFileName } from '../core/markdown-ppt-export.js';
+import { extractStyleBlocks } from '../core/markdown-css.js';
 import { splitMarkdownDeck } from '../core/markdown-slides.js';
 import { buildCoverHtml } from '../core/markdown-cover.js';
 import { attachCoverFx } from '../core/markdown-cover-fx.js';
@@ -19,7 +20,9 @@ export interface PptControllerOptions {
 }
 
 export function createPptController(options: PptControllerOptions): PptPresenter | null {
-  const { meta, slides } = splitMarkdownDeck(options.content);
+  // 与 DocViewer 的 PPT 渲染一致：先提取样式块，再分页，每页都带上同一组样式块。
+  const { markdown, blocks } = extractStyleBlocks(options.content);
+  const { meta, slides } = splitMarkdownDeck(markdown);
   const deck: { title: string; kind: 'cover' | 'content'; html: string }[] = [];
   if (meta.title) {
     deck.push({
@@ -28,11 +31,16 @@ export function createPptController(options: PptControllerOptions): PptPresenter
       html: renderMarkdown(buildCoverHtml(meta, { filename: options.filename || options.title }), {
         html: true,
         sanitize: true,
+        extraStyleBlocks: blocks,
       }),
     });
   }
   for (const s of slides) {
-    deck.push({ title: s.title, kind: 'content', html: renderMarkdown(s.content, { html: true, sanitize: true }) });
+    deck.push({
+      title: s.title,
+      kind: 'content',
+      html: renderMarkdown(s.content, { html: true, sanitize: true, extraStyleBlocks: blocks }),
+    });
   }
   if (!deck.length) return null;
 

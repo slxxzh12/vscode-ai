@@ -1,12 +1,9 @@
-import { escapeHtml, isMarkdownFile, renderMarkdownRawHtml } from '@devflow/shared/markdown';
-import { extractStyleBlocks, renderStyleBlocks } from '@devflow/shared/markdown-css';
-import { splitMarkdownSlides } from '@devflow/shared/markdown-slides';
-import { sanitizeMarkdownHtml } from './markdown-sanitize.js';
-import { getLocale } from './i18n.js';
+import { escapeHtml, isMarkdownFile } from '@devflow/shared/markdown';
+import { getLocale, t } from './i18n.js';
 
 export { isMarkdownFile };
 
-// 独立页面的主题变量来自 web/src/styles.css；浅色跟随系统偏好
+// 独立页面的主题变量来自 web/src/styles.css；浅色跟随系统偏好或显式 localStorage 主题
 export const PAGE_THEME_CSS = `
 :root {
   color-scheme: dark;
@@ -37,25 +34,24 @@ export const PAGE_THEME_CSS = `
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg0); color: var(--tx); }
-.md-page { max-width: 920px; margin: 0 auto; padding: 28px 24px 64px; }
+.md-page { max-width: 920px; min-height: 320px; margin: 0 auto; padding: 28px 24px 64px; }
 `;
 
-const THEME_CSS = PAGE_THEME_CSS;
-
 // 同源时沿用 Web 端主题开关（localStorage.devflow-theme）；否则交给 prefers-color-scheme。
-// 放在 <head> 里先于样式执行，避免先闪一下系统主题再切换。
-export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}})();`;
+// 放在 <head> 里先于样式执行，避免先闪一下系统主题再切换；同时同步 Element Plus 暗色 class。
+export const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark'){d.dataset.theme=t;d.classList.toggle('dark',t==='dark');}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){d.classList.add('dark');}}catch(e){}})();`;
 
-// 独立页面不经过 web 打包，由 @devflow/markdown-viewer 的 standalone 入口统一增强。
-function scriptsHtml(text, slides, filename) {
-  const ppt = slides.length > 1;
+// 页面壳只嵌入 Markdown 原文，正文由 /_mdv standalone 共享渲染管线在浏览器端渲染与增强。
+function scriptsHtml(text, filename) {
   const config = JSON.stringify({
     theme: 'auto',
     locale: getLocale(),
     filename,
-    ppt,
-    content: ppt ? text : undefined,
-  }).replace(/</g, '\\u003c');
+    content: text,
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   return [
     '<link rel="stylesheet" href="/_mdv/style.css">',
     `<script type="application/json" id="mdv-config">${config}</script>`,
@@ -64,13 +60,8 @@ function scriptsHtml(text, slides, filename) {
 }
 
 export function renderMarkdownDocument(text, title, extraHtml = '') {
-  const { markdown, blocks } = extractStyleBlocks(text);
-  const body = sanitizeMarkdownHtml(renderMarkdownRawHtml(markdown));
-  const slides = splitMarkdownSlides(markdown).map((s) => ({
-    title: s.title,
-    html: sanitizeMarkdownHtml(renderMarkdownRawHtml(s.content)),
-  }));
-  const styles = renderStyleBlocks(blocks, '.md-body');
-  const scripts = scriptsHtml(markdown, slides, title);
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><script>${THEME_INIT_SCRIPT}</script><style>${THEME_CSS}</style>${styles.content}${styles.page}</head><body><article class="md-body md-page" data-mdv>${body}</article>${scripts}${extraHtml}</body></html>`;
+  const raw = String(text == null ? '' : text);
+  const scripts = scriptsHtml(raw, title);
+  const noscript = escapeHtml(t('markdown.need_js'));
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><script>${THEME_INIT_SCRIPT}</script><style>${PAGE_THEME_CSS}</style></head><body><article class="md-body md-page" data-mdv><noscript>${noscript}</noscript></article>${scripts}${extraHtml}</body></html>`;
 }

@@ -1,14 +1,7 @@
-import DOMPurify from 'dompurify';
-import type MarkdownIt from 'markdown-it';
 import { createMarkdown, escapeHtml as escHtml, isMarkdownFile } from '@devflow/shared/markdown';
 import { groupMermaidSides, renderMermaidBlocks, type MermaidLike } from '@devflow/shared/markdown-client';
-import {
-  extractStyleBlocks,
-  nextScopeId,
-  renderStyleBlocks,
-  sanitizeCssValue,
-  type MarkdownStyleBlock,
-} from '@devflow/shared/markdown-css';
+import type { MarkdownStyleBlock } from '@devflow/shared/markdown-css';
+import { renderMarkdown as renderSharedMarkdown, resolveMarkdownTarget } from '@devflow/markdown-viewer';
 import { t } from './i18n';
 
 export interface MarkdownOptions {
@@ -22,142 +15,12 @@ export interface MarkdownOptions {
   extraStyleBlocks?: MarkdownStyleBlock[];
 }
 
-// 原始 HTML 模式的安全边界：移除可执行/可嵌入内容；其余标签与属性交给 DOMPurify 白名单。
-// <style> 由 markdown-css 先提取并消毒，不进入正文消毒流程。
-const PURIFY_OPTS = {
-  FORBID_TAGS: ['style', 'script', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'button', 'select', 'option', 'math', 'link', 'meta', 'base'],
-  FORBID_ATTR: ['srcdoc'],
-  ADD_ATTR: ['target'],
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|data|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
-};
-
 function buildRaw(projectId: string, rel: string, suffix: string): string {
   return `/api/raw?project=${encodeURIComponent(projectId)}&path=${encodeURIComponent(rel)}${suffix}`;
 }
 
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
-function resolveTarget(raw: string, dir: string): { rel: string; suffix: string } | null {
-  if (/^(https?:|data:|blob:|mailto:)/i.test(raw)) return null;
-  if (raw.startsWith('#') || raw.startsWith('/')) return null;
-  const qi = raw.search(/[?#]/);
-  const before = qi < 0 ? raw : raw.slice(0, qi);
-  const suffix = qi < 0 ? '' : raw.slice(qi);
-  if (!before) return null;
-  const segs = dir.split('/').filter(Boolean);
-  for (const part of safeDecode(before).replace(/\\/g, '/').split('/')) {
-    if (!part || part === '.') continue;
-    if (part === '..') segs.pop();
-    else segs.push(part);
-  }
-  return { rel: segs.join('/'), suffix };
-}
-
-// dompurify 在某些非浏览器环境导出的是工厂函数；统一取出可用实例，浏览器下保持原样。
-const purify = (() => {
-  const factory = DOMPurify as unknown;
-  if (typeof factory === 'function' && typeof window !== 'undefined') {
-    return (factory as (w: Window) => typeof DOMPurify)(window);
-  }
-  return DOMPurify;
-})();
-
+// 只保留给 collectAssetRefs / renderRemoteMarkdown 做解析与纯文本渲染，正文渲染统一走 @devflow/markdown-viewer。
 const md = createMarkdown();
-const mdHtml = createMarkdown({ html: true });
-
-function rewriteTokenAttrs(tokens: unknown[], opt: MarkdownOptions): void {
-  for (const t of tokens as Array<{ type: string; children?: unknown[]; attrGet(n: string): string | null; attrSet(n: string, v: string): void }>) {
-    if (t.type === 'inline' && t.children) rewriteTokenAttrs(t.children, opt);
-    if (t.type === 'image') {
-      const src = t.attrGet('src') || '';
-      const r = resolveTarget(src, opt.fileDir);
-      if (r) {
-        if (src) t.attrSet('data-md-src', src);
-        const mapped = opt.assetMap?.get(r.rel);
-        if (mapped) t.attrSet('src', mapped);
-        else if (opt.projectId) t.attrSet('src', buildRaw(opt.projectId, r.rel, r.suffix));
-      }
-    } else if (t.type === 'link_open') {
-      const href = t.attrGet('href') || '';
-      const r = resolveTarget(href, opt.fileDir);
-      if (r) {
-        if (href) t.attrSet('data-md-href', href);
-        t.attrSet('data-md-link', r.rel);
-        const mapped = opt.assetMap?.get(r.rel);
-        if (mapped) {
-          t.attrSet('href', mapped);
-          t.attrSet('target', '_blank');
-          t.attrSet('rel', 'noopener');
-        } else if (opt.projectId) {
-          t.attrSet('href', buildRaw(opt.projectId, r.rel, r.suffix));
-          t.attrSet('target', '_blank');
-          t.attrSet('rel', 'noopener');
-        }
-      }
-    }
-  }
-}
-
-function installAssetRewrite(engine: MarkdownIt): void {
-  engine.core.ruler.push('rewrite-assets', (state) => {
-    const opt = (state.env && (state.env as { opt?: MarkdownOptions }).opt) || undefined;
-    if (opt) rewriteTokenAttrs(state.tokens, opt);
-  });
-}
-installAssetRewrite(md);
-installAssetRewrite(mdHtml);
-
-// 原始 HTML 模式下，把 <img src>/<a href> 的相对路径同样改写为项目 raw 地址或已解析的 blob。
-function rewriteHtmlUrls(root: ParentNode, opt: MarkdownOptions): void {
-  for (const img of Array.from(root.querySelectorAll('img[src]'))) {
-    const original = img.getAttribute('src') || '';
-    const r = resolveTarget(original, opt.fileDir);
-    if (!r) continue;
-    if (original) img.setAttribute('data-md-src', original);
-    const mapped = opt.assetMap?.get(r.rel);
-    if (mapped) img.setAttribute('src', mapped);
-    else if (opt.projectId) img.setAttribute('src', buildRaw(opt.projectId, r.rel, r.suffix));
-  }
-  for (const a of Array.from(root.querySelectorAll('a[href]'))) {
-    const original = a.getAttribute('href') || '';
-    const r = resolveTarget(original, opt.fileDir);
-    if (!r) continue;
-    if (original) a.setAttribute('data-md-href', original);
-    a.setAttribute('data-md-link', r.rel);
-    const mapped = opt.assetMap?.get(r.rel);
-    if (mapped) a.setAttribute('href', mapped);
-    else if (opt.projectId) a.setAttribute('href', buildRaw(opt.projectId, r.rel, r.suffix));
-    a.setAttribute('target', '_blank');
-    a.setAttribute('rel', 'noopener');
-  }
-}
-
-function sanitizeInlineStyles(root: ParentNode): void {
-  for (const el of Array.from(root.querySelectorAll('[style]'))) {
-    const v = el.getAttribute('style') || '';
-    el.setAttribute('style', sanitizeCssValue(v));
-  }
-}
-
-function renderSafeHtml(mdText: string, opt: MarkdownOptions): string {
-  const raw = mdHtml.render(mdText, { opt });
-  // 外层 div 用于避开部分 DOM 实现对“以 <table> 开头”片段的解析差异；消毒后再去掉。
-  const wrapped = `<div data-md-html-root>${raw}</div>`;
-  const clean = purify.sanitize(wrapped, PURIFY_OPTS);
-  if (typeof document === 'undefined') return clean;
-  const host = document.createElement('div');
-  host.innerHTML = clean;
-  const root = host.querySelector('[data-md-html-root]') || host;
-  sanitizeInlineStyles(root);
-  rewriteHtmlUrls(root, opt);
-  return root.innerHTML;
-}
 
 // 抽取 markdown 里的相对资源引用（图片/链接），供本地来源预解析成 blob URL。
 export function collectAssetRefs(mdText: string, fileDir: string, scanHtml = false): { rel: string; suffix: string }[] {
@@ -166,7 +29,7 @@ export function collectAssetRefs(mdText: string, fileDir: string, scanHtml = fal
     const re = /\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
     let m: RegExpExecArray | null;
     while ((m = re.exec(String(mdText || '')))) {
-      const r = resolveTarget(m[1] ?? m[2] ?? '', fileDir);
+      const r = resolveMarkdownTarget(m[1] ?? m[2] ?? '', fileDir);
       if (r) found.set(r.rel, r);
     }
   }
@@ -175,7 +38,7 @@ export function collectAssetRefs(mdText: string, fileDir: string, scanHtml = fal
       if (tok.type === 'inline' && tok.children) { walk(tok.children); continue; }
       if (tok.type !== 'image' && tok.type !== 'link_open') continue;
       const raw = (tok.type === 'image' ? tok.attrGet('src') : tok.attrGet('href')) || '';
-      const r = resolveTarget(raw, fileDir);
+      const r = resolveMarkdownTarget(raw, fileDir);
       if (r) found.set(r.rel, r);
     }
   };
@@ -184,16 +47,22 @@ export function collectAssetRefs(mdText: string, fileDir: string, scanHtml = fal
 }
 
 export function renderMarkdown(mdText: string, opt: MarkdownOptions): string {
-  if (opt.html === false) return md.render(mdText, { opt });
-  const { markdown, blocks } = extractStyleBlocks(mdText);
-  // 应用内页面级样式也按内容级处理，避免影响应用界面
-  const all = blocks.concat(opt.extraStyleBlocks || []).map((b) => ({ ...b, page: false }));
-  // 先消毒再改写链接：避免把未过滤的脚本等节点交给 DOM 解析，也避免 blob/raw 地址被消毒规则误删。
-  const clean = renderSafeHtml(markdown, opt);
-  if (!all.length) return clean;
-  const scope = nextScopeId();
-  const tags = renderStyleBlocks(all, `[data-md-css="${scope}"]`);
-  return `<div data-md-css="${scope}">${tags.content}${clean}</div>`;
+  const assetSrc = (rel: string, suffix: string): string | null => {
+    const mapped = opt.assetMap?.get(rel);
+    if (mapped) return mapped;
+    if (opt.projectId) return buildRaw(opt.projectId, rel, suffix);
+    return null;
+  };
+  return renderSharedMarkdown(mdText, {
+    html: opt.html !== false,
+    sanitize: true,
+    assetSrc,
+    fileDir: opt.fileDir,
+    sourcePos: opt.sourcePos,
+    preserveSourceAttrs: true,
+    extraStyleBlocks: opt.extraStyleBlocks,
+    frontmatter: 'mask',
+  });
 }
 
 // 渲染远端 Markdown（如公告）：不做相对路径改写，外链新标签打开

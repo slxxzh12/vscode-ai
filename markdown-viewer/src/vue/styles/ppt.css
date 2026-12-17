@@ -42,8 +42,8 @@
   --errtx: #fca5a5;
   --ok: #4ade80;
   --warn: #fbbf24;
-  --mdv-table-head-bg: rgba(56, 189, 248, 0.16);
-  --mdv-table-head-text: #eaf7ff;
+  --md-table-head-bg: rgba(56, 189, 248, 0.16);
+  --md-table-head-color: #eaf7ff;
   --md-table-row-alt-bg: rgba(92, 200, 255, 0.05);
   --hlk: #7dd3fc;
   --hls: #bae6fd;
