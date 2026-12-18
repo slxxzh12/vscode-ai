@@ -110,7 +110,8 @@ test('runAgentStep：空闲超时后用 retryArgs 要求 Agent 继续执行', as
   try {
     const r = await runAgentStep({
       agent: process.execPath, args: [first], retryArgs: [retry], cwd: dir, label: '第 1 步',
-      idleMs: 150, maxRestarts: 2, out, err,
+      // 留足余量：整套测试并行运行时子进程启动可能超过 150ms，过小会误杀首轮/续跑进程导致偶发失败。
+      idleMs: 800, maxRestarts: 2, out, err,
     });
     assert.equal(r.status, 0);
     assert.equal(r.restarts, 1);
