@@ -57,7 +57,7 @@ import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
-import { pendingStartAgent, clearPendingStartAgent, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt } from '../uiIntents';
+import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
 const props = defineProps<{
@@ -930,6 +930,14 @@ watch(pendingStartAgent, () => {
   if (!pendingStartAgent.value) return;
   clearPendingStartAgent();
   onWelcomeNewAgent();
+}, { immediate: true });
+watch(pendingStartAgentName, async () => {
+  const name = pendingStartAgentName.value;
+  if (!name) return;
+  clearPendingStartAgentName();
+  if (!props.projectId) return;
+  await nextTick();
+  await startAgent(true, name);
 }, { immediate: true });
 // 敏感信息扫描 → 新开 Agent 并把提示词发进去
 const queuedAgentPrompt = ref('');

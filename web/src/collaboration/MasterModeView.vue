@@ -4,6 +4,7 @@ import { ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
 import { useCollab } from './useCollab';
 import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
+import WorkflowPublishTasks from './WorkflowPublishTasks.vue';
 
 interface RemoteState {
   enabled: boolean;
@@ -161,6 +162,33 @@ async function confirmAskAutoRun() {
   if (!autoRunErr.value) askAutoOpen.value = false;
 }
 
+const wfTasksRef = ref<{ load?: () => Promise<void> } | null>(null);
+const wfUploading = ref(false);
+const wfUploadErr = ref('');
+const wfUploadMsg = ref('');
+const wfFileInput = ref<HTMLInputElement | null>(null);
+function pickWorkflowZip() { wfFileInput.value?.click(); }
+async function onWorkflowFileChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  wfUploading.value = true; wfUploadErr.value = ''; wfUploadMsg.value = '';
+  try {
+    const res = await fetch(`/api/collab/workflows/publish?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file,
+    });
+    let data: any = {};
+    try { data = await res.json(); } catch { data = {}; }
+    if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+    const n = Array.isArray(data?.task?.workflowIds) ? data.task.workflowIds.length : 0;
+    wfUploadMsg.value = t('wfpub.published', { name: file.name, n });
+    await wfTasksRef.value?.load?.();
+  } catch (e2) {
+    wfUploadErr.value = t('wfpub.failed', { msg: (e2 as Error)?.message || String(e2) });
+  } finally { wfUploading.value = false; }
+}
+
 async function join() {
   joinErr.value = '';
   try {
@@ -268,6 +296,19 @@ onBeforeUnmount(() => { if (stateTimer) { clearInterval(stateTimer); stateTimer 
       <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
     </section>
 
+    <section class="card">
+      <div class="ch">{{ $t('wfpub.publish_title') }}</div>
+      <div class="hint">{{ $t('wfpub.publish_hint') }}</div>
+      <div class="row">
+        <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
+        <button class="mvbtn primary" :disabled="wfUploading" @click="pickWorkflowZip">
+          {{ wfUploading ? $t('wfpub.uploading') : $t('wfpub.upload') }}
+        </button>
+        <span v-if="wfUploadMsg" class="authmsg">{{ wfUploadMsg }}</span>
+      </div>
+      <div v-if="wfUploadErr" class="err">{{ wfUploadErr }}</div>
+    </section>
+
     <div v-if="askAutoOpen" class="modalmask">
       <div class="modaldlg">
         <div class="modalttl">{{ $t('master_mode.auto_workflow_ask_title') }}</div>
@@ -283,6 +324,8 @@ onBeforeUnmount(() => { if (stateTimer) { clearInterval(stateTimer); stateTimer 
         <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
       </div>
     </div>
+
+    <WorkflowPublishTasks ref="wfTasksRef" />
   </div>
 </template>
 
@@ -306,6 +349,7 @@ onBeforeUnmount(() => { if (stateTimer) { clearInterval(stateTimer); stateTimer 
 .countdown { font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: var(--ac2); }
 .joininput { flex: 1; min-width: 220px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 6px 8px; box-sizing: border-box; }
 .authmsg { color: var(--ac2); font-size: 12px; }
+.wffile { display: none; }
 .autochk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tx1); cursor: pointer; }
 .autochk input { cursor: pointer; }
 .modalmask { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; z-index: 3000; }

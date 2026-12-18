@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  pendingTool, pendingToolTab, pendingProxyTab, pendingStartAgent,
+  pendingTool, pendingToolTab, pendingProxyTab, pendingStartAgent, pendingStartAgentName,
   requestTool, clearPendingTool,
   requestToolTab, clearPendingToolTab,
   requestProxyTab, clearPendingProxyTab,
   requestStartAgent, clearPendingStartAgent,
+  requestStartAgentNamed, clearPendingStartAgentName,
 } from './uiIntents';
 
-beforeEach(() => { clearPendingTool(); clearPendingToolTab(); clearPendingProxyTab(); clearPendingStartAgent(); });
+beforeEach(() => { clearPendingTool(); clearPendingToolTab(); clearPendingProxyTab(); clearPendingStartAgent(); clearPendingStartAgentName(); });
 
 describe('uiIntents', () => {
   it('requestTool 置位并可清除', () => {
@@ -40,5 +41,13 @@ describe('uiIntents', () => {
     expect(pendingStartAgent.value).toBe(true);
     clearPendingStartAgent();
     expect(pendingStartAgent.value).toBe(false);
+  });
+
+  it('requestStartAgentNamed 带名称置位并可清除', () => {
+    expect(pendingStartAgentName.value).toBeNull();
+    requestStartAgentNamed('临时会话');
+    expect(pendingStartAgentName.value).toBe('临时会话');
+    clearPendingStartAgentName();
+    expect(pendingStartAgentName.value).toBeNull();
   });
 });

@@ -2,8 +2,6 @@
 import { ref, onMounted, watch, computed } from 'vue';
 import { useLlm, type LlmStatus, type LlmToken, type LlmPluginEntry } from '../useLlm';
 import { useAuth, type AuthUser } from '../auth/useAuth';
-import ChangePassphraseDialog from './ChangePassphraseDialog.vue';
-import ConfirmDialog from './ConfirmDialog.vue';
 import ModelSetupCard from './ModelSetupCard.vue';
 import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
@@ -18,9 +16,6 @@ const pluginDir = ref('');
 const pluginTemplate = ref('');
 const exampleCopied = ref(false);
 let exampleTimer: ReturnType<typeof setTimeout> | null = null;
-const pass = ref('');
-const changeOpen = ref(false);
-const resetOpen = ref(false);
 const err = ref('');
 const expanded = ref<string | null>(null);
 const rowKeys = ref<string[]>([]);
@@ -81,18 +76,14 @@ async function loadAuthTokens() {
 async function refresh() {
   try {
     st.value = await api.status();
-    if (st.value.vault.unlocked && !st.value.enabled) {
+    if (!st.value.enabled) {
       try { await api.setEnabled(true); st.value.enabled = true; } catch { /* ignore */ }
     }
     await loadAuthTokens();
-    if (st.value.vault.unlocked) {
-      const pl = await api.plugins();
-      pluginList.value = pl.entries;
-      pluginDir.value = pl.dir || '';
-      pluginTemplate.value = pl.template || '';
-    } else {
-      pluginList.value = [];
-    }
+    const pl = await api.plugins();
+    pluginList.value = pl.entries;
+    pluginDir.value = pl.dir || '';
+    pluginTemplate.value = pl.template || '';
   } catch (e: any) {
     err.value = t('llm.failed', { msg: e?.message || e });
   }
@@ -102,22 +93,6 @@ onMounted(refresh);
 async function run(fn: () => Promise<unknown>) {
   err.value = '';
   try { await fn(); await refresh(); } catch (e: any) { err.value = t('llm.failed', { msg: e?.message || e }); }
-}
-const initVault = () => {
-  if (!pass.value) { err.value = t('llm.vault.pass_required'); return; }
-  if (!window.confirm(t('llm.vault.init_confirm'))) return;
-  return run(() => api.vaultInit(pass.value));
-};
-const unlockVault = () => run(() => api.vaultUnlock(pass.value));
-const lockVault = () => run(() => api.vaultLock());
-function onChangeConfirm(v: { oldPass: string; newPass: string }) {
-  changeOpen.value = false;
-  return run(() => api.vaultPassphrase(v.oldPass, v.newPass));
-}
-async function resetVault() { resetOpen.value = true; }
-async function doResetVault() {
-  resetOpen.value = false;
-  await run(() => api.vaultReset());
 }
 const reloadPlugins = () => run(() => api.reloadPlugins());
 const openPluginsDir = () => run(() => api.revealPlugins());
@@ -236,19 +211,6 @@ async function copyConfig() {
     <h3>{{ $t('llm.title') }}</h3>
     <div v-if="err" class="err">{{ err }}</div>
 
-    <ChangePassphraseDialog :open="changeOpen" @confirm="onChangeConfirm" @cancel="changeOpen = false" />
-
-    <ConfirmDialog
-      :open="resetOpen"
-      :title="$t('llm.vault.reset')"
-      :message="$t('llm.vault.reset_confirm')"
-      :confirm-text="$t('common.ok')"
-      :cancel-text="$t('common.cancel')"
-      type="danger"
-      @confirm="doResetVault"
-      @cancel="resetOpen = false"
-    />
-
     <ModelSetupCard @saved="refresh" />
 
     <section class="card authcard" data-section="auth-users">
@@ -256,31 +218,6 @@ async function copyConfig() {
     </section>
 
     <section class="card">
-      <div class="ch">{{ $t('llm.vault.title') }}
-        <span class="badge" :class="{ ok: st?.vault.unlocked }">
-          {{ st?.vault.unlocked ? $t('llm.vault.unlocked') : (st?.vault.initialized ? $t('llm.vault.locked') : $t('llm.vault.not_init')) }}
-        </span>
-      </div>
-      <div class="muted">{{ $t('llm.vault.desc') }}</div>
-      <div class="warn">{{ $t('llm.vault.warn_lost') }}</div>
-      <div v-if="!st?.vault.initialized" class="row">
-        <input v-model="pass" type="password" :placeholder="$t('llm.vault.passphrase')" />
-        <button @click="initVault">{{ $t('llm.vault.init') }}</button>
-      </div>
-      <div v-else-if="!st?.vault.unlocked" class="row">
-        <input v-model="pass" type="password" :placeholder="$t('llm.vault.passphrase')" @keyup.enter="unlockVault" />
-        <button @click="unlockVault">{{ $t('llm.vault.show_tokens') }}</button>
-      </div>
-      <div v-else class="row vault-actions">
-        <button class="lockbtn" @click="lockVault">{{ $t('llm.vault.close_tokens') }}</button>
-        <div class="vault-right">
-          <button class="ghost" @click="changeOpen = true">{{ $t('llm.vault.change') }}</button>
-          <button class="danger" @click="resetVault">{{ $t('llm.vault.reset') }}</button>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="st?.vault.unlocked" class="card">
       <div class="ch">{{ $t('llm.proxy.title') }}
         <span class="badge" :class="{ ok: st?.enabled }">{{ st?.enabled ? $t('llm.proxy.on') : $t('llm.proxy.off') }}</span>
       </div>
@@ -295,7 +232,7 @@ async function copyConfig() {
       <pre class="cfg">{{ proxyCurl }}</pre>
     </section>
 
-    <section v-if="st?.vault.unlocked" class="card">
+    <section class="card">
       <div class="ch">{{ $t('llm.plugins.title') }}
         <span class="row">
           <button class="ghost" @click="reloadPlugins">{{ $t('llm.plugins.reload') }}</button>
@@ -319,7 +256,7 @@ async function copyConfig() {
       </details>
     </section>
 
-    <section v-if="st?.vault.unlocked" class="card">
+    <section class="card">
       <div class="ch">{{ $t('llm.token.title') }}</div>
       <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
       <div v-if="!tokens.length" class="muted">{{ $t('llm.token.none') }}</div>
@@ -377,9 +314,6 @@ async function copyConfig() {
 .row .days { width: 80px; }
 button { background: var(--ac); color: var(--onac); border: 1px solid var(--ac); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-family: inherit; }
 button.ghost { background: var(--bg5); color: var(--tx2); border-color: var(--bd); }
-button.danger { background: none; border-color: var(--err); color: var(--err); }
-button.lockbtn { background: var(--err); border-color: var(--err); color: #fff; font-weight: 700; padding: 10px 26px; font-size: 14px; }
-.vault-right { margin-left: auto; display: flex; gap: 6px; }
 button:disabled { opacity: .5; cursor: default; }
 .badge { font-size: 11px; color: var(--tx3); border: 1px solid var(--bd); border-radius: 10px; padding: 1px 8px; }
 .badge.ok { color: var(--ac2); border-color: var(--ac2); }

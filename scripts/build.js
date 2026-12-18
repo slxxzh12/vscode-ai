@@ -30,7 +30,7 @@ const OUT_ROOT = path.join(ROOT, "dist-portable");
 // 产物命名对齐 opencode release 风格：<name>-<os>-<arch>
 const WIN_ARCH = process.arch; // x64 | arm64
 const { todayVersion } = require("../shared/version.cjs");
-const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat } = require("./launcher.js");
+const { makeLaunchPs1, makeStartVbs, makeStopVbs, makeStopBat } = require("./launcher.js");
 const VERSION = String(process.env.DEVFLOW_VERSION || "").trim() || todayVersion();
 const APP_NAME = "void-ai-windows-" + WIN_ARCH + "-" + VERSION;
 const APP = path.join(OUT_ROOT, APP_NAME);
@@ -261,8 +261,6 @@ fs.writeFileSync(
   "utf8",
 );
 
-// 文件关联入口：wscript 隐藏启动，避免双击文件时闪控制台
-fs.writeFileSync(path.join(APP, "script", "open.vbs"), makeOpenVbs(), "utf8");
 // 隐藏启动/停止入口：经 wscript 调 launch.ps1，node 以 Hidden 运行，不留黑色控制台
 fs.writeFileSync(path.join(APP, "script", "start-hidden.vbs"), makeStartVbs(), "utf8");
 fs.writeFileSync(path.join(APP, "script", "stop-hidden.vbs"), makeStopVbs(), "utf8");

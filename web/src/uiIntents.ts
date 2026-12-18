@@ -7,6 +7,7 @@ export const pendingToolTab = ref<ToolId | null>(null);
 export type ProxyTab = 'ai' | 'nginx' | 'static' | 'llm' | 'master' | 'auth';
 export const pendingProxyTab = ref<ProxyTab | null>(null);
 export const pendingStartAgent = ref(false);
+export const pendingStartAgentName = ref<string | null>(null);
 
 export function requestTool(id: ToolId) { pendingTool.value = id; }
 export function clearPendingTool() { pendingTool.value = null; }
@@ -21,6 +22,8 @@ export function clearPendingProxyTab() { pendingProxyTab.value = null; }
 
 export function requestStartAgent() { pendingStartAgent.value = true; }
 export function clearPendingStartAgent() { pendingStartAgent.value = false; }
+export function requestStartAgentNamed(name: string) { pendingStartAgentName.value = name; }
+export function clearPendingStartAgentName() { pendingStartAgentName.value = null; }
 
 // 打开设置弹窗并选中指定页签（磁盘清理磁贴点击后直达「清理」页）。
 export type SettingsTab = 'general' | 'active' | 'cleanup' | 'about';

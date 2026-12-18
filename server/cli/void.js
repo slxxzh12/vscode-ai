@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { wrapCmdBin } from '../win-spawn.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(HERE, '..', '..');
@@ -122,14 +121,6 @@ async function findOrAddProject(base, cwd) {
   return null;
 }
 
-async function defaultAgent(base) {
-  const r = await fetchJson(`${base}/api/agents`);
-  const agents = Array.isArray(r.data?.agents) ? r.data.agents : [];
-  const id = r.data?.default || '';
-  const a = agents.find((x) => x.id === id) || agents[0] || null;
-  return a ? { id: a.id || '', cmd: String(a.cmd || '') } : null;
-}
-
 function openBrowser(url) {
   if (process.platform === 'win32') {
     spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -141,38 +132,35 @@ function openBrowser(url) {
   } catch { /* ignore */ }
 }
 
-function agentEnv() {
-  const env = { ...process.env };
-  const extra = [
-    path.join(APP_ROOT, 'soft'),
-    path.join(APP_ROOT, 'opencode'),
-    path.join(APP_ROOT, 'env'),
-  ].filter((p) => fs.existsSync(p));
-  if (extra.length) env.PATH = [...extra, env.PATH || ''].join(path.delimiter);
-  return env;
-}
-
-function runAgent(cmd, cwd) {
-  return new Promise((resolve) => {
-    const spec = wrapCmdBin(cmd, []);
-    const child = spawn(spec.bin, spec.args, {
-      cwd,
-      env: agentEnv(),
-      stdio: 'inherit',
-      windowsHide: false,
-    });
-    child.on('error', (e) => {
-      console.error(`Failed to start agent "${cmd}": ${e.message}`);
-      resolve(1);
-    });
-    child.on('close', (code) => resolve(code ?? 0));
-  });
+function usage() {
+  console.log('Usage:');
+  console.log('  void                 Add the current folder to working directories, open the web UI and create a new agent.');
+  console.log('  void open <file>     Open a file in Void (used by file associations).');
+  console.log('Options: --no-open, --no-agent');
 }
 
 async function main() {
   if (argFlag('--help') || argFlag('-h')) {
-    console.log('Usage: void [--no-open] [--no-agent]');
-    console.log('  Adds the current folder to DevFlow, opens the web UI and starts the default agent.');
+    usage();
+    return 0;
+  }
+  const args = process.argv.slice(2);
+  const mode = args[0] === 'open' ? 'open' : 'run';
+  if (mode === 'open') {
+    const file = args.slice(1).find((a) => a && !a.startsWith('--'));
+    if (!file) {
+      console.error('Missing file path.');
+      usage();
+      return 1;
+    }
+    const port = await ensureServer();
+    if (!port) {
+      console.error('DevFlow server is not running and could not be started.');
+      return 1;
+    }
+    const url = `http://127.0.0.1:${port}/?open=${encodeURIComponent(path.resolve(file))}`;
+    if (!argFlag('--no-open')) openBrowser(url);
+    console.log(`url: ${url}`);
     return 0;
   }
   const cwd = process.cwd();
@@ -187,14 +175,11 @@ async function main() {
     console.error(`Failed to add "${cwd}" to DevFlow projects.`);
     return 1;
   }
-  const agent = await defaultAgent(base);
-  const url = `${base}/?voidProject=${encodeURIComponent(project.id)}`;
+  const url = `${base}/?voidProject=${encodeURIComponent(project.id)}${argFlag('--no-agent') ? '' : '&voidAgent=1'}`;
   if (!argFlag('--no-open')) openBrowser(url);
   console.log(`project: ${project.name} (${project.id})`);
   console.log(`url: ${url}`);
-  if (agent?.cmd) console.log(`agent: ${agent.cmd}`);
-  if (argFlag('--no-agent') || !agent?.cmd) return 0;
-  return runAgent(agent.cmd, cwd);
+  return 0;
 }
 
 main().then((code) => { process.exitCode = code; }).catch((e) => {

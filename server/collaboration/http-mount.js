@@ -140,7 +140,9 @@ export function createCollabMount({ engine, logger = console }) {
         return ok(res, { enabled: engine.isWorkflowAutoRun?.() === true });
       }
       if (seg[0] === 'workflow-auto-run' && seg.length === 1 && m === 'POST') {
-        return ok(res, { enabled: engine.setWorkflowAutoRun?.(body.enabled === true) === true });
+        const enabled = engine.setWorkflowAutoRun?.(body.enabled === true) === true;
+        if (enabled) void engine.pollDistTasks?.().catch((e) => logger?.warn?.('poll after enable autorun failed', (e && e.message) || e));
+        return ok(res, { enabled });
       }
       // ---- 工作流 zip 发布与任务列表 ----
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'publish' && m === 'POST') {

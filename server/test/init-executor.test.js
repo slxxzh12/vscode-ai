@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createInitExecutor, prepareInitWorkflow, INIT_WF_NAME } from '../workflow-pipeline/init-executor.js';
+import { createInitExecutor, prepareInitWorkflow, findInitWorkflowDir, INIT_WF_NAME } from '../workflow-pipeline/init-executor.js';
 
 function tmpBase() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-'));
@@ -328,6 +328,18 @@ test('init-executor：发现 agent 会话后写入 log 目录的 session 文件�
   assert.equal(attachCalls[0][1], 'ses_init_disc');
   assert.equal(attachCalls[0][2].agentId, 'nga');
   assert.equal(fs.readFileSync(path.join(logDir, 'wpi_x', 'j_disc.session'), 'utf8'), 'ses_init_disc');
+});
+
+test('findInitWorkflowDir：优先传入的 workflows 目录，回退包内 .opencode/workflows', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wf-init-'));
+  const wfDir = path.join(tmp, 'zh-CN', INIT_WF_NAME);
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '200_步骤.md'), 'step\n', 'utf8');
+  assert.equal(path.resolve(findInitWorkflowDir({ workflowsDir: tmp })), path.resolve(wfDir));
+  const fallback = findInitWorkflowDir({});
+  assert.ok(fallback, '应回退到包内 workflows 工作流');
+  assert.ok(fallback.replace(/\\/g, '/').includes('.opencode/workflows/'));
+  assert.ok(fs.existsSync(path.join(fallback, '200_分析代码仓.md')));
 });
 
 test('init-executor：非法 base 返回 bad-base', async () => {

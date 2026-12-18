@@ -5,16 +5,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureVoidWrapper, mergePath, installVoid } from '../void-install.js';
 
-test('ensureVoidWrapper writes Windows void.cmd into share dir with absolute app paths', () => {
+test('ensureVoidWrapper writes Windows cmd/common js/open vbs into stable share dir', () => {
   const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-app-'));
   const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
   const r = ensureVoidWrapper({ appDir, platform: 'win32', shareDir });
   assert.equal(r.binDir, path.join(shareDir, 'bin'));
   assert.equal(r.file, path.join(shareDir, 'bin', 'void.cmd'));
+  assert.equal(r.commonJs, path.join(shareDir, 'bin', 'void.js'));
+  assert.equal(r.openVbs, path.join(shareDir, 'bin', 'void-open.vbs'));
   const text = fs.readFileSync(r.file, 'utf8');
   assert.ok(text.includes(path.join(appDir, 'runtime', 'node.exe')));
-  assert.ok(text.includes(path.join(appDir, 'server', 'cli', 'void.js')));
+  assert.ok(text.includes(path.join(r.binDir, 'void.js')));
   assert.ok(!text.includes('%~dp0'));
+  const js = fs.readFileSync(r.commonJs, 'utf8');
+  assert.ok(js.includes("'server', 'cli', 'void.js'"));
+  assert.ok(js.includes('void-app.txt'));
+  const appFile = fs.readFileSync(path.join(r.binDir, 'void-app.txt'), 'utf16le');
+  assert.ok(appFile.includes(appDir));
+  const vbs = fs.readFileSync(r.openVbs, 'utf8');
+  assert.ok(!/[^\x00-\x7F]/.test(vbs), 'VBS 保持纯 ASCII');
+  assert.ok(vbs.includes('void-app.txt'));
+  assert.ok(vbs.includes('" open "'));
+  assert.match(vbs, /sh\.Run cmd, 0, False/, '0 = 隐藏窗口');
 });
 
 test('ensureVoidWrapper rewrites target when app dir changes while share path stays stable', () => {
@@ -25,9 +37,14 @@ test('ensureVoidWrapper rewrites target when app dir changes while share path st
   assert.ok(fs.readFileSync(first.file, 'utf8').includes(appA));
   const second = ensureVoidWrapper({ appDir: appB, platform: 'win32', shareDir });
   assert.equal(second.file, first.file);
+  assert.equal(second.commonJs, first.commonJs);
+  assert.equal(second.openVbs, first.openVbs);
   const text = fs.readFileSync(second.file, 'utf8');
   assert.ok(text.includes(appB));
   assert.ok(!text.includes(appA));
+  const appFile = fs.readFileSync(path.join(second.binDir, 'void-app.txt'), 'utf16le');
+  assert.ok(appFile.includes(appB));
+  assert.ok(!appFile.includes(appA));
 });
 
 test('ensureVoidWrapper writes POSIX void script into share dir and makes it executable', () => {
@@ -37,7 +54,7 @@ test('ensureVoidWrapper writes POSIX void script into share dir and makes it exe
   assert.equal(r.file, path.join(shareDir, 'bin', 'void'));
   const text = fs.readFileSync(r.file, 'utf8');
   assert.ok(text.includes(appDir.replace(/\\/g, '/')));
-  assert.ok(text.includes('server/cli/void.js'));
+  assert.ok(text.includes(`${r.binDir.replace(/\\/g, '/')}/void.js`));
   if (process.platform !== 'win32') assert.ok((fs.statSync(r.file).mode & 0o111) !== 0);
 });
 
@@ -69,6 +86,9 @@ test('installVoid writes share wrapper and registers PATH once, rewriting target
   const text = fs.readFileSync(second.file, 'utf8');
   assert.ok(text.includes(appB));
   assert.ok(!text.includes(appA));
+  const appFile = fs.readFileSync(path.join(second.binDir, 'void-app.txt'), 'utf16le');
+  assert.ok(appFile.includes(appB));
+  assert.ok(!appFile.includes(appA));
 });
 
 test('installVoid returns unsupported on non-Windows and does not touch PATH', () => {

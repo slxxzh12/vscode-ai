@@ -802,7 +802,6 @@ onBeforeUnmount(() => {
   <div class="sched">
     <template v-if="!detailTask">
     <header class="bar">
-      <span class="title">{{ $t('sched.title') }}</span>
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
       <button @click="sched.refresh()">{{ $t('sched.refresh') }}</button>
@@ -1188,7 +1187,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .sched { display: flex; flex-direction: column; height: 100%; background: var(--bg0, var(--bg1)); }
 .bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
-.bar .title { font-weight: 700; color: var(--tx1); }
 .bar .spacer { flex: 1; }
 .bar .err { color: var(--warn, #e5534b); font-size: 12px; }
 .bar .task-filter { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; font-size: 12px; }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { makeLaunchPs1, makeOpenVbs, makeStartVbs, makeStopVbs, makeStopBat, makeLaunchSh, makeStartCommand } = require('../../scripts/launcher.js');
+const { makeLaunchPs1, makeStartVbs, makeStopVbs, makeStopBat, makeLaunchSh, makeStartCommand } = require('../../scripts/launcher.js');
 
 test('launch.ps1 含 desired/running 双端口与 -Plan 钩子', () => {
   const ps = makeLaunchPs1({ port: 22222 });
@@ -81,20 +81,14 @@ test('launch.ps1 含 -Assoc 子命令与启动自查，且不再有 WScript 首�
   assert.match(ps, /SHChangeNotify/, '设置后广播 SHCNE_ASSOCCHANGED 刷新 Shell 关联');
 });
 
-test('文件关联命令指向隐藏启动器而不是 start.bat', () => {
+test('文件关联命令指向共享目录的稳定启动器，不随版本目录变化', () => {
   const ps = makeLaunchPs1({ port: 22222 });
   assert.match(ps, /wscript\.exe/);
-  assert.match(ps, /open\.vbs/);
-  assert.match(ps, /\$cmd\.SetValue\('', \('"' \+ \$wscript \+ '" \/\/B "' \+ \$openVbs \+ '" "%1"'\)\)/);
-});
-
-test('open.vbs 隐藏窗口并显式传 -Open（不依赖位置参数隐式绑定）', () => {
-  const vbs = makeOpenVbs();
-  assert.match(vbs, /WindowStyle Hidden/);
-  assert.match(vbs, /-Open /);
-  assert.match(vbs, /sh\.Run cmd, 0, False/, '0 = 隐藏窗口');
-  assert.match(vbs, /launch\.ps1/);
-  assert.ok(!/[^\x00-\x7F]/.test(vbs), 'VBS 保持纯 ASCII，避免 WSH 按 ANSI 解码出问题');
+  assert.ok(ps.includes("$openVbs = Join-Path $dh 'bin\\void-open.vbs'"));
+  assert.ok(!ps.includes("Join-Path $scriptDir 'open.vbs'"));
+  assert.ok(ps.includes("Set-RegDefault $cu 'Software\\Classes\\Void\\shell\\open\\command'"));
+  assert.ok(ps.includes('if (-not $changed) { return }'), '注册表值未变化时不重复写入');
+  assert.match(ps, /SHChangeNotify/);
 });
 
 test('隐藏启动/停止入口经 wscript 调 launch.ps1，不留控制台', () => {

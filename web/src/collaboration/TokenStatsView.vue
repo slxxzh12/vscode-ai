@@ -9,7 +9,6 @@ import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
-import WorkflowPublishTasks from './WorkflowPublishTasks.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
 
@@ -89,32 +88,6 @@ const err = ref('');
 const reportOpen = ref(false);
 const usageDaily = ref<Record<string, Record<string, Record<string, number> | undefined> | undefined> | null>(null);
 const statsSource = ref<'all' | 'opencode' | 'void'>('all');
-const wfTasksRef = ref<{ load?: () => Promise<void> } | null>(null);
-const wfUploading = ref(false);
-const wfUploadErr = ref('');
-const wfUploadMsg = ref('');
-const wfFileInput = ref<HTMLInputElement | null>(null);
-function pickWorkflowZip() { wfFileInput.value?.click(); }
-async function onWorkflowFileChange(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files && input.files[0];
-  input.value = '';
-  if (!file) return;
-  wfUploading.value = true; wfUploadErr.value = ''; wfUploadMsg.value = '';
-  try {
-    const res = await fetch(`/api/collab/workflows/publish?name=${encodeURIComponent(file.name)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file,
-    });
-    let data: any = {};
-    try { data = await res.json(); } catch { data = {}; }
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const n = Array.isArray(data?.task?.workflowIds) ? data.task.workflowIds.length : 0;
-    wfUploadMsg.value = t('wfpub.published', { name: file.name, n });
-    await wfTasksRef.value?.load?.();
-  } catch (e2) {
-    wfUploadErr.value = t('wfpub.failed', { msg: (e2 as Error)?.message || String(e2) });
-  } finally { wfUploading.value = false; }
-}
 
 async function load() {
   loading.value = true; err.value = '';
@@ -378,12 +351,8 @@ function buildReport(): string {
       </div>
       <button class="mvbtn" :disabled="loading" @click="load">{{ loading ? $t('master.loading') : $t('master.refresh') }}</button>
       <button class="mvbtn" @click="reportOpen = true">{{ $t('report.export') }}</button>
-      <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
-      <button class="mvbtn primary wfup" :disabled="wfUploading" @click="pickWorkflowZip">{{ wfUploading ? $t('wfpub.uploading') : $t('wfpub.upload') }}</button>
     </header>
     <div v-if="err" class="mverr">{{ err }}</div>
-    <div v-if="wfUploadErr" class="mverr">{{ wfUploadErr }}</div>
-    <div v-if="wfUploadMsg" class="wfmsg">{{ wfUploadMsg }}</div>
     <div v-if="!state.enabled" class="mverr">{{ $t('master.need_master') }}</div>
 
     <section class="cards">
@@ -442,8 +411,6 @@ function buildReport(): string {
         </table>
       </div>
     </section>
-
-    <WorkflowPublishTasks ref="wfTasksRef" />
 
     <section class="box">
       <h4>{{ $t('master.member_usage_title') }}</h4>
@@ -534,15 +501,7 @@ function buildReport(): string {
 .mvbtn.danger { color: var(--err); border-color: var(--err); }
 .mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
 .mvbtn.primary:hover { color: var(--onac); filter: brightness(1.08); }
-.wfup { padding: 7px 18px; font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .mverr { color: var(--err); font-size: 12px; }
-.wfmsg { color: var(--ac2); font-size: 12px; }
-.wffile { display: none; }
-.wfst { font-size: 11px; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 6px; }
-.wfst.done { color: #4caf50; border-color: rgba(76, 175, 80, .5); }
-.wfst.failed { color: var(--err); border-color: var(--err); }
-.wfst.running { color: var(--ac2); border-color: var(--ac2); }
-.wfst.offline { color: var(--tx6); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 4px; }
 .clabel { color: var(--tx4); font-size: 12px; }

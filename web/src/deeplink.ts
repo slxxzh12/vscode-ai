@@ -11,6 +11,12 @@ export function parseVoidProject(search: string): string | null {
   return v ? v : null;
 }
 
+// void 命令深链：?voidAgent=1 时打开后直接新建一个临时会话 Agent。
+export function parseVoidAgent(search: string): boolean {
+  const s = search.startsWith('?') ? search.slice(1) : search;
+  return new URLSearchParams(s).get('voidAgent') === '1';
+}
+
 // 会话恢复深链：?sessionid=<会话ID>（兼容 sessionId 写法）。
 export function parseSessionParam(search: string): string | null {
   const s = search.startsWith('?') ? search.slice(1) : search;

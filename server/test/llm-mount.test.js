@@ -69,14 +69,15 @@ test('旧令牌/密钥管理端点下线返回 410，status 仍可读', async (t
   assert.equal(st.hasSecret, true);
 });
 
-test('未解锁时受保护接口 423，status 可读', async (t) => {
+test('密钥库未解锁时管理接口仍可用、默认启用，status 可读', async (t) => {
   const vault = tmpVault();
   vault.init('pw');
   vault.lock();
   const server = await start(vault);
   t.after(() => server.close());
-  assert.equal((await jget(server, '/api/llm-admin/status')).status, 200);
-  assert.equal((await jpost(server, '/api/llm-admin/enabled', { enabled: true })).status, 423);
+  const st = JSON.parse((await jget(server, '/api/llm-admin/status')).body);
+  assert.equal(st.enabled, true);
+  assert.equal((await jpost(server, '/api/llm-admin/enabled', { enabled: true })).status, 200);
 });
 
 test('重置密钥库：锁定态也可重置并回到未初始化', async (t) => {
@@ -89,7 +90,7 @@ test('重置密钥库：锁定态也可重置并回到未初始化', async (t) =
   const r = await jpost(server, '/api/llm-admin/vault/reset', {});
   assert.equal(r.status, 200);
   assert.deepEqual(JSON.parse(r.body).vault, { initialized: false, unlocked: false });
-  assert.equal((await jpost(server, '/api/llm-admin/enabled', { enabled: true })).status, 423);
+  assert.equal((await jpost(server, '/api/llm-admin/enabled', { enabled: true })).status, 200);
   assert.equal((await jpost(server, '/api/llm-admin/vault/init', { passphrase: 'pw2' })).status, 200);
 });
 
@@ -111,7 +112,7 @@ test('插件目录列表与重载接口', async (t) => {
   assert.deepEqual(JSON.parse(r.body).entries.map((e) => e.name), ['p']);
 });
 
-test('未解锁时重载插件 423、列表仍可读', async (t) => {
+test('未解锁时重载插件也可用、列表可读', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfpl-'));
   const vault = tmpVault();
   vault.init('pw');
@@ -122,7 +123,7 @@ test('未解锁时重载插件 423、列表仍可读', async (t) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   assert.equal((await jget(server, '/api/llm-admin/plugins')).status, 200);
-  assert.equal((await jpost(server, '/api/llm-admin/plugins/reload', {})).status, 423);
+  assert.equal((await jpost(server, '/api/llm-admin/plugins/reload', {})).status, 200);
 });
 
 function startMount(mount) {

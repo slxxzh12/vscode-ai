@@ -1012,6 +1012,7 @@ function buildWorkspace({ paths, port }) {
     if (!host || !port || !token) return;
     const cfg = usageReporter.setConfig({ masterUrl: `http://${host}:${port}`, token });
     log.info(`usage report target set: ${cfg.masterUrl}`);
+    void engine.pollDistTasks?.().catch((e) => log.warn?.('poll after join failed', (e && e.message) || e));
   };
   eventBus.on('friend-request', (payload) => broadcastCollab(CollabS2C.COLLAB_FRIEND_REQ, payload));
   eventBus.on('group-invite', (payload) => broadcastCollab(CollabS2C.COLLAB_GROUP_INVITE, payload));
@@ -1092,7 +1093,7 @@ function buildWorkspace({ paths, port }) {
       if (!fs.existsSync(wfPath)) return { ok: false, error: 'workflow-dir-missing', jobs };
       const label = String(workflowId).replace(/^\d+_/, '');
       const input = {
-        name: `${taskName || 'workflow'} · ${label}`,
+        name: `${t('sched.type.workflow')} · ${label}`,
         type: 'ai', once: true, enabled: false, cwd, onlyLocal: true,
         ai: { source: 'prompt', prompt: '', workflowDir: wfPath, workflowPublishTaskId: taskId, workflowPublishWorkflowId: workflowId },
         schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
@@ -1411,7 +1412,8 @@ function initWorkspace(paths, port) {
   Promise.resolve(ws.engine.backfillDistTasks?.()).then((r) => { if (r) log.info(`dist backfill: groups=${r.groups} dist=${r.distMessages} pending=${r.pending}`); }).catch((e) => log.warn('dist backfill failed', (e && e.message) || e));
   // 分发任务定时轮询：补 master 下发的任务（非阻塞，默认 60s，可 DEVFLOW_DIST_POLL_MS 覆盖）
   const distPollMs = Number(process.env.DEVFLOW_DIST_POLL_MS) || 60000;
-  const distPollTimer = setInterval(() => { ws.engine.pollDistTasks?.().catch(() => { /* 单次失败忽略 */ }); }, distPollMs);
+  void ws.engine.pollDistTasks?.().catch(() => { /* 轮询失败忽略 */ });
+  const distPollTimer = setInterval(() => { ws.engine.pollDistTasks?.().catch(() => { /* 轮询失败忽略 */ }); }, distPollMs);
   distPollTimer.unref?.();
   remoteAccess = loadRemoteAccess(paths.remoteFile);   // 远程访问开关（默认关闭；到期自动关闭）
   if (remoteAccess.enabled && !isRemoteEnabled(remoteAccess)) closeRemoteAccess();
@@ -2306,11 +2308,11 @@ function startListening(port = currentPort) {
     log.info(`listening on http://${HOST}:${actual}  (ws: ws://${HOST}:${actual}/ws)  ${VERSION}`);
 
     try {
-      if (fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });
-    } catch { /* ignore */ }
-    try {
       installVoid({ appDir: APP_DIR });
     } catch (e) { log.warn?.('void command install failed', (e && e.message) || e); }
+    try {
+      if (fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });
+    } catch { /* ignore */ }
 
     if (NODE) {   // 逃生通道：沿用 nodes/<name> 机制，不进端口数据目录
       const seedDir = instanceSeedDir(NODE);

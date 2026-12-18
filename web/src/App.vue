@@ -17,7 +17,7 @@ import { useI18n } from './i18n';
 import { elementLocale } from './element-locale';
 import { ElConfigProvider } from 'element-plus';
 import { useServerQuit } from './useServerQuit';
-import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
+import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidAgent, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
 import AppMarketView from './components/AppMarketView.vue';
 import { useLocalSources } from './local/useLocalSources';
@@ -43,7 +43,7 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
@@ -1140,8 +1140,10 @@ async function processOpenParam() {
 async function processVoidProject() {
   const id = parseVoidProject(window.location.search);
   if (!id) return;
+  const createAgent = parseVoidAgent(window.location.search);
   const u = new URL(window.location.href);
   u.searchParams.delete('voidProject');
+  u.searchParams.delete('voidAgent');
   window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   if (!projects.value.some((p) => p.id === id)) await loadProjects();
   if (!projects.value.some((p) => p.id === id)) return;
@@ -1149,7 +1151,7 @@ async function processVoidProject() {
   rail.value = 'explorer';
   window.location.hash = '#explorer/tree';
   await nextTick();
-  requestStartAgent();
+  if (createAgent) requestStartAgentNamed(t('term.void_temp_agent'));
 }
 // 会话恢复深链：?sessionid=<会话ID>[&agent=<agentId>]，打开后直接恢复并激活该会话；
 // 传 agent 时 sessionid 是外部 agent 会话 ID（如 ses_xxx），由服务端按 agent 类型续接。

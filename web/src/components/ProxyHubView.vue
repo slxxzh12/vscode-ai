@@ -51,8 +51,8 @@ watch(pendingProxyTab, (v) => {
     <el-tabs :model-value="tab" class="hubtabs" @tab-change="(n: string | number) => setTab(n as ProxyTab)">
       <el-tab-pane :label="$t('proxy.tabs.master')" name="master"><AgentClusterView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.auth')" name="auth"><AuthUsersView :invite-base="inviteBase" /></el-tab-pane>
-      <el-tab-pane :label="$t('proxy.tabs.static')" name="static"><StaticSitesView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.ai')" name="ai"><AiSiteView /></el-tab-pane>
+      <el-tab-pane :label="$t('proxy.tabs.static')" name="static"><StaticSitesView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.nginx')" name="nginx"><NginxTool /></el-tab-pane>
     </el-tabs>

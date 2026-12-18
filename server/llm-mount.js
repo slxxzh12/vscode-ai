@@ -117,10 +117,12 @@ function buildTestBat({ host, port, pid, baseURL, jwt, model, stream }) {
 export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
   let plugins = [];
   let entries = [];
+  // 页面不再要求密钥库解锁：未解锁/未初始化时按默认启用处理，已解锁时沿用保存的开关。
+  const relayEnabled = () => { try { return vault.getData().enabled !== false; } catch { return true; } };
   const proxy = createProxyHandler({
     auth,
     getProvider: (id) => getProvider(id),
-    isEnabled: () => { try { return !!vault.getData().enabled; } catch { return false; } },
+    isEnabled: () => relayEnabled(),
     cache,
     plugins,
     logger,
@@ -156,7 +158,6 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
     }
     const seg = pathname.replace(/^\/api\/llm-admin\/?/, '').split('/').filter(Boolean);
     const method = req.method;
-    const locked = () => !vault.status().unlocked;
     try {
       // 旧令牌/密钥管理端点已下线，统一由 /api/auth/* 承担
       if (seg[0] === 'tokens' || seg[0] === 'secret') {
@@ -166,7 +167,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const s = vault.status();
         const lp = listProviders();
         const hasSecret = !!(auth && auth.hasSecret && auth.hasSecret());
-        return sendJson(res, 200, { vault: s, enabled: s.unlocked ? !!vault.getData().enabled : false, hasSecret, host, port, defaultProvider: lp.defaultProvider, providers: lp.providers });
+        return sendJson(res, 200, { vault: s, enabled: relayEnabled(), hasSecret, host, port, defaultProvider: lp.defaultProvider, providers: lp.providers });
       }
       if (seg[0] === 'plugins' && !seg[1] && method === 'GET') return sendJson(res, 200, { entries, dir: pluginsDir, template: EXAMPLE_PLUGIN });
       if (seg[0] === 'plugins' && seg[1] === 'reveal' && method === 'POST') {
@@ -212,14 +213,17 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (!p) return sendJson(res, 404, { error: 'not-found' });
         return sendJson(res, 200, { id: p.id, baseURL: p.baseURL, apiKey: p.apiKey, apiKeys: p.apiKeys });
       }
-      if (locked()) return sendJson(res, 423, { error: 'locked' });
       if (seg[0] === 'plugins' && seg[1] === 'reload' && method === 'POST') return sendJson(res, 200, { entries: await reloadPlugins() });
       if (seg[0] === 'plugins' && seg[1] === 'example' && method === 'POST') {
         if (!pluginsDir) return sendJson(res, 400, { error: 'no-plugins-dir' });
         const file = writeExamplePlugin(pluginsDir);
         return sendJson(res, 200, { entries: await reloadPlugins(), file });
       }
-      if (seg[0] === 'enabled' && method === 'POST') { const b = await readJson(req); vault.update((d) => { d.enabled = !!b.enabled; }); return sendJson(res, 200, { ok: true, enabled: !!b.enabled }); }
+      if (seg[0] === 'enabled' && method === 'POST') {
+        const b = await readJson(req);
+        try { vault.update((d) => { d.enabled = !!b.enabled; }); } catch { /* 未解锁/未初始化：保持默认启用 */ }
+        return sendJson(res, 200, { ok: true, enabled: relayEnabled() });
+      }
       // 把当前统一 token + 选中模型生成的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
       if (seg[0] === 'opencode-apply' && method === 'POST') {
         const b = await readJson(req);

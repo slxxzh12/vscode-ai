@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidProject } from './deeplink';
+import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidAgent, parseVoidProject } from './deeplink';
 
 describe('parseOpenParam', () => {
   it('解析并解码 open 参数', () => {
@@ -22,6 +22,18 @@ describe('parseVoidProject', () => {
   it('无 voidProject 返回 null', () => {
     expect(parseVoidProject('')).toBeNull();
     expect(parseVoidProject('?open=x')).toBeNull();
+  });
+});
+
+describe('parseVoidAgent', () => {
+  it('解析 voidAgent 标记', () => {
+    expect(parseVoidAgent('?voidProject=demo&voidAgent=1')).toBe(true);
+    expect(parseVoidAgent('voidAgent=1')).toBe(true);
+  });
+  it('未标记返回 false', () => {
+    expect(parseVoidAgent('')).toBe(false);
+    expect(parseVoidAgent('?voidProject=demo')).toBe(false);
+    expect(parseVoidAgent('?voidAgent=0')).toBe(false);
   });
 });
 
