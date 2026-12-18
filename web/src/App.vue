@@ -4,7 +4,6 @@ import { useTerminal } from './useTerminal';
 import { useProjects } from './useProjects';
 import { useCenter } from './useCenter';
 import { useMessageHistory } from './useMessageHistory';
-import SchedulerView from './scheduler/SchedulerView.vue';
 import TerminalView from './components/TerminalView.vue';
 import HistoryList from './components/HistoryList.vue';
 import HistorySearchView from './history-search/HistorySearchView.vue';
@@ -276,7 +275,7 @@ const gitBranch = ref('');
 const gitBranches = ref<string[]>([]);
 const branchSelRef = ref<HTMLSelectElement | null>(null);
 const projMenuOpen = ref(false);
-const rail = ref<'explorer' | 'stat' | 'scheduler' | 'proxy' | 'mobile'>('explorer');
+const rail = ref<'explorer' | 'stat' | 'proxy' | 'mobile'>('explorer');
 // 工具页签意图：切到 explorer 并打开对应工具页签（磁贴 / 活动栏图标触发）
 watch(pendingToolTab, (id) => {
   if (!id) return;
@@ -307,11 +306,11 @@ const NEW_WINDOW = (() => {
 })();
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
-type StatTab = 'code' | 'docs' | 'docstats';
-const statTab = ref<StatTab>('docs');
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler';
+const statTab = ref<StatTab>('scheduler');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
-const RAILS = ['explorer', 'stat', 'scheduler', 'proxy', 'mobile'];
+const RAILS = ['explorer', 'stat', 'proxy', 'mobile'];
 const TOOL_IDS = MINI_TOOLS.map((m) => m.id);
 const SIDE_TABS = ['messages', 'files', 'tree'];
 const MSGSEARCH_HASH = '#msgsearch';
@@ -321,7 +320,7 @@ function parseHashSegs(): string[] {
 }
 function hashRailOf(): string | null {
   const r = (window.location.hash || '').replace(/^#\/?/, '').split('/')[0];
-  if (r === 'jobs') return 'scheduler';
+  if (r === 'jobs' || r === 'scheduler') return 'stat';
   return r && RAILS.includes(r) ? r : null;
 }
 function isSideTab(v: string | undefined): v is HistoryTab {
@@ -371,8 +370,10 @@ function applyHash() {
     requestProxyTab('master');
     return;
   }
-  if (r === 'jobs') {
-    rail.value = 'scheduler';
+  // 定时任务作为「代码统计」内的顶级页签：兼容旧 #scheduler / #jobs 深链
+  if (r === 'scheduler' || r === 'jobs') {
+    rail.value = 'stat';
+    statTab.value = 'scheduler';
     return;
   }
   if (!r || (!RAILS.includes(r) && !historyAlias)) return;
@@ -384,7 +385,7 @@ function applyHash() {
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
   // 代码统计内部子页统一落到顶层「代码统计」
-  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' ? sub : 'docs');
+  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' || sub === 'scheduler' ? sub : 'scheduler');
 }
 function currentHash() {
   if (messageSearchOpen.value) return MSGSEARCH_HASH;
@@ -411,7 +412,11 @@ function pushToolHash(id: string) {
   }
 }
 watch([rail, historyTab, statTab, () => center.activeId.value, messageSearchOpen], syncHash);
-watch(pendingSchedulerOpen, (v) => { if (v) rail.value = 'scheduler'; });
+watch(pendingSchedulerOpen, (v) => {
+  if (!v) return;
+  rail.value = 'stat';
+  statTab.value = 'scheduler';
+});
 const workflowAutoRunNotices = ref<AutoRunNotice[]>([]);
 const workflowAutoRunNotice = computed(() => workflowAutoRunNotices.value[0] || null);
 function onWorkflowAutoRun(payload: any) {
@@ -1177,7 +1182,8 @@ onMounted(async () => {
   const editIntent = parseSchedulerEditFromSearch(window.location.search);
   const promptIntent = editIntent ? null : parseSchedulerPromptFromSearch(window.location.search);
   if (editIntent || promptIntent) {
-    rail.value = 'scheduler';
+    rail.value = 'stat';
+    statTab.value = 'scheduler';
     if (editIntent) requestSchedulerEdit(editIntent);
     else if (promptIntent) requestSchedulerPrompt(promptIntent.prompt, promptIntent.run, promptIntent.hideInput);
     syncHash();
@@ -1338,20 +1344,14 @@ onBeforeUnmount(() => {
     <div class="main">
       <aside class="activity">
         <button class="a-btn" :class="{ on: rail === 'explorer' }" :title="$t('nav.explorer')" @click="rail = 'explorer'">▤</button>
-        <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">📊</button>
-        <button class="a-btn" :class="{ on: rail === 'scheduler' }" :title="$t('nav.scheduler')" @click="rail = 'scheduler'">📅</button>
+        <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">📅</button>
         <button class="a-btn" :class="{ on: rail === 'proxy' }" :title="$t('nav.proxy')" @click="rail = 'proxy'">🔀</button>
         <button class="a-btn" :class="{ on: rail === 'mobile' }" :title="$t('nav.mobile')" @click="rail = 'mobile'">🔨</button>
         <button class="a-btn gearbot" :title="$t('nav.settings')" @click="openAgentSettings()">⚙</button>
       </aside>
       <template v-if="rail === 'stat'">
         <section class="center">
-          <CodeStats :project-root="currentProjectInfo?.root || ''" :terminal="terminal" v-model:tab="statTab" />
-        </section>
-      </template>
-      <template v-else-if="rail === 'scheduler'">
-        <section class="center">
-          <SchedulerView :terminal="terminal" :project-root="currentProjectInfo?.root || ''" :project-id="currentProject" :on-open-session="openLiveSession" />
+          <CodeStats :project-root="currentProjectInfo?.root || ''" :terminal="terminal" :project-id="currentProject" :on-open-session="openLiveSession" v-model:tab="statTab" />
         </section>
       </template>
       <template v-else-if="rail === 'proxy'">

@@ -5,7 +5,7 @@ import ElementPlus, { ElMessageBox } from 'element-plus';
 import { mountC } from '../test-utils';
 import CodeStats from './CodeStats.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
-import { pendingSchedulerOpen, clearSchedulerOpen } from '../scheduler/schedulerIntent';
+import { pendingSchedulerOpen, clearSchedulerOpen, requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
 const PIPE_STATE = {
   solutionDir: 'D:/sol',
@@ -332,5 +332,28 @@ describe('CodeStats 代码生成流水线', () => {
     expect(call).toBeTruthy();
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ detectStartDate: '2026-12-01' });
     w.unmount();
+  });
+
+  it('定时任务作为「代码统计」的顶级页签，与代码生成流水线平级，查看任务会自动切到该页签', async () => {
+    mockFetch();
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.scheduler-pane').exists()).toBe(false);
+    const nav = w.findAll('.topnav .topbtn');
+    expect(nav[0].text()).toMatch(/定时任务|Scheduler/);
+    expect(nav[1].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
+    await nav[0].trigger('click');
+    expect(w.emitted('update:tab')?.some((e) => e[0] === 'scheduler')).toBe(true);
+    w.unmount();
+
+    clearSchedulerOpen();
+    requestSchedulerOpen({ taskId: 't1', jobId: 'j1' });
+    const w2 = mountC(CodeStats, { props: { tab: 'scheduler' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    expect(w2.find('.scheduler-pane .sched').exists()).toBe(true);
+    expect(pendingSchedulerOpen.value).toBeNull();
+    w2.unmount();
+    clearSchedulerOpen();
   });
 });

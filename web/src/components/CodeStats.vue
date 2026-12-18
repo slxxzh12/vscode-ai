@@ -9,7 +9,8 @@ import { ElMessageBox } from 'element-plus';
 import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult } from '../pipeline';
 import { detectDocDefaults, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
-import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
+import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
+import SchedulerView from '../scheduler/SchedulerView.vue';
 import GitStat from './GitStat.vue';
 import RealCodeStat from './RealCodeStat.vue';
 import SecretScan from './SecretScan.vue';
@@ -19,12 +20,14 @@ import AutoCommitTasks from './AutoCommitTasks.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'docs' | 'docstats';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler';
 type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
   tab?: StatTab;
   terminal?: ReturnType<typeof useTerminal>;
+  projectId?: string | null;
+  onOpenSession?: (sessionId: string, agent?: string) => void;
 }>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
 const projectsApi = useProjects();
@@ -32,14 +35,17 @@ const projectsApi = useProjects();
 const { prefs, load: loadPrefs } = useCodePrefs();
 const { load: loadGroups } = useCodeGroups();
 
-const innerTab = ref<StatTab>(props.tab || 'docs');
+const innerTab = ref<StatTab>(props.tab || 'scheduler');
 const tab = computed<StatTab>({
   get: () => props.tab ?? innerTab.value,
   set: (v) => { innerTab.value = v; emit('update:tab', v); },
 });
 watch(() => props.tab, (v) => { if (v) innerTab.value = v; });
 const codeTab = ref<CodeTab>('git');
-const leftTabs: StatTab[] = ['docs'];
+watch(pendingSchedulerOpen, (v) => {
+  if (v) tab.value = 'scheduler';
+}, { immediate: true });
+const leftTabs: StatTab[] = ['scheduler', 'docs'];
 const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
@@ -969,6 +975,9 @@ function remember(p: string) {
       </aside>
       </div>
     </section>
+    <section v-else-if="tab === 'scheduler'" class="pane scheduler-pane">
+      <SchedulerView :terminal="terminal" :project-root="projectRoot || ''" :project-id="projectId ?? null" :on-open-session="onOpenSession" />
+    </section>
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
@@ -1002,6 +1011,8 @@ function remember(p: string) {
 .code-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .pane.scroll { overflow: auto; }
+.scheduler-pane { display: flex; flex-direction: column; }
+.scheduler-pane > * { flex: 1; min-height: 0; }
 .form { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .dirs { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .flabel { font-size: 11px; color: var(--tx3); }
