@@ -39,9 +39,8 @@ export function createPptPresenter(options) {
   let fullscreen = false;
   let prevOverflow = '';
   let slideCleanup = null;
-  let footHideTimer = 0;
-  let pointerNearBottom = false;
-  const FOOT_AUTO_HIDE_MS = 3000;
+  let chromeHideTimer = 0;
+  const CHROME_AUTO_HIDE_MS = 6000;
 
   let openButton = null;
   if (opts.showOpenButton) {
@@ -109,71 +108,69 @@ export function createPptPresenter(options) {
   const exportLabel = labels.export || 'Export PPT';
   const exportingLabel = labels.exporting || 'Exporting {done} / {total}';
 
+  function applyChromeHidden(hidden) {
+    head.classList.toggle('is-auto-hidden', hidden);
+    foot.classList.toggle('is-auto-hidden', hidden);
+  }
+
   function applyNavHidden() {
     head.classList.toggle('is-nav-hidden', navHidden);
     foot.classList.toggle('is-nav-hidden', navHidden);
-    if (navHidden) cancelFootHide();
+    if (navHidden) {
+      cancelChromeHide();
+      applyChromeHidden(false);
+    }
     hideBtn.textContent = labels.hide || 'Hide pager';
     hideBtn.title = hideBtn.textContent;
     hideBtn.setAttribute('aria-pressed', navHidden ? 'true' : 'false');
   }
 
-  function cancelFootHide() {
-    if (footHideTimer) {
-      clearTimeout(footHideTimer);
-      footHideTimer = 0;
+  function cancelChromeHide() {
+    if (chromeHideTimer) {
+      clearTimeout(chromeHideTimer);
+      chromeHideTimer = 0;
     }
   }
 
-  function footHovered() {
+  function hovered(el) {
     try {
-      return typeof foot.matches === 'function' && foot.matches(':hover');
+      return typeof el.matches === 'function' && el.matches(':hover');
     } catch {
       return false;
     }
   }
 
-  function scheduleFootHide() {
-    cancelFootHide();
-    footHideTimer = setTimeout(() => {
-      footHideTimer = 0;
-      if (!open || navHidden) return;
-      if (footHovered() || pointerNearBottom) return;
-      foot.classList.add('is-auto-hidden');
-    }, FOOT_AUTO_HIDE_MS);
+  function scheduleChromeHide() {
+    cancelChromeHide();
+    chromeHideTimer = setTimeout(() => {
+      chromeHideTimer = 0;
+      if (!open || navHidden || busy) return;
+      if (hovered(head) || hovered(foot)) return;
+      applyChromeHidden(true);
+    }, CHROME_AUTO_HIDE_MS);
   }
 
-  function revealFoot() {
+  function revealChrome() {
     if (navHidden) return;
-    cancelFootHide();
-    foot.classList.remove('is-auto-hidden');
-    scheduleFootHide();
+    cancelChromeHide();
+    applyChromeHidden(false);
+    if (!busy) scheduleChromeHide();
   }
 
-  function onPointerMove(e) {
+  function onPointerMove() {
     if (!open || navHidden) return;
-    const viewH = (doc.defaultView && doc.defaultView.innerHeight)
-      || (doc.documentElement && doc.documentElement.clientHeight)
-      || 0;
-    const y = Number(e && e.clientY);
-    if (!viewH || !Number.isFinite(y)) return;
-    pointerNearBottom = y >= viewH - 110;
-    if (pointerNearBottom) {
-      revealFoot();
-    } else if (!foot.classList.contains('is-auto-hidden')) {
-      scheduleFootHide();
-    }
+    revealChrome();
   }
 
-  function onFootEnter() {
+  function onChromeEnter() {
     if (!open || navHidden) return;
-    cancelFootHide();
-    foot.classList.remove('is-auto-hidden');
+    cancelChromeHide();
+    applyChromeHidden(false);
   }
 
-  function onFootLeave() {
+  function onChromeLeave() {
     if (!open || navHidden) return;
-    scheduleFootHide();
+    scheduleChromeHide();
   }
 
   applyNavHidden();
@@ -322,7 +319,7 @@ export function createPptPresenter(options) {
     const nextIndex = Math.min(Math.max(0, Number(i) || 0), Math.max(0, size - 1));
     if (nextIndex === index) return;
     index = nextIndex;
-    revealFoot();
+    revealChrome();
     void render();
   }
 
@@ -330,14 +327,13 @@ export function createPptPresenter(options) {
     const size = total();
     if (!size) return;
     open = true;
-    pointerNearBottom = false;
     index = Math.min(Math.max(0, Number(startIndex) || 0), size - 1);
     prevOverflow = doc.documentElement.style.overflow;
     doc.documentElement.style.overflow = 'hidden';
     root.hidden = false;
     navHidden = false;
     applyNavHidden();
-    revealFoot();
+    revealChrome();
     if (exportBtn) { exportBtn.textContent = exportLabel; exportBtn.disabled = false; }
     if (opts.onOpen) opts.onOpen();
     void requestFullscreen();
@@ -348,7 +344,7 @@ export function createPptPresenter(options) {
     if (!open) return;
     open = false;
     seq++;
-    cancelFootHide();
+    cancelChromeHide();
     exitFullscreen();
     release();
     body.innerHTML = '';
@@ -361,12 +357,12 @@ export function createPptPresenter(options) {
 
   function next() {
     if (!open || busy) return;
-    if (index < total() - 1) { index++; revealFoot(); void render(); }
+    if (index < total() - 1) { index++; revealChrome(); void render(); }
   }
 
   function prev() {
     if (!open || busy) return;
-    if (index > 0) { index--; revealFoot(); void render(); }
+    if (index > 0) { index--; revealChrome(); void render(); }
   }
 
   function size() { return total(); }
@@ -400,6 +396,8 @@ export function createPptPresenter(options) {
   async function runExport() {
     if (busy || !exportBtn || !opts.onExport) return;
     busy = true;
+    cancelChromeHide();
+    applyChromeHidden(false);
     if (open) setChrome(total());
     exportBtn.disabled = true;
     exportBtn.textContent = exportingLabel.replace('{done}', '0').replace('{total}', String(total()));
@@ -419,8 +417,12 @@ export function createPptPresenter(options) {
       root.classList.remove('is-exporting');
       busy = false;
       exportBtn.textContent = exportLabel;
-      if (open) setChrome(total());
-      else exportBtn.disabled = true;
+      if (open) {
+        setChrome(total());
+        revealChrome();
+      } else {
+        exportBtn.disabled = true;
+      }
     }
   }
 
@@ -432,13 +434,15 @@ export function createPptPresenter(options) {
   }
 
   function destroy() {
-    cancelFootHide();
+    cancelChromeHide();
     hide(false);
     doc.removeEventListener('keydown', onKey);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
     root.removeEventListener('pointermove', onPointerMove);
-    foot.removeEventListener('pointerenter', onFootEnter);
-    foot.removeEventListener('pointerleave', onFootLeave);
+    head.removeEventListener('pointerenter', onChromeEnter);
+    head.removeEventListener('pointerleave', onChromeLeave);
+    foot.removeEventListener('pointerenter', onChromeEnter);
+    foot.removeEventListener('pointerleave', onChromeLeave);
     root.remove();
     if (openButton) openButton.remove();
   }
@@ -449,8 +453,10 @@ export function createPptPresenter(options) {
   hideBtn.addEventListener('click', () => { navHidden = true; applyNavHidden(); });
   root.addEventListener('click', (e) => { if (e.target === root) hide(); });
   root.addEventListener('pointermove', onPointerMove);
-  foot.addEventListener('pointerenter', onFootEnter);
-  foot.addEventListener('pointerleave', onFootLeave);
+  head.addEventListener('pointerenter', onChromeEnter);
+  head.addEventListener('pointerleave', onChromeLeave);
+  foot.addEventListener('pointerenter', onChromeEnter);
+  foot.addEventListener('pointerleave', onChromeLeave);
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
 

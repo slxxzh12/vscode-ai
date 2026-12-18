@@ -399,7 +399,9 @@ export function createInitExecutor({
           const agentBin = String(agentCfg?.cmd || aiBin || 'opencode').trim();
           const argsTpl = resolveRunArgsTemplate(agentCfg);
           const stateFile = path.join(scratchRoot, 'workflow-state.json');
-          const sessionFile = path.join(scratchRoot, `${job?.jobId || 'init'}.session`);
+          const sessionFile = logPath
+            ? path.join(path.dirname(logPath), `${job?.jobId || 'init'}.session`)
+            : path.join(scratchRoot, `${job?.jobId || 'init'}.session`);
           const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
           const launchAt = Date.now();
           let discoveredSessionId = '';
@@ -422,7 +424,10 @@ export function createInitExecutor({
               });
               if (!sid) return discoveredSessionId;
               discoveredSessionId = sid;
-              try { fs.writeFileSync(sessionFile, sid, 'utf8'); } catch { /* ignore */ }
+              try {
+                fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+                fs.writeFileSync(sessionFile, sid, 'utf8');
+              } catch { /* ignore */ }
               agentRegistry.attachSession?.(job?.jobId || '', sid, {
                 source: 'init', agentId: agentCfg.id || '', agentCmd: agentCfg.cmd || '',
                 cwd: base, env: agentEnv, name: String(task?.init?.base || base),

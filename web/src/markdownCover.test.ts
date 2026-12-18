@@ -246,5 +246,13 @@ describe('buildCoverHtml', () => {
     expect(html).not.toContain('df-ppt-cover-meta');
     expect(html).not.toContain('df-ppt-cover-logo');
     expect(html).not.toContain('df-ppt-cover-extra');
+    expect(html).not.toContain('df-ppt-cover-hint');
+  });
+
+  it('传入 hint 时渲染默认封面提示并做 HTML 转义', () => {
+    const html = buildCoverHtml({ title: 't' }, { hint: '参考 <demo_ppt/ppt> 模板' });
+    expect(html).toContain('class="df-ppt-cover-hint"');
+    expect(html).toContain('参考 &lt;demo_ppt/ppt&gt; 模板');
+    expect(buildCoverHtml({ title: 't' }, { hint: '   ' })).not.toContain('df-ppt-cover-hint');
   });
 });

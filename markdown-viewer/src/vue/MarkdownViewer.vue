@@ -61,6 +61,7 @@ onMounted(() => {
     content: props.content,
     title: 'Markdown',
     filename: props.filename,
+    demoPptDir: props.demoPptDir,
     locale: props.locale || 'zh-CN',
     messages,
     theme: 'dark',

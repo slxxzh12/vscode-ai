@@ -61,8 +61,7 @@ import { createOpencodeInstaller } from './opencode-install.js';
 import { createOpencodeMount } from './opencode-mount.js';
 import { projectDir } from './project-data.js';
 import { createTranslator, createTranslateMount, defaultCatalog, defaultProviderResolver } from './translate.js';
-import { loadInvite, saveInvite, clearInvite, isInviteActive } from './remote-invite.js';
-import { createRemoteUsers } from './remote-users.js';
+import { loadRemoteAccess, saveRemoteAccess, isRemoteEnabled, resolveRemoteTtlMs, REMOTE_TTL_DEFAULT_MS } from './remote-access.js';
 import { CollabS2C } from '@devflow/shared/collab';
 import { SchedulerS2C } from '@devflow/shared/scheduler';
 import { S2C } from '@devflow/shared';
@@ -77,7 +76,7 @@ import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, ma
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
 import { setLocale, getLocale, t } from './i18n.js';
-import { isPeerRequest, resolveInviteDaysAllowForever, resolveBindHost, hostRestartNeeded, rotatingPassword, verifyRotatingPassword } from './remote-gate.js';
+import { isPeerRequest, resolveBindHost, hostRestartNeeded } from './remote-gate.js';
 import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
@@ -133,7 +132,7 @@ const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
 // 定时工作流库的种子目录（与 workflows 并列，同样 2 级结构）
 const WORKFLOW_TIMER_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows_timer');
 let BOOT_CFG = loadDevflowConfig(configFile);
-const HOST = resolveBindHost({ masterOn: isInviteActive(loadInvite(portPaths(resolvePort()).inviteFile)), envHost: process.env.DEVFLOW_HOST });
+const HOST = resolveBindHost({ masterOn: isRemoteEnabled(loadRemoteAccess(portPaths(resolvePort()).remoteFile)), envHost: process.env.DEVFLOW_HOST });
 const PORT = resolvePort();
 const PORT_SOURCE = validPort(process.env.DEVFLOW_PORT) ? 'env' : (readPortFile() ? 'file' : 'default');
 setLocale(BOOT_CFG.server.language);
@@ -147,7 +146,7 @@ const llmRelay = createLlmRelayServer({ getMount: () => llmRelayMount, host: HOS
 function defaultAgent() {
   const c = loadDevflowConfig(configFile);
   const a = (c.agents.list || []).find((x) => x.id === c.agents.default) || {};
-  return { id: a.id || '', cmd: a.cmd || 'opencode', statsCmd: a.statsCmd || '' };
+  return { ...a, id: a.id || '', cmd: a.cmd || 'opencode', statsCmd: a.statsCmd || '' };
 }
 
 process.on('uncaughtException', (err) => log.error('uncaughtException', err));   // 三层兜底 #3
@@ -169,13 +168,32 @@ function parseCookies(req) {
   return out;
 }
 const ACCESS_COOKIE = 'devflow-access';
-const MAX_TTL_MS = 100 * 24 * 3600 * 1000;   // 密码/链接最长 100 天
-const LOCK_MS = 5 * 60 * 1000;             // 连续错误锁定 5 分钟
-const MAX_FAILS = 5;
-let remoteInvite = null;   // { token, username, expiresAt }（内存态，重启即失效）
-let remoteUsers = null;    // 多用户登录（<数据目录>/collab/users.json）
-let remoteFails = 0;
-let remoteLockedUntil = 0;
+// 远程访问开关：默认关闭（落盘 collab/remote.json）；开启后限时授权（默认 4 小时、最长 8 小时，到期自动关闭）
+let remoteAccess = { enabled: false, expiresAt: 0 };
+let remoteCloseTimer = null;
+function clearRemoteCloseTimer() {
+  if (remoteCloseTimer) { clearTimeout(remoteCloseTimer); remoteCloseTimer = null; }
+}
+function closeRemoteAccess() {
+  clearRemoteCloseTimer();
+  remoteAccess = { enabled: false, expiresAt: 0 };
+  remoteSessions.clear();
+  try { if (ws?.paths) saveRemoteAccess(ws.paths.remoteFile, { enabled: false, expiresAt: 0 }); } catch { /* ignore */ }
+}
+function scheduleRemoteClose() {
+  clearRemoteCloseTimer();
+  if (!remoteAccess.enabled) return;
+  const ms = Math.max(0, Number(remoteAccess.expiresAt) - Date.now());
+  remoteCloseTimer = setTimeout(() => {
+    if (!isRemoteEnabled(remoteAccess, Date.now())) closeRemoteAccess();
+  }, ms);
+  remoteCloseTimer.unref?.();
+}
+function remoteActive() {
+  if (isRemoteEnabled(remoteAccess, Date.now())) return true;
+  if (remoteAccess.enabled) closeRemoteAccess();
+  return false;
+}
 const REMOTE_SESSION_MS = 24 * 3600 * 1000;   // 登录会话最长 24 小时（活跃也最多 1 天）
 const remoteSessions = new Map();             // sid -> { userId, createdAt, lastSeen }
 function createRemoteSession(userId = '') {
@@ -194,29 +212,30 @@ function remoteSessionOf(req) {
   s.lastSeen = Date.now();
   return s;
 }
-function activeInvite() { return isInviteActive(remoteInvite, Date.now()) ? remoteInvite : null; }
-function remoteLocked() { return Date.now() < remoteLockedUntil; }
-// 生成/查看/失效邀请都属于「主机侧」操作：只允许本机访问（忘记密码可在本机重置）
+function verifyJwtUser(token) {
+  const raw = String(token || '').trim();
+  if (!raw) return null;
+  try { return ws?.auth ? ws.auth.verify(raw) : null; } catch { return null; }
+}
+// 开启/关闭远程访问、重置远程会话都属于「主机侧」操作：只允许本机访问
 function denyRemote(res) {
   res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify({ error: 'local-only' }));
 }
 function remoteAllowed(req) {
-  return !!remoteSessionOf(req);
+  return remoteActive() && !!remoteSessionOf(req);
 }
-// 当前请求对应的登录用户（本机 / 邀请密码登录返回 null，视为主机本人）
+// 当前请求对应的登录用户（本机返回 null，视为主机本人）
 function remoteUserOf(req) {
   if (isLocalReq(req)) return null;
   const session = remoteSessionOf(req);
-  return session?.userId && remoteUsers ? remoteUsers.get(session.userId) : null;
-}
-function inviteUsername() {
-  try { return String(ws?.engine?.pub?.username || os.userInfo().username || 'host'); } catch { return 'host'; }
+  if (!session?.userId) return null;
+  try { return ws?.auth?.getUser(session.userId) || null; } catch { return null; }
 }
 function clientIpOf(req) {
   return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
 }
-// 文档请求（打开/刷新页面）即使持 Cookie 也要求重新输密码：登录后发一次性页面令牌随 302 带回
+// 文档请求（打开/刷新页面）即使持 Cookie 也要求重新验证 JWT：登录后发一次性页面令牌随 302 带回
 const PAGE_TOKEN_MS = 60 * 1000;
 const pageTokens = new Map();   // token -> expiresAt
 function issuePageToken() {
@@ -240,12 +259,6 @@ function isDocumentReq(url, method) {
   if (p === '/index.html') return true;
   return !/\.[^/]+$/.test(p);
 }
-function safeEqual(a, b) {
-  const ba = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  if (ba.length !== bb.length) return false;
-  try { return crypto.timingSafeEqual(ba, bb); } catch { return false; }
-}
 function lanAddress() {
   const ifs = os.networkInterfaces();
   for (const name of Object.keys(ifs)) {
@@ -254,20 +267,6 @@ function lanAddress() {
     }
   }
   return null;
-}
-function inviteLink(inv) {
-  const addr = lanAddress() || HOST;
-  // 链接 = 授权口令（access）+ 群主公钥（pk，身份锚点：群主换 IP 后成员仍能认出同一台机器）
-  const pk = publicKeyParam();
-  const pkPart = pk ? `&pk=${encodeURIComponent(pk)}` : '';
-  return { address: addr, link: `http://${addr}:${actualPort || PORT}/?access=${inv.token}${pkPart}`, publicKey: pk };
-}
-// 本机协作身份公钥（PEM → base64url），未就绪时返回空
-function publicKeyParam() {
-  try {
-    const pem = ws && ws.engine && ws.engine.identity && ws.engine.identity.publicKey;
-    return pem ? Buffer.from(pem, 'utf8').toString('base64url') : '';
-  } catch { return ''; }
 }
 // 登录后要回跳的本地路径：只允许站内绝对路径，剥掉 access/pk/password 等敏感参数
 function safeNextPath(raw) {
@@ -298,16 +297,12 @@ function remoteBlockPage() {
   return pageShell(t('remote.block_title'), `<p>${t('remote.need_invite')}</p>`);
 }
 function remoteLoginPage(showError, next = '/') {
-  const lockedMs = remoteLocked() ? remoteLockedUntil - Date.now() : 0;
-  const note = lockedMs > 0
-    ? `<p class="err">${t('remote.login_locked', { min: Math.ceil(lockedMs / 60000) })}</p>`
-    : (showError ? `<p class="err">${t('remote.login_wrong')}</p>` : '');
-  const dis = lockedMs > 0 ? ' disabled' : '';
+  const note = showError ? `<p class="err">${t('remote.login_wrong')}</p>` : '';
   return pageShell(t('remote.login_title'),
-    `<p>${t('remote.login_hint')}</p><form method="POST" action="/__access"><input type="hidden" name="next" value="${escapeAttr(next)}" /><input type="text" name="username" autocomplete="username" placeholder="${t('remote.username')}"${dis} /><input type="password" name="password" autocomplete="current-password" placeholder="${t('remote.token_or_password')}"${dis} /><button type="submit"${dis}>${t('remote.login_submit')}</button></form>${note}`);
+    `<p>${t('remote.login_hint')}</p><form method="POST" action="/__access"><input type="hidden" name="next" value="${escapeAttr(next)}" /><input type="password" name="token" autocomplete="off" placeholder="${t('remote.jwt_token')}" /><button type="submit">${t('remote.login_submit')}</button></form>${note}`);
 }
 
-// requireAuth 占位钩子（spec §11）：HTTP 用 requireAuthHttp；WS 走 upgrade 处，远程需邀请 Cookie
+// requireAuth 占位钩子（spec §11）：HTTP 用 requireAuthHttp；WS 走 upgrade 处，远程需登录会话
 const requireAuthWs = (req) => {
   if (isLocalReq(req)) return true;
   return remoteAllowed(req);
@@ -678,10 +673,10 @@ function buildWorkspace({ paths, port }) {
   }
   function historyFileList() {
     const files = [];
-    const remote = remoteUsers ? remoteUsers.list() : [];
+    const remote = ws?.auth ? ws.auth.listUsers() : [];
     for (const scope of listHistoryScopes()) {
       files.push({ file: path.join(scope.dir, historyFileName('')), userId: '', userName: localUsername, projectId: scope.projectId });
-      for (const u of remote) files.push({ file: path.join(scope.dir, historyFileName(u.id)), userId: u.id, userName: u.username, projectId: scope.projectId });
+      for (const u of remote) files.push({ file: path.join(scope.dir, historyFileName(u.id)), userId: u.id, userName: u.username || u.employeeId, projectId: scope.projectId });
     }
     return files;
   }
@@ -932,6 +927,8 @@ function buildWorkspace({ paths, port }) {
     uploadDir: paths.uploadDir,
     downloadDir: paths.downloadDir,
     downloadsDir: paths.downloadsDir,
+    workflowsTimerDir: paths.workflowsTimerDir,
+    shareWorkflowDir: paths.shareWorkflowDir,
     events: eventBus,
     logger: log,
     getWorkflows: () => workflowStore.readAll(),
@@ -976,7 +973,7 @@ function buildWorkspace({ paths, port }) {
   const usageMount = createUsageMount({
     peers: usagePeers,
     reporter: usageReporter,
-    checkToken: (tk) => { const inv = activeInvite(); return !!inv && safeEqual(tk, inv.token); },
+    checkToken: (tk) => { if (!remoteActive()) return false; try { return !!(auth && auth.verify(String(tk || ''))); } catch { return false; } },
     pullFromHub: async (masterId) => {
       const owned = engine.store.ownedGroup(engine.pub.machineId);
       if (owned && (!masterId || owned.hubId === masterId)) {
@@ -1024,6 +1021,7 @@ function buildWorkspace({ paths, port }) {
   eventBus.on('cmd-pending', (payload) => broadcastCollab(CollabS2C.COLLAB_CMD_PENDING, payload));
   eventBus.on('heartbeat', () => broadcastCollab(CollabS2C.COLLAB_HEARTBEAT, {}));
   eventBus.on('tasks', (payload) => broadcastCollab(CollabS2C.COLLAB_TASKS, payload));
+  eventBus.on('workflow-autorun', (payload) => broadcastCollab(CollabS2C.COLLAB_WORKFLOW_AUTORUN, payload));
 
   const groups = engine.store.listGroups();
   const isHub = groups.some((g) => g.hubId === engine.pub.machineId);
@@ -1042,7 +1040,7 @@ function buildWorkspace({ paths, port }) {
     pullQueueConfig: () => engine.pullQueueConfig?.(),
     operatorOf: (req) => ({
       createIP: clientIpOf(req),
-      employeeId: String(remoteUserOf(req)?.username || engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || ''),
+      employeeId: String(remoteUserOf(req)?.employeeId || remoteUserOf(req)?.username || engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || ''),
     }),
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
@@ -1050,9 +1048,66 @@ function buildWorkspace({ paths, port }) {
     runInit,
     onJobEvent: (evt, payload) => {
       broadcastSched(evt === 'run-end' ? SchedulerS2C.SCHED_RUN_END : SchedulerS2C.SCHED_RUN_START, payload);
+      if (evt === 'run-end' && payload && payload.taskId) {
+        try {
+          const st = scheduler.store.getTask(payload.taskId);
+          const publishTaskId = st && st.ai && st.ai.workflowPublishTaskId;
+          if (publishTaskId) {
+            const ok = Number(payload.status) === 1;
+            void (async () => {
+              let err = null;
+              if (!ok) {
+                try {
+                  const job = payload.jobId ? await scheduler.queue.getJob(payload.jobId) : null;
+                  let r = {};
+                  try { r = JSON.parse((job && job.result) || '{}'); } catch { r = {}; }
+                  err = r.error || r.reason || 'workflow-failed';
+                } catch { err = 'workflow-failed'; }
+              }
+              engine.handleWorkflowJobDone({
+                publishTaskId: String(publishTaskId),
+                schedulerTaskId: String(payload.taskId),
+                status: ok ? 'done' : 'failed',
+                error: err,
+              }).catch((e) => log.warn?.('workflow job report failed', (e && e.message) || e));
+            })();
+          }
+        } catch { /* ignore */ }
+      }
     },
   });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
+  engine.setWorkflowCwdResolver(() => {
+    try {
+      const pid = currentProject?.read?.();
+      const p = pid ? projects.listProjects().find((x) => x.id === pid) : null;
+      if (p && p.root && fs.existsSync(p.root)) return p.root;
+    } catch { /* fallback */ }
+    return process.cwd();
+  });
+  engine.setWorkflowExecutor(async ({ taskId, workflowIds, workflowDir, cwd, taskName }) => {
+    const jobs = [];
+    for (const workflowId of workflowIds) {
+      const wfPath = path.join(workflowDir, workflowId);
+      if (!fs.existsSync(wfPath)) return { ok: false, error: 'workflow-dir-missing', jobs };
+      const label = String(workflowId).replace(/^\d+_/, '');
+      const input = {
+        name: `${taskName || 'workflow'} · ${label}`,
+        type: 'ai', once: true, enabled: false, cwd, onlyLocal: true,
+        ai: { source: 'prompt', prompt: '', workflowDir: wfPath, workflowPublishTaskId: taskId, workflowPublishWorkflowId: workflowId },
+        schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
+      };
+      const created = scheduler.store.createTask(input, {});
+      if (created.error) return { ok: false, error: created.error, jobs };
+      const run = await scheduler.engine.manualRun(created.task.id).catch((e) => ({ error: String((e && e.message) || e) }));
+      if (run && run.error) {
+        try { scheduler.store.deleteTask(created.task.id); } catch { /* ignore */ }
+        return { ok: false, error: run.error, jobs };
+      }
+      jobs.push({ workflowId, schedulerTaskId: created.task.id, jobId: run && run.job ? run.job.jobId : '' });
+    }
+    return { ok: true, jobs };
+  });
   // 定时任务来源：workflows_timer 里的【Every/Daily/Weekly/Monthly】工作流 → 调度任务定义。
   // 启动先同步一次，之后定期重扫：新增/更新/删除（工作流被删则对应定时任务也消失）。
   // 这里只维护「任务定义」，到点由调度引擎把作业加入任务队列执行，不在此直接跑工作流。
@@ -1326,8 +1381,11 @@ function initWorkspace(paths, port) {
   actualPort = port;
   llmRelayMount = ws.llmMount;
   void llmRelay.start();
-  // 远程访问令牌校验注入：slave 入群时校对本机活跃邀请
-  ws.engine.verifyAccessToken = (tk) => { const inv = activeInvite(); return !!inv && safeEqual(tk, inv.token); };
+  // 远程访问令牌校验注入：slave 入群时用统一授权 JWT 校验，并返回用户（含工号 employeeId）
+  ws.engine.verifyAccessToken = (tk) => {
+    if (!remoteActive()) return false;
+    try { return ws.auth ? ws.auth.verify(String(tk || '')) : false; } catch { return false; }
+  };
   if (!gateway) {
     gateway = createGateway({ httpServer: server, sessionManager: ws.sessionManager, workflowRunner: ws.workflowRunner, requireAuthWs, log, restoreSessionById: ws.restoreSessionById, prepareAgentCreate: ws.prepareAgentCreate });
   }
@@ -1355,8 +1413,9 @@ function initWorkspace(paths, port) {
   const distPollMs = Number(process.env.DEVFLOW_DIST_POLL_MS) || 60000;
   const distPollTimer = setInterval(() => { ws.engine.pollDistTasks?.().catch(() => { /* 单次失败忽略 */ }); }, distPollMs);
   distPollTimer.unref?.();
-  remoteInvite = loadInvite(paths.inviteFile);   // 令牌落盘：重启后仍有效（expiresAt=0 为长期）
-  remoteUsers = createRemoteUsers({ file: path.join(path.dirname(paths.inviteFile), 'users.json'), logger: log });
+  remoteAccess = loadRemoteAccess(paths.remoteFile);   // 远程访问开关（默认关闭；到期自动关闭）
+  if (remoteAccess.enabled && !isRemoteEnabled(remoteAccess)) closeRemoteAccess();
+  else scheduleRemoteClose();
   // 用量上报：每天 13:00-14:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
   if (ws.usageReporter) { ws.usageReporter.stop(); ws.usageReporter.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）
@@ -1395,23 +1454,36 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 远程访问门禁：非回环客户端必须持有效 Cookie；链接（?access=）不再免密，一律需输入访问密码
+  // 远程访问门禁：远程访问开关默认关闭；开启后非回环客户端才可用统一授权 JWT 登录/连接
   if (!isLocalReq(req)) {
-    // 机器↔机器 peer 端点豁免 Cookie 门禁（鉴权交给信封签名 + 令牌/成员校验）
-    if (!isPeerRequest(url.pathname, req.method)) {
-      const inv = activeInvite();
-      if (!inv) {
-        if (url.pathname.startsWith('/api/')) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'remote-disabled' }));
-          return;
-        }
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(remoteBlockPage());
+    if (!remoteActive()) {
+      if (isPeerRequest(url.pathname, req.method) || url.pathname.startsWith('/api/')) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'remote-disabled' }));
         return;
       }
+      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(remoteBlockPage());
+      return;
+    }
+    // 机器↔机器 peer 端点豁免 Cookie 门禁（鉴权交给信封签名 + JWT 令牌校验）
+    if (!isPeerRequest(url.pathname, req.method)) {
+      // ?access=<JWT> 自动登录：校验通过下发会话 Cookie 并跳回干净地址（与 AI 工具网站一致）
+      const access = url.searchParams.get('access');
+      if (access && (req.method === 'GET' || req.method === 'HEAD') && url.pathname !== '/__access') {
+        const u = verifyJwtUser(access);
+        if (u) {
+          const sid = createRemoteSession(u.id);
+          const loc = new URL(url.pathname + url.search, 'http://localhost');
+          loc.searchParams.delete('access');
+          loc.searchParams.delete('__df');
+          res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sid}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search ? loc.search : '') });
+          res.end();
+          return;
+        }
+      }
       if (isDocumentReq(url, req.method)) {
-        // 文档请求：邀请密码登录需带登录后下发的一次性页面令牌；多用户令牌 Cookie 可直接续用
+        // 文档请求：登录后需带一次性页面令牌；会话 Cookie 可直接续用
         if (!consumePageToken(url.searchParams.get('__df')) && !remoteAllowed(req)) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(remoteLoginPage(false, pageNext(url)));
@@ -1424,28 +1496,15 @@ const server = http.createServer(async (req, res) => {
           req.on('end', () => {
             const form = new URLSearchParams(body);
             const next = safeNextPath(form.get('next'));
-            if (remoteLocked()) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(remoteLoginPage(true, next)); return; }
-            const username = String(form.get('username') || '').trim();
-            const secret = form.get('password') || '';
-            let sessionId = '';
-            if (username) {
-              const u = remoteUsers ? remoteUsers.findByLogin(username, secret) : null;
-              if (u) sessionId = createRemoteSession(u.id);
-              else if (inv && username.toLowerCase() === String(inv.username || inviteUsername()).toLowerCase()
-                && verifyRotatingPassword(inv.token, secret)) {
-                sessionId = createRemoteSession('');
-              }
-            }
-            if (sessionId) {
-              remoteFails = 0;
+            const u = verifyJwtUser(form.get('token') || '');
+            if (u) {
               // 会话 Cookie（最长 24 小时）；文档每次加载都靠一次性页面令牌重新验证
+              const sid = createRemoteSession(u.id);
               const loc = new URL(next, 'http://localhost');
               loc.searchParams.set('__df', issuePageToken());
-              res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sessionId}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search || '') });
+              res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sid}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search || '') });
               res.end();
             } else {
-              remoteFails += 1;
-              if (remoteFails >= MAX_FAILS) { remoteLockedUntil = Date.now() + LOCK_MS; remoteFails = 0; }
               res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
               res.end(remoteLoginPage(true, next));
             }
@@ -1809,36 +1868,20 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/remote/state' && req.method === 'GET') {
-    const inv = activeInvite();
+    const active = remoteActive();
+    const users = (() => { try { return ws?.auth ? ws.auth.listUsers().filter((u) => u.enabled && !u.revoked).length : 0; } catch { return 0; } })();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({
-      enabled: !!inv,
+      enabled: active,
+      expiresAt: active ? remoteAccess.expiresAt : 0,
+      maxHours: 8,
+      defaultHours: Math.round(REMOTE_TTL_DEFAULT_MS / 3600000),
       host: HOST,
       port: actualPort || PORT,
       local: isLocalReq(req),
-      expiresAt: inv ? inv.expiresAt : null,
-      forever: !!inv && inv.expiresAt === 0,
       address: lanAddress(),
-      users: remoteUsers ? remoteUsers.list().length : 0,
-      needRestart: hostRestartNeeded({ current: HOST, masterOn: !!inv, envHost: process.env.DEVFLOW_HOST }),
-      locked: remoteLocked(),
-      lockedUntil: remoteLocked() ? remoteLockedUntil : null,
-    }));
-    return;
-  }
-  if (url.pathname === '/api/remote/reveal' && req.method === 'GET') {
-    if (!isLocalReq(req)) { denyRemote(res); return; }
-    const inv = activeInvite();
-    if (!inv) {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ enabled: false }));
-      return;
-    }
-    const { address, link, publicKey: pk } = inviteLink(inv);
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
-      enabled: true, username: inv.username || inviteUsername(), password: rotatingPassword(inv.token),
-      token: inv.token, link, address, publicKey: pk, expiresAt: inv.expiresAt, forever: inv.expiresAt === 0,
+      users,
+      needRestart: hostRestartNeeded({ current: HOST, masterOn: active, envHost: process.env.DEVFLOW_HOST }),
     }));
     return;
   }
@@ -1848,86 +1891,35 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ stats: ws ? ws.historyStats() : { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [] } }));
     return;
   }
-  if (url.pathname === '/api/remote/users' && req.method === 'GET') {
+  if (url.pathname === '/api/remote/enable' && req.method === 'POST') {
     if (!isLocalReq(req)) { denyRemote(res); return; }
+    let body = {};
+    try {
+      const raw = await new Promise((resolve) => {
+        let s = '';
+        req.on('data', (c) => { s += c; });
+        req.on('end', () => resolve(s));
+        req.on('error', () => resolve(''));
+      });
+      body = raw ? JSON.parse(raw) : {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
+    } catch { body = {}; }
+    const ttlMs = resolveRemoteTtlMs(body);
+    remoteAccess = { enabled: true, expiresAt: Date.now() + ttlMs };
+    if (ws && ws.paths) saveRemoteAccess(ws.paths.remoteFile, remoteAccess);
+    scheduleRemoteClose();
+    const needRestart = hostRestartNeeded({ current: HOST, masterOn: true, envHost: process.env.DEVFLOW_HOST });
+    if (ws && ws.engine) ws.engine.ensureGroup();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ items: remoteUsers ? remoteUsers.list() : [] }));
+    res.end(JSON.stringify({
+      enabled: true, expiresAt: remoteAccess.expiresAt, ttlHours: Math.round((ttlMs / 3600000) * 100) / 100,
+      host: HOST, port: actualPort || PORT, address: lanAddress(), needRestart,
+    }));
     return;
   }
-  if (url.pathname === '/api/remote/users' && req.method === 'POST') {
+  if (url.pathname === '/api/remote/disable' && req.method === 'POST') {
     if (!isLocalReq(req)) { denyRemote(res); return; }
-    let raw = '';
-    req.on('data', (c) => { raw += c; });
-    req.on('end', () => {
-      let body = {};
-      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
-      try {
-        const item = remoteUsers.create({ username: body.username, hours: body.hours, days: body.days });
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ item }));
-      } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: e.code || 'bad-request' }));
-      }
-    });
-    return;
-  }
-  if (url.pathname === '/api/remote/users' && req.method === 'PATCH') {
-    if (!isLocalReq(req)) { denyRemote(res); return; }
-    let raw = '';
-    req.on('data', (c) => { raw += c; });
-    req.on('end', () => {
-      let body = {};
-      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
-      try {
-        const item = remoteUsers.update(url.searchParams.get('id') || '', body);
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ item }));
-      } catch (e) {
-        res.writeHead(e.code === 'not-found' ? 404 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: e.code || 'bad-request' }));
-      }
-    });
-    return;
-  }
-  if (url.pathname === '/api/remote/users' && req.method === 'DELETE') {
-    if (!isLocalReq(req)) { denyRemote(res); return; }
-    const removed = remoteUsers ? remoteUsers.remove(url.searchParams.get('id') || '') : false;
-    res.writeHead(removed ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: removed, error: removed ? undefined : 'not-found' }));
-    return;
-  }
-  if (url.pathname === '/api/remote/invite' && req.method === 'POST') {
-    if (!isLocalReq(req)) { denyRemote(res); return; }
-    let raw = '';
-    req.on('data', (c) => { raw += c; });
-    req.on('end', () => {
-      let body = {};
-      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
-      const days = resolveInviteDaysAllowForever(body);   // days=0 = 长期不过期；缺省 1 天，最长 100 天
-      const token = crypto.randomBytes(24).toString('hex');
-      const username = inviteUsername();
-      remoteInvite = { token, username, expiresAt: days === 0 ? 0 : Date.now() + Math.min(days * 24 * 3600 * 1000, MAX_TTL_MS) };
-      if (ws && ws.paths) saveInvite(ws.paths.inviteFile, remoteInvite);
-      remoteFails = 0;
-      remoteLockedUntil = 0;
-      let needRestart = hostRestartNeeded({ current: HOST, masterOn: true, envHost: process.env.DEVFLOW_HOST });
-      if (ws && ws.engine) ws.engine.ensureGroup();
-      const { address: addr, link, publicKey: pk } = inviteLink(remoteInvite);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({
-        enabled: true, token, username, password: rotatingPassword(token), days,
-        expiresAt: remoteInvite.expiresAt, link, address: addr, publicKey: pk, needRestart,
-      }));
-    });
-    return;
-  }
-  if (url.pathname === '/api/remote/revoke' && req.method === 'POST') {
-    if (!isLocalReq(req)) { denyRemote(res); return; }
-    remoteInvite = null;
-    if (ws && ws.paths) clearInvite(ws.paths.inviteFile);
-    remoteFails = 0;
-    remoteLockedUntil = 0;
+    closeRemoteAccess();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ enabled: false, needRestart: hostRestartNeeded({ current: HOST, masterOn: false, envHost: process.env.DEVFLOW_HOST }) }));
     return;
@@ -2314,9 +2306,11 @@ function startListening(port = currentPort) {
     log.info(`listening on http://${HOST}:${actual}  (ws: ws://${HOST}:${actual}/ws)  ${VERSION}`);
 
     try {
-      const pref = loadFileAssocPref(portPaths(actual).dir);
-      if (pref.enabled && fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });
+      if (fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });
     } catch { /* ignore */ }
+    try {
+      installVoid({ appDir: APP_DIR });
+    } catch (e) { log.warn?.('void command install failed', (e && e.message) || e); }
 
     if (NODE) {   // 逃生通道：沿用 nodes/<name> 机制，不进端口数据目录
       const seedDir = instanceSeedDir(NODE);

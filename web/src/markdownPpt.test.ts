@@ -92,28 +92,31 @@ describe('PPT 键盘翻页', () => {
     expect(foot.classList.contains('is-nav-hidden')).toBe(false);
   });
 
-  it('底部翻页条 3 秒后自动隐藏，指针移到底部时重新显示', async () => {
+  it('顶部表头与底部翻页条 6 秒后一起自动隐藏，指针移动时重新显示', async () => {
     vi.useFakeTimers();
     try {
       make();
       ppt!.open(0);
       await flushPromises();
+      const head = ppt!.element.querySelector('.df-ppt-head') as HTMLElement;
       const foot = ppt!.element.querySelector('.df-ppt-foot') as HTMLElement;
+      expect(head.classList.contains('is-auto-hidden')).toBe(false);
       expect(foot.classList.contains('is-auto-hidden')).toBe(false);
 
-      vi.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(5999);
+      expect(head.classList.contains('is-auto-hidden')).toBe(false);
+      expect(foot.classList.contains('is-auto-hidden')).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(head.classList.contains('is-auto-hidden')).toBe(true);
       expect(foot.classList.contains('is-auto-hidden')).toBe(true);
 
-      const move = new Event('pointermove', { bubbles: true });
-      Object.defineProperty(move, 'clientY', { value: (window.innerHeight || 768) - 10 });
-      ppt!.element.dispatchEvent(move);
+      ppt!.element.dispatchEvent(new Event('pointermove', { bubbles: true }));
+      expect(head.classList.contains('is-auto-hidden')).toBe(false);
       expect(foot.classList.contains('is-auto-hidden')).toBe(false);
 
-      const leave = new Event('pointermove', { bubbles: true });
-      Object.defineProperty(leave, 'clientY', { value: 10 });
-      ppt!.element.dispatchEvent(leave);
       foot.dispatchEvent(new Event('pointerleave'));
-      vi.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(6000);
+      expect(head.classList.contains('is-auto-hidden')).toBe(true);
       expect(foot.classList.contains('is-auto-hidden')).toBe(true);
     } finally {
       vi.useRealTimers();

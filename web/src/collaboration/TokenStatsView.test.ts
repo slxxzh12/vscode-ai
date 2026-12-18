@@ -94,6 +94,49 @@ describe('TokenStatsView 会话汇总', () => {
   });
 });
 
+describe('TokenStatsView 工作流发布', () => {
+  it('展示发布入口与各机器工作流任务状态', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: true, expiresAt: null });
+      if (u.startsWith('/api/remote/users')) return ok({ items: [] });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
+      if (u.startsWith('/api/usage/peers')) return ok({ peers: {} });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [{
+        id: 'wt1', name: 'flow.zip', createdAt: NOW, workflows: [{ id: '100_流程', label: '流程' }],
+        targets: [
+          { machineId: 'm1', label: 'alice@1.1.1.1:22222', username: 'alice', status: 'done', finishedAt: NOW },
+          { machineId: 'm2', label: 'bob@2.2.2.2:22222', username: 'bob', status: 'offline', error: null },
+        ],
+      }] });
+      if (u.startsWith('/api/collab/workflows/publish') && init?.method === 'POST') return ok({ code: 'ok', task: { id: 'wt2', workflowIds: ['100_流程'] } });
+      return ok({});
+    }));
+    const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    const uploadBtn = w.findAll('button').find((b) => b.text().trim() === t('wfpub.upload'));
+    expect(uploadBtn).toBeTruthy();
+    const rows = w.findAll('tr');
+    expect(rows.some((r) => r.text().includes('流程') && r.text().includes(t('wfpub.status_done')))).toBe(true);
+    expect(rows.some((r) => r.text().includes('bob') && r.text().includes(t('wfpub.status_offline')))).toBe(true);
+
+    const input = w.find('input[type="file"]');
+    const file = new File(['zip'], 'new-flow.zip', { type: 'application/zip' });
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+    await input.trigger('change');
+    await flushPromises();
+    expect(w.text()).toContain(t('wfpub.published', { name: 'new-flow.zip', n: 1 }));
+    w.unmount();
+  });
+});
+
 describe('TokenStatsView 消息统计（按天合并）', () => {
   it('合并 OpenCode 每日用量与黑洞输入，并按来源页签筛选', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

@@ -73,6 +73,40 @@ test('multi-group: joinByLink 校验令牌后入群并记录 hub', async () => {
   } finally { await h.stop(); }
 });
 
+test('joinByLink：JWT 校验返回工号时，群主记录成员为 JWT 的 employeeId', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    B.identity.employeeId = 'SELF-ID';
+    A.verifyAccessToken = (tk) => (tk === 'jwt-token' ? { employeeId: 'E778' } : null);
+    A.ensureGroup();
+    const r = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'jwt-token' });
+    assert.equal(r.code, 'joined');
+    const member = A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId);
+    assert.ok(member);
+    assert.equal(member.employeeId, 'E778');
+    // 成员后续上报自有资料（MEMBER_INFO）也不能覆盖 JWT 认定的工号
+    await B.registerSelfAssets();
+    const again = A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId);
+    assert.equal(again.employeeId, 'E778');
+  } finally { await h.stop(); }
+});
+
+test('发布任务按时间清理：超过 180 天的任务被删除，近期任务保留', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A] = h.nodes;
+    const now = Date.now();
+    A.store.addWorkflowTask({ id: 'old', groupId: A.pub.machineId, name: 'old.zip', createdAt: now - 181 * 24 * 3600 * 1000, targets: [] });
+    A.store.addWorkflowTask({ id: 'new', groupId: A.pub.machineId, name: 'new.zip', createdAt: now - 179 * 24 * 3600 * 1000, targets: [] });
+    A.store.setWorkflowRun('old', { taskId: 'old', status: 'done' });
+    const list = A.listWorkflowTasks();
+    assert.deepEqual(list.map((t) => t.id), ['new']);
+    assert.equal(A.store.findWorkflowTask('old'), null);
+    assert.equal(A.store.getWorkflowRun('old'), null);
+  } finally { await h.stop(); }
+});
+
 test('群内分发 skill → 对方 inbox → 安装', async () => {
   const h = await createPairHarness({ skipSkills: false });
   try {

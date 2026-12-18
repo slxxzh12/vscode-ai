@@ -1,14 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { normalizeUsername } from '../remote-users.js';
 import { signJwt, verifyJwt } from '../llm-jwt.js';
 
 const DAY_MS = 86400000;
 const DEFAULT_DAYS = 30;
-const SECRET_BYTES = 24; // 48 hex chars
+const SECRET_BYTES = 24; // 48 hex chars（>= 24 位）
+export const SECRET_MIN_LENGTH = 24;
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
+
+function generateSecret() {
+  return crypto.randomBytes(SECRET_BYTES).toString('hex');
+}
+
+function normalizeManualSecret(value) {
+  const s = String(value ?? '').trim();
+  if (!s) return '';
+  if (s.length < SECRET_MIN_LENGTH) throw err('bad-request', 'secret too short');
+  if (s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) throw err('bad-request', 'invalid secret');
+  return s;
+}
 
 function writeJsonAtomic(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -45,6 +57,12 @@ function backupFile(file, now) {
 export function normalizeEmployeeId(value) {
   const s = String(value ?? '').trim();
   if (!s || s.length > 64 || !/^[\p{L}\p{N}._@-]+$/u.test(s)) throw err('bad-request', 'invalid employeeId');
+  return s;
+}
+
+function normalizeUsername(value) {
+  const s = String(value || '').trim();
+  if (!s || s.length > 64 || /[\u0000-\u001f]/.test(s)) throw err('bad-username', 'invalid username');
   return s;
 }
 
@@ -170,7 +188,7 @@ export function createAuth({
     const existing = typeof raw?.jwtSecret === 'string' ? raw.jwtSecret.trim() : '';
     if (existing) return existing;
     if (fs.existsSync(secretFile)) logger?.warn?.('auth: secret.json invalid, regenerating');
-    const next = crypto.randomBytes(SECRET_BYTES).toString('hex');
+    const next = generateSecret();
     try {
       fs.mkdirSync(dir, { recursive: true });
       try { fs.chmodSync(dir, 0o700); } catch { /* ignore */ }
@@ -551,9 +569,8 @@ export function createAuth({
     return userView(u);
   }
 
-  function rotateSecret({ reissue = true, at = now() } = {}) {
-    ensureLoaded();
-    secret = crypto.randomBytes(SECRET_BYTES).toString('hex');
+  function applySecret(nextSecret, { reissue = true, at = now() } = {}) {
+    secret = nextSecret;
     persistSecret();
     const reissued = [];
     if (reissue) {
@@ -573,6 +590,20 @@ export function createAuth({
       if (changed) persistTokens();
     }
     return reissued;
+  }
+
+  function rotateSecret({ reissue = true, at = now() } = {}) {
+    ensureLoaded();
+    return applySecret(generateSecret(), { reissue, at });
+  }
+
+  // 手工设置签名密钥；留空则自动生成 24 位以上随机密钥。
+  function setSecret(value, { reissue = true, at = now() } = {}) {
+    ensureLoaded();
+    const manual = normalizeManualSecret(value);
+    const next = manual || generateSecret();
+    const reissued = applySecret(next, { reissue, at });
+    return { generated: !manual, reissued };
   }
 
   function hasSecret() {
@@ -772,6 +803,7 @@ export function createAuth({
     latestActiveTokenForUser,
     recordUse,
     rotateSecret,
+    setSecret,
     migrateLegacy,
     meta() { ensureLoaded(); return { ...meta }; },
   };

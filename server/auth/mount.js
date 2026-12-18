@@ -116,6 +116,13 @@ export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = conso
         return sendJson(res, 200, { ok: true, rotated: true, reissued });
       }
 
+      if (seg[0] === 'secret' && !seg[1]) {
+        if (method !== 'POST') return sendJson(res, 405, { error: 'method-not-allowed' });
+        const reissue = body.reissue !== false;
+        const r = auth.setSecret(body.secret ?? '', { reissue });
+        return sendJson(res, 200, { ok: true, rotated: true, generated: r.generated, reissued: r.reissued });
+      }
+
       return sendJson(res, 404, { error: 'not-found' });
     } catch (e) {
       const code = (e && e.code) || 'bad-request';

@@ -16,6 +16,9 @@ export function defaultData() {
     chatSeq: 0,          // 本机全局单调消息序号
     chatMessages: [],    // { id, groupId, kind, fromId, text, toId, meta, ts, seq }
     pendingCmds: [],     // { id(reqId), groupId, fromId, text, receivedAt }
+    workflowTasks: [],   // master 发布的工作流任务 { id, groupId, name, hash, size, zipName, workflowIds, workflows, createdAt, targets }
+    workflowRuns: {},    // 本机执行标签 { taskId: { taskId, groupId, hubId, status, workflowIds, startedAt, finishedAt, error, jobs } }
+    workflowAutoRun: false, // 成员侧是否自动接收并执行 Master 发来的工作流（默认关闭，需用户显式勾选）
   };
 }
 
@@ -178,6 +181,49 @@ export class CollabStore {
     if (!arr.length) return 0;
     return Math.max(...arr.map((m) => m.seq));
   }
+
+  // ---- workflow publish tasks（master 侧）----
+  listWorkflowTasks() { return Array.isArray(this.data.workflowTasks) ? this.data.workflowTasks : []; }
+  findWorkflowTask(id) { return this.listWorkflowTasks().find((t) => t && t.id === id) || null; }
+  addWorkflowTask(task) {
+    if (!Array.isArray(this.data.workflowTasks)) this.data.workflowTasks = [];
+    this.data.workflowTasks.unshift(task);
+    if (this.data.workflowTasks.length > 100) this.data.workflowTasks.length = 100;
+    this.save();
+    return task;
+  }
+  saveWorkflowTasks() { this.save(); }
+  setWorkflowTasks(list) {
+    this.data.workflowTasks = Array.isArray(list) ? list : [];
+    this.save();
+    return this.data.workflowTasks;
+  }
+
+  // ---- workflow local run tags（各机器本机执行标记）----
+  getWorkflowRun(id) {
+    const runs = this.data.workflowRuns && typeof this.data.workflowRuns === 'object' ? this.data.workflowRuns : {};
+    return runs[String(id)] || null;
+  }
+  setWorkflowRun(id, rec) {
+    if (!this.data.workflowRuns || typeof this.data.workflowRuns !== 'object') this.data.workflowRuns = {};
+    this.data.workflowRuns[String(id)] = rec;
+    const keys = Object.keys(this.data.workflowRuns);
+    if (keys.length > 200) {
+      for (const k of keys.slice(0, keys.length - 200)) delete this.data.workflowRuns[k];
+    }
+    this.save();
+    return rec;
+  }
+  deleteWorkflowRun(id) {
+    const runs = this.data.workflowRuns && typeof this.data.workflowRuns === 'object' ? this.data.workflowRuns : null;
+    if (!runs || !Object.prototype.hasOwnProperty.call(runs, String(id))) return false;
+    delete runs[String(id)];
+    this.save();
+    return true;
+  }
+
+  getWorkflowAutoRun() { return this.data.workflowAutoRun === true; }
+  setWorkflowAutoRun(enabled) { this.data.workflowAutoRun = enabled === true; this.save(); return this.data.workflowAutoRun; }
 
   // ---- pending cmds ----
   listPendingCmds() { return this.data.pendingCmds; }

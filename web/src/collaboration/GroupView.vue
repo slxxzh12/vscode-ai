@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import { ElMessageBox, ElDialog } from 'element-plus';
+import { ref, computed, watch } from 'vue';
 import { EMPTY_SNAPSHOT } from './types';
 import type { CollabApi } from './useCollab';
 import GroupChatView from './GroupChatView.vue';
-import ConfirmDialog from '../components/ConfirmDialog.vue';
 import CodeEditor from '../components/CodeEditor.vue';
 import { t } from '../i18n';
 
@@ -40,152 +38,6 @@ watch(() => snap.value.identity.machineId, async (mid) => {
   }
 }, { immediate: true });
 
-// —— 远程访问（自设置迁入）——
-const remoteLink = ref('');
-const remotePassword = ref('');
-const remoteUsername = ref('');
-const remoteMsg = ref('');
-const remoteState = ref<{ enabled: boolean; expiresAt: number | null; address?: string | null; needRestart?: boolean; host?: string; locked?: boolean; local?: boolean }>({ enabled: false, expiresAt: null });
-
-async function loadInvite() {
-  remoteMsg.value = '';
-  try {
-    const r = await fetch('/api/remote/reveal').then((x) => x.json());
-    if (!r.enabled) return;
-    remoteLink.value = r.link || '';
-    remotePassword.value = r.password || '';
-    remoteUsername.value = r.username || '';
-  } catch (e) { remoteMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function loadRemote() {
-  try { remoteState.value = await fetch('/api/remote/state').then((r) => r.json()); } catch { /* ignore */ }
-  if (remoteState.value.enabled) await loadInvite();
-}
-async function genRemote() {
-  remoteMsg.value = '';
-  try {
-    const r = await fetch('/api/remote/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }).then((x) => x.json());
-    remoteLink.value = r.link || '';
-    remotePassword.value = r.password || '';
-    remoteUsername.value = r.username || '';
-    remoteState.value = { ...remoteState.value, enabled: !!r.enabled, expiresAt: r.expiresAt || null, address: r.address, needRestart: !!r.needRestart };
-    try { await props.collab.refresh(); } catch { /* ignore */ }
-    if (r.needRestart) {
-      ElMessageBox.alert(t('remote.need_restart'), t('remote.restart_title'), { type: 'warning', confirmButtonText: t('common.ok') }).catch(() => { /* ignore */ });
-    }
-  } catch (e) { remoteMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-const closeConfirmOpen = ref(false);
-function revokeRemote() { closeConfirmOpen.value = true; }
-async function doRevokeRemote() {
-  closeConfirmOpen.value = false;
-  try {
-    const r = await fetch('/api/remote/revoke', { method: 'POST' }).then((x) => x.json());
-    remoteLink.value = ''; remotePassword.value = ''; remoteUsername.value = '';
-    remoteState.value = { ...remoteState.value, enabled: false, expiresAt: null, needRestart: !!r.needRestart };
-    try { await props.collab.refresh(); } catch { /* ignore */ }
-  } catch { /* ignore */ }
-}
-async function copy(v: string) {
-  try { await navigator.clipboard.writeText(v); remoteMsg.value = t('remote.copied'); setTimeout(() => { remoteMsg.value = ''; }, 1500); } catch { /* ignore */ }
-}
-
-// —— 授权用户（远程网页访问账号），与「开启 master」同框放在下方 ——
-interface RemoteUser { id: string; username: string; token: string; enabled: boolean; expiresAt: number; createdAt: number; updatedAt: number; lastLoginAt: number }
-const users = ref<RemoteUser[]>([]);
-const newUserName = ref('');
-const newUserHours = ref(1);
-const addOpen = ref(false);
-const addMsg = ref('');
-const userMsg = ref('');
-function fmtExpiry(expiresAt: number): string {
-  if (!expiresAt) return t('master.forever');
-  try { return new Date(expiresAt).toLocaleString(); } catch { return ''; }
-}
-function userExpired(u: RemoteUser): boolean { return !!u.expiresAt && Date.now() >= u.expiresAt; }
-const USER_ERR: Record<string, string> = {
-  'bad-username': 'remote.err_bad_username',
-  'bad-token': 'remote.err_bad_token',
-  'duplicate-username': 'remote.err_duplicate_username',
-  'duplicate-token': 'remote.err_duplicate_token',
-};
-function userErr(code: string) { return USER_ERR[code] ? t(USER_ERR[code]) : code; }
-async function loadUsers() {
-  try { const r = await fetch('/api/remote/users').then((x) => x.json()); users.value = Array.isArray(r.items) ? r.items : []; } catch { /* ignore */ }
-}
-function openAddUser() {
-  addMsg.value = '';
-  newUserName.value = '';
-  addOpen.value = true;
-}
-async function addUser() {
-  addMsg.value = '';
-  try {
-    const hours = Math.min(24, Math.max(1, Math.round(Number(newUserHours.value) || 1)));
-    const r = await fetch('/api/remote/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUserName.value, hours }) }).then((x) => x.json());
-    if (r.error) { addMsg.value = userErr(r.error); return; }
-    newUserName.value = '';
-    addOpen.value = false;
-    await loadUsers();
-  } catch (e) { addMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function toggleUser(u: RemoteUser) {
-  userMsg.value = '';
-  try {
-    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !u.enabled }) }).then((x) => x.json());
-    if (r.error) { userMsg.value = userErr(r.error); return; }
-    await loadUsers();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-async function delUser(u: RemoteUser) {
-  try { await ElMessageBox.confirm(t('remote.user_delete_confirm', { name: u.username }), t('remote.users_title'), { type: 'warning' }); } catch { return; }
-  userMsg.value = '';
-  try {
-    const r = await fetch(`/api/remote/users?id=${encodeURIComponent(u.id)}`, { method: 'DELETE' }).then((x) => x.json());
-    if (!r.ok) { userMsg.value = userErr(r.error || 'not-found'); return; }
-    await loadUsers();
-  } catch (e) { userMsg.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
-}
-
-// —— 加入（粘贴开启方链接）——
-const joinInput = ref('');
-const joinErr = ref('');
-async function join() {
-  joinErr.value = '';
-  try {
-    const u = new URL(joinInput.value.trim());
-    const token = u.searchParams.get('access') || '';
-    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
-    if (!token || !u.hostname || !port) throw new Error(t('collab.join_link.invalid'));
-    const r = await props.collab.join(u.hostname, port, token);
-    if (r.code !== 'joined') throw new Error(t('collab.join_link.failed', { code: r.code }));
-    await props.collab.refresh();
-    joinInput.value = '';
-  } catch (e) { joinErr.value = (e as Error).message || String(e); }
-}
-
-// —— downloads 目录（默认开放的共享目录，实时列出）——
-// 用量统计：成员表与趋势图共用
-const restarting = ref(false);
-async function restartBackend() {
-  restarting.value = true;
-  remoteMsg.value = '';
-  try {
-    const res = await fetch('/api/server/restart', { method: 'POST' });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
-    remoteMsg.value = t('term.port_restarting');
-    const deadline = Date.now() + 30000;
-    for (;;) {
-      if (Date.now() > deadline) throw new Error(t('term.port_restarting'));
-      await new Promise((r) => setTimeout(r, 500));
-      try {
-        if ((await fetch('/api/version', { cache: 'no-store' })).ok) { location.reload(); return; }
-      } catch { /* ignore */ }
-    }
-  } catch (e) { remoteMsg.value = t('term.port_restart_failed', { msg: (e as Error).message || String(e) }); }
-  finally { restarting.value = false; }
-}
 const editAnnounce = ref(false);
 const announceText = ref('');
 const announceMsg = ref('');
@@ -201,13 +53,6 @@ async function saveAnnounce() {
 }
 
 const isMaster = computed(() => !!group.value && group.value.hubId === me.value);
-let inviteTimer: ReturnType<typeof setInterval> | null = null;
-onMounted(async () => {
-  await loadRemote();
-  void loadUsers();
-  inviteTimer = setInterval(() => { if (remoteState.value.enabled) void loadInvite(); }, 60000);
-});
-onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTimer = null; } });
 </script>
 
 <template>
@@ -224,89 +69,6 @@ onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTim
         <div v-if="idMsg" class="cfghint">{{ idMsg }}</div>
       </div>
 
-
-      <div class="sec boxed">
-        <h4>{{ $t('collab.remote.title') }}</h4>
-        <div v-if="remoteState.local !== false" class="addrow">
-          <button class="gen" :class="remoteState.enabled ? 'stop' : 'start'" @click="remoteState.enabled ? revokeRemote() : genRemote()">
-            {{ remoteState.enabled ? '⏹ ' + $t('collab.remote.disable') : '▶ ' + $t('collab.remote.enable') }}
-          </button>
-        </div>
-        <template v-if="remoteState.local !== false && remoteState.enabled && (remotePassword || remoteLink)">
-          <div class="invitecard">
-            <div class="cfghint">{{ $t('remote.invite_hint') }}</div>
-            <div v-if="remoteUsername" class="cfghint">{{ $t('remote.username_hint') }}</div>
-            <div v-if="remoteUsername" class="linkrow big">
-              <input :value="remoteUsername" readonly />
-            </div>
-            <div v-if="remoteLink" class="linkrow big">
-              <input :value="remoteLink" readonly @focus="($event.target as HTMLInputElement).select()" />
-              <button class="copybtn" @click="copy(remoteLink)">{{ $t('remote.copy_invite') }}</button>
-            </div>
-            <div v-if="remotePassword" class="cfghint">{{ $t('remote.password_hint') }}</div>
-            <div v-if="remotePassword" class="linkrow big">
-              <input :value="remotePassword" readonly />
-              <button class="copybtn" @click="copy(remotePassword)">{{ $t('remote.copy_password') }}</button>
-            </div>
-          </div>
-        </template>
-        <div v-if="remoteState.local !== false" class="cfghint">{{ $t('remote.forgot_hint') }}</div>
-        <div v-else class="cfghint">{{ $t('remote.remote_hint') }}</div>
-        <div v-if="remoteState.needRestart" class="err">
-          {{ $t('remote.need_restart') }}
-          <button class="mini" :disabled="restarting" @click="restartBackend">{{ restarting ? $t('term.port_restarting') : $t('term.port_restart') }}</button>
-        </div>
-        <div v-if="remoteMsg" class="cfghint">{{ remoteMsg }}</div>
-
-        <div class="allow">
-          <h4>{{ $t('remote.users_title') }}</h4>
-          <div class="cfghint">{{ $t('remote.users_hint') }}</div>
-          <div v-if="!users.length" class="empty">{{ $t('master.users_empty') }}</div>
-          <div v-for="u in users" :key="u.id" class="urow">
-            <div class="uline">
-              <span class="uname">{{ u.username }}</span>
-              <span class="ustat" :class="{ off: !u.enabled }">{{ u.enabled ? $t('remote.user_enabled') : $t('remote.user_disabled') }}</span>
-              <span class="uexp" :class="{ off: userExpired(u) }">{{ userExpired(u) ? $t('remote.user_expired') : $t('remote.user_expires', { time: fmtExpiry(u.expiresAt) }) }}</span>
-              <button class="mini del" @click="delUser(u)">×</button>
-            </div>
-            <div class="uline">
-              <span class="ulabel">{{ $t('remote.user_login_password') }}</span>
-              <input class="utoken" :value="u.token" readonly @focus="($event.target as HTMLInputElement).select()" />
-              <button class="mini" @click="copy(u.token)">{{ $t('remote.copy') }}</button>
-              <button class="mini" @click="toggleUser(u)">{{ u.enabled ? $t('remote.user_disable') : $t('remote.user_enable') }}</button>
-            </div>
-          </div>
-          <div class="addrow">
-            <button class="mini" @click="openAddUser">＋ {{ $t('remote.add_user') }}</button>
-          </div>
-          <div v-if="userMsg" class="cfghint">{{ userMsg }}</div>
-        </div>
-
-        <ElDialog v-model="addOpen" :title="$t('remote.add_user')" width="380px" append-to-body>
-          <div class="addform">
-            <label class="addlbl">{{ $t('remote.username') }}</label>
-            <input v-model="newUserName" :placeholder="$t('remote.username')" class="addinput" @keyup.enter="addUser" />
-            <label class="addlbl">{{ $t('remote.users_hours') }}</label>
-            <input v-model.number="newUserHours" type="number" min="1" max="24" class="addinput" />
-            <div class="cfghint">{{ $t('remote.users_hours_hint') }}</div>
-            <div v-if="addMsg" class="err">{{ addMsg }}</div>
-          </div>
-          <template #footer>
-            <button class="mini" @click="addOpen = false">{{ $t('common.cancel') }}</button>
-            <button class="mini primary" @click="addUser">{{ $t('common.ok') }}</button>
-          </template>
-        </ElDialog>
-
-      </div>
-
-      <div class="sec">
-        <h4>{{ $t('collab.join_link.title') }}</h4>
-        <div class="addrow">
-          <input v-model="joinInput" :placeholder="$t('collab.join_link.placeholder')" @keyup.enter="join" />
-          <button :title="$t('collab.join_link.join')" @click="join">{{ $t('collab.join_link.join') }}</button>
-        </div>
-        <div v-if="joinErr" class="err">{{ joinErr }}</div>
-      </div>
 
       <div class="sec">
         <h4>{{ $t('collab.groups.all') }}</h4>
@@ -353,18 +115,6 @@ onBeforeUnmount(() => { if (inviteTimer) { clearInterval(inviteTimer); inviteTim
       </aside>
     </section>
   </div>
-
-
-  <ConfirmDialog
-    :open="closeConfirmOpen"
-    :title="$t('collab.remote.disable')"
-    :message="$t('collab.remote.close_warn')"
-    :confirm-text="$t('common.ok')"
-    :cancel-text="$t('common.cancel')"
-    type="warning"
-    @confirm="doRevokeRemote"
-    @cancel="closeConfirmOpen = false"
-  />
 </template>
 
 <style scoped>

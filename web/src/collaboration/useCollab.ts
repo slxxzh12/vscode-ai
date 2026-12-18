@@ -164,6 +164,8 @@ export function useCollab() {
     publishPackage: (id: string) => post<{ code: string; name?: string; version?: string }>(`/api/collab/packages/${id}/publish`),
     uploadPackage: (id: string, groupId: string) => post<{ code: string; packageId?: string; name?: string; url?: string }>(`/api/collab/packages/${id}/upload`, { groupId }),
     installDownload: (name: string) => post<{ code: string }>('/api/collab/downloads/install', { name }),
+    getWorkflowAutoRun: () => http<{ enabled: boolean }>('/api/collab/workflow-auto-run'),
+    setWorkflowAutoRun: (enabled: boolean) => post<{ enabled: boolean }>('/api/collab/workflow-auto-run', { enabled }),
     pollTasks: () => post<{ code: string; tasks?: number; updates?: { groupId: string; masterId?: string; version: string }[] }>('/api/collab/tasks/poll'),
     listTasks: (status?: string) => http<{ tasks: any[] }>(`/api/collab/tasks${status ? `?status=${encodeURIComponent(status)}` : ''}`),
     acceptTask: (id: string) => post<{ code: string; counts?: Record<string, number> }>(`/api/collab/tasks/${id}/accept`),

@@ -33,13 +33,21 @@ describe('StaticSitesView', () => {
   it('只展示静态网站规则并显示访问地址', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();
-    const cards = w.findAll('.sscard');
+    const cards = w.findAll('.sscard[data-rule-id]');
     expect(cards).toHaveLength(1);
     const dir = cards[0].find('[data-field="static-dir"]').element as HTMLInputElement;
     const prefix = cards[0].find('[data-field="site-prefix"]').element as HTMLInputElement;
     expect(dir.value).toBe('C:/www');
     expect(prefix.value).toBe('/index');
     expect(cards[0].text()).toContain('http://127.0.0.1:22300/index/');
+    w.unmount();
+  });
+
+  it('默认展开新建静态网站表单', async () => {
+    const w = mountC(StaticSitesView);
+    await flushPromises();
+    const drafts = w.findAll('.sscard').filter((c) => !c.attributes('data-rule-id'));
+    expect(drafts).toHaveLength(1);
     w.unmount();
   });
 
@@ -61,7 +69,6 @@ describe('StaticSitesView', () => {
   it('新建静态网站默认前缀为 /void，根目录留空（由内置 demo_ppt 动态提供）', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();
-    await w.find('.ssnew').trigger('click');
     const card = w.find('.sscard');
     expect((card.find('[data-field="site-prefix"]').element as HTMLInputElement).value).toBe('/void');
     expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('');
@@ -74,7 +81,6 @@ describe('StaticSitesView', () => {
       : okJson({})));
     const w = mountC(StaticSitesView);
     await flushPromises();
-    await w.find('.ssnew').trigger('click');
     const draft = w.findAll('.sscard').find((c) => !c.attributes('data-rule-id'));
     expect(draft).toBeTruthy();
     expect((draft!.find('[data-field="site-prefix"]').element as HTMLInputElement).value).toBe('/void2');
@@ -94,7 +100,6 @@ describe('StaticSitesView', () => {
     });
     const w = mountC(StaticSitesView);
     await flushPromises();
-    await w.find('.ssnew').trigger('click');
     const card = w.find('.sscard');
     const restore = card.findAll('.ssrow .ssbtn').find((b) => b.text() === t('static_site.restore_default_dir'));
     expect(restore).toBeTruthy();
@@ -114,7 +119,6 @@ describe('StaticSitesView', () => {
   it('未选择目录时不提交保存', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();
-    await w.find('.ssnew').trigger('click');
     const card = w.find('.sscard');
     expect(card.exists()).toBe(true);
     const saveBtn = card.findAll('.ssactions .ssbtn')[0];

@@ -59,6 +59,18 @@ describe('AuthUsersView', () => {
     w2.unmount();
   });
 
+  it('提供 inviteBase 时展示邀请链接（含当前 JWT）', async () => {
+    const w = mountC(AuthUsersView, { props: { inviteBase: 'http://10.0.0.5:22222' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="copy-auth-token"]').trigger('click');
+    await flushPromises();
+    const linkEl = w.find('textarea[data-field="invite-link-value"]');
+    expect(linkEl.exists()).toBe(true);
+    expect((linkEl.element as HTMLTextAreaElement).value).toBe('http://10.0.0.5:22222/?access=a.b.c');
+    expect(w.find('[data-action="copy-auth-invite"]').exists()).toBe(true);
+    w.unmount();
+  });
+
   it('新增用户 POST /api/auth/users，并展示新 token 弹窗', async () => {
     const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
     await flushPromises();

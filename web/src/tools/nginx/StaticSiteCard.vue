@@ -24,7 +24,6 @@ const root = ref<HTMLElement | null>(null);
 const id = ref(props.rule.id || '');
 const form = ref<NginxRule>(toForm(props.rule));
 const useDefaultDir = ref(!!props.rule.defaultStatic);
-const collapsed = ref(false);
 const busy = ref(false);
 const msg = ref('');
 
@@ -75,7 +74,6 @@ function scrollIntoView() {
 onMounted(scrollIntoView);
 watch(() => props.highlight, (v) => {
   if (!v) return;
-  collapsed.value = false;
   scrollIntoView();
 });
 
@@ -160,16 +158,15 @@ function statusText() {
 
 <template>
   <section ref="root" class="sscard" :class="{ hl: highlight }" :data-rule-id="id || undefined">
-    <div class="sshead" @click="collapsed = !collapsed">
+    <div class="sshead">
       <span class="ssdot" :class="activeStatus?.status || 'stopped'" />
       <span class="ssname">{{ displayName }}</span>
       <span class="ssmode">{{ sitePrefixOf || '/' }}</span>
       <span v-if="activeStatus" class="ssstat" :class="activeStatus.status">{{ statusText() }}</span>
       <button v-if="id" class="ssbtn" :class="{ start: activeStatus?.status !== 'running' }" @click.stop="toggle">{{ activeStatus?.status === 'running' ? $t('nginx.stop') : $t('nginx.start') }}</button>
-      <span class="sschev" :title="collapsed ? $t('nginx.expand') : $t('nginx.collapse')">{{ collapsed ? '▸' : '▾' }}</span>
     </div>
 
-    <div v-if="!collapsed" class="sscard-body">
+    <div class="sscard-body">
       <div class="ssrow">
         <label>{{ $t('nginx.name') }}<input v-model="nameText" class="ssin" data-field="name" /></label>
         <label>{{ $t('static_site.prefix') }}<input v-model="form.sitePrefix" class="ssin" data-field="site-prefix" :placeholder="$t('static_site.prefix_ph')" /></label>
@@ -210,14 +207,12 @@ function statusText() {
 .sscard { border: 1px solid var(--bd); border-radius: 8px; background: var(--bg3); flex: none; }
 .sscard.hl { border-color: var(--ac2); }
 .sscard-body { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; }
-.sshead { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; color: var(--tx2); }
-.sshead:hover { color: var(--ac2); }
+.sshead { display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: var(--tx2); }
 .ssdot { width: 8px; height: 8px; border-radius: 50%; background: #888; flex: none; }
 .ssdot.running { background: #2ecc71; }
 .ssdot.error { background: #e74c3c; }
 .ssname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .ssmode { opacity: .6; font-size: 12px; }
-.sschev { flex: none; color: var(--tx4); width: 14px; text-align: center; }
 .ssrow { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .sscard-body label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--tx2); }
 .ssdir { flex: 1; min-width: 260px; }

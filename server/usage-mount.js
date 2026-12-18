@@ -83,6 +83,24 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+// 子主机/远端探针令牌：兼容 X-DF-Token 与标准 Authorization: Bearer（值均为统一授权 JWT）
+function tokenOf(req) {
+  const x = String((req.headers && req.headers['x-df-token']) || '').trim();
+  if (x) return x;
+  const h = String((req.headers && req.headers.authorization) || '');
+  const m = h.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1].trim() : '';
+}
+
+function verifyToken(checkToken, req) {
+  if (typeof checkToken !== 'function') return null;
+  try { return checkToken(tokenOf(req)); } catch { return null; }
+}
+
+function jwtEmployeeIdOf(verified) {
+  return (verified && typeof verified === 'object' && verified.employeeId) ? String(verified.employeeId) : '';
+}
+
 // /api/usage/* 的 HTTP 面：远端收上报（令牌），本机界面看汇总/配上报器
 export function createUsageMount({ peers, reporter, checkToken, onReport, pullFromHub = null, probe = null, loadProbe = null, saveProbe = null, onImage = null, onMultimodal = null, setCwd = null, isHub = null, selfId = null, logger = console }) {
   const freshCache = new Map();   // masterId -> 最近一次成功拉到的 members
@@ -91,17 +109,18 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
     const seg = url.pathname.replace(/^\/api\/usage\/?/, '').split('/').filter(Boolean);
 
     if (seg[0] === 'report' && seg.length === 1 && m === 'POST') {
-      const tk = String(req.headers['x-df-token'] || '');
-      if (!checkToken || !checkToken(tk)) return sendJson(res, 403, { error: 'bad-token' });
+      const verified = verifyToken(checkToken, req);
+      if (!verified) return sendJson(res, 403, { error: 'bad-token' });
       let body = {};
       try { body = JSON.parse((await readBody(req)) || '{}'); } catch { body = {}; }
       if (!body || typeof body.machineId !== 'string' || !body.machineId || !body.usage || typeof body.usage !== 'object' || Array.isArray(body.usage)) {
         return sendJson(res, 400, { error: 'bad-body' });
       }
+      const jwtEmployeeId = jwtEmployeeIdOf(verified);
       const rec = peers.upsert({
         ...body.usage,
         machineId: body.machineId,
-        employeeId: typeof body.employeeId === 'string' ? body.employeeId : '',
+        employeeId: jwtEmployeeId || (typeof body.employeeId === 'string' ? body.employeeId : ''),
         username: typeof body.username === 'string' ? body.username : '',
         host: typeof body.host === 'string' ? body.host : '',
         port: Number(body.port) || 0,
@@ -230,8 +249,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
 
     // 群主通用多模态接口：成员带令牌调用，转发给群主配置的多模态模型
     if (seg[0] === 'multimodal' && seg.length === 1 && m === 'POST') {
-      const tk = String(req.headers['x-df-token'] || '');
-      if (!checkToken || !checkToken(tk)) return sendJson(res, 403, { error: 'bad-token' });
+      if (!verifyToken(checkToken, req)) return sendJson(res, 403, { error: 'bad-token' });
       if (typeof onMultimodal !== 'function') return sendJson(res, 500, { error: 'unavailable' });
       let body = {};
       try { body = JSON.parse((await readBody(req, MAX_IMAGE_BODY)) || '{}'); } catch { body = {}; }

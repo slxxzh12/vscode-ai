@@ -186,6 +186,13 @@
   background: linear-gradient(180deg, rgba(13, 32, 60, 0.96), rgba(5, 11, 26, 0.96));
   border-bottom: 1px solid var(--df-ppt-line);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.32);
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0.35s ease;
+}
+.df-ppt-head.is-auto-hidden {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-14px);
+  pointer-events: none;
 }
 .df-ppt-file {
   color: var(--tx2);
@@ -916,6 +923,17 @@
   color: #eaf4ff;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.df-ppt-cover-hint {
+  position: absolute;
+  left: clamp(24px, 5vw, 96px);
+  right: clamp(24px, 5vw, 96px);
+  bottom: clamp(16px, 4vh, 48px);
+  z-index: 1;
+  color: rgba(234, 244, 255, 0.78);
+  font-size: 12px;
+  line-height: 1.6;
+  max-width: 68ch;
 }
 
 @supports (color: color-mix(in oklab, red, blue)) {

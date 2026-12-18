@@ -62,6 +62,43 @@ describe('AutoCommitTasks 统计', () => {
     w.unmount();
   });
 
+  it('按流水线标签展示并筛选自动提交任务', async () => {
+    const OTHER_STATE = {
+      solutionDir: 'D:/repo-a', revs: {}, baseline: [],
+      items: {
+        US000010: { status: 'success', attempts: 1, lastJobId: 'j10', branch: 'feat/z', commit: 'dddd4444', error: null, lastRunAt: 5000, prUrl: null, mergeStatus: 'merged', docAuthor: 'carol' },
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes('/api/pipeline/state?id=repo_a')) return ok(OTHER_STATE);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      return ok({});
+    }));
+    const pipelines = [{ id: 'default', name: '默认仓' }, { id: 'repo_a', name: 'A 仓' }];
+    const w = mountC(AutoCommitTasks, { props: { pipelines, pipelineId: 'default' } });
+    await flushPromises();
+    await flushPromises();
+
+    const list = () => w.find('[data-testid="auto-task-list"]');
+    expect(list().text()).toContain('US000001');
+    expect(list().text()).not.toContain('US000010');
+    expect(list().findAll('.at-pipe').length).toBeGreaterThan(0);
+
+    const allTag = w.findAll('.act-ftag').find((x) => x.classes('act-ftag') && !x.classes('on'));
+    await allTag!.trigger('click');
+    await flushPromises();
+    expect(list().text()).toContain('US000001');
+    expect(list().text()).toContain('US000010');
+
+    const repoTag = w.findAll('.act-ftag').find((x) => x.text().includes('A 仓'));
+    await repoTag!.trigger('click');
+    await flushPromises();
+    expect(list().text()).not.toContain('US000001');
+    expect(list().text()).toContain('US000010');
+    w.unmount();
+  });
+
   it('按共享时间范围筛选统计表与任务列表', async () => {
     const jan = new Date(2026, 0, 10).getTime();
     const jun = new Date(2026, 5, 10).getTime();

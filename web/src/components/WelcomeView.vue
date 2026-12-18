@@ -52,11 +52,6 @@ function fmtTime(ts: number): string {
   return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
 }
 
-const PPT_DEMOS = [
-  { key: 'mars', file: 'cool-cover-astronomy-mars.md' },
-  { key: 'saturn', file: 'cool-cover-astronomy-saturn.md' },
-  { key: 'moon', file: 'cool-cover-astronomy-moon.md' },
-];
 const DEFAULT_SITE_PORT = 22300;
 function defaultPptUrl(): string {
   const host = location.hostname || '127.0.0.1';
@@ -137,23 +132,6 @@ onMounted(async () => {
           </div>
         </div>
 
-        <section class="wppt" :aria-label="$t('welcome.ppt_demo_title')">
-          <div class="wpthead">{{ $t('welcome.ppt_demo_title') }}</div>
-          <div class="wpthint">{{ $t('welcome.ppt_demo_hint') }}</div>
-          <div class="wptcards">
-            <div v-for="d in PPT_DEMOS" :key="d.key" class="wptcard">
-              <div class="wptfile">{{ d.file }}</div>
-              <div class="wptrow"><span class="wptk">{{ $t('welcome.ppt_reporter') }}</span><span class="wptv">{{ $t('welcome.ppt_demo_' + d.key + '_author') }}</span></div>
-              <div class="wptrow"><span class="wptk">{{ $t('welcome.ppt_department') }}</span><span class="wptv">{{ $t('welcome.ppt_demo_' + d.key + '_dept') }}</span></div>
-              <div class="wptrow"><span class="wptk">{{ $t('welcome.ppt_team') }}</span><span class="wptv">{{ $t('welcome.ppt_demo_' + d.key + '_team') }}</span></div>
-            </div>
-          </div>
-          <div class="wptfoot">
-            <div class="wptdefault">{{ $t('welcome.ppt_demo_default') }}</div>
-            <button class="wptopen" @click="openStaticSite">{{ $t('welcome.ppt_demo_open') }}</button>
-          </div>
-        </section>
-
         <div class="wtools">
           <div class="wthead">{{ $t('welcome.tools_title') }}</div>
           <div class="wthint">{{ $t('welcome.tools_hint') }}</div>
@@ -222,19 +200,6 @@ onMounted(async () => {
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .wmain { font-size: 15px; font-weight: 600; }
 .whint { font-size: 11px; opacity: .85; }
-.wppt { width: 100%; max-width: 760px; border: 1px solid var(--bd); border-radius: 14px; background: var(--bg1); padding: 12px 14px; box-sizing: border-box; text-align: left; }
-.wpthead { color: var(--tx1); font-size: 14px; font-weight: 600; margin-bottom: 2px; }
-.wpthint { color: var(--tx4); font-size: 12px; line-height: 1.5; margin-bottom: 8px; }
-.wptcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
-.wptcard { border: 1px solid var(--bd); border-radius: 10px; padding: 8px 10px; background: var(--bg2); min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.wptfile { color: var(--ac2); font-size: 11px; font-family: Consolas, "Courier New", monospace; word-break: break-all; margin-bottom: 2px; }
-.wptrow { display: flex; gap: 6px; font-size: 11px; line-height: 1.45; min-width: 0; }
-.wptk { color: var(--tx4); flex: none; }
-.wptv { color: var(--tx2); min-width: 0; word-break: break-word; }
-.wptfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-.wptdefault { color: var(--tx3); font-size: 11px; line-height: 1.5; flex: 1; min-width: 200px; }
-.wptopen { background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--ac2); padding: 6px 12px; font-size: 12px; cursor: pointer; font-family: inherit; flex: none; }
-.wptopen:hover { border-color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }
 .wtools { width: 100%; max-width: 760px; }
 .wthead { color: var(--tx1); font-size: 14px; font-weight: 600; margin-bottom: 2px; }
 .wthint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; }

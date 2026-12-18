@@ -42,12 +42,13 @@ body { margin: 0; background: var(--bg0); color: var(--tx); }
 export const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark'){d.dataset.theme=t;d.classList.toggle('dark',t==='dark');}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){d.classList.add('dark');}}catch(e){}})();`;
 
 // 页面壳只嵌入 Markdown 原文，正文由 /_mdv standalone 共享渲染管线在浏览器端渲染与增强。
-function scriptsHtml(text, filename) {
+function scriptsHtml(text, filename, demoPptDir = '') {
   const config = JSON.stringify({
     theme: 'auto',
     locale: getLocale(),
     filename,
     content: text,
+    ...(demoPptDir ? { demoPptDir } : {}),
   })
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
@@ -59,9 +60,9 @@ function scriptsHtml(text, filename) {
   ].join('');
 }
 
-export function renderMarkdownDocument(text, title, extraHtml = '') {
+export function renderMarkdownDocument(text, title, extraHtml = '', opts = {}) {
   const raw = String(text == null ? '' : text);
-  const scripts = scriptsHtml(raw, title);
+  const scripts = scriptsHtml(raw, title, opts.demoPptDir ? String(opts.demoPptDir) : '');
   const noscript = escapeHtml(t('markdown.need_js'));
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><script>${THEME_INIT_SCRIPT}</script><style>${PAGE_THEME_CSS}</style></head><body><article class="md-body md-page" data-mdv><noscript>${noscript}</noscript></article>${scripts}${extraHtml}</body></html>`;
 }

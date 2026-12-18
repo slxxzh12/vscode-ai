@@ -35,12 +35,13 @@ describe('AiSiteView', () => {
     w.unmount();
   });
 
-  it('页面内嵌用户授权区域，不再提供单独跳转按钮', async () => {
+  it('页面提示前往独立的用户授权页签管理用户', async () => {
     const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.find('[data-section="auth-users"]').exists()).toBe(true);
-    expect(fetchMock.mock.calls.some((c) => String(c[0]) === '/api/auth/users')).toBe(true);
-    expect(w.find('[data-action="open-auth"]').exists()).toBe(false);
+    expect(w.find('[data-section="auth-hint"]').exists()).toBe(true);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]) === '/api/auth/users')).toBe(false);
+    expect(w.find('[data-action="open-auth"]').exists()).toBe(true);
     w.unmount();
   });
 });

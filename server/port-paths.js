@@ -19,6 +19,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
     workflowsFile: path.join(dir, 'workflows.json'),
     workflowsDir: path.join(dir, 'workflows'),
     workflowsTimerDir: path.join(dir, 'workflows_timer'),
+    shareWorkflowDir: path.join(dir, 'share_workflow'),
     schedulerDir: path.join(dir, 'scheduler'),
     collabDir: path.join(dir, 'collab'),
     statsCacheDir: path.join(dir, 'cache', 'collaboration'),
@@ -38,7 +39,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
     usagePeersFile: path.join(dir, 'usage-peers.json'),
     usageReportFile: path.join(dir, 'usage-report.json'),
     usageProbeFile: path.join(dir, 'usage-probe.json'),
-    inviteFile: path.join(dir, 'collab', 'invite.json'),
+    remoteFile: path.join(dir, 'collab', 'remote.json'),
     fileAssocFile: path.join(dir, 'file-assoc.json'),
     codeGroupsFile: path.join(dir, 'code-groups.json'),
     codePrefsFile: path.join(dir, 'code-prefs.json'),
@@ -64,7 +65,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
 }
 
 export function ensurePortDirs(paths) {
-  for (const d of [paths.dir, paths.projectsDataDir, paths.schedulerDir, paths.collabDir, paths.statsCacheDir, paths.uploadDir, paths.downloadDir, paths.downloadsDir, paths.workflowsDir, paths.skillsRoot, paths.sessionLogsDir, paths.postmanDir, paths.notepadDir, paths.yamlDir, paths.jsDir, paths.translateDir, paths.markdownDir, paths.navicatDir, paths.proxyDir, paths.proxyCapturesDir, paths.aiSiteDir, paths.aiSiteRunsDir, paths.authDir, paths.diskCleanDir]) {
+  for (const d of [paths.dir, paths.projectsDataDir, paths.schedulerDir, paths.collabDir, paths.statsCacheDir, paths.uploadDir, paths.downloadDir, paths.downloadsDir, paths.workflowsDir, paths.workflowsTimerDir, paths.shareWorkflowDir, paths.skillsRoot, paths.sessionLogsDir, paths.postmanDir, paths.notepadDir, paths.yamlDir, paths.jsDir, paths.translateDir, paths.markdownDir, paths.navicatDir, paths.proxyDir, paths.proxyCapturesDir, paths.aiSiteDir, paths.aiSiteRunsDir, paths.authDir, paths.diskCleanDir]) {
     fs.mkdirSync(d, { recursive: true });
   }
   return paths;

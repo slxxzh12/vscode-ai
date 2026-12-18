@@ -11,12 +11,13 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('WelcomeView', () => {
   it('首页展示静态网站展示入口并按站点端口拼接访问地址', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [{ name: 'demo_ppt', staticDir: 'C:/demo', sitePrefix: '/void', enabled: true }], site: { listenHost: '127.0.0.1', listenPort: 22345 } }) })));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [{ name: 'demo_ppt', staticDir: 'C:/demo', sitePrefix: '/void', enabled: true }], site: { listenHost: '127.0.0.1', listenPort: 22345, defaultStaticDir: 'C:/app/demo_ppt' } }) })));
     const w = mount();
     await flushPromises();
     const btn = w.find('.wstatic');
     expect(btn.exists()).toBe(true);
     expect(btn.text()).toContain('http://127.0.0.1:22345/void/');
+    expect(w.find('.wdemopath').exists()).toBe(false);
     w.unmount();
   });
   it('静态网站目录缺失（状态 error）时回退到当前包 demo_ppt 默认 /void 地址', async () => {
@@ -39,22 +40,6 @@ describe('WelcomeView', () => {
     expect(btn.text()).toContain(`http://${location.hostname}:22345/void/`);
     w.unmount();
   });
-  it('首页展示 PPT 模板示例（demo 用户/部门）并提示默认 astro-mars 与参考 demo_ppt', () => {
-    const w = mount();
-    const cards = w.findAll('.wptcard');
-    expect(cards).toHaveLength(3);
-    const text = w.find('.wppt').text();
-    expect(text).toContain('cool-cover-astronomy-mars.md');
-    expect(text).toContain('Jensen Huang');
-    expect(text).toContain('NVIDIA AI Research');
-    expect(text).toContain('Sundar Pichai');
-    expect(text).toContain('Yann LeCun');
-    expect(text).toContain('astro-mars');
-    expect(text).toContain('demo_ppt/ppt');
-    expect(w.find('.wptopen').exists()).toBe(true);
-    w.unmount();
-  });
-
   it('黑洞图标链接到 Gitee issue 提交页面', () => {
     const w = mount();
     const link = w.find('.wlogo-link');

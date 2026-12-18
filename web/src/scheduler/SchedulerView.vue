@@ -45,10 +45,12 @@ const detailTask = ref<TaskView | null>(null);
 const mainTab = ref<'tasks' | 'jobs' | 'stats'>('tasks');
 const navTaskId = ref('');
 const navJobId = ref('');
+const navSelectOnly = ref(false);
 watch(pendingSchedulerOpen, (v) => {
   if (!v) return;
   navTaskId.value = v.taskId || '';
   navJobId.value = v.jobId || '';
+  navSelectOnly.value = !!v.selectOnly;
   mainTab.value = 'jobs';
   clearSchedulerOpen();
 }, { immediate: true });
@@ -502,7 +504,7 @@ function lastJobs(task: TaskView) { return recentJobsOf(task.recentJobs, RECENT_
 function jobSessionOf(job: any): string {
   try {
     const r = JSON.parse(job?.result || '{}');
-    return String(r.sessionId || r.ngaSessionId || '');
+    return String(r.sessionId || r.ngaSessionId || r.agentSessionId || '');
   } catch { return ''; }
 }
 function latestSessionOf(task: TaskView): { jobId: string; sessionId: string } | null {
@@ -982,7 +984,7 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-      <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" />
+      <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" :select-only="navSelectOnly" />
       <JobsStatsView v-else />
     </template>
 

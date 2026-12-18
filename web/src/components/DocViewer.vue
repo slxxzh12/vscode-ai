@@ -21,7 +21,7 @@ import { editableBlockFromSelection } from '../md-sync/inlineSourceMap';
 import { createInlineEditHistory } from '../md-sync/inlineEditHistory';
 import { serializeEditableBlock } from '../md-sync/inlinePageEdit';
 import { makeReadAsset } from '../markdownAssets';
-import { splitMarkdownDeck, type MarkdownSlide } from '../markdownSlides';
+import { buildMarkdownDeck, type MarkdownSlide } from '../markdownSlides';
 import { buildCoverHtml } from '@devflow/shared/markdown-cover';
 import { attachCoverFx } from '@devflow/shared/markdown-cover-fx';
 import { extractStyleBlocks, type MarkdownStyleBlock } from '@devflow/shared/markdown-css';
@@ -149,6 +149,16 @@ let previewSeq = 0;
 
 // —— PPT 模式：DOM / 翻页 / 全屏统一由 shared/markdown-ppt 提供 ——
 const pptOpen = ref(false);
+const demoPptDir = ref('');
+async function loadDemoPptDir() {
+  try {
+    const r = await fetch('/api/nginx/rules');
+    if (!r.ok) return;
+    const j: any = await r.json();
+    demoPptDir.value = String(j?.site?.defaultStaticDir || '').trim();
+    if (demoPptDir.value && pptOpen.value) ppt?.refresh();
+  } catch { /* ignore */ }
+}
 // 有 Mermaid/图表时先隐藏，增强完成再显示，避免原始代码闪烁与尺寸跳变
 const previewPending = ref(false);
 let ppt: PptPresenter | null = null;
@@ -750,10 +760,10 @@ function fileDirOf(p: string) {
   const i = q.lastIndexOf('/');
   return i >= 0 ? q.slice(0, i) : '';
 }
-function docDeck(): { meta: Record<string, string>; slides: MarkdownSlide[]; blocks: MarkdownStyleBlock[]; hasCover: boolean } {
+function docDeck(): { meta: Record<string, string>; slides: MarkdownSlide[]; blocks: MarkdownStyleBlock[]; hasCover: boolean; fallbackCover: boolean } {
   const { markdown, blocks } = extractStyleBlocks(raw.value);
-  const { meta, slides } = splitMarkdownDeck(markdown);
-  return { meta, slides, blocks, hasCover: !!meta.title };
+  const { meta, slides, fallbackCover } = buildMarkdownDeck(markdown, { filename: props.name });
+  return { meta, slides, blocks, hasCover: !!meta.title, fallbackCover };
 }
 function downloadMarkdown(name: string, text: string) {
   try {
@@ -881,8 +891,11 @@ function ensurePpt(): PptPresenter {
     },
     slideKind: (i) => (docDeck().hasCover && i === 0 ? 'cover' : 'content'),
     renderSlide: (i) => {
-      const { slides, meta, blocks, hasCover } = docDeck();
-      if (hasCover && i === 0) return renderMdContent(buildCoverHtml(meta, { filename: props.name }), blocks);
+      const { slides, meta, blocks, hasCover, fallbackCover } = docDeck();
+      if (hasCover && i === 0) {
+        const hint = fallbackCover ? t('fp.ppt.default_cover_hint', { path: demoPptDir.value || 'demo_ppt' }) : '';
+        return renderMdContent(buildCoverHtml(meta, { filename: props.name, hint }), blocks);
+      }
       const slide = slides[i - (hasCover ? 1 : 0)];
       return slide ? renderMdContent(slide.content, blocks) : '';
     },
@@ -1376,6 +1389,7 @@ onMounted(() => {
   nextTick(() => mdBodyRef.value?.addEventListener('df-edit-flowchart', onEditFlowchart));
   loadDiffH();
   void loadFeatures();
+  void loadDemoPptDir();
 });
 
 onBeforeUnmount(() => {

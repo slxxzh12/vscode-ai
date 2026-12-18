@@ -23,6 +23,7 @@ export interface MarkdownMessages {
   'ppt.export': string;
   'ppt.exporting': string;
   'ppt.export_failed': string;
+  'ppt.default_cover_hint': string;
 }
 
 export const ZH_CN: MarkdownMessages = {
@@ -48,6 +49,7 @@ export const ZH_CN: MarkdownMessages = {
   'ppt.export': '导出 PPT',
   'ppt.exporting': '导出中 {done} / {total}',
   'ppt.export_failed': '导出 PPT 失败：{msg}',
+  'ppt.default_cover_hint': '未按 PPT 模板格式编写，当前展示默认封面（astro-mars）；参考 demo_ppt/ppt 模板（如 cool-cover-astronomy-mars.md）与 demo_ppt/skill.md 编写。demo_ppt 绝对地址：{path}',
 };
 
 export const EN: MarkdownMessages = {
@@ -73,6 +75,7 @@ export const EN: MarkdownMessages = {
   'ppt.export': 'Export PPT',
   'ppt.exporting': 'Exporting {done} / {total}',
   'ppt.export_failed': 'PPT export failed: {msg}',
+  'ppt.default_cover_hint': 'This markdown does not follow the PPT template format, so the default astro-mars cover is shown; see demo_ppt/ppt templates (e.g. cool-cover-astronomy-mars.md) and demo_ppt/skill.md. demo_ppt absolute path: {path}',
 };
 
 export const DEFAULT_MESSAGES: Record<MarkdownLocale, MarkdownMessages> = {

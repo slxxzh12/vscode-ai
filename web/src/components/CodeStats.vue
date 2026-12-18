@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue';
-import { CollabS2C } from '@devflow/shared/collab';
 import { nodeFp } from '../nodeKey';
 import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
@@ -15,23 +14,23 @@ import GitStat from './GitStat.vue';
 import RealCodeStat from './RealCodeStat.vue';
 import SecretScan from './SecretScan.vue';
 import GroupManager from './GroupManager.vue';
-import GroupView from '../collaboration/GroupView.vue';
-import TokenStatsView from '../collaboration/TokenStatsView.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
-import { useCollab } from '../collaboration/useCollab';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'token' | 'docs' | 'docstats';
+type StatTab = 'code' | 'docs' | 'docstats';
 type CodeTab = 'git' | 'real' | 'scan';
-const props = defineProps<{ projectRoot?: string; tab?: StatTab; terminal?: ReturnType<typeof useTerminal> }>();
+const props = defineProps<{
+  projectRoot?: string;
+  tab?: StatTab;
+  terminal?: ReturnType<typeof useTerminal>;
+}>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
 const projectsApi = useProjects();
 
 const { prefs, load: loadPrefs } = useCodePrefs();
 const { load: loadGroups } = useCodeGroups();
-const collab = useCollab();
 
 const innerTab = ref<StatTab>(props.tab || 'docs');
 const tab = computed<StatTab>({
@@ -41,7 +40,7 @@ const tab = computed<StatTab>({
 watch(() => props.tab, (v) => { if (v) innerTab.value = v; });
 const codeTab = ref<CodeTab>('git');
 const leftTabs: StatTab[] = ['docs'];
-const rightTabs: StatTab[] = ['docstats', 'token', 'code'];
+const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
 const pickIndex = ref(-1);
@@ -75,8 +74,11 @@ const watchPending = ref(0);
 const watchLastScan = ref(0);
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 // 多流水线（多代码仓）页签：每个仓一份独立配置，同一时刻一个活动仓
-const pipelines = ref<{ id: string; name: string; solutionDir: string; codeDir: string }[]>([]);
+const pipelines = ref<{ id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string }[]>([]);
 const activePipelineId = ref('');
+const editingPipelineId = ref('');
+const editingPipelineName = ref('');
+let renameInputEl: HTMLInputElement | null = null;
 // 目标分支（默认 master）
 const baseBranch = ref('master');
 const gitProvider = ref('auto');
@@ -133,6 +135,32 @@ function initPhaseDetail(p: InitPhase): string {
   return '';
 }
 function saveDocState() { void persistDocState(); }
+function baseNameOfPath(p: string): string {
+  const s = String(p || '').trim().replace(/[\\/]+$/, '');
+  if (!s) return '';
+  const segs = s.split(/[\\/]/).filter(Boolean);
+  const last = segs[segs.length - 1] || '';
+  return /^[A-Za-z]:$/.test(last) ? '' : last;
+}
+// 未手动改名时，选完目录后把流水线名字自动改成目录最后一级名称。
+async function autoNamePipeline(dirPath?: string) {
+  const id = activePipelineId.value;
+  if (!id) return;
+  const entry = pipelines.value.find((p) => p.id === id);
+  if (!entry || entry.nameCustom) return;
+  const dir = String(dirPath ?? '').trim()
+    || String(docState.value.base.path || '').trim()
+    || String(docState.value.solution.path || '').trim()
+    || String(docState.value.code.path || '').trim();
+  const name = baseNameOfPath(dir);
+  if (!name || name === entry.name) return;
+  try {
+    const r = await updatePipeline(id, { name, nameCustom: false });
+    const saved = r?.pipeline;
+    entry.name = (saved && saved.name) || name;
+    entry.nameCustom = saved ? saved.nameCustom === true : false;
+  } catch { /* 保留旧名字 */ }
+}
 async function persistDocState() {
   try { localStorage.setItem(docKey, JSON.stringify(docState.value)); } catch { /* ignore */ }
   try {
@@ -325,7 +353,7 @@ async function onBaseChange() {
   docState.value.base.selected = true;
   await autoFillFromBase(root);
   await persistDocState();
-  void runSmartInit(root);
+  await autoNamePipeline(root);
 }
 
 async function pickDocDir(slot: DocSlot | 'base') {
@@ -339,6 +367,7 @@ async function pickDocDir(slot: DocSlot | 'base') {
     if (r.path) {
       docState.value[slot].path = slot === 'base' ? normalizeDocRoot(r.path) : r.path;
       if (slot === 'base') void onBaseChange();
+      else void autoNamePipeline(r.path);
     }
   } catch (e: any) {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
@@ -408,7 +437,7 @@ async function loadWatch() {
 async function loadPipelines(migrate = true) {
   try {
     const r = await listPipelines();
-    pipelines.value = (r.pipelines || []).map((p) => ({ id: p.id, name: p.name, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '' }));
+    pipelines.value = (r.pipelines || []).map((p) => ({ id: p.id, name: p.name, nameCustom: p.nameCustom === true, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '' }));
     activePipelineId.value = r.activeId || (pipelines.value[0]?.id || '');
     // 首次：把已有全局目录迁移进当前流水线，避免空流水线把已有配置清掉
     const act = pipelines.value.find((p) => p.id === activePipelineId.value);
@@ -427,6 +456,36 @@ async function addPipeline() {
   } catch (e: any) {
     docError.value = String(e?.message || '') === 'duplicate-dir' ? t('pipeline.duplicate_hint') : t('pipeline.config_failed');
   }
+}
+function bindRenameInput(el: any) {
+  if (!el) return;
+  renameInputEl = el as HTMLInputElement;
+  setTimeout(() => {
+    try { renameInputEl?.focus(); renameInputEl?.select(); } catch { /* ignore */ }
+  }, 0);
+}
+function startRenamePipeline(p: { id: string; name: string }) {
+  editingPipelineId.value = p.id;
+  editingPipelineName.value = p.name;
+}
+function cancelRenamePipeline() {
+  editingPipelineId.value = '';
+  editingPipelineName.value = '';
+  renameInputEl = null;
+}
+async function commitRenamePipeline(p: { id: string; name: string; nameCustom?: boolean }) {
+  if (editingPipelineId.value !== p.id) return;
+  const next = editingPipelineName.value.trim();
+  editingPipelineId.value = '';
+  editingPipelineName.value = '';
+  renameInputEl = null;
+  if (!next || next === p.name) return;
+  try {
+    const r = await updatePipeline(p.id, { name: next, nameCustom: true });
+    const saved = r?.pipeline;
+    p.name = (saved && saved.name) || next;
+    p.nameCustom = true;
+  } catch { docError.value = t('pipeline.config_failed'); }
 }
 function applyPipelineDirs(entry?: { solutionDir?: string; codeDir?: string }) {
   docState.value.solution.path = entry?.solutionDir || '';
@@ -555,7 +614,7 @@ async function applyDocDefaults() {
     docHint.value = t('codestat.docs.defaults_done_created', { created: r.created?.length || 0 }) + agentsHint(r);
     lastPromptedRoot = docState.value.base.path.trim();
     await persistDocState();
-    void runSmartInit(docState.value.base.path);
+    await autoNamePipeline(root);
   } catch (e: any) {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
   }
@@ -630,20 +689,6 @@ onMounted(async () => {
   else if (recents.value.length) dirs.value = [recents.value[0]];
   void loadPrefs();
   void loadGroups();
-  void collab.refresh().catch(() => {});
-  if (props.terminal) {
-    unsubs.push(
-      props.terminal.on(CollabS2C.COLLAB_SYNCED, () => { collab.refresh().catch(() => {}); }),
-      props.terminal.on(CollabS2C.COLLAB_INBOX, () => { collab.refresh().catch(() => {}); }),
-      props.terminal.on(CollabS2C.COLLAB_CHAT, (payload: any) => collab.handleS2C(CollabS2C.COLLAB_CHAT, payload)),
-      props.terminal.on(CollabS2C.COLLAB_CMD_PENDING, (payload: any) => collab.handleS2C(CollabS2C.COLLAB_CMD_PENDING, payload)),
-      props.terminal.on(CollabS2C.COLLAB_HEARTBEAT, () => { collab.refresh().catch(() => {}); }),
-    );
-  }
-});
-
-watch(tab, (v) => {
-  if (v === 'token') void collab.refresh().catch(() => {});
 });
 
 function persistDirs() {
@@ -769,7 +814,10 @@ function remember(p: string) {
       <div class="docwrap">
         <div class="pipeline-tabs">
           <div v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activePipelineId, hasx: pipelines.length > 1 }">
-            <button type="button" class="ptab-name" :title="p.solutionDir || ''" @click="switchPipeline(p.id)">{{ p.name }}</button>
+            <input v-if="editingPipelineId === p.id" :ref="bindRenameInput" v-model="editingPipelineName" class="ptab-edit"
+              @click.stop @keydown.enter.prevent="commitRenamePipeline(p)" @keydown.esc.prevent="cancelRenamePipeline" @blur="commitRenamePipeline(p)" />
+            <button v-else type="button" class="ptab-name" :title="$t('pipeline.tab_rename') + (p.solutionDir ? ' · ' + p.solutionDir : '')"
+              @click="switchPipeline(p.id)" @dblclick.stop="startRenamePipeline(p)">{{ p.name }}</button>
             <button v-if="pipelines.length > 1" type="button" class="ptab-x" :title="$t('pipeline.tab_remove')" @click="removePipelineById(p.id)">×</button>
           </div>
           <button type="button" class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
@@ -917,15 +965,11 @@ function remember(p: string) {
       </div>
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
-        <AutoCommitTasks compact />
+        <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
     </section>
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
-    <section v-else class="pane token-pane">
-      <div class="group-aside"><GroupView :collab="collab" left-only /></div>
-      <div class="token-main"><TokenStatsView :collab="collab" /></div>
-    </section>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
 
@@ -958,9 +1002,6 @@ function remember(p: string) {
 .code-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .pane.scroll { overflow: auto; }
-.token-pane { min-width: 0; }
-.group-aside { width: 300px; flex: none; min-height: 0; display: flex; }
-.token-main { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .form { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .dirs { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .flabel { font-size: 11px; color: var(--tx3); }
@@ -991,6 +1032,8 @@ function remember(p: string) {
 .ptab.hasx { padding-right: 20px; }
 .ptab.on { background: var(--acc, #2563eb); border-color: var(--acc, #2563eb); color: #fff; }
 .ptab-name { background: none; border: none; color: inherit; padding: 0; font-size: 12px; cursor: pointer; font-family: inherit; }
+.ptab-edit { width: 120px; max-width: 40vw; background: rgba(255, 255, 255, .9); color: var(--tx1); border: 1px solid transparent; border-radius: 3px; padding: 0 4px; font-size: 12px; font-family: inherit; outline: none; }
+.ptab:not(.on) .ptab-edit { background: var(--bg1); border-color: var(--acc, #2563eb); color: var(--tx); }
 .ptab-x { position: absolute; top: 0; right: 0; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: inherit; padding: 0; font-size: 12px; line-height: 1; cursor: pointer; opacity: .6; border-radius: 0 4px 0 4px; }
 .ptab-x:hover { opacity: 1; background: rgba(0, 0, 0, .15); }
 .ptab.on .ptab-x:hover { background: rgba(255, 255, 255, .25); }

@@ -146,7 +146,7 @@ function openSession() {
     } catch { /* 忽略，保持当前页 */ }
   })();
 }
-const hasSession = computed(() => !!(activeResult.value.sessionId || activeResult.value.ngaSessionId));
+const hasSession = computed(() => !!(activeResult.value.sessionId || activeResult.value.ngaSessionId || activeResult.value.agentSessionId));
 
 onMounted(async () => {
   await Promise.all([refreshJobs(), refreshPrompts()]);

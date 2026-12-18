@@ -12,6 +12,7 @@ type StandaloneConfig = {
   theme?: 'dark' | 'light' | 'auto';
   locale?: 'zh-CN' | 'en';
   ppt?: boolean;
+  demoPptDir?: string;
 };
 
 function readConfig(): StandaloneConfig {
@@ -47,6 +48,7 @@ function mountOne(root: HTMLElement) {
         theme: cfg.theme || 'auto',
         locale: cfg.locale || 'zh-CN',
         ppt,
+        ...(cfg.demoPptDir ? { demoPptDir: cfg.demoPptDir } : {}),
         pageStyleBlocks: true,
       }),
   }).mount(host);

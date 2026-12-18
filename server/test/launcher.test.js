@@ -43,8 +43,9 @@ test('launch.ps1 已在运行时只开浏览器并立即退出（打开文件不
   assert.ok(ps.indexOf('Void.lnk') > -1, '存在桌面快捷方式检查');
   assert.ok(ps.indexOf('Void.lnk') < early, '快捷方式版本检查出现在 open 早退之前（但仅 start/restart 执行）');
   assert.match(ps, /if \(-not \$NoShortcut -and \$action -ne 'open'\)/);
-  const apply = ps.indexOf("$pref.enabled) { Set-VoidAssoc 'apply' }");
+  const apply = ps.indexOf("try { Set-VoidAssoc 'apply' } catch { }");
   assert.ok(apply > early, '关联静默校正只在 open 早退之后（真正启动时）执行');
+  assert.ok(!ps.includes('$pref.enabled) { Set-VoidAssoc'), '启动时强制应用关联，不再受 enabled 偏好开关限制');
 });
 
 test('launch.ps1 按版本决定是否更新桌面快捷方式', () => {

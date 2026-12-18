@@ -12,13 +12,14 @@ function tmp(name) {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-umount-')), name);
 }
 
-async function start({ token = 'good', peers, reporter, onReport, pullFromHub, probe, loadProbe, saveProbe, setCwd, isHub, selfId, onMultimodal } = {}) {
+async function start({ token = 'good', checkToken, peers, reporter, onReport, pullFromHub, probe, loadProbe, saveProbe, setCwd, isHub, selfId, onMultimodal } = {}) {
   const p = peers || new UsagePeersStore({ file: tmp('usage-peers.json') });
   const r = reporter || createUsageReporter({
     file: tmp('usage-report.json'), identity: () => ({ machineId: 'm1' }),
     collect: async () => ({ sessions: 1 }), fetchFn: async () => ({ ok: true, json: async () => ({ ok: true }) }),
   });
-  const mount = createUsageMount({ peers: p, reporter: r, checkToken: (tk) => tk === token, onReport, pullFromHub, probe, loadProbe, saveProbe, setCwd, isHub, selfId, onMultimodal });
+  const check = typeof checkToken === 'function' ? checkToken : (tk) => tk === token;
+  const mount = createUsageMount({ peers: p, reporter: r, checkToken: check, onReport, pullFromHub, probe, loadProbe, saveProbe, setCwd, isHub, selfId, onMultimodal });
   const server = http.createServer((req, res) => mount(req, res, new URL(req.url, 'http://localhost')));
   await new Promise((res) => server.listen(0, '127.0.0.1', res));
   return { peers: p, reporter: r, port: server.address().port, server };
@@ -46,6 +47,22 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   assert.equal(seen.length, 1);
   assert.equal(seen[0].machineId, 'slave1');
   assert.ok(A.peers.get('slave1').receivedAt > 0);
+});
+
+test('POST /api/usage/report：支持 Bearer JWT，并用 JWT 工号覆盖上报工号', async (t) => {
+  const A = await start({ checkToken: (tk) => (tk === 'jwt' ? { employeeId: 'E900' } : null) });
+  t.after(() => A.server.close());
+  const r = await call(A.port, 'POST', '/api/usage/report', {
+    headers: { Authorization: 'Bearer jwt' },
+    body: { machineId: 'm-jwt', employeeId: 'OLD', usage: { sessions: 2, messages: 5 } },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(A.peers.get('m-jwt').employeeId, 'E900');
+  const bad = await call(A.port, 'POST', '/api/usage/report', {
+    headers: { Authorization: 'Bearer bad' },
+    body: { machineId: 'm-jwt2', usage: { sessions: 1 } },
+  });
+  assert.equal(bad.status, 403);
 });
 
 test('POST /api/usage/report：voidSessionDays 规整后随快照落库', async (t) => {

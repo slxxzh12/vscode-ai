@@ -155,6 +155,45 @@ export function splitMarkdownDeck(md, maxLevel = 1) {
   return { meta, slides };
 }
 
+function filenameStem(filename) {
+  if (typeof filename !== 'string') return '';
+  const base = filename.split(/[\\/]/).pop() || '';
+  const dot = base.lastIndexOf('.');
+  return (dot > 0 ? base.slice(0, dot) : base).trim();
+}
+
+/**
+ * 在 splitMarkdownDeck 基础上补齐默认封面：未按 PPT 格式写封面元信息（无 frontmatter title / 首章节元信息）时，
+ * 用首个一级标题（否则文件名）生成默认封面，并从首个正文页移除重复标题；fallbackCover 标记是否为默认封面。
+ * @param {string} md
+ * @param {{ maxLevel?: number, filename?: string }} [options]
+ * @returns {{ meta: Record<string,string>, slides: { title: string, content: string }[], fallbackCover: boolean }}
+ */
+export function buildMarkdownDeck(md, options) {
+  const opts = options || {};
+  const { meta, slides } = splitMarkdownDeck(md, opts.maxLevel || 1);
+  if (meta.title) return { meta, slides, fallbackCover: false };
+  const first = slides[0];
+  const firstTitle = first && typeof first.title === 'string' ? first.title.trim() : '';
+  const title = firstTitle || filenameStem(opts.filename);
+  if (!title) return { meta, slides, fallbackCover: false };
+  const outSlides = slides.slice();
+  if (firstTitle && first) {
+    const lines = first.content.replace(/\r\n?/g, '\n').split('\n');
+    const headingAt = lines.findIndex((line) => {
+      const m = /^#{1,6}\s+(.*)$/.exec(line);
+      return !!m && m[1].trim() === firstTitle;
+    });
+    if (headingAt >= 0) {
+      lines.splice(headingAt, 1);
+      const content = lines.join('\n').trim();
+      if (content) outSlides[0] = { title: firstTitle, content };
+      else outSlides.shift();
+    }
+  }
+  return { meta: { title }, slides: outSlides, fallbackCover: true };
+}
+
 /**
  * 把 frontmatter 区域替换为等长空白（保留换行），用于普通预览：既不显示原文，又不破坏源码字符偏移。
  * @param {string} text

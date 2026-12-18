@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseFrontmatter, parseCoverChapter, splitMarkdownDeck, maskFrontmatter } from '@devflow/shared/markdown-slides';
+import { parseFrontmatter, parseCoverChapter, splitMarkdownDeck, buildMarkdownDeck, maskFrontmatter } from '@devflow/shared/markdown-slides';
 import { splitMarkdownSlides } from './markdownSlides';
 
 describe('parseFrontmatter', () => {
@@ -159,6 +159,37 @@ describe('parseCoverChapter', () => {
       company: '平台研发部',
       地点: '上海',
     });
+  });
+});
+
+describe('buildMarkdownDeck', () => {
+  it('未按 PPT 格式编写时用首个一级标题生成默认封面并移除重复标题', () => {
+    const r = buildMarkdownDeck('# 普通标题\n第一段\n# 第二章\n内容', { filename: 'plain.md' });
+    expect(r.fallbackCover).toBe(true);
+    expect(r.meta.title).toBe('普通标题');
+    expect(r.slides[0]).toEqual({ title: '普通标题', content: '第一段' });
+    expect(r.slides.map((s) => s.title)).toEqual(['普通标题', '第二章']);
+  });
+
+  it('无一级标题时用文件名生成默认封面，正文页保持不变', () => {
+    const r = buildMarkdownDeck('普通段落\n# 第二章\n内容', { filename: 'dir/年度汇报.md' });
+    expect(r.fallbackCover).toBe(true);
+    expect(r.meta.title).toBe('年度汇报');
+    expect(r.slides.map((s) => s.title)).toEqual(['', '第二章']);
+  });
+
+  it('按 PPT 格式编写时不走默认封面（fallbackCover=false）', () => {
+    const r = buildMarkdownDeck('# 报告\n汇报人：张三\n# 1 正文\n内容', { filename: 'plain.md' });
+    expect(r.fallbackCover).toBe(false);
+    expect(r.meta.author).toBe('张三');
+    expect(r.slides.map((s) => s.title)).toEqual(['1 正文']);
+  });
+
+  it('只有标题没有正文的首页在生成默认封面后被移除', () => {
+    const r = buildMarkdownDeck('# 只有标题\n# 1 正文\n内容', { filename: 'plain.md' });
+    expect(r.fallbackCover).toBe(true);
+    expect(r.meta.title).toBe('只有标题');
+    expect(r.slides.map((s) => s.title)).toEqual(['1 正文']);
   });
 });
 

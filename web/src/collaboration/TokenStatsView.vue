@@ -9,6 +9,7 @@ import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
+import WorkflowPublishTasks from './WorkflowPublishTasks.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
 
@@ -16,8 +17,7 @@ echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, Canvas
 
 const props = defineProps<{ collab: CollabApi }>();
 
-interface RemoteState { enabled: boolean; expiresAt: number | null; forever?: boolean; address?: string | null; needRestart?: boolean; local?: boolean }
-interface RemoteUser { id: string; username: string; token: string; enabled: boolean; createdAt: number; updatedAt: number; lastLoginAt: number }
+interface RemoteState { enabled: boolean; expiresAt?: number; address?: string | null; host?: string; port?: number; users?: number; needRestart?: boolean; local?: boolean }
 interface StatUser { userId: string; userName: string; messages: number; chars: number; sessions: number; firstTs: number; lastTs: number }
 interface StatSession { userId: string; userName: string; projectId: string; sessionId: string; tabName: string; messages: number; chars: number; firstTs: number; lastTs: number }
 interface StatMonth { userId: string; userName: string; month: string; messages: number; chars: number }
@@ -27,8 +27,7 @@ interface Stats { totals: { messages: number; chars: number; sessions: number; u
 
 const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [] };
 const { isDark } = useTheme();
-const state = ref<RemoteState>({ enabled: false, expiresAt: null });
-const users = ref<RemoteUser[]>([]);
+const state = ref<RemoteState>({ enabled: false });
 const stats = ref<Stats>(EMPTY);
 
 // 时间筛选：最近一个月 / 半年 / 一年。本机数据（会话/消息/字符/每日/每月）按范围重算，
@@ -90,18 +89,42 @@ const err = ref('');
 const reportOpen = ref(false);
 const usageDaily = ref<Record<string, Record<string, Record<string, number> | undefined> | undefined> | null>(null);
 const statsSource = ref<'all' | 'opencode' | 'void'>('all');
+const wfTasksRef = ref<{ load?: () => Promise<void> } | null>(null);
+const wfUploading = ref(false);
+const wfUploadErr = ref('');
+const wfUploadMsg = ref('');
+const wfFileInput = ref<HTMLInputElement | null>(null);
+function pickWorkflowZip() { wfFileInput.value?.click(); }
+async function onWorkflowFileChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  wfUploading.value = true; wfUploadErr.value = ''; wfUploadMsg.value = '';
+  try {
+    const res = await fetch(`/api/collab/workflows/publish?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file,
+    });
+    let data: any = {};
+    try { data = await res.json(); } catch { data = {}; }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const n = Array.isArray(data?.task?.workflowIds) ? data.task.workflowIds.length : 0;
+    wfUploadMsg.value = t('wfpub.published', { name: file.name, n });
+    await wfTasksRef.value?.load?.();
+  } catch (e2) {
+    wfUploadErr.value = t('wfpub.failed', { msg: (e2 as Error)?.message || String(e2) });
+  } finally { wfUploading.value = false; }
+}
 
 async function load() {
   loading.value = true; err.value = '';
   try {
-    const [st, us, ss, up] = await Promise.all([
+    const [st, ss, up] = await Promise.all([
       fetch('/api/remote/state').then((x) => x.json()),
-      fetch('/api/remote/users').then((x) => x.json()),
       fetch('/api/master/stats').then((x) => x.json()),
       fetch('/api/usage/peers?fresh=1').then((x) => (x.ok ? x.json() : { peers: {} })).catch(() => ({ peers: {} })),
     ]);
-    state.value = st || { enabled: false, expiresAt: null };
-    users.value = Array.isArray(us.items) ? us.items : [];
+    state.value = st || { enabled: false };
     stats.value = ss.stats || EMPTY;
     usagePeers.value = (up && up.peers) || {};
     await loadDaily();
@@ -317,9 +340,15 @@ function drawMergeChart() {
   mergeChart.resize();
 }
 
-onMounted(async () => { await load(); window.addEventListener('resize', onResize); });
+onMounted(async () => {
+  await load();
+  window.addEventListener('resize', onResize);
+});
 function onResize() { mergeChart?.resize(); }
-onBeforeUnmount(() => { window.removeEventListener('resize', onResize); mergeChart?.dispose(); mergeChart = null; });
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize);
+  mergeChart?.dispose(); mergeChart = null;
+});
 watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
 watch(isDark, async () => { await nextTick(); drawMergeChart(); });
 watch(range, () => { void loadDaily(); });
@@ -349,8 +378,12 @@ function buildReport(): string {
       </div>
       <button class="mvbtn" :disabled="loading" @click="load">{{ loading ? $t('master.loading') : $t('master.refresh') }}</button>
       <button class="mvbtn" @click="reportOpen = true">{{ $t('report.export') }}</button>
+      <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
+      <button class="mvbtn primary wfup" :disabled="wfUploading" @click="pickWorkflowZip">{{ wfUploading ? $t('wfpub.uploading') : $t('wfpub.upload') }}</button>
     </header>
     <div v-if="err" class="mverr">{{ err }}</div>
+    <div v-if="wfUploadErr" class="mverr">{{ wfUploadErr }}</div>
+    <div v-if="wfUploadMsg" class="wfmsg">{{ wfUploadMsg }}</div>
     <div v-if="!state.enabled" class="mverr">{{ $t('master.need_master') }}</div>
 
     <section class="cards">
@@ -358,10 +391,10 @@ function buildReport(): string {
         <div class="clabel">{{ $t('master.status') }}</div>
         <div class="cvalue" :class="{ ok: state.enabled }">{{ state.enabled ? $t('master.on') : $t('master.off') }}</div>
         <div class="chint">{{ state.address || '-' }}</div>
-        <div v-if="state.enabled" class="chint">{{ state.forever ? $t('master.forever') : $t('master.enabled_until', { time: fmtTime(Number(state.expiresAt) || 0) }) }}</div>
+        <div v-if="state.enabled && state.expiresAt" class="chint">{{ $t('master.enabled_until', { time: fmtTime(Number(state.expiresAt)) }) }}</div>
         <div v-if="state.needRestart" class="mverr">{{ $t('master.need_restart') }}</div>
       </div>
-      <div class="card"><div class="clabel">{{ $t('master.total_users') }}</div><div class="cvalue">{{ users.length }}</div></div>
+      <div class="card"><div class="clabel">{{ $t('master.total_users') }}</div><div class="cvalue">{{ state.users || 0 }}</div></div>
       <div class="card"><div class="clabel">{{ $t('master.sessions') }}</div><div class="cvalue">{{ localTotals.sessions }}</div></div>
       <div class="card"><div class="clabel">{{ $t('master.messages') }}</div><div class="cvalue">{{ localTotals.messages }}</div></div>
       <div class="card"><div class="clabel">{{ $t('master.chars') }}</div><div class="cvalue">{{ localTotals.chars }}</div></div>
@@ -409,6 +442,8 @@ function buildReport(): string {
         </table>
       </div>
     </section>
+
+    <WorkflowPublishTasks ref="wfTasksRef" />
 
     <section class="box">
       <h4>{{ $t('master.member_usage_title') }}</h4>
@@ -497,7 +532,17 @@ function buildReport(): string {
 .mvbtn.small { padding: 3px 8px; font-size: 11px; }
 .mvbtn.on { background: var(--ac); border-color: var(--ac); color: var(--onac); }
 .mvbtn.danger { color: var(--err); border-color: var(--err); }
+.mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
+.mvbtn.primary:hover { color: var(--onac); filter: brightness(1.08); }
+.wfup { padding: 7px 18px; font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .mverr { color: var(--err); font-size: 12px; }
+.wfmsg { color: var(--ac2); font-size: 12px; }
+.wffile { display: none; }
+.wfst { font-size: 11px; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 6px; }
+.wfst.done { color: #4caf50; border-color: rgba(76, 175, 80, .5); }
+.wfst.failed { color: var(--err); border-color: var(--err); }
+.wfst.running { color: var(--ac2); border-color: var(--ac2); }
+.wfst.offline { color: var(--tx6); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 4px; }
 .clabel { color: var(--tx4); font-size: 12px; }

@@ -55,10 +55,12 @@ function parseJobResult(job) {
   } catch { return {}; }
 }
 
-// 任务名带上方案名（US 目录名最后一级，含编号与名称），便于在任务队列里区分不同方案。
-function codegenTaskName(id, us) {
+// 任务名带上流水线名字与方案名（US 目录名最后一级，含编号与名称），便于在任务队列里区分。
+function codegenTaskName(pipelineName, us) {
   const seg = String(us || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
-  return seg ? t('pipeline.codegen_task_name_us', { id, us: seg }) : t('pipeline.codegen_task_name', { id });
+  return seg
+    ? t('pipeline.codegen_task_name_us', { name: pipelineName, us: seg })
+    : t('pipeline.codegen_task_name', { name: pipelineName });
 }
 
 function localYmd(d = new Date()) {
@@ -72,6 +74,15 @@ export function createWorkflowPipelineMount({
   runCodegen = null, aiBin = 'opencode', opencodeDataDir = null,
 }) {
   const activeId = () => registry.read().activeId;
+  function pipelineNameOf(id) {
+    try {
+      const entry = registry.get ? registry.get(id) : null;
+      if (entry && entry.name) return entry.name;
+      const data = registry.read();
+      const found = (data && data.pipelines || []).find((p) => p.id === id);
+      return (found && found.name) || String(id || '');
+    } catch { return String(id || ''); }
+  }
   const config = {
     read: () => registry.configStore(activeId()).read(),
     write: (c) => registry.configStore(activeId()).write(c),
@@ -268,11 +279,12 @@ export function createWorkflowPipelineMount({
   function ensureCodegenTask(id, c) {
     const store = scheduler.store;
     const tid = checkTaskId(id);
+    const pipelineName = pipelineNameOf(id);
     const input = {
-      name: codegenTaskName(id, c.us),
+      name: codegenTaskName(pipelineName, c.us),
       enabled: true, once: true, type: 'codegen',
       codegen: {
-        id, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
+        id, pipelineName, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
         base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
         provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
@@ -586,7 +598,7 @@ export function createWorkflowPipelineMount({
         const body = await readBody(req);
         const id = String(body?.id || '');
         if (body?.solutionDir !== undefined && registry.findByDir(body.solutionDir, id)) return sendJson(res, 409, { error: 'duplicate-dir' });
-        const entry = registry.update(id, { name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        const entry = registry.update(id, { name: body?.name, nameCustom: body?.nameCustom, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
         if (!entry) return sendJson(res, 404, { error: 'not-found' });
         return sendJson(res, 200, { ok: true, pipeline: entry, ...registry.read() });
       }

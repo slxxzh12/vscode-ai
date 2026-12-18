@@ -171,7 +171,7 @@ function injectTree(html, panel) {
   return i >= 0 ? `${html.slice(0, i)}${panel}${html.slice(i)}` : `${html}${panel}`;
 }
 
-export function serveStatic({ root, req, res, urlPath = '/', extraHeaders = [], onEvent = () => {}, logger = null, tag = '', spaFallback = false, showTree = false, treeBase = '', sitePrefix = '', publicBase = '' }) {
+export function serveStatic({ root, req, res, urlPath = '/', extraHeaders = [], onEvent = () => {}, logger = null, tag = '', spaFallback = false, showTree = false, treeBase = '', sitePrefix = '', publicBase = '', demoPptDir = '' }) {
   const start = Date.now();
   const done = (status) => onEvent({ method: req.method, url: req.url, status, durationMs: Date.now() - start, kind: 'static' });
   try {
@@ -287,7 +287,7 @@ export function serveStatic({ root, req, res, urlPath = '/', extraHeaders = [], 
     }
     // Markdown 直接渲染成与「文件预览」一致的 HTML 页面，而不是返回源码
     if (isMarkdownFile(realFile)) {
-      const html = renderMarkdownDocument(fs.readFileSync(realFile, 'utf8'), path.basename(realFile), getTreePanel());
+      const html = renderMarkdownDocument(fs.readFileSync(realFile, 'utf8'), path.basename(realFile), getTreePanel(), { demoPptDir });
       const headers = mergeHeaders({
         'content-type': 'text/html; charset=utf-8',
         'content-length': String(Buffer.byteLength(html)),

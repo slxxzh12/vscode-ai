@@ -6,7 +6,7 @@ import { copyText } from '../clipboard';
 import { useAuth, type AuthToken, type AuthUser } from './useAuth';
 import { useAuthUsers } from './useAuthUsers';
 
-defineProps<{ embedded?: boolean }>();
+const props = defineProps<{ embedded?: boolean; inviteBase?: string }>();
 
 const api = useAuth();
 const { users, loading, migratedNotice, load } = useAuthUsers();
@@ -29,6 +29,12 @@ const tokenOpen = ref(false);
 const tokenTitle = ref('');
 const tokenValue = ref('');
 const tokenCopied = ref(false);
+const inviteCopied = ref(false);
+const inviteLinkValue = computed(() => {
+  const base = String(props.inviteBase || '').replace(/\/+$/, '');
+  if (!base || !tokenValue.value) return '';
+  return `${base}/?access=${encodeURIComponent(tokenValue.value)}`;
+});
 
 function ymd(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -106,6 +112,7 @@ function showToken(title: string, jwt: string) {
   tokenTitle.value = title;
   tokenValue.value = jwt;
   tokenCopied.value = false;
+  inviteCopied.value = false;
   tokenOpen.value = true;
 }
 async function copyCurrentToken() {
@@ -113,6 +120,12 @@ async function copyCurrentToken() {
   await copyText(tokenValue.value);
   tokenCopied.value = true;
   ElMessage.success(t('auth.token.copied'));
+}
+async function copyInviteLink() {
+  if (!inviteLinkValue.value) return;
+  await copyText(inviteLinkValue.value);
+  inviteCopied.value = true;
+  ElMessage.success(t('auth.invite_link.copied'));
 }
 
 async function submitForm() {
@@ -196,7 +209,7 @@ async function reissue(row: AuthUser) {
   }
 }
 
-async function viewToken(row: AuthUser) {
+async function viewToken(row: AuthUser, title = '') {
   try {
     const res = await api.tokens(row.id);
     const active = (res.tokens || []).find((x: AuthToken) => !x.revoked);
@@ -204,10 +217,13 @@ async function viewToken(row: AuthUser) {
       ElMessage.warning(t('auth.no_token'));
       return;
     }
-    showToken(`${row.employeeId} · ${t('auth.token.title')}`, active.jwt);
+    showToken(title || `${row.employeeId} · ${t('auth.token.title')}`, active.jwt);
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
+}
+async function viewInvite(row: AuthUser) {
+  return viewToken(row, `${row.employeeId} · ${t('auth.invite_link.title')}`);
 }
 
 async function remove(row: AuthUser) {
@@ -233,6 +249,37 @@ async function rotateSecret() {
     await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
+  }
+}
+
+const secretOpen = ref(false);
+const secretInput = ref('');
+const secretBusy = ref(false);
+
+function openSetSecret() {
+  secretInput.value = '';
+  secretOpen.value = true;
+}
+
+async function submitSecret() {
+  const value = secretInput.value.trim();
+  if (value && value.length < 24) {
+    ElMessage.warning(t('auth.secret_too_short'));
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(t('auth.secret_confirm_msg'), t('auth.set_secret_title'), { type: 'warning' });
+  } catch { return; }
+  secretBusy.value = true;
+  try {
+    const res = await api.setSecret(value, true);
+    ElMessage.success(t('auth.secret_saved', { n: (res.reissued || []).length }));
+    secretOpen.value = false;
+    await reload();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  } finally {
+    secretBusy.value = false;
   }
 }
 </script>
@@ -262,6 +309,9 @@ async function rotateSecret() {
         <el-button size="small" :loading="loading" data-action="refresh-auth-users" @click="reload">{{ $t('auth.refresh') }}</el-button>
         <el-button size="small" type="primary" data-action="add-auth-user" @click="openAdd">
           {{ $t('auth.add') }}
+        </el-button>
+        <el-button size="small" data-action="set-secret" @click="openSetSecret">
+          {{ $t('auth.set_secret') }}
         </el-button>
         <el-button size="small" type="danger" data-action="rotate-secret" @click="rotateSecret">
           {{ $t('auth.rotate_secret') }}
@@ -324,6 +374,9 @@ async function rotateSecret() {
               <el-button link size="small" type="primary" data-action="copy-auth-token" @click="viewToken(row)">
                 {{ $t('auth.action.copy_token') }}
               </el-button>
+              <el-button v-if="inviteBase" link size="small" type="primary" data-action="copy-auth-invite" @click="viewInvite(row)">
+                {{ $t('auth.action.copy_invite') }}
+              </el-button>
               <el-button link size="small" type="danger" data-action="delete-auth-user" @click="remove(row)">
                 {{ $t('auth.action.delete') }}
               </el-button>
@@ -381,12 +434,40 @@ async function rotateSecret() {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="secretOpen" :title="$t('auth.set_secret_title')" width="520px" class="authdialog">
+      <div class="token-hint">{{ $t('auth.secret_hint') }}</div>
+      <el-form label-position="top">
+        <el-form-item :label="$t('auth.secret_input_label')">
+          <el-input
+            v-model="secretInput"
+            type="password"
+            show-password
+            :placeholder="$t('auth.secret_placeholder')"
+            data-field="jwt-secret-input"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="secretOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button size="small" type="primary" :loading="secretBusy" data-action="submit-jwt-secret" @click="submitSecret">
+          {{ $t('common.ok') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="tokenOpen" :title="tokenTitle" width="560px" class="authdialog">
       <div class="token-hint">{{ $t('auth.token.hint') }}</div>
       <el-input v-model="tokenValue" type="textarea" :rows="3" readonly class="tokenbox" data-field="token-value" />
+      <template v-if="inviteLinkValue">
+        <div class="token-hint invite-hint">{{ $t('auth.invite_link.hint') }}</div>
+        <el-input v-model="inviteLinkValue" type="textarea" :rows="2" readonly class="tokenbox" data-field="invite-link-value" />
+      </template>
       <template #footer>
         <el-button size="small" type="primary" data-action="copy-token-value" @click="copyCurrentToken">
           {{ tokenCopied ? $t('auth.token.copied') : $t('auth.token.copy') }}
+        </el-button>
+        <el-button v-if="inviteLinkValue" size="small" type="primary" data-action="copy-invite-link" @click="copyInviteLink">
+          {{ inviteCopied ? $t('auth.invite_link.copied') : $t('auth.invite_link.copy') }}
         </el-button>
         <el-button size="small" @click="tokenOpen = false">{{ $t('auth.token.close') }}</el-button>
       </template>
@@ -409,6 +490,7 @@ async function rotateSecret() {
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pager { flex: none; display: flex; justify-content: flex-end; }
 .token-hint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; line-height: 1.6; }
+.invite-hint { margin-top: 12px; }
 .tokenbox :deep(textarea) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .authdialog { max-width: 92vw; }
 </style>

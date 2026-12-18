@@ -13,7 +13,7 @@ async function api(method: string, path: string, body?: unknown) {
 
 export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
 
-export interface PipelineEntry { id: string; name: string; solutionDir: string; codeDir: string; config: PipelineConfig }
+export interface PipelineEntry { id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; config: PipelineConfig }
 export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }
 
 // 多流水线（多代码仓）：列表 / 新建 / 更新 / 删除 / 切换活动仓
@@ -23,7 +23,7 @@ export function listPipelines(): Promise<PipelineList> {
 export function createPipeline(input: { name?: string; solutionDir?: string; codeDir?: string } = {}): Promise<any> {
   return api('POST', '/api/pipeline/pipelines', input);
 }
-export function updatePipeline(id: string, patch: { name?: string; solutionDir?: string; codeDir?: string }): Promise<any> {
+export function updatePipeline(id: string, patch: { name?: string; nameCustom?: boolean; solutionDir?: string; codeDir?: string }): Promise<any> {
   return api('POST', '/api/pipeline/pipelines/update', { id, ...patch });
 }
 export function removePipeline(id: string): Promise<any> {
@@ -57,8 +57,9 @@ export interface PipelineState {
   revs: Record<string, string>;
 }
 
-export function loadPipelineState(): Promise<PipelineState> {
-  return api('GET', '/api/pipeline/state');
+export function loadPipelineState(id?: string): Promise<PipelineState> {
+  const qs = id ? `?id=${encodeURIComponent(id)}` : '';
+  return api('GET', `/api/pipeline/state${qs}`);
 }
 
 export interface CodeRepoFetchResult {

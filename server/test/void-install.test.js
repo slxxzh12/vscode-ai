@@ -5,58 +5,84 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureVoidWrapper, mergePath, installVoid } from '../void-install.js';
 
-test('ensureVoidWrapper 写入 Windows void.cmd，包含 runtime 与 cli 路径', () => {
-  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-'));
-  const r = ensureVoidWrapper({ appDir, platform: 'win32' });
-  assert.equal(r.file, path.join(appDir, 'bin', 'void.cmd'));
+test('ensureVoidWrapper writes Windows void.cmd into share dir with absolute app paths', () => {
+  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-app-'));
+  const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
+  const r = ensureVoidWrapper({ appDir, platform: 'win32', shareDir });
+  assert.equal(r.binDir, path.join(shareDir, 'bin'));
+  assert.equal(r.file, path.join(shareDir, 'bin', 'void.cmd'));
   const text = fs.readFileSync(r.file, 'utf8');
-  assert.match(text, /runtime\\node\.exe/);
-  assert.match(text, /server\\cli\\void\.js/);
-  assert.match(text, /%~dp0/);
+  assert.ok(text.includes(path.join(appDir, 'runtime', 'node.exe')));
+  assert.ok(text.includes(path.join(appDir, 'server', 'cli', 'void.js')));
+  assert.ok(!text.includes('%~dp0'));
 });
 
-test('ensureVoidWrapper 写入 POSIX void 脚本并可执行', () => {
-  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-'));
-  const r = ensureVoidWrapper({ appDir, platform: 'linux' });
-  assert.equal(r.file, path.join(appDir, 'bin', 'void'));
+test('ensureVoidWrapper rewrites target when app dir changes while share path stays stable', () => {
+  const appA = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-a-'));
+  const appB = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-b-'));
+  const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
+  const first = ensureVoidWrapper({ appDir: appA, platform: 'win32', shareDir });
+  assert.ok(fs.readFileSync(first.file, 'utf8').includes(appA));
+  const second = ensureVoidWrapper({ appDir: appB, platform: 'win32', shareDir });
+  assert.equal(second.file, first.file);
+  const text = fs.readFileSync(second.file, 'utf8');
+  assert.ok(text.includes(appB));
+  assert.ok(!text.includes(appA));
+});
+
+test('ensureVoidWrapper writes POSIX void script into share dir and makes it executable', () => {
+  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-app-'));
+  const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
+  const r = ensureVoidWrapper({ appDir, platform: 'linux', shareDir });
+  assert.equal(r.file, path.join(shareDir, 'bin', 'void'));
   const text = fs.readFileSync(r.file, 'utf8');
-  assert.match(text, /server\/cli\/void\.js/);
+  assert.ok(text.includes(appDir.replace(/\\/g, '/')));
+  assert.ok(text.includes('server/cli/void.js'));
   if (process.platform !== 'win32') assert.ok((fs.statSync(r.file).mode & 0o111) !== 0);
 });
 
-test('mergePath 追加并去重（Windows 分号、大小写/尾斜杠不敏感）', () => {
+test('mergePath prepends share bin without duplicates (Windows case/slash insensitive)', () => {
   const a = mergePath('C:\\Windows;C:\\Tools', 'D:\\App\\bin', 'win32');
   assert.equal(a.added, true);
-  assert.equal(a.path, 'C:\\Windows;C:\\Tools;D:\\App\\bin');
+  assert.equal(a.path, 'D:\\App\\bin;C:\\Windows;C:\\Tools');
   const b = mergePath('C:\\Windows;d:\\app\\BIN\\', 'D:\\App\\bin', 'win32');
   assert.equal(b.added, false);
 });
 
-test('installVoid 注入读写函数：首次追加，第二次不重复写', () => {
-  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-'));
+test('installVoid writes share wrapper and registers PATH once, rewriting target on next install', () => {
+  const appA = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-a-'));
+  const appB = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-b-'));
+  const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
   let current = 'C:\\Windows';
   let writes = 0;
   const readPath = () => current;
   const writePath = (next) => { current = next; writes += 1; };
-  const first = installVoid({ appDir, platform: 'win32', readPath, writePath });
+  const first = installVoid({ appDir: appA, platform: 'win32', shareDir, readPath, writePath });
   assert.equal(first.added, true);
   assert.equal(writes, 1);
-  assert.ok(current.includes(first.binDir));
+  assert.ok(current.startsWith(first.binDir + ';'));
   assert.ok(fs.existsSync(first.file));
-  const second = installVoid({ appDir, platform: 'win32', readPath, writePath });
+  const second = installVoid({ appDir: appB, platform: 'win32', shareDir, readPath, writePath });
   assert.equal(second.added, false);
   assert.equal(writes, 1);
+  assert.equal(second.file, first.file);
+  const text = fs.readFileSync(second.file, 'utf8');
+  assert.ok(text.includes(appB));
+  assert.ok(!text.includes(appA));
 });
 
-test('installVoid 非 Windows 返回 unsupported 且不改 PATH', () => {
+test('installVoid returns unsupported on non-Windows and does not touch PATH', () => {
   const appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-'));
+  const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-void-share-'));
   let writes = 0;
   const r = installVoid({
     appDir,
     platform: 'linux',
+    shareDir,
     readPath: () => '/usr/bin',
     writePath: () => { writes += 1; },
   });
   assert.equal(r.unsupported, true);
   assert.equal(writes, 0);
+  assert.ok(fs.existsSync(r.file));
 });

@@ -103,6 +103,25 @@ test('store：recordUse 累加 uses/lastRunAt；轮换 secret 后旧 token 失�
   assert.equal(auth.getUser(user.id).name, null);
 });
 
+test('store：手工设置签名密钥（至少 24 位），留空自动生成 24 位以上随机密钥', () => {
+  const dir = tmpDir();
+  const auth = createAuth({ dir, logger: { warn() {} } });
+  const { token } = withToken(auth, 'E1001', { expiresAt: Date.now() + 86400000 });
+  assert.throws(() => auth.setSecret('short'), (e) => e.code === 'bad-request');
+  const manual = 'my-custom-jwt-signing-secret-0123456789';
+  const r = auth.setSecret(manual, { reissue: true });
+  assert.equal(r.generated, false);
+  assert.equal(auth.getSecret(), manual);
+  assert.equal(auth.verify(token.jwt), null);
+  assert.equal(r.reissued.length, 1);
+  assert.ok(auth.verify(r.reissued[0].jwt));
+  const reloaded = createAuth({ dir, logger: { warn() {} } });
+  assert.equal(reloaded.getSecret(), manual);
+  const auto = reloaded.setSecret('', { reissue: false });
+  assert.equal(auto.generated, true);
+  assert.match(reloaded.getSecret(), /^[0-9a-f]{48}$/);
+});
+
 test('store：reissueToken 默认撤销旧 token 并返回新 token', () => {
   const auth = mkAuth();
   const { user, token } = withToken(auth, 'E1001');
@@ -326,6 +345,12 @@ test('mount：CRUD/重发/查看 token/轮换，契约与错误码', async () =>
   assert.equal(rot.body.reissued.length, 1);
   assert.equal(auth.verify(reissued.body.token.jwt), null);
   assert.ok(auth.verify(rot.body.reissued[0].jwt));
+
+  const setSec = await callMount(mount, { method: 'POST', path: '/api/auth/secret', body: { secret: 'm'.repeat(24), reissue: false } });
+  assert.equal(setSec.status, 200);
+  assert.equal(setSec.body.generated, false);
+  const shortSec = await callMount(mount, { method: 'POST', path: '/api/auth/secret', body: { secret: 'short' } });
+  assert.equal(shortSec.status, 400);
 
   const missing = await callMount(mount, { path: '/api/auth/users/nope/token' });
   assert.equal(missing.status, 404);

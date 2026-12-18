@@ -45,7 +45,11 @@ import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
 import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgent, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
-import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen } from './scheduler/schedulerIntent';
+import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen } from './scheduler/schedulerIntent';
+import { CollabS2C } from '@devflow/shared/collab';
+import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
+interface AutoRunJob { workflowId?: string; schedulerTaskId?: string; jobId?: string }
+interface AutoRunNotice { taskId?: string; name?: string; workflows?: { id: string; label?: string }[]; jobs?: AutoRunJob[] }
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
 
@@ -303,7 +307,7 @@ const NEW_WINDOW = (() => {
 })();
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
-type StatTab = 'code' | 'token' | 'docs' | 'docstats';
+type StatTab = 'code' | 'docs' | 'docstats';
 const statTab = ref<StatTab>('docs');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
@@ -352,7 +356,7 @@ function applyHash() {
   }
   if (r === 'proxy') {
     rail.value = 'proxy';
-    if (sub === 'nginx' || sub === 'static' || sub === 'llm') requestProxyTab(sub);
+    if (sub === 'nginx' || sub === 'static' || sub === 'llm' || sub === 'master' || sub === 'auth') requestProxyTab(sub);
     return;
   }
   // 兼容旧活动栏深链：#ai → 代理页的 AI 子页签
@@ -361,17 +365,26 @@ function applyHash() {
     requestProxyTab('ai');
     return;
   }
-  // 兼容旧协作深链：#contacts/group → #stat/group，#contacts/master → #stat/token
+  // 兼容旧协作深链：#contacts/group、#contacts/master → 代理页的 Agent集群 页签
   if (r === 'contacts') {
-    rail.value = 'stat';
-    statTab.value = 'token';
+    rail.value = 'proxy';
+    requestProxyTab('master');
+    return;
+  }
+  if (r === 'jobs') {
+    rail.value = 'scheduler';
     return;
   }
   if (!r || (!RAILS.includes(r) && !historyAlias)) return;
+  if (r === 'stat' && (sub === 'token' || sub === 'group' || sub === 'master')) {
+    rail.value = 'proxy';
+    requestProxyTab('master');
+    return;
+  }
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
-  // 代码统计内部子页（git/real/usage）统一落到顶层「代码统计」；群组/Token 是平级页签
-  if (r === 'stat') statTab.value = sub === 'group' ? 'token' : (sub === 'token' || sub === 'docs' || sub === 'docstats' ? sub : 'docs');
+  // 代码统计内部子页统一落到顶层「代码统计」
+  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' ? sub : 'docs');
 }
 function currentHash() {
   if (messageSearchOpen.value) return MSGSEARCH_HASH;
@@ -399,6 +412,24 @@ function pushToolHash(id: string) {
 }
 watch([rail, historyTab, statTab, () => center.activeId.value, messageSearchOpen], syncHash);
 watch(pendingSchedulerOpen, (v) => { if (v) rail.value = 'scheduler'; });
+const workflowAutoRunNotices = ref<AutoRunNotice[]>([]);
+const workflowAutoRunNotice = computed(() => workflowAutoRunNotices.value[0] || null);
+function onWorkflowAutoRun(payload: any) {
+  if (!payload || !Array.isArray(payload.jobs) || !payload.jobs.length) return;
+  workflowAutoRunNotices.value.push({
+    taskId: String(payload.taskId || ''),
+    name: String(payload.name || ''),
+    workflows: Array.isArray(payload.workflows) ? payload.workflows : [],
+    jobs: payload.jobs,
+  });
+}
+function openWorkflowAutoRunJob(job: AutoRunJob) {
+  requestSchedulerOpen({ taskId: job.schedulerTaskId || '', jobId: job.jobId || '', selectOnly: true });
+  workflowAutoRunNotices.value.shift();
+}
+function closeWorkflowAutoRun() {
+  workflowAutoRunNotices.value.shift();
+}
 const msgHistory = useMessageHistory();
 
 // —— 窗口状态：上次页签/激活页签/左侧栏位/消息筛选 ——
@@ -427,6 +458,7 @@ let bootTabOrder: string[] = [];        // 存档的页签顺序，等会话/文
 let sessionListLoaded = false;
 let tabOrderApplied = false;
 let unsubSessionList: (() => void) | null = null;
+let unsubWorkflowAutoRun: (() => void) | null = null;
 function maybeApplyTabOrder() {
   if (tabOrderApplied || !windowRestored || !sessionListLoaded) return;
   tabOrderApplied = true;
@@ -664,7 +696,8 @@ function fillComposer(text: string, sessionId?: string) {
   window.dispatchEvent(new CustomEvent('df-fill-composer', { detail: { text, sessionId } }));
 }
 // 点历史消息：消息所属会话未打开时先问是否恢复，恢复/切换后再把文字填进该会话输入框。
-// 用户拒绝恢复则维持旧行为（填当前活动会话）；没有活动会话时什么都不做。
+// 同一会话拒绝恢复后记住选择，后续点击不再反复确认；无论是否恢复，都把消息文字回填输入框。
+const declinedRestoreSessions = new Set<string>();
 function onOpenMessage(text: string, sessionId?: string, tabName?: string) {
   rail.value = 'explorer';
   if (!sessionId) { fillComposer(text); return; }
@@ -674,13 +707,22 @@ function onOpenMessage(text: string, sessionId?: string, tabName?: string) {
     void nextTick(() => fillComposer(text, sessionId));
     return;
   }
+  if (activeSessionId.value === sessionId) {
+    fillComposer(text, sessionId);
+    return;
+  }
+  if (declinedRestoreSessions.has(sessionId)) {
+    fillComposer(text);
+    return;
+  }
   const name = tabName || sessionId;
   if (!window.confirm(t('hist.msg.restore_confirm', { name }))) {
-    if (terminal.state.activeSessionId) fillComposer(text);
+    declinedRestoreSessions.add(sessionId);
+    fillComposer(text);
     return;
   }
   void openHistorySession(sessionId, tabName).then((opened) => {
-    if (!opened) return;                                  // 恢复失败已提示
+    if (!opened) { fillComposer(text); return; }          // 恢复失败已提示，仍回填当前输入框
     void nextTick(() => fillComposer(text, sessionId));
   });
 }
@@ -1195,6 +1237,7 @@ onMounted(async () => {
     sessionListLoaded = true;
     maybeApplyTabOrder();
   });
+  unsubWorkflowAutoRun = terminal.on(CollabS2C.COLLAB_WORKFLOW_AUTORUN, onWorkflowAutoRun);
   terminal.connect();
   void processSessionParam();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
@@ -1213,6 +1256,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', persistWindowState);
   unsubSessionList?.();
   unsubSessionList = null;
+  unsubWorkflowAutoRun?.();
+  unsubWorkflowAutoRun = null;
 });
 </script>
 
@@ -1358,6 +1403,7 @@ onBeforeUnmount(() => {
     <UpgradeDialog :open="showUpgrade" :current="appVersion" :latest="upgradeInfo?.latest || ''" :download-url="upgradeInfo?.downloadUrl || ''" @go="upgradeGo" @close="upgradeClose" @skip="upgradeSkip" />
     <SkillsInstallDialog :open="showSkillsInstall" :targets="skillsDialogTargets" :installing="skillsInstalling" @install="installSkillsNow" @close="showSkillsInstall = false" />
     <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" :need-api-key="opencodeNeedApiKey" @install="installOpencodeNow" @open-llm="openLlmFromOpencode" @close="closeOpencodeInstall" />
+    <WorkflowAutoRunDialog v-if="workflowAutoRunNotice" :notice="workflowAutoRunNotice" @open="openWorkflowAutoRunJob" @close="closeWorkflowAutoRun" />
   </div>
   </ElConfigProvider>
 </template>

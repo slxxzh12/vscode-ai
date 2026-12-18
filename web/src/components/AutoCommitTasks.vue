@@ -11,7 +11,13 @@ import { t } from '../i18n';
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
-const props = defineProps<{ compact?: boolean; since?: string; until?: string }>();
+const props = defineProps<{
+  compact?: boolean;
+  since?: string;
+  until?: string;
+  pipelines?: { id: string; name: string }[];
+  pipelineId?: string;
+}>();
 
 function dayTime(value: string | undefined, end: boolean): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
@@ -23,19 +29,32 @@ const rangeFrom = computed(() => dayTime(props.since, false));
 const rangeTo = computed(() => dayTime(props.until, true));
 
 const state = ref<PipelineState | null>(null);
+const states = ref<{ pipelineId: string; pipelineName: string; stateObj: PipelineState }[]>([]);
+const pipelineFilter = ref(String(props.pipelineId || ''));
 const loading = ref(false);
 const error = ref('');
 let timer: ReturnType<typeof setInterval> | null = null;
 
+watch(() => props.pipelineId, (id) => {
+  pipelineFilter.value = String(id || '');
+});
+watch(() => props.pipelines, () => { void load(); }, { deep: true });
+
 const tasks = computed(() => {
-  const items = state.value?.items || {};
   const from = rangeFrom.value;
   const to = rangeTo.value;
-  return Object.entries(items)
-    .filter(([, it]) => !!it.commit)
-    .map(([us, it]) => {
+  const rows: {
+    us: string; commit: string; branch: string; author: string; at: number; atText: string;
+    jobId: string; pipelineId: string; pipelineName: string;
+  }[] = [];
+  const src = states.value.length
+    ? states.value
+    : (state.value ? [{ pipelineId: String(props.pipelineId || ''), pipelineName: String(props.pipelines?.find((p) => p.id === props.pipelineId)?.name || ''), stateObj: state.value }] : []);
+  for (const entry of src) {
+    for (const [us, it] of Object.entries(entry.stateObj.items || {})) {
+      if (!it.commit) continue;
       const at = Number(it.lastRunAt) || 0;
-      return {
+      rows.push({
         us,
         commit: String(it.commit || ''),
         branch: String(it.branch || ''),
@@ -43,8 +62,13 @@ const tasks = computed(() => {
         at,
         atText: at ? new Date(at).toLocaleString() : '',
         jobId: String(it.lastJobId || ''),
-      };
-    })
+        pipelineId: entry.pipelineId,
+        pipelineName: entry.pipelineName,
+      });
+    }
+  }
+  return rows
+    .filter((it) => !pipelineFilter.value || it.pipelineId === pipelineFilter.value)
     .filter((it) => (from == null || it.at >= from) && (to == null || it.at <= to))
     .sort((a, b) => b.at - a.at);
 });
@@ -117,7 +141,19 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    state.value = await loadPipelineState();
+    const list = (props.pipelines || []).filter((p) => p && p.id);
+    if (list.length) {
+      const results = await Promise.all(list.map(async (p) => ({
+        pipelineId: p.id,
+        pipelineName: String(p.name || p.id),
+        stateObj: await loadPipelineState(p.id),
+      })));
+      states.value = results;
+      state.value = null;
+    } else {
+      states.value = [];
+      state.value = await loadPipelineState(props.pipelineId);
+    }
   } catch (e: any) {
     error.value = String(e?.message || e);
   } finally {
@@ -156,6 +192,24 @@ onBeforeUnmount(() => {
       <button class="act-refresh" :disabled="loading" @click="load">{{ $t('sched.refresh') }}</button>
     </div>
     <div class="act-hint">{{ $t('codestat.docs.auto_tasks_hint') }}</div>
+    <div v-if="(props.pipelines || []).length" class="act-filters">
+      <button
+        v-if="(props.pipelines || []).length > 1"
+        type="button"
+        class="act-ftag"
+        :class="{ on: !pipelineFilter }"
+        @click="pipelineFilter = ''"
+      >{{ $t('codestat.docs.auto_tasks_filter_all') }}</button>
+      <button
+        v-for="p in props.pipelines"
+        :key="p.id"
+        type="button"
+        class="act-ftag"
+        :class="{ on: pipelineFilter === p.id }"
+        :title="p.name || p.id"
+        @click="pipelineFilter = pipelineFilter === p.id ? '' : p.id"
+      >{{ p.name || p.id }}</button>
+    </div>
     <div v-if="error" class="act-err">{{ error }}</div>
     <div v-else-if="!tasks.length" class="act-empty">{{ $t('codestat.docs.auto_tasks_empty') }}</div>
     <template v-else>
@@ -188,8 +242,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="act-list" data-testid="auto-task-list">
-        <button v-for="it in tasks" :key="it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
-          <span class="at-us" :title="it.us">{{ it.us }}</span>
+        <button v-for="it in tasks" :key="it.pipelineId + ':' + it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
+          <span class="at-main">
+            <span class="at-us" :title="it.us">{{ it.us }}</span>
+            <span v-if="it.pipelineName" class="at-pipe" :title="$t('codestat.docs.auto_tasks_pipeline') + ': ' + it.pipelineName">{{ it.pipelineName }}</span>
+          </span>
           <span class="at-commit" :title="it.commit">{{ it.commit.slice(0, 8) }}</span>
           <span class="at-branch" :title="it.branch">{{ it.branch }}</span>
           <span class="at-time">{{ it.atText }}</span>
@@ -208,6 +265,10 @@ onBeforeUnmount(() => {
 .act-refresh { margin-left: auto; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .act-refresh:disabled { opacity: .5; cursor: default; }
 .act-hint { color: var(--tx4); font-size: 12px; }
+.act-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.act-ftag { border: 1px solid var(--bd); background: var(--bg2); color: var(--tx3); border-radius: 999px; padding: 2px 9px; font-size: 11px; cursor: pointer; font-family: inherit; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-ftag:hover { border-color: var(--ac2); color: var(--tx1); }
+.act-ftag.on { background: color-mix(in srgb, var(--ac) 18%, transparent); border-color: var(--ac2); color: var(--ac2); }
 .act-err { color: var(--err); font-size: 12px; }
 .act-empty { color: var(--tx4); font-size: 13px; padding: 12px 0; }
 .act-stats { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--bd2); }
@@ -226,7 +287,9 @@ onBeforeUnmount(() => {
 .act-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); color: var(--tx2); font-size: 13px; cursor: pointer; }
 .act-item:hover:not(:disabled) { border-color: var(--ac2); background: var(--bg4); }
 .act-item:disabled { opacity: .6; cursor: default; }
-.at-us { color: var(--tx1); font-weight: 600; min-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.at-us { color: var(--tx1); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-pipe { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--bd); border-radius: 999px; padding: 0 6px; font-size: 10px; line-height: 16px; color: var(--ac2); background: var(--bg4); }
 .at-commit { font-family: ui-monospace, Consolas, monospace; color: var(--ac2); }
 .at-branch { color: var(--tx3); min-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-time { color: var(--tx4); }
@@ -243,7 +306,7 @@ onBeforeUnmount(() => {
   gap: 4px 10px;
   min-width: 0;
 }
-.act.compact .at-us { grid-area: us; min-width: 0; }
+.act.compact .at-main { grid-area: us; min-width: 0; }
 .act.compact .at-commit { grid-area: commit; justify-self: end; }
 .act.compact .at-branch { grid-area: branch; min-width: 0; }
 .act.compact .at-time { grid-area: time; justify-self: end; }

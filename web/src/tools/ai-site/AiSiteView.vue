@@ -5,7 +5,7 @@ import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
 import AiRunView from '../../ai-run/AiRunView.vue';
-import AuthUsersView from '../../auth/AuthUsersView.vue';
+import AuthSettingsHint from '../../auth/AuthSettingsHint.vue';
 import { useAiSite, type AiSiteConfig, type AiSitePlugin } from './useAiSite';
 
 const api = useAiSite();
@@ -214,7 +214,7 @@ function closeTab(name: string | number) {
     </el-card>
 
     <el-card shadow="never" class="aicard users authcard" data-section="auth-users">
-      <AuthUsersView embedded />
+      <AuthSettingsHint />
     </el-card>
 
     <el-card shadow="never" class="aicard plugins">

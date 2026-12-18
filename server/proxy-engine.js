@@ -117,7 +117,7 @@ export function forwardHeaders(rule, req) {
   return out;
 }
 
-export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = null }) {
+export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = null, defaultPptRoot = '' }) {
   const target = rule.target;
   const isHttps = target.protocol === 'https';
   const mod = isHttps ? https : http;
@@ -188,6 +188,7 @@ export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = n
       sitePrefix: rule.sitePrefix || '',
       publicBase,
       treeBase: publicBase,
+      demoPptDir: defaultPptRoot,
       extraHeaders: rule.responseHeaders, logger, tag,
       onEvent: (e) => { if (cap) cap.finish({ status: e.status, durationMs: e.durationMs }); emit(e); },
     });
@@ -444,18 +445,18 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     const hit = findStaticRule(pathname);
     if (hit && hit.prefix) {
       const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
-      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     const builtinPrefix = builtinPptPrefix(pathname);
     if (builtinPrefix) {
       const rule = builtinPptRule(builtinPrefix);
-      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     if (hit) {
       const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: '', stripPrefix: true, sitePrefix: '' };
-      proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     return false;
@@ -464,7 +465,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   function handleHttp(req, res, url) {
     const rule = findPathRule(url.pathname);
     if (!rule) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-found' })); return; }
-    proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) });
+    proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
   }
 
   function onUpgrade(req, socket, head) {
@@ -482,7 +483,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   }
 
   function listen(rule) {
-    const srv = http.createServer((req, res) => proxyHttp({ rule, req, res, capture, logger, emit: (e) => pushLog(rule.id, e) }));
+    const srv = http.createServer((req, res) => proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) }));
     srv.on('upgrade', (req, socket, head) => {
       if (effectiveStaticDir(rule)) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');

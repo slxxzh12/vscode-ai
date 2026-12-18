@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { loadPipelineConfig, retryPipelineUs } from '../pipeline';
 import { useJobs, type Job } from './useJobs';
@@ -13,23 +13,61 @@ import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
 import { copyText } from '../clipboard';
 
 const jobs = useJobs();
-const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string) => void; initialTaskId?: string; initialJobId?: string }>();
+const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string) => void; initialTaskId?: string; initialJobId?: string; selectOnly?: boolean }>();
 const resuming = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
+const jobsTableRef = ref<any>(null);
+const selectedJobId = ref('');
+function resetFiltersForSelect() {
+  jobs.state.status = null;
+  jobs.state.category = 'all';
+  jobs.state.from = null;
+  jobs.state.to = null;
+  jobs.state.partition = null;
+  jobs.state.page = 1;
+}
+async function selectJobById(jobId: string) {
+  const id = String(jobId || '').trim();
+  if (!id) return;
+  selectedJobId.value = id;
+  const hit = jobs.state.jobs.find((j) => String(j.jobId) === id);
+  await nextTick();
+  if (!hit) return;
+  jobsTableRef.value?.setCurrentRow?.(hit);
+  await nextTick();
+  const rowEl = jobsTableRef.value?.$el?.querySelector?.('.job-selected, .current-row');
+  rowEl?.scrollIntoView?.({ block: 'center' });
+}
+function rowClass({ row }: { row: Job }) {
+  return String(row.jobId) === String(selectedJobId.value) ? 'job-selected' : '';
+}
 onMounted(async () => {
-  if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
+  if (props.selectOnly) {
+    resetFiltersForSelect();
+    jobs.state.taskId = props.initialTaskId || '';
+  } else if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
   await jobs.refresh();
   void jobs.loadPeriodStats();
   void loadWorkers();
   void loadConfig();
-  if (props.initialJobId) openJobById(props.initialJobId);
+  if (props.initialJobId) {
+    if (props.selectOnly) await selectJobById(props.initialJobId);
+    else openJobById(props.initialJobId);
+  }
   timer = setInterval(() => { void jobs.refresh(); void jobs.loadPeriodStats(); void loadWorkers(); }, 2000);
 });
 function openJobById(jobId: string) {
   const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
   if (hit) openRow(hit);
 }
-watch([() => props.initialTaskId, () => props.initialJobId], async ([tid, jid]) => {
+watch([() => props.initialTaskId, () => props.initialJobId, () => props.selectOnly], async ([tid, jid, sel]) => {
+  if (sel) {
+    resetFiltersForSelect();
+    jobs.state.taskId = tid || '';
+    await jobs.refresh();
+    if (jid) await selectJobById(jid);
+    return;
+  }
   if (tid) { jobs.state.taskId = tid; await jobs.refresh(); }
   if (jid) openJobById(jid);
 });
@@ -428,9 +466,13 @@ onMounted(() => { void loadPipelineAutoDev(); });
     </section>
     <div class="job-list">
       <el-table
+        ref="jobsTableRef"
         :data="sortedJobs"
         size="small"
         stripe
+        row-key="jobId"
+        highlight-current-row
+        :row-class-name="rowClass"
         class="jobs-table"
         :empty-text="$t('sched.jobs.empty')"
         @row-click="openRow"
@@ -618,6 +660,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .user-jobs { margin-bottom: 12px; border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; overflow: hidden; background: var(--bg2, transparent); }
 .user-jobs .uj-title { padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--bd, var(--border-color, #333)); }
 .jobs-table { width: 100%; cursor: pointer; }
+:deep(.jobs-table .el-table__body tr.job-selected > td.el-table__cell) { background: color-mix(in srgb, var(--ac2, #3b82f6) 18%, transparent); }
 .task-title-link { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font: inherit; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .task-title-link:hover { text-decoration: underline; }
 .sess-open { border: 0; background: transparent; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }

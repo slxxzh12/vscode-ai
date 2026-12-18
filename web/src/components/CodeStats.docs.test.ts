@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
-import { ElMessageBox } from 'element-plus';
+import ElementPlus, { ElMessageBox } from 'element-plus';
 import { mountC } from '../test-utils';
 import CodeStats from './CodeStats.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
@@ -120,6 +120,7 @@ describe('CodeStats 代码生成流水线', () => {
         });
       }
       if (u.startsWith('/api/pipeline/init/status')) {
+        if (u.includes('base=D%3A%2Fold')) return ok({});
         return ok({
           jobId: 'j_init', status: 1,
           result: {
@@ -162,7 +163,17 @@ describe('CodeStats 代码生成流水线', () => {
     expect(values).toContain('D:/repo/docs/memory');
     expect(values).toContain('D:/repo/.opencode/skills');
     expect(values).toContain('D:/repo/code');
-    const initCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
+    const findInitPost = () => fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
+    expect(findInitPost()).toBeFalsy();
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.initprogress').exists()).toBe(false);
+    const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+    expect(initBtn).toBeTruthy();
+    await initBtn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
+    const initCall = findInitPost();
     expect(initCall).toBeTruthy();
     expect(JSON.parse(String(initCall?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
     await flushPromises();
@@ -203,7 +214,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const statusCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init/status'));
@@ -217,6 +228,77 @@ describe('CodeStats 代码生成流水线', () => {
     await link.trigger('click');
     expect(pendingSchedulerOpen.value).toEqual({ taskId: 'wpi_x', jobId: 'j_init' });
     clearSchedulerOpen();
+    w.unmount();
+  });
+
+  it('选择目录后流水线自动按目录名改名，手动改名后不再被自动覆盖', async () => {
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/pipelines/update')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        return ok({
+          ok: true,
+          pipeline: {
+            id: 'default', name: body.name ?? '默认', nameCustom: body.nameCustom === true,
+            solutionDir: body.solutionDir ?? 'D:/repo/docs/version', codeDir: body.codeDir ?? 'D:/repo/code',
+          },
+          activeId: 'default',
+          pipelines: [{ id: 'default', name: body.name ?? '默认', nameCustom: body.nameCustom === true, solutionDir: 'D:/repo/docs/version', codeDir: 'D:/repo/code' }],
+        });
+      }
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '默认', solutionDir: '', codeDir: '' }] });
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/defaults')) {
+        return ok({
+          root: 'D:/repo', docsDir: 'docs',
+          paths: { base: 'D:/repo', code: 'D:/repo/code', solution: 'D:/repo/docs/version' },
+          detected: {},
+        });
+      }
+      if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/repo', selected: true } });
+      if (u.startsWith('/api/code/prefs')) return ok({});
+      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
+      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises();
+    await flushPromises();
+    const baseInput = w.findAll('.docinput').find((i) => (i.element as HTMLInputElement).value === 'D:/repo');
+    expect(baseInput).toBeTruthy();
+    await baseInput!.setValue('D:/repo');
+    await baseInput!.trigger('change');
+    await flushPromises();
+    await flushPromises();
+    const autoCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/pipelines/update')
+      && JSON.parse(String(c[1]?.body || '{}')).nameCustom === false);
+    expect(autoCall).toBeTruthy();
+    expect(JSON.parse(String(autoCall?.[1]?.body)).name).toBe('repo');
+    expect(w.find('.ptab-name').text()).toBe('repo');
+
+    await w.find('.ptab-name').trigger('dblclick');
+    const edit = w.find('.ptab-edit');
+    expect(edit.exists()).toBe(true);
+    await edit.setValue('自定义流水线');
+    await edit.trigger('keydown.enter');
+    await flushPromises();
+    const renameCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/pipelines/update')
+      && JSON.parse(String(c[1]?.body || '{}')).nameCustom === true);
+    expect(renameCall).toBeTruthy();
+    expect(JSON.parse(String(renameCall?.[1]?.body))).toMatchObject({ name: '自定义流水线', nameCustom: true });
+    expect(w.find('.ptab-name').text()).toBe('自定义流水线');
+
+    const before = fn.mock.calls.length;
+    await baseInput!.setValue('D:/other');
+    await baseInput!.trigger('change');
+    await flushPromises();
+    await flushPromises();
+    const renamedAgain = fn.mock.calls.slice(before).filter((c) => String(c[0]).startsWith('/api/pipeline/pipelines/update')
+      && JSON.parse(String(c[1]?.body || '{}')).nameCustom === false);
+    expect(renamedAgain.length).toBe(0);
     w.unmount();
   });
 

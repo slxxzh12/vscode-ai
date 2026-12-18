@@ -6,6 +6,7 @@ export const CollabS2C = Object.freeze({
   COLLAB_CMD_PENDING: 'collab-cmd-pending',
   COLLAB_TASKS: 'collab-tasks',
   COLLAB_HEARTBEAT: 'collab-heartbeat',
+  COLLAB_WORKFLOW_AUTORUN: 'collab-workflow-autorun',
 });
 export const CollabPeer = Object.freeze({
   GROUP_JOIN: 'group-join',
@@ -25,4 +26,6 @@ export const CollabPeer = Object.freeze({
   PKG_UPLOAD: 'pkg-upload',
   USAGE_PULL: 'usage-pull',
   QUEUE_CONFIG: 'queue-config',
+  WORKFLOW_PULL: 'workflow-pull',
+  WORKFLOW_REPORT: 'workflow-report',
 });

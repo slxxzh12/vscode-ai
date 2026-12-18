@@ -1,17 +1,18 @@
 import { createPptPresenter, type PptPresenter } from '../core/markdown-ppt.js';
 import { exportPptx, pptFileName } from '../core/markdown-ppt-export.js';
 import { extractStyleBlocks } from '../core/markdown-css.js';
-import { splitMarkdownDeck } from '../core/markdown-slides.js';
+import { buildMarkdownDeck } from '../core/markdown-slides.js';
 import { buildCoverHtml } from '../core/markdown-cover.js';
 import { attachCoverFx } from '../core/markdown-cover-fx.js';
 import { renderMarkdown } from '../core/render';
-import type { MarkdownLocale, MarkdownMessages } from '../core/i18n';
+import { translate, type MarkdownLocale, type MarkdownMessages } from '../core/i18n';
 import { enhanceElementMarkdown, disposeElementMarkdown } from './enhance';
 
 export interface PptControllerOptions {
   content: string;
   title: string;
   filename?: string;
+  demoPptDir?: string;
   locale: MarkdownLocale;
   messages: MarkdownMessages;
   theme: 'dark' | 'light';
@@ -22,13 +23,19 @@ export interface PptControllerOptions {
 export function createPptController(options: PptControllerOptions): PptPresenter | null {
   // 与 DocViewer 的 PPT 渲染一致：先提取样式块，再分页，每页都带上同一组样式块。
   const { markdown, blocks } = extractStyleBlocks(options.content);
-  const { meta, slides } = splitMarkdownDeck(markdown);
+  const filename = options.filename || options.title;
+  const { meta, slides, fallbackCover } = buildMarkdownDeck(markdown, { filename });
   const deck: { title: string; kind: 'cover' | 'content'; html: string }[] = [];
   if (meta.title) {
     deck.push({
       title: meta.title,
       kind: 'cover',
-      html: renderMarkdown(buildCoverHtml(meta, { filename: options.filename || options.title }), {
+      html: renderMarkdown(buildCoverHtml(meta, {
+        filename,
+        hint: fallbackCover
+          ? translate(options.messages, 'ppt.default_cover_hint', { path: options.demoPptDir || 'demo_ppt' })
+          : '',
+      }), {
         html: true,
         sanitize: true,
         extraStyleBlocks: blocks,

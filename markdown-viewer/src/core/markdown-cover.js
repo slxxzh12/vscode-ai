@@ -156,9 +156,11 @@ export function buildCoverHtml(meta, options) {
     .filter((v) => typeof v === 'string' && v.trim());
   const metaBits = [...new Set(rawBits.map((v) => v.trim()))].map(escapeHtml);
   if (metaBits.length) {
-    const items = metaBits.map((v) => `<span class="df-ppt-cover-meta-item">${v}</span>`).join('');
+    const items = metaBits.map((v) => `<span class="df-ppt-cover-meta-item">${escapeHtml(v)}</span>`).join('');
     out.push(`<div class="df-ppt-cover-meta">${items}</div>`);
   }
+  const hint = options && typeof options.hint === 'string' ? options.hint.trim() : '';
+  if (hint) out.push(`<div class="df-ppt-cover-hint">${escapeHtml(hint)}</div>`);
   out.push('</div>');
 
   const extras = Object.keys(m).filter((k) => !RESERVED_KEYS.has(k) && String(m[k] == null ? '' : m[k]).trim());

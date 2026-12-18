@@ -17,6 +17,7 @@ export interface MarkdownViewerOptions extends Omit<RenderOptions, 'html'> {
   messages?: Partial<MarkdownMessages>;
   flowchartEditable?: boolean;
   ppt?: boolean;
+  demoPptDir?: string;
   readAsset?: (rel: string) => Promise<string>;
 }
 

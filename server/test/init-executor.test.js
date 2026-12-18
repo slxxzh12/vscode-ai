@@ -294,6 +294,42 @@ test('prepareInitWorkflow：复制步骤、替换占位符并写入任务提示�
   assert.ok(task.includes('禁止生成任何 demo'));
 });
 
+test('init-executor：发现 agent 会话后写入 log 目录的 session 文件并记录 agentId', async () => {
+  fakeFetchRepos.calls = [];
+  const base = tmpBase();
+  const logDir = path.join(base, 'logs');
+  const attachCalls = [];
+  const discoverCalls = [];
+  const { runner } = runnerWith([
+    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git"]' }),
+    () => ({ exitCode: 0, stdout: 'ok' }),
+  ]);
+  const exec = createInitExecutor({
+    logger: null,
+    fetchRepos: fakeFetchRepos,
+    resolveAgent: () => ({ id: 'nga', cmd: 'nga', resume: 'opencode' }),
+    agentRegistry: {
+      recordLaunch: () => {},
+      attachSession: (...args) => { attachCalls.push(args); },
+    },
+    discover: async (args) => { discoverCalls.push(args); return 'ses_init_disc'; },
+  });
+  const r = await exec({
+    task: { init: { base } },
+    job: { jobId: 'j_disc' },
+    runner,
+    logPath: path.join(logDir, 'wpi_x', 'j_disc.log'),
+    remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.agentSessionId, 'ses_init_disc');
+  assert.equal(r.result.agentId, 'nga');
+  assert.equal(discoverCalls[0].agent.resume, 'opencode');
+  assert.equal(attachCalls[0][1], 'ses_init_disc');
+  assert.equal(attachCalls[0][2].agentId, 'nga');
+  assert.equal(fs.readFileSync(path.join(logDir, 'wpi_x', 'j_disc.session'), 'utf8'), 'ses_init_disc');
+});
+
 test('init-executor：非法 base 返回 bad-base', async () => {
   const exec = createInitExecutor({ logger: null, fetchRepos: fakeFetchRepos });
   const r = await exec({ task: { init: { base: path.join(os.tmpdir(), 'df-missing-' + Date.now()) } }, job: { jobId: 'j' }, runner: {} });

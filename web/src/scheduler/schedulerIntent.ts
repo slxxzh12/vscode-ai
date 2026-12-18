@@ -81,6 +81,7 @@ export const SCHEDULER_EDIT_PARAMS = ['editTask', 'promptId', 'promptHash', 'pro
 export interface SchedulerOpenIntent {
   taskId?: string;
   jobId?: string;
+  selectOnly?: boolean;
 }
 
 // 从其它页面跳回「定时任务 → 任务队列」并定位到某作业（如流水线自动提交的 US）。

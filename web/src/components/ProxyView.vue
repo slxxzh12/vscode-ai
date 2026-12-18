@@ -5,7 +5,7 @@ import { useAuth, type AuthUser } from '../auth/useAuth';
 import ChangePassphraseDialog from './ChangePassphraseDialog.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import ModelSetupCard from './ModelSetupCard.vue';
-import AuthUsersView from '../auth/AuthUsersView.vue';
+import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
 
 const api = useLlm();
@@ -252,7 +252,7 @@ async function copyConfig() {
     <ModelSetupCard @saved="refresh" />
 
     <section class="card authcard" data-section="auth-users">
-      <AuthUsersView embedded />
+      <AuthSettingsHint />
     </section>
 
     <section class="card">

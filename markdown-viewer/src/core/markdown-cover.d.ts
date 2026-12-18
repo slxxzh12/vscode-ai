@@ -14,6 +14,7 @@ export type CoverPreset =
 
 export interface CoverBackgroundOptions {
   filename?: string;
+  hint?: string;
 }
 
 export function inferCoverBackground(filename: unknown): CoverPreset | '';

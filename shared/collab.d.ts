@@ -5,6 +5,7 @@ export declare const CollabS2C: Readonly<{
   COLLAB_CMD_PENDING: 'collab-cmd-pending';
   COLLAB_TASKS: 'collab-tasks';
   COLLAB_HEARTBEAT: 'collab-heartbeat';
+  COLLAB_WORKFLOW_AUTORUN: 'collab-workflow-autorun';
 }>;
 export declare const CollabPeer: Readonly<{
   GROUP_JOIN: 'group-join';
@@ -22,4 +23,6 @@ export declare const CollabPeer: Readonly<{
   UPDATE_CHECK: 'update-check';
   LIST_DOWNLOADS: 'list-downloads';
   PKG_UPLOAD: 'pkg-upload';
+  WORKFLOW_PULL: 'workflow-pull';
+  WORKFLOW_REPORT: 'workflow-report';
 }>;

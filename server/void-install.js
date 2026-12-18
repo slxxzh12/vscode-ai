@@ -2,39 +2,52 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { dataHome } from './data-home.js';
 
-export const VOID_CMD = [
-  '@echo off',
-  'if exist "%~dp0..\\runtime\\node.exe" (',
-  '  "%~dp0..\\runtime\\node.exe" "%~dp0..\\server\\cli\\void.js" %*',
-  ') else (',
-  '  node "%~dp0..\\server\\cli\\void.js" %*',
-  ')',
-  '',
-].join('\r\n');
+function winVoidCmd(appDir) {
+  const root = String(appDir || '').replace(/[\\/]+$/, '');
+  return [
+    '@echo off',
+    `if exist "${root}\\runtime\\node.exe" (`,
+    `  "${root}\\runtime\\node.exe" "${root}\\server\\cli\\void.js" %*`,
+    ') else (',
+    `  node "${root}\\server\\cli\\void.js" %*`,
+    ')',
+    '',
+  ].join('\r\n');
+}
 
-const VOID_SH = [
-  '#!/bin/sh',
-  'DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
-  'if [ -x "$DIR/runtime/node" ]; then',
-  '  exec "$DIR/runtime/node" "$DIR/server/cli/void.js" "$@"',
-  'fi',
-  'exec node "$DIR/server/cli/void.js" "$@"',
-  '',
-].join('\n');
+function shQuote(s) {
+  return `'${String(s || '').replace(/'/g, `'\\''`)}'`;
+}
 
-export function ensureVoidWrapper({ appDir, platform = process.platform } = {}) {
-  const binDir = path.join(appDir, 'bin');
+function voidSh(appDir) {
+  const root = String(appDir || '').replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  return [
+    '#!/bin/sh',
+    `DIR=${shQuote(root)}`,
+    'if [ -x "$DIR/runtime/node" ]; then',
+    '  exec "$DIR/runtime/node" "$DIR/server/cli/void.js" "$@"',
+    'fi',
+    'exec node "$DIR/server/cli/void.js" "$@"',
+    '',
+  ].join('\n');
+}
+
+// 命令包装脚本放在共享数据目录（~/.local/share/void/bin）而不是具体版本目录：
+// 便携包目录可能变化，由启动时重写脚本内的目标路径来跟随（类似桌面快捷方式改指向）。
+export function ensureVoidWrapper({ appDir, platform = process.platform, shareDir = dataHome() } = {}) {
+  const binDir = path.join(shareDir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
   if (platform === 'win32') {
     const file = path.join(binDir, 'void.cmd');
-    fs.writeFileSync(file, VOID_CMD, 'utf8');
-    return { binDir, file };
+    fs.writeFileSync(file, winVoidCmd(appDir), 'utf8');
+    return { binDir, file, appDir };
   }
   const file = path.join(binDir, 'void');
-  fs.writeFileSync(file, VOID_SH, 'utf8');
+  fs.writeFileSync(file, voidSh(appDir), 'utf8');
   try { fs.chmodSync(file, 0o755); } catch { /* best-effort */ }
-  return { binDir, file };
+  return { binDir, file, appDir };
 }
 
 export function mergePath(current, binDir, platform = process.platform) {
@@ -46,7 +59,7 @@ export function mergePath(current, binDir, platform = process.platform) {
   const target = norm(binDir);
   const parts = String(current || '').split(sep).filter((x) => x.trim() !== '');
   if (parts.some((x) => norm(x) === target)) return { path: parts.join(sep), added: false };
-  return { path: [...parts, binDir].join(sep), added: true };
+  return { path: [binDir, ...parts].join(sep), added: true };
 }
 
 function readWindowsUserPath() {
@@ -83,10 +96,11 @@ function writeWindowsUserPath(next) {
 export function installVoid({
   appDir,
   platform = process.platform,
+  shareDir = dataHome(),
   readPath = readWindowsUserPath,
   writePath = writeWindowsUserPath,
 } = {}) {
-  const wrapper = ensureVoidWrapper({ appDir, platform });
+  const wrapper = ensureVoidWrapper({ appDir, platform, shareDir });
   if (platform !== 'win32') return { ...wrapper, added: false, unsupported: true };
   const cur = readPath();
   const merged = mergePath(cur, wrapper.binDir, platform);

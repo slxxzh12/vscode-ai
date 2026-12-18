@@ -66,8 +66,9 @@ export function createCollabMount({ engine, logger = console }) {
     const isBodyMethod = ['POST', 'PUT'].includes(m);
     const isFileUpload = seg[0] === 'groups' && (seg[2] === 'files' || seg[2] === 'image') && m === 'POST';
     const isAssetImport = seg[0] === 'import' && seg.length === 1 && m === 'POST';
+    const isWorkflowPublish = seg[0] === 'workflows' && seg[1] === 'publish' && m === 'POST';
     let body = {};
-    if (isBodyMethod && !isFileUpload && !isAssetImport) {
+    if (isBodyMethod && !isFileUpload && !isAssetImport && !isWorkflowPublish) {
       const bodyRaw = await readBody(req).catch(() => '');
       if (bodyRaw) { try { body = JSON.parse(bodyRaw); } catch { body = {}; } }
     }
@@ -133,6 +134,27 @@ export function createCollabMount({ engine, logger = console }) {
         const r = await engine.uploadPackageToMaster(seg[1], body.groupId);
         if (r.code !== 'ok') return sendJson(res, 400, { error: r.code });
         return ok(res, r);
+      }
+      // ---- 成员自动执行 Master 工作流开关 ----
+      if (seg[0] === 'workflow-auto-run' && seg.length === 1 && m === 'GET') {
+        return ok(res, { enabled: engine.isWorkflowAutoRun?.() === true });
+      }
+      if (seg[0] === 'workflow-auto-run' && seg.length === 1 && m === 'POST') {
+        return ok(res, { enabled: engine.setWorkflowAutoRun?.(body.enabled === true) === true });
+      }
+      // ---- 工作流 zip 发布与任务列表 ----
+      if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'publish' && m === 'POST') {
+        const data = await readRaw(req).catch(() => null);
+        if (!data) return sendJson(res, 413, { error: 'too_large' });
+        const r = await engine.publishWorkflowZip({ zip: data, fileName: url.searchParams.get('name') || 'workflow.zip' });
+        if (r.code !== 'ok') {
+          const status = r.code === 'not-master' ? 403 : 400;
+          return sendJson(res, status, { error: r.code, message: r.message || null });
+        }
+        return ok(res, { code: 'ok', task: r.task });
+      }
+      if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'tasks' && m === 'GET') {
+        return ok(res, { tasks: engine.listWorkflowTasks() });
       }
       // ---- 本地资产导入（独立于群）----
       if (seg[0] === 'import' && seg.length === 1 && m === 'POST') {

@@ -4,9 +4,10 @@
 
 - 位置：代码统计页签 → 「代码生成流水线」页（`web/src/components/CodeStats.vue` 左侧配置区，文档仓/代码仓分组）。
 - 入口：
-  1. 修改/选择「文档仓根目录（base）」后自动触发完整初始化；
+  1. 修改/选择「文档仓根目录（base）」后仅回填并保存目录，不自动触发初始化；
   2. 代码仓行「从 README 获取」按钮（`CodeStats.vue:729`）；
   3. 底部「初始化」大按钮（`CodeStats.vue:752`）。
+  4. 初始化扫描必须由用户人工点击上述按钮触发。
 - 三个入口统一调用同一后端 `POST /api/pipeline/init`，共用同一运行态与进度展示。
 
 ## 2. 布局与组件
@@ -32,7 +33,7 @@
 
 | 事件 | 交互 |
 | --- | --- |
-| 选择/修改 base（`onBaseChange`） | 规范化 base → `autoFillFromBase` → `persistDocState` → 提交初始化作业并进入运行态 |
+| 选择/修改 base（`onBaseChange`） | 规范化 base → `autoFillFromBase` → `persistDocState`；不自动提交初始化作业，等待人工点击「初始化」/「从 README 获取」 |
 | 点击「从 README 获取」/「初始化」 | 提交初始化作业（同 base 活跃作业由后端去重并返回同一 jobId，不重复排队）；同 base 轮询中复用当前轮询，不并发发起 |
 | 轮询状态（约 1.5s） | 作业未结束（排队/运行）时持续拉取 `GET /api/pipeline/init/status?jobId=...`；结束后停止，先将 `docState.code.path` 设为结果 `clone.codeDir`（`<base>/code`）并勾选、`persistDocState()` 写回服务端，再刷新 `/api/doc-update` 回填其它目录 |
 | 阶段结果到达 | 实时更新阶段行；完成后汇总提示成功/告警/错误 |

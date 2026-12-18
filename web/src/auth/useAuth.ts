@@ -67,5 +67,7 @@ export function useAuth() {
     tokens: (id: string) => json<{ ok: boolean; tokens: AuthToken[] }>(`/api/auth/users/${encodeURIComponent(id)}/token`),
     rotateSecret: (reissue = true) =>
       post<{ ok: boolean; rotated: boolean; reissued: AuthToken[] }>('/api/auth/rotate-secret', { reissue }),
+    setSecret: (secret: string, reissue = true) =>
+      post<{ ok: boolean; rotated: boolean; generated: boolean; reissued: AuthToken[] }>('/api/auth/secret', { secret, reissue }),
   };
 }

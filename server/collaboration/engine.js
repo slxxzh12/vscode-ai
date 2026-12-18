@@ -26,6 +26,11 @@ import { createDownloadStore } from '../download-store.js';
 import { createSyncStore } from '../sync-store.js';
 import { t } from '../i18n.js';
 import { agentSkillsDir, listAgentOptions, resolveSkillRoot } from './agent-skills.js';
+import { extractWorkflowZip } from './workflow-zip.js';
+
+const WORKFLOW_ONLINE_WINDOW_MS = 3 * 60 * 60 * 1000;
+// 发布任务保留期：超过 180 天的发布任务自动清理
+export const WORKFLOW_TASK_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 
 // 递归收集目录内文件（跳过隐藏/.git）
 function collectTree(dir, rel, out) {
@@ -53,7 +58,7 @@ export function profileLabel(p) {
 
 // events 注入（便于 web 层广播到浏览器 /ws）；peer 注入（真实 HTTP 或测试直连）
 export class CollabEngine {
-  constructor({ store, identity, events = null, peer = null, peers = null, seedStore = null, collabDb = null, taskStore = null, downloadStore = null, syncStore = null, skillsRoot = null, inboxDir = null, uploadDir = null, downloadDir = null, downloadsDir = null, runner = null, logger = console, getWorkflows = null, mergeWorkflows = null, getAgents = null }) {
+  constructor({ store, identity, events = null, peer = null, peers = null, seedStore = null, collabDb = null, taskStore = null, downloadStore = null, syncStore = null, skillsRoot = null, inboxDir = null, uploadDir = null, downloadDir = null, downloadsDir = null, workflowsTimerDir = null, shareWorkflowDir = null, runner = null, logger = console, getWorkflows = null, mergeWorkflows = null, getAgents = null, executeWorkflowJobs = null, resolveWorkflowCwd = null }) {
     this.store = store;
     this.identity = identity;      // { machineId, username, host, port, publicKey, privateKey }
     this.peers = peers;            // 用量上报库（master 侧），见 server/usage-peers.js
@@ -72,6 +77,10 @@ export class CollabEngine {
     this.getWorkflows = typeof getWorkflows === 'function' ? getWorkflows : null;
     this.mergeWorkflows = typeof mergeWorkflows === 'function' ? mergeWorkflows : null;
     this.getAgents = typeof getAgents === 'function' ? getAgents : null;   // 返回 { default, list }
+    this.workflowsTimerDir = workflowsTimerDir || null;
+    this.shareWorkflowDir = shareWorkflowDir || (workflowsTimerDir ? path.join(path.dirname(workflowsTimerDir), 'share_workflow') : null);
+    this.executeWorkflowJobs = typeof executeWorkflowJobs === 'function' ? executeWorkflowJobs : null;
+    this.resolveWorkflowCwd = typeof resolveWorkflowCwd === 'function' ? resolveWorkflowCwd : null;
     this.log = logger;
     _extendChat(this);
   }
@@ -385,9 +394,11 @@ export class CollabEngine {
   }
   // 定时轮询：补分发任务 + 取各 master 最新升级 version（失败忽略，不阻塞）
   async pollDistTasks() {
+    try { this.cleanupWorkflowTasks(); } catch { /* ignore */ }
     const groups = this.store.listGroups()
       .filter((g) => g.hubId !== this.pub.machineId && g.members.find((m) => m.machineId === this.pub.machineId));
     try { await this.backfillDistTasks(); } catch (e) { this.log?.warn?.('poll backfill failed', (e && e.message) || e); }
+    try { await this.pollWorkflowTasks(); } catch (e) { this.log?.warn?.('workflow task poll failed', (e && e.message) || e); }
     const updates = [];
     for (const g of groups) {
       try {
@@ -456,6 +467,8 @@ export class CollabEngine {
       case CollabPeer.PKG_UPLOAD: return this._inPkgUpload(env);
       case CollabPeer.USAGE_PULL: return this._inUsagePull(env);
       case CollabPeer.QUEUE_CONFIG: return this._inQueueConfig(env);
+      case CollabPeer.WORKFLOW_PULL: return this._inWorkflowPull(env);
+      case CollabPeer.WORKFLOW_REPORT: return this._inWorkflowReport(env);
       default: return { ok: false, error: 'unknown-type' };
     }
   }
@@ -491,12 +504,27 @@ export class CollabEngine {
     });
   }
   async _inJoin(env) {
-    if (typeof this.verifyAccessToken !== 'function' || !this.verifyAccessToken(env.payload && env.payload.token)) {
-      return { ok: false, error: 'bad-token' };
-    }
+    let verified = null;
+    try { verified = typeof this.verifyAccessToken === 'function' ? this.verifyAccessToken(env.payload && env.payload.token) : null; } catch { verified = null; }
+    if (!verified) return { ok: false, error: 'bad-token' };
+    // 统一授权 JWT 的 sub 即工号 employeeId：入群时写进成员资料，供群主看到真实工号
+    const authEmployeeId = (verified && typeof verified === 'object' && verified.employeeId) ? String(verified.employeeId) : '';
+    const member = { ...(env.from || {}) };
+    if (authEmployeeId) { member.employeeId = authEmployeeId; member.authEmployeeId = authEmployeeId; }
     const g = this.store.ownedGroup(this.pub.machineId) || this.ensureGroup();
     g.hubId = this.pub.machineId;
-    this.store.addGroupMember(g.id, env.from);
+    const existing = g.members.find((m) => m.machineId === member.machineId);
+    if (existing) {
+      Object.assign(existing, {
+        host: member.host || existing.host, port: member.port || existing.port,
+        username: member.username || existing.username,
+        employeeId: member.employeeId || existing.employeeId || '',
+        ...(member.authEmployeeId ? { authEmployeeId: member.authEmployeeId } : {}),
+      });
+      this.store.upsertGroup(g);
+    } else {
+      this.store.addGroupMember(g.id, member);
+    }
     await this._broadcastMemberSync(g);
     this._emit('synced', {});
     return { ok: true, data: { group: g } };
@@ -601,7 +629,7 @@ export class CollabEngine {
     const prof = (env.payload && env.payload.profile) || {};
     Object.assign(m, {
       host: prof.host || m.host, port: prof.port || m.port,
-      username: prof.username || m.username, employeeId: prof.employeeId || m.employeeId || '',
+      username: prof.username || m.username, employeeId: m.authEmployeeId || prof.employeeId || m.employeeId || '',
       commands: Array.isArray(env.payload && env.payload.commands) ? env.payload.commands : (m.commands || []),
     });
     this.store.upsertGroup(g);
@@ -1271,6 +1299,343 @@ export class CollabEngine {
       this.store.upsertGroup(g);
     }
   }
+  // ---- 工作流 zip 发布 / 拉取 / 执行标签 / 状态回传 ----
+  setWorkflowExecutor(fn) { this.executeWorkflowJobs = typeof fn === 'function' ? fn : null; }
+  setWorkflowCwdResolver(fn) { this.resolveWorkflowCwd = typeof fn === 'function' ? fn : null; }
+  isWorkflowAutoRun() { return this.store.getWorkflowAutoRun ? this.store.getWorkflowAutoRun() === true : false; }
+  setWorkflowAutoRun(enabled) {
+    const next = enabled === true;
+    if (this.store.setWorkflowAutoRun) this.store.setWorkflowAutoRun(next);
+    this._emit('synced', {});
+    return next;
+  }
+
+  cleanupWorkflowTasks({ maxAgeMs = WORKFLOW_TASK_RETENTION_MS, now = Date.now() } = {}) {
+    const tasks = this.store.listWorkflowTasks();
+    const cutoff = now - Math.max(0, Number(maxAgeMs) || 0);
+    const keep = [];
+    const removed = [];
+    for (const t of tasks) {
+      const at = Number(t && t.createdAt) || 0;
+      if (at > 0 && at < cutoff) removed.push(t && t.id);
+      else keep.push(t);
+    }
+    if (!removed.length) return 0;
+    this.store.setWorkflowTasks(keep);
+    for (const id of removed) if (id) this.store.deleteWorkflowRun(id);
+    this._emit('synced', {});
+    return removed.length;
+  }
+  listWorkflowTasks() {
+    this.cleanupWorkflowTasks();
+    return this.store.listWorkflowTasks().map((t) => ({ ...t, targets: (t.targets || []).map((x) => ({ ...x })) }));
+  }
+  _isPeerWorkflowOnline(machineId, now = Date.now()) {
+    if (machineId === this.pub.machineId) return true;
+    let rec = null;
+    try { rec = this.peers?.get?.(machineId) || null; } catch { rec = null; }
+    if (!rec && this.peers?.list) {
+      try { rec = this.peers.list()[machineId] || null; } catch { rec = null; }
+    }
+    const at = Number(rec && rec.receivedAt) || 0;
+    return at > 0 && (now - at) < WORKFLOW_ONLINE_WINDOW_MS;
+  }
+  _updateWorkflowTarget(taskId, machineId, patch = {}) {
+    const task = this.store.findWorkflowTask(taskId);
+    if (!task) return null;
+    if (!Array.isArray(task.targets)) task.targets = [];
+    let target = task.targets.find((x) => x.machineId === machineId);
+    if (!target) {
+      target = { machineId, label: machineId, online: true, status: 'pending', error: null, startedAt: null, finishedAt: null };
+      task.targets.push(target);
+    }
+    Object.assign(target, patch);
+    if (patch.status && !Object.prototype.hasOwnProperty.call(patch, 'finishedAt')) {
+      if (patch.status === 'done' || patch.status === 'failed') target.finishedAt = Date.now();
+      else target.finishedAt = null;
+    }
+    this.store.saveWorkflowTasks();
+    this._emit('synced', {});
+    return task;
+  }
+  _publicWorkflowTask(task) {
+    if (!task) return null;
+    return { ...task, targets: (task.targets || []).map((x) => ({ ...x })) };
+  }
+  _saveShareWorkflow(taskId, fileName, zip) {
+    const shareRoot = this.shareWorkflowDir || (this.workflowsTimerDir ? path.join(path.dirname(this.workflowsTimerDir), 'share_workflow') : '');
+    if (!shareRoot || !Buffer.isBuffer(zip) || !zip.length) return '';
+    const id = String(taskId || crypto.randomUUID()).replace(/[^\w.-]+/g, '_') || 'workflow';
+    const dir = path.join(shareRoot, id);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const safeBase = path.basename(String(fileName || 'workflow.zip')).replace(/[^\w.\-]+/g, '_') || 'workflow.zip';
+      fs.writeFileSync(path.join(dir, safeBase), zip);
+      try { extractWorkflowZip(zip, { destDir: dir, logger: this.log }); } catch { /* zip 已落盘，解压副本失败不阻断 */ }
+      return dir;
+    } catch (e) {
+      this.log?.warn?.('share workflow save failed', (e && e.message) || e);
+      return '';
+    }
+  }
+  async publishWorkflowZip({ zip, fileName = 'workflow.zip' } = {}) {
+    const g = this.store.ownedGroup(this.pub.machineId);
+    if (!g || g.hubId !== this.pub.machineId) return { code: 'not-master' };
+    if (!Buffer.isBuffer(zip) || !zip.length) return { code: 'empty-zip' };
+    if (!this.workflowsTimerDir) return { code: 'no-workflow-dir' };
+    let inst;
+    try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log }); }
+    catch (e) { return { code: (e && e.code) || 'invalid-zip', message: String((e && e.message) || e) }; }
+    const hash = crypto.createHash('sha256').update(zip).digest('hex');
+    const safeBase = path.basename(String(fileName || 'workflow.zip')).replace(/[^\w.\-]+/g, '_') || 'workflow.zip';
+    const taskId = crypto.randomUUID();
+    const zipName = `workflows/${taskId}-${safeBase}`;
+    try { this.writeDownload(zipName, zip, 'workflow'); }
+    catch (e) { return { code: 'download-write-failed', message: String((e && e.message) || e) }; }
+    this._saveShareWorkflow(taskId, safeBase, zip);
+    const now = Date.now();
+    const targets = [];
+    for (const m of g.members || []) {
+      const online = this._isPeerWorkflowOnline(m.machineId, now);
+      targets.push({
+        machineId: m.machineId,
+        username: m.username || '', employeeId: m.employeeId || '',
+        label: profileLabel(m) || m.employeeId || m.username || m.machineId,
+        host: m.host || '', port: Number(m.port) || 0,
+        online,
+        status: online ? 'pending' : 'offline',
+        error: null, startedAt: null, finishedAt: null,
+      });
+    }
+    if (!targets.some((t) => t.machineId === this.pub.machineId)) {
+      targets.push({
+        machineId: this.pub.machineId, username: this.pub.username || '', employeeId: this.pub.employeeId || '',
+        label: profileLabel(this.pub) || this.pub.machineId,
+        host: this.pub.host || '', port: Number(this.pub.port) || 0,
+        online: true, status: 'pending', error: null, startedAt: null, finishedAt: null,
+      });
+    }
+    const task = {
+      id: taskId, groupId: g.id, name: safeBase, hash, size: zip.length, zipName,
+      workflowIds: inst.workflows.map((w) => w.id),
+      workflows: inst.workflows.map((w) => ({ id: w.id, label: w.label })),
+      createdBy: this.pub.machineId, createdAt: now, targets,
+    };
+    this.store.addWorkflowTask(task);
+    const selfTarget = task.targets.find((t) => t.machineId === this.pub.machineId);
+    await this._runWorkflowTaskLocally(task, { groupId: g.id, hubId: g.hubId, target: selfTarget });
+    this._emit('synced', {});
+    return { code: 'ok', task: this._publicWorkflowTask(this.store.findWorkflowTask(task.id) || task) };
+  }
+  _setLocalWorkflowRun(taskId, patch = {}) {
+    const key = String(taskId || '');
+    if (!key) return null;
+    const prev = this.store.getWorkflowRun(key) || { taskId: key, status: 'pending', jobs: {}, startedAt: null, finishedAt: null, error: null };
+    const next = { ...prev, ...patch, taskId: key };
+    this.store.setWorkflowRun(key, next);
+    return next;
+  }
+  async _reportWorkflowStatus({ taskId, groupId, hubId, status, error = null, startedAt = null, finishedAt = null, jobs = null } = {}) {
+    const at = Date.now();
+    const run = this._setLocalWorkflowRun(taskId, {
+      groupId: groupId || '',
+      hubId: hubId || '',
+      status: status || 'running',
+      error: error || null,
+      ...(startedAt ? { startedAt } : {}),
+      ...(finishedAt ? { finishedAt } : {}),
+      ...(jobs ? { jobs } : {}),
+    });
+    const hubSelf = !hubId || hubId === this.pub.machineId;
+    if (hubSelf) {
+      this._updateWorkflowTarget(taskId, this.pub.machineId, {
+        status: run.status, error: run.error || null,
+        ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+        ...(run.finishedAt ? { finishedAt: run.finishedAt } : { finishedAt: null }),
+      });
+      return run;
+    }
+    const g = this.store.findGroup(groupId);
+    const hub = (g && (g.members || []).find((m) => m.machineId === hubId)) || this._knownProfile(hubId);
+    if (hub) {
+      try {
+        await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_REPORT, {
+          groupId, taskId, status: run.status, error: run.error || null,
+          startedAt: run.startedAt || at, finishedAt: run.finishedAt || null,
+        }));
+      } catch (e) { this.log?.warn?.('workflow report failed', (e && e.message) || e); }
+    }
+    return run;
+  }
+  async _runWorkflowTaskLocally(task, { groupId, hubId, target = null } = {}) {
+    const startedAt = Date.now();
+    const workflowIds = Array.isArray(task && task.workflowIds) ? task.workflowIds : [];
+    let cwd = process.cwd();
+    try { const r = this.resolveWorkflowCwd ? this.resolveWorkflowCwd() : ''; if (r) cwd = String(r); } catch { /* fallback */ }
+    const base = { taskId: task.id, groupId: groupId || task.groupId || '', hubId: hubId || this.pub.machineId, startedAt };
+    if (!workflowIds.length) {
+      await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'no-workflow', finishedAt: Date.now() });
+      return { code: 'no-workflow' };
+    }
+    if (!this.executeWorkflowJobs) {
+      await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'no-executor', finishedAt: Date.now() });
+      return { code: 'no-executor' };
+    }
+    let res;
+    try {
+      res = await this.executeWorkflowJobs({
+        taskId: task.id, workflowIds, workflowDir: this.workflowsTimerDir,
+        cwd, taskName: task.name || '',
+      });
+    } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+    if (!res || res.ok === false) {
+      const err = String((res && res.error) || 'execute-failed');
+      await this._reportWorkflowStatus({ ...base, status: 'failed', error: err, finishedAt: Date.now() });
+      return { code: 'execute-failed', error: err };
+    }
+    const jobs = {};
+    for (const j of (res.jobs || [])) {
+      if (!j || !j.schedulerTaskId) continue;
+      jobs[String(j.schedulerTaskId)] = {
+        workflowId: j.workflowId || '', status: 'running', startedAt, finishedAt: null, error: null,
+      };
+    }
+    await this._reportWorkflowStatus({ ...base, status: 'running', jobs });
+    if (target) target.status = 'running';
+    return { code: 'ok', jobs: res.jobs || [] };
+  }
+  async handleWorkflowJobDone({ publishTaskId, schedulerTaskId, status, error = null, finishedAt = null } = {}) {
+    if (!publishTaskId) return { code: 'skip' };
+    const run = this.store.getWorkflowRun(publishTaskId);
+    if (!run) return { code: 'no-run' };
+    const jobs = { ...(run.jobs || {}) };
+    const key = String(schedulerTaskId || '');
+    const job = { ...(jobs[key] || {}) };
+    job.status = status === 'done' ? 'done' : 'failed';
+    job.finishedAt = finishedAt || Date.now();
+    if (error) job.error = String(error);
+    jobs[key] = job;
+    const states = Object.values(jobs);
+    const failed = states.find((j) => j.status === 'failed');
+    const allDone = states.length > 0 && states.every((j) => j.status === 'done');
+    const agg = failed ? 'failed' : (allDone ? 'done' : 'running');
+    return this._reportWorkflowStatus({
+      taskId: run.taskId, groupId: run.groupId, hubId: run.hubId,
+      status: agg, error: failed ? String(failed.error || 'workflow-failed') : null,
+      startedAt: run.startedAt, finishedAt: agg === 'running' ? null : (finishedAt || Date.now()),
+      jobs,
+    });
+  }
+  _inWorkflowPull(env) {
+    const g = this.store.ownedGroup(this.pub.machineId);
+    const groupId = env.payload && env.payload.groupId;
+    if (!g || g.hubId !== this.pub.machineId || (groupId && groupId !== g.id)) return { ok: false, error: 'not-hub' };
+    if (!(g.members || []).some((m) => m.machineId === env.from.machineId)) return { ok: false, error: 'not-member' };
+    this.cleanupWorkflowTasks();
+    const tasks = this.store.listWorkflowTasks()
+      .filter((t) => t && t.groupId === g.id)
+      .map((t) => {
+        const target = (t.targets || []).find((x) => x.machineId === env.from.machineId);
+        if (!target || target.online === false) return null;
+        if (!['pending', 'running'].includes(target.status)) return null;
+        return {
+          id: t.id, groupId: t.groupId, name: t.name, hash: t.hash, size: t.size, zipName: t.zipName,
+          workflowIds: t.workflowIds, workflows: t.workflows, createdAt: t.createdAt,
+        };
+      })
+      .filter(Boolean);
+    return { ok: true, data: { tasks } };
+  }
+  _inWorkflowReport(env) {
+    const p = env.from;
+    const { groupId, taskId, status, error, startedAt, finishedAt } = env.payload || {};
+    const g = this.store.ownedGroup(this.pub.machineId);
+    if (!g || (groupId && groupId !== g.id)) return { ok: false, error: 'not-hub' };
+    if (!(g.members || []).some((m) => m.machineId === p.machineId)) return { ok: false, error: 'not-member' };
+    const task = this.store.findWorkflowTask(taskId);
+    if (!task || task.groupId !== g.id) return { ok: false, error: 'task-not-found' };
+    const st = ['pending', 'running', 'done', 'failed'].includes(String(status)) ? String(status) : 'running';
+    const patch = {
+      status: st,
+      error: error ? String(error).slice(0, 500) : null,
+      ...(startedAt ? { startedAt: Number(startedAt) || null } : {}),
+      ...(st === 'done' || st === 'failed' ? { finishedAt: Number(finishedAt) || Date.now() } : {}),
+    };
+    this._updateWorkflowTarget(taskId, p.machineId, patch);
+    return { ok: true };
+  }
+  async pollWorkflowTasks() {
+    if (!this.isWorkflowAutoRun()) return { code: 'ok', enabled: false, results: [] };
+    const results = [];
+    const groups = this.store.listGroups()
+      .filter((g) => g.hubId !== this.pub.machineId && (g.members || []).some((m) => m.machineId === this.pub.machineId));
+    for (const g of groups) {
+      const hub = (g.members || []).find((m) => m.machineId === g.hubId) || this._knownProfile(g.hubId);
+      if (!hub) continue;
+      let res;
+      try { res = await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_PULL, { groupId: g.id })); }
+      catch { continue; }
+      if (!res.ok) continue;
+      const tasks = Array.isArray(res.data && res.data.tasks) ? res.data.tasks : [];
+      for (const task of tasks) {
+        if (!task || !task.id) continue;
+        if (this.store.getWorkflowRun(task.id)) continue;
+        const r = await this._pullAndRunWorkflowTask(g, task);
+        results.push({ taskId: task.id, ...r });
+      }
+    }
+    return { code: 'ok', results };
+  }
+  async _pullAndRunWorkflowTask(g, task) {
+    const startedAt = Date.now();
+    const base = { taskId: task.id, groupId: g.id, hubId: g.hubId, startedAt };
+    try {
+      const dl = await this.pullDownloads([task.zipName], g.hubId);
+      if (!dl || dl.code !== 'ok') {
+        await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'download-failed', finishedAt: Date.now() });
+        return { code: 'download-failed' };
+      }
+      const baseDir = path.resolve(this.downloadsDir);
+      const abs = path.resolve(baseDir, String(task.zipName || ''));
+      if (!abs.startsWith(baseDir + path.sep) || !fs.existsSync(abs)) {
+        await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'file-missing', finishedAt: Date.now() });
+        return { code: 'file-missing' };
+      }
+      const zip = fs.readFileSync(abs);
+      if (task.hash && crypto.createHash('sha256').update(zip).digest('hex') !== task.hash) {
+        await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'hash-mismatch', finishedAt: Date.now() });
+        return { code: 'hash-mismatch' };
+      }
+      if (!this.workflowsTimerDir) {
+        await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'no-workflow-dir', finishedAt: Date.now() });
+        return { code: 'no-workflow-dir' };
+      }
+      this._saveShareWorkflow(task.id, task.name || path.basename(String(task.zipName || 'workflow.zip')), zip);
+      let inst;
+      try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log }); }
+      catch (e) {
+        const code = (e && e.code) || 'invalid-zip';
+        await this._reportWorkflowStatus({ ...base, status: 'failed', error: code, finishedAt: Date.now() });
+        return { code };
+      }
+      const workflowIds = inst.workflows.map((w) => w.id);
+      const runTask = { ...task, workflowIds: workflowIds.length ? workflowIds : (task.workflowIds || []) };
+      const r = await this._runWorkflowTaskLocally(runTask, { groupId: g.id, hubId: g.hubId });
+      if (r && r.code === 'ok') {
+        this._emit('workflow-autorun', {
+          taskId: task.id, groupId: g.id, name: task.name || '',
+          workflows: inst.workflows.map((w) => ({ id: w.id, label: w.label })),
+          jobs: Array.isArray(r.jobs) ? r.jobs : [],
+        });
+      }
+      return { ...r, workflows: workflowIds };
+    } catch (e) {
+      const err = String((e && e.message) || e);
+      await this._reportWorkflowStatus({ ...base, status: 'failed', error: err, finishedAt: Date.now() });
+      return { code: 'failed', error: err };
+    }
+  }
+
   // 群主清退成员：仅 hub 可调用；移除群成员身份并删成员表/命令缓存（用量数据由 usage 面另删）
   removeMembers({ groupId, machineIds } = {}) {
     const g = this.store.findGroup(groupId);
