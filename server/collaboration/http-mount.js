@@ -148,7 +148,29 @@ export function createCollabMount({ engine, logger = console }) {
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'publish' && m === 'POST') {
         const data = await readRaw(req).catch(() => null);
         if (!data) return sendJson(res, 413, { error: 'too_large' });
-        const r = await engine.publishWorkflowZip({ zip: data, fileName: url.searchParams.get('name') || 'workflow.zip' });
+        let zip = data;
+        let fileName = url.searchParams.get('name') || 'workflow.zip';
+        let content = url.searchParams.get('content') || '';
+        const ct = String(req.headers['content-type'] || '');
+        if (ct.toLowerCase().startsWith('multipart/form-data')) {
+          try {
+            const form = await new Response(data, { headers: { 'content-type': ct } }).formData();
+            const namePart = form.get('name');
+            if (typeof namePart === 'string' && namePart) fileName = namePart;
+            const contentPart = form.get('content');
+            if (typeof contentPart === 'string') content = contentPart;
+            const file = form.get('file');
+            if (file && typeof file !== 'string') {
+              zip = Buffer.from(await file.arrayBuffer());
+              if (file.name) fileName = file.name;
+            } else {
+              zip = Buffer.alloc(0);
+            }
+          } catch {
+            return sendJson(res, 400, { error: 'invalid-form' });
+          }
+        }
+        const r = await engine.publishWorkflowZip({ zip, fileName, content });
         if (r.code !== 'ok') {
           const status = r.code === 'not-master' ? 403 : 400;
           return sendJson(res, status, { error: r.code, message: r.message || null });

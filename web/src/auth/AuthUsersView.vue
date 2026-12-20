@@ -407,24 +407,26 @@ async function submitSecret() {
         <el-form-item :label="$t('auth.form.employee_id')" required>
           <el-input v-model="form.employeeId" :disabled="!!editingId" data-field="employee-id" />
         </el-form-item>
-        <el-form-item :label="$t('auth.form.username')">
-          <el-input v-model="form.username" data-field="username" />
-        </el-form-item>
-        <el-form-item :label="$t('auth.form.name')">
+        <el-form-item :label="editingId ? $t('auth.form.name') : $t('auth.form.name_plain')">
           <el-input v-model="form.name" data-field="name" />
         </el-form-item>
-        <el-form-item :label="$t('auth.form.enabled')">
-          <el-switch v-model="form.enabled" data-field="enabled" />
-        </el-form-item>
-        <el-form-item :label="$t('auth.form.expires')">
-          <el-date-picker
-            v-model="form.expiresAt"
-            type="date"
-            value-format="YYYY-MM-DD"
-            style="width: 100%"
-            data-field="expires"
-          />
-        </el-form-item>
+        <template v-if="editingId">
+          <el-form-item :label="$t('auth.form.username')">
+            <el-input v-model="form.username" data-field="username" />
+          </el-form-item>
+          <el-form-item :label="$t('auth.form.enabled')">
+            <el-switch v-model="form.enabled" data-field="enabled" />
+          </el-form-item>
+          <el-form-item :label="$t('auth.form.expires')">
+            <el-date-picker
+              v-model="form.expiresAt"
+              type="date"
+              value-format="YYYY-MM-DD"
+              style="width: 100%"
+              data-field="expires"
+            />
+          </el-form-item>
+        </template>
       </el-form>
       <template #footer>
         <el-button size="small" @click="formOpen = false">{{ $t('common.cancel') }}</el-button>

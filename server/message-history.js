@@ -71,9 +71,54 @@ export function writeHistory(file, messages, max = Number.POSITIVE_INFINITY) {
 
 // 追加一条到最前（去重连续重复），返回最新列表。
 export function appendHistory(file, message, max = Number.POSITIVE_INFINITY) {
+  if (message && typeof message === 'object' && typeof message.text === 'string') {
+    const entry = normEntry(message);
+    if (!entry || !entry.text.trim()) return readHistory(file);
+    entry.text = entry.text.trim();
+    if (!entry.ts) entry.ts = Date.now();
+    const cur = readHistory(file);
+    const next = [entry, ...cur.filter((x) => x.text !== entry.text)].slice(0, max);
+    return writeHistory(file, next, max);
+  }
   const t = String(message || '').trim();
   if (!t) return readHistory(file);
   const cur = readHistory(file);
   const next = [{ text: t, ts: Date.now() }, ...cur.filter((x) => x.text !== t)].slice(0, max);
   return writeHistory(file, next, max);
+}
+
+// 把一批操作应用到全量历史列表（服务端权威合并，避免多窗口用旧列表覆盖新消息）。
+export function applyHistoryOps(list, ops) {
+  let all = (Array.isArray(list) ? list : []).map(normEntry).filter(Boolean);
+  for (const raw of (Array.isArray(ops) ? ops : [])) {
+    const op = raw && typeof raw === 'object' ? raw : {};
+    const kind = String(op.op || op.type || '').toLowerCase();
+    if (kind === 'append' || kind === 'add') {
+      const src = op.message && typeof op.message === 'object' ? op.message : op;
+      const text = typeof src.text === 'string' ? src.text.trim() : '';
+      if (!text) continue;
+      const entry = { text, ts: Number(src.ts) || Date.now() };
+      if (typeof src.sessionId === 'string' && src.sessionId) entry.sessionId = src.sessionId;
+      if (typeof src.tabName === 'string' && src.tabName) entry.tabName = src.tabName;
+      all = [entry, ...all.filter((m) => m.text !== text)];
+    } else if (kind === 'remove') {
+      const src = op.message && typeof op.message === 'object' ? op.message : op;
+      const text = typeof src.text === 'string' ? src.text : '';
+      if (!text) continue;
+      all = all.filter((m) => !(
+        m.text === text
+        && (Number(m.ts) || 0) === (Number(src.ts) || 0)
+        && String(m.sessionId || '') === String(src.sessionId || '')
+        && String(m.tabName || '') === String(src.tabName || '')
+      ));
+    } else if (kind === 'rename') {
+      const sid = String(op.sessionId || '');
+      const tabName = typeof op.tabName === 'string' ? op.tabName : '';
+      if (!sid) continue;
+      all = all.map((m) => (m.sessionId === sid ? { ...m, tabName } : m));
+    } else if (kind === 'clear') {
+      all = [];
+    }
+  }
+  return all.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
 }

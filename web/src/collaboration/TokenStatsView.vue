@@ -9,6 +9,7 @@ import { useTheme } from '../theme';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
+import WorkStatusList from './WorkStatusList.vue';
 import type { CollabApi } from './useCollab';
 import type { CollabUsage, CollabSessionRow } from './types';
 
@@ -88,6 +89,7 @@ const err = ref('');
 const reportOpen = ref(false);
 const usageDaily = ref<Record<string, Record<string, Record<string, number> | undefined> | undefined> | null>(null);
 const statsSource = ref<'all' | 'opencode' | 'void'>('all');
+const workStatusRef = ref<{ load?: () => Promise<void> } | null>(null);
 
 async function load() {
   loading.value = true; err.value = '';
@@ -100,7 +102,7 @@ async function load() {
     state.value = st || { enabled: false };
     stats.value = ss.stats || EMPTY;
     usagePeers.value = (up && up.peers) || {};
-    await loadDaily();
+    await Promise.all([loadDaily(), workStatusRef.value?.load?.()]);
   } catch (e) { err.value = t('master.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { loading.value = false; }
 }
@@ -477,6 +479,8 @@ function buildReport(): string {
         </table>
       </div>
     </section>
+
+    <WorkStatusList ref="workStatusRef" />
 
     <ReportExportDialog
       :open="reportOpen"

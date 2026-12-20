@@ -40,6 +40,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
     usageReportFile: path.join(dir, 'usage-report.json'),
     usageProbeFile: path.join(dir, 'usage-probe.json'),
     remoteFile: path.join(dir, 'collab', 'remote.json'),
+    serverModeFile: path.join(dir, 'collab', 'server-mode.json'),
     fileAssocFile: path.join(dir, 'file-assoc.json'),
     codeGroupsFile: path.join(dir, 'code-groups.json'),
     codePrefsFile: path.join(dir, 'code-prefs.json'),

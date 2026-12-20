@@ -77,7 +77,7 @@ test('launch.ps1 含 -Assoc 子命令与启动自查，且不再有 WScript 首�
   assert.match(ps, /\[int\]\$AssocPort/, '按当前端口读取端口数据目录的文件关联偏好');
   assert.ok(!ps.includes('assoc-prompted'), '移除了旧的首启 WScript 关联弹窗');
   assert.match(ps, /DeleteSubKeyTree/, '删 UserChoice 才能成为默认程序');
-  assert.match(ps, /UserChoiceLatest/, '新版 Windows 还需删 UserChoiceLatest');
+  assert.ok(!/DeleteSubKeyTree\([^\n]*UserChoiceLatest/.test(ps), '不能删除新版 Windows 的 UserChoiceLatest');
   assert.match(ps, /SHChangeNotify/, '设置后广播 SHCNE_ASSOCCHANGED 刷新 Shell 关联');
 });
 
@@ -153,7 +153,8 @@ test('launch.ps1 可选注入包内 opencode 到 PATH（不传则维持现状）
   );
 
   const plain = makeLaunchPs1({ port: 22222 });
-  assert.ok(!plain.includes('$env:PATH'), '不传 opencodeDir 时输出不含 PATH 注入');
+  assert.ok(!plain.includes('$ocDir'), '不传 opencodeDir 时不含包内 opencode 注入');
+  assert.match(plain, /\$shareBin/, '启动器会把共享 bin 注入 PATH');
 });
 
 test('launch.ps1 读 startup-prefs.json：默认隐藏，取消后以 Normal 窗口启动 node', () => {

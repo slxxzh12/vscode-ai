@@ -9,6 +9,7 @@ import { CollabStore } from '../collaboration/store.js';
 import { loadIdentity } from '../collaboration/identity.js';
 import { createCollabMount } from '../collaboration/http-mount.js';
 import { makePeerClient } from '../collaboration/peer-client.js';
+import { buildZip } from '../collaboration/zip.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'collab-http-')); }
 
@@ -232,6 +233,48 @@ test('update 端点：publish → check → remote → pull → apply', async ()
     const apply = await post(`http://127.0.0.1:${B.port}/api/collab/update/apply`, { masterId: A.engine.pub.machineId, action: 'accept' });
     assert.equal(apply.body.action, 'accept');
   } finally { A.server.close(); B.server.close(); }
+});
+
+test('HTTP 工作流发布：multipart 提交内容与 zip，落盘端口数据目录；非 zip 拒绝', async () => {
+  const dir = tmp();
+  const workflowsTimerDir = path.join(dir, 'workflows_timer');
+  const shareWorkflowDir = path.join(dir, 'share_workflow');
+  const store = new CollabStore({ file: path.join(dir, 'collab.json') });
+  const identity = loadIdentity({ file: path.join(dir, 'identity.json'), username: 'pub', host: '127.0.0.1', port: 0 });
+  const engine = new CollabEngine({
+    store, identity, skillsRoot: path.join(dir, 'skills'),
+    workflowsTimerDir, shareWorkflowDir, downloadsDir: path.join(dir, 'downloads'),
+  });
+  engine.ensureGroup();
+  engine.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'job-' + id })) }));
+  const mount = createCollabMount({ engine, logger: console });
+  const server = http.createServer((req, res) => mount(req, res));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  try {
+    const zip = buildZip([{ name: '100_发布/100_步骤.md', data: Buffer.from('# step', 'utf8') }]);
+    const form = new FormData();
+    form.append('name', 'flow.zip');
+    form.append('content', '工作流内容文本');
+    form.append('file', new Blob([zip], { type: 'application/zip' }), 'flow.zip');
+    const res = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/publish`, { method: 'POST', body: form });
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.task.content, '工作流内容文本');
+    const shareDir = path.join(shareWorkflowDir, body.task.id);
+    assert.ok(fs.existsSync(path.join(shareDir, 'flow.zip')));
+    assert.equal(fs.readFileSync(path.join(shareDir, 'workflow-content.md'), 'utf8'), '工作流内容文本');
+    assert.ok(fs.existsSync(path.join(workflowsTimerDir, '100_发布', '100_步骤.md')));
+
+    const badForm = new FormData();
+    badForm.append('name', 'bad.txt');
+    badForm.append('content', 'content');
+    badForm.append('file', new Blob([zip], { type: 'text/plain' }), 'bad.txt');
+    const badRes = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/publish`, { method: 'POST', body: badForm });
+    const badBody = await badRes.json();
+    assert.equal(badRes.status, 400);
+    assert.equal(badBody.error, 'not-zip');
+  } finally { server.close(); }
 });
 
 test('legacy route POST /api/collab/stats removed (404)', async () => {

@@ -94,7 +94,10 @@ export function useCollab() {
     async updateIdentity(host: string, port: number, employeeId?: string) { await post('/api/collab/identity', { host, port, employeeId }); return refresh(); },
     async setAnnouncement(text: string) { await post('/api/collab/announcement', { text }); return refresh(); },
     async join(host: string, port: number, token: string) {
-      const r = await post<{ code: string; group?: CollabGroup }>('/api/collab/join', { host, port, token });
+      const r = await post<{
+        code: string; group?: CollabGroup; serverName?: string;
+        user?: { username?: string; employeeId?: string };
+      }>('/api/collab/join', { host, port, token });
       await refresh();
       return r;
     },

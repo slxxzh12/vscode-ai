@@ -108,7 +108,8 @@ const isMaster = computed(() => !!group.value && group.value.hubId === me.value)
         <div class="members-head">{{ $t('collab.member.title', { count: (group?.members || []).length }) }}</div>
         <div class="members-list">
           <div v-for="m in group?.members || []" :key="m.machineId" class="member-row">
-            <span class="mname">{{ m.employeeId || m.username }}</span>
+            <span class="mname">{{ m.username || m.employeeId }}</span>
+            <span v-if="m.employeeId && m.employeeId !== m.username" class="mempid">{{ m.employeeId }}</span>
             <span class="maddr">{{ m.host }}:{{ m.port }}</span>
           </div>
         </div>

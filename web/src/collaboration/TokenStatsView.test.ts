@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
+import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import { EMPTY_SNAPSHOT } from './types';
 import { t } from '../i18n';
@@ -66,7 +67,7 @@ describe('TokenStatsView 会话汇总', () => {
     const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
     const w = mountC(TokenStatsView, {
       props: { collab },
-      global: { stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+      global: { plugins: [ElementPlus], stubs: { MemberUsageTable: true, UsageTrendChart: true } },
     });
     await flushPromises();
     await flushPromises();
@@ -116,7 +117,7 @@ describe('TokenStatsView 消息统计（按天合并）', () => {
     const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
     const w = mountC(TokenStatsView, {
       props: { collab },
-      global: { stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+      global: { plugins: [ElementPlus], stubs: { MemberUsageTable: true, UsageTrendChart: true } },
     });
     await flushPromises();
     await flushPromises();
@@ -136,6 +137,46 @@ describe('TokenStatsView 消息统计（按天合并）', () => {
     await flushPromises();
     expect(rowFor(dayStr(0))!.findAll('td').map((c) => c.text())).toEqual([dayStr(0), '7', '32']);
 
+    w.unmount();
+  });
+});
+
+describe('TokenStatsView 工作情况', () => {
+  it('列出所有机器下发的工作流执行情况，成功项打钩', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: true, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
+      if (u.startsWith('/api/usage/peers')) return ok({ peers: {} });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [{
+        id: 'wt1', name: 'flow.zip', createdAt: NOW, workflows: [{ id: '100_流程', label: '流程' }],
+        targets: [
+          { machineId: 'm1', label: 'alice@1.1.1.1:22222', username: 'alice', status: 'done', finishedAt: NOW },
+          { machineId: 'm2', label: 'bob@2.2.2.2:22222', username: 'bob', status: 'offline', error: null },
+        ],
+      }] });
+      return ok({});
+    }));
+    const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(w.text()).toContain(t('work_status.title'));
+    const rows = w.findAll('tr');
+    const doneRow = rows.find((r) => r.text().includes('alice'));
+    expect(doneRow).toBeTruthy();
+    expect(doneRow!.text()).toContain('流程');
+    expect(doneRow!.text()).toContain('✓');
+    expect(doneRow!.text()).toContain(t('wfpub.status_done'));
+    const offlineRow = rows.find((r) => r.text().includes('bob'));
+    expect(offlineRow).toBeTruthy();
+    expect(offlineRow!.text()).toContain(t('wfpub.status_offline'));
+    expect(offlineRow!.text()).not.toContain('✓');
     w.unmount();
   });
 });

@@ -624,7 +624,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 </template>
 
 <style scoped>
-.jobs-view { width: 100%; height: 100%; overflow: auto; padding: 14px; box-sizing: border-box; background: var(--bg1, transparent); }
+.jobs-view { flex: 1; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; padding: 12px; box-sizing: border-box; background: var(--bg1, transparent); }
 .panel-card { border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; background: var(--bg2, transparent); }
 .jobs-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; }
 .head-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }

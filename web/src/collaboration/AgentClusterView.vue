@@ -32,11 +32,7 @@ onMounted(() => {
 <style scoped>
 .ac { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .actabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.actabs :deep(.el-tabs__header) { margin: 0; padding: 0 10px; flex: none; border-bottom: 1px solid var(--bd2); }
-.actabs :deep(.el-tabs__nav-wrap::after) { display: none; }
-.actabs :deep(.el-tabs__item) { height: 28px; line-height: 28px; padding: 0 10px; font-size: 12px; color: var(--tx3); }
-.actabs :deep(.el-tabs__item.is-active) { color: var(--ac2); font-weight: 700; }
-.actabs :deep(.el-tabs__active-bar) { height: 2px; background-color: var(--ac2); }
+.actabs :deep(.el-tabs__header) { margin: 0; padding: 0 10px; flex: none; }
 .actabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
 .actabs :deep(.el-tab-pane) { height: 100%; }
 </style>

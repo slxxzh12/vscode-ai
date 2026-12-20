@@ -155,4 +155,48 @@ describe('MemberUsageTable', () => {
     expect(removeUsagePeers).toHaveBeenCalledWith('g', ['p1']);
     expect(refresh).toHaveBeenCalled();
   });
+
+  it('展示服务器端信息（Server 名称、地址、在线状态）', async () => {
+    const now = Date.now();
+    const group = {
+      id: 'g', name: 'owner@192.168.54.142:22222', serverName: '研发服务器', hubId: 'h', createdAt: 1,
+      members: [{ machineId: 'h', username: 'owner', host: '192.168.54.142', port: 22222 }],
+    };
+    const w = mountWithIdentity(
+      { h: { agent: '*', days: 1, machineId: 'h', username: 'owner', host: '192.168.54.142', port: 22222, messages: 1, receivedAt: now } },
+      group,
+      'client-1',
+    );
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.exists()).toBe(true);
+    expect(bar.text()).toContain('研发服务器');
+    expect(bar.text()).toContain('192.168.54.142:22222');
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(w.find('.el-table__row .mname').text()).toBe('研发服务器');
+  });
+
+  it('展示成员的用户名与工号（含 JWT 写入的身份）', async () => {
+    const now = Date.now();
+    const group = {
+      id: 'g', name: 'srv', serverName: '研发服务器', hubId: 'hub', createdAt: 1,
+      members: [
+        { machineId: 'hub', username: 'owner', host: '1.1.1.1', port: 22222 },
+        { machineId: 'm1', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.1', port: 22222 },
+      ],
+    };
+    const w = mountWithIdentity(
+      {
+        hub: { agent: '*', days: 1, machineId: 'hub', username: 'owner', host: '1.1.1.1', port: 22222, messages: 1, receivedAt: now },
+        m1: { agent: '*', days: 1, machineId: 'm1', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.1', port: 22222, messages: 2, receivedAt: now },
+      },
+      group,
+      'client-1',
+    );
+    await flushPromises();
+    const rows = w.findAll('.el-table__row');
+    const memberRow = rows.find((r) => r.text().includes('jwt-user'));
+    expect(memberRow).toBeTruthy();
+    expect(memberRow!.text()).toContain('E778');
+  });
 });

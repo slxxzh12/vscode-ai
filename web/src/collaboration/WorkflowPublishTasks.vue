@@ -8,6 +8,7 @@ interface WorkflowTarget {
 }
 interface WorkflowTask {
   id: string; name: string; createdAt: number;
+  content?: string;
   workflows?: { id: string; label?: string }[];
   targets?: WorkflowTarget[];
 }
@@ -55,6 +56,7 @@ defineExpose({ load: loadWorkflowTasks });
       <table class="tbl">
         <thead><tr>
           <th>{{ $t('wfpub.col_workflow') }}</th>
+          <th>{{ $t('wfpub.col_content') }}</th>
           <th>{{ $t('wfpub.col_time') }}</th>
           <th>{{ $t('wfpub.col_machine') }}</th>
           <th>{{ $t('wfpub.col_user') }}</th>
@@ -66,6 +68,7 @@ defineExpose({ load: loadWorkflowTasks });
           <template v-for="task in workflowTasks" :key="task.id">
             <tr v-for="(tg, i) in (task.targets || [])" :key="`${task.id}|${tg.machineId}`">
               <td v-if="i === 0" :rowspan="(task.targets || []).length">{{ wfTaskLabel(task) }}</td>
+              <td v-if="i === 0" :rowspan="(task.targets || []).length"><span class="wfc" :title="task.content || ''">{{ task.content || '-' }}</span></td>
               <td v-if="i === 0" :rowspan="(task.targets || []).length">{{ fmtTime(task.createdAt) }}</td>
               <td>{{ tg.label || tg.machineId }}</td>
               <td>{{ tg.employeeId || tg.username || '-' }}</td>
@@ -94,4 +97,5 @@ defineExpose({ load: loadWorkflowTasks });
 .tbl { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; }
 .tbl th, .tbl td { border: 1px solid var(--bd); padding: 4px 8px; text-align: left; white-space: nowrap; color: var(--tx2); }
 .tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
+.wfc { display: inline-block; max-width: 260px; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
 </style>

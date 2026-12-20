@@ -45,8 +45,8 @@ describe('uiIntents', () => {
 
   it('requestStartAgentNamed 带名称置位并可清除', () => {
     expect(pendingStartAgentName.value).toBeNull();
-    requestStartAgentNamed('临时会话');
-    expect(pendingStartAgentName.value).toBe('临时会话');
+    requestStartAgentNamed('temp_agent');
+    expect(pendingStartAgentName.value).toBe('temp_agent');
     clearPendingStartAgentName();
     expect(pendingStartAgentName.value).toBeNull();
   });

@@ -15,6 +15,40 @@ const activeGroup = computed(() => props.group ?? snap.value.group);
 const rows = computed(() => mergeMachines(props.peers, activeGroup.value?.members || []));
 const hubId = computed(() => activeGroup.value?.hubId || '');
 const me = computed(() => snap.value.identity.machineId);
+const hubMember = computed(() => {
+  const g = activeGroup.value;
+  if (!g) return null;
+  return (g.members || []).find((m) => m.machineId === g.hubId) || null;
+});
+const hubRow = computed(() => rows.value.find((r) => r.machineId === hubId.value) || null);
+const serverName = computed(() => {
+  const g = activeGroup.value;
+  if (!g) return '';
+  const hub = hubMember.value;
+  const row = hubRow.value;
+  const user = hub?.username || row?.username || hub?.employeeId || row?.employeeId || '';
+  return String(g.serverName || user || g.name || '').trim();
+});
+const serverAddress = computed(() => {
+  const hub = hubMember.value || hubRow.value;
+  const host = String(hub?.host || '').trim();
+  const port = Number(hub?.port) || 0;
+  return host && port ? `${host}:${port}` : '';
+});
+const serverOnline = computed(() => isOnline(hubRow.value?.receivedAt));
+function displayName(row: MachineRow): string {
+  if (row.machineId === hubId.value && serverName.value) return serverName.value;
+  return machineLabel(row);
+}
+function rowMeta(row: MachineRow): string {
+  const primary = displayName(row);
+  const parts: string[] = [];
+  const uname = String(row.username || '').trim();
+  const eid = String(row.employeeId || '').trim();
+  if (uname && uname !== primary) parts.push(uname);
+  if (eid && eid !== primary && eid !== uname) parts.push(eid);
+  return parts.join(' / ');
+}
 const emit = defineEmits<{ (e: 'removed'): void }>();
 const isHub = computed(() => !!hubId.value && hubId.value === me.value);
 const cleanMode = ref(false);
@@ -112,6 +146,15 @@ async function exportCsv() {
         {{ $t('collab.member.export') }}
       </button>
     </div>
+    <div v-if="activeGroup" class="srvbar">
+      <span class="srvtag">{{ $t('usage.server_side') }}</span>
+      <span class="dot" :class="{ on: serverOnline }" />
+      <span class="srvname">{{ serverName || '-' }}</span>
+      <span class="srvstate">{{ serverOnline ? $t('usage.online') : $t('usage.offline') }}</span>
+      <span class="kl">{{ $t('master_mode.server_address') }}</span>
+      <code class="srvaddr">{{ serverAddress || '-' }}</code>
+      <span v-if="hubId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
+    </div>
     <el-table
       :data="rows"
       size="small"
@@ -131,7 +174,8 @@ async function exportCsv() {
             <span class="dot" :class="{ on: isOnline(row.receivedAt) }" />
             <span v-if="row.machineId === hubId" class="crown">👑 {{ $t('collab.member.master') }}</span>
             <span v-if="row.machineId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
-            <span class="mname" :class="{ probe: row.machineId === me }" :title="row.machineId === me ? $t('usage.probe.hint') : machineFullLabel(row)">{{ machineLabel(row) }}</span>
+            <span class="mname" :class="{ probe: row.machineId === me }" :title="row.machineId === me ? $t('usage.probe.hint') : machineFullLabel(row)">{{ displayName(row) }}</span>
+            <span v-if="rowMeta(row)" class="mid">{{ rowMeta(row) }}</span>
             <span v-if="row.source === 'image'" class="imgsrc" :title="$t('usage.source.image')">🖼</span>
             <span v-if="!row.inGroup" class="tag">{{ $t('usage.not_in_group') }}</span>
           </div>
@@ -175,10 +219,18 @@ async function exportCsv() {
 
 <style scoped>
 .mcell { display: flex; align-items: center; min-width: 0; }
+.srvbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid var(--bd); border-bottom: 1px solid var(--bd); background: var(--bg2); font-size: 12px; color: var(--tx2); }
+.srvbar .dot { margin-right: 0; }
+.srvtag { font-weight: 700; color: var(--tx1); }
+.srvname { font-weight: 700; color: var(--tx1); }
+.srvstate { color: var(--tx4); }
+.srvbar .kl { color: var(--tx4); }
+.srvaddr { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 1px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
 .dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); margin-right: 6px; }
 .dot.on { background: #4caf50; }
 .mname { color: var(--tx1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mname.probe { cursor: pointer; text-decoration: underline dotted; }
+.mid { flex: none; margin-left: 6px; color: var(--tx4); font-size: 11px; white-space: nowrap; }
 .imgsrc { flex: none; margin-left: 6px; font-size: 12px; line-height: 1; }
 .utable :deep(tr.probe-row) { cursor: pointer; }
 .tag { flex: none; margin-left: 8px; padding: 0 6px; border: 1px solid var(--bd); border-radius: 4px; color: var(--tx6); font-size: 11px; white-space: nowrap; }

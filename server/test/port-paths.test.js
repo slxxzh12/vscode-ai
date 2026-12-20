@@ -33,6 +33,7 @@ test('portPaths 全部落在 ports/<端口> 下', () => {
   assert.equal(p.usagePeersFile, path.join(base, 'usage-peers.json'));
   assert.equal(p.usageReportFile, path.join(base, 'usage-report.json'));
   assert.equal(p.remoteFile, path.join(base, 'collab', 'remote.json'));
+  assert.equal(p.serverModeFile, path.join(base, 'collab', 'server-mode.json'));
   assert.equal(p.codeGroupsFile, path.join(base, 'code-groups.json'));
   assert.equal(p.codePrefsFile, path.join(base, 'code-prefs.json'));
   assert.equal(p.composerPrefsFile, path.join(base, 'composer-prefs.json'));

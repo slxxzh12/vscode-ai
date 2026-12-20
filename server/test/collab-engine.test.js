@@ -78,17 +78,20 @@ test('joinByLink：JWT 校验返回工号时，群主记录成员为 JWT 的 emp
   try {
     const [A, B] = h.nodes;
     B.identity.employeeId = 'SELF-ID';
-    A.verifyAccessToken = (tk) => (tk === 'jwt-token' ? { employeeId: 'E778' } : null);
+    A.verifyAccessToken = (tk) => (tk === 'jwt-token' ? { employeeId: 'E778', username: 'jwt-user' } : null);
     A.ensureGroup();
     const r = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'jwt-token' });
     assert.equal(r.code, 'joined');
     const member = A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId);
     assert.ok(member);
     assert.equal(member.employeeId, 'E778');
-    // 成员后续上报自有资料（MEMBER_INFO）也不能覆盖 JWT 认定的工号
+    assert.equal(member.username, 'jwt-user');
+    assert.deepEqual(r.user, { username: 'jwt-user', employeeId: 'E778' });
+    // 成员后续上报自有资料（MEMBER_INFO）也不能覆盖 JWT 认定的工号与用户名
     await B.registerSelfAssets();
     const again = A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId);
     assert.equal(again.employeeId, 'E778');
+    assert.equal(again.username, 'jwt-user');
   } finally { await h.stop(); }
 });
 
@@ -344,5 +347,46 @@ test('Ⱥ������ַ����ʹȺ��û�䣬Ⱥ�������
     await new Promise((res) => setTimeout(res, 200));
     const hubInB = B.store.getGroup().members.find((m) => m.machineId === A.pub.machineId);
     assert.equal(hubInB.port, A.pub.port);
+  } finally { await h.stop(); }
+});
+
+test('joinByLink 用实际连通地址覆盖服务器自报地址，同机多端口入群不覆盖群主地址', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = (tk) => tk === 'good';
+    const g0 = A.ensureGroup();
+    const badHub = g0.members.find((m) => m.machineId === A.pub.machineId);
+    badHub.host = '0.0.0.0';
+    badHub.port = 1;
+    A.store.upsertGroup(g0);
+    const r = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(r.code, 'joined');
+    const hubInB = B.store.getGroup().members.find((m) => m.machineId === A.pub.machineId);
+    assert.equal(hubInB.host, '127.0.0.1');
+    assert.equal(hubInB.port, 39991);
+
+    const before = A.store.getGroup().members.find((m) => m.machineId === A.pub.machineId);
+    const keptHost = before.host;
+    const keptPort = before.port;
+    const res = await A._inJoin({ from: { ...A.pub, host: '127.0.0.1', port: 55555 }, payload: { token: 'good' } });
+    assert.equal(res.ok, true);
+    const after = A.store.getGroup().members.find((m) => m.machineId === A.pub.machineId);
+    assert.equal(after.host, keptHost);
+    assert.equal(after.port, keptPort);
+  } finally { await h.stop(); }
+});
+
+test('Server 名称随群资料下发给成员，修改后广播同步', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.serverName = '研发服务器';
+    await groupUp(A, B);
+    await new Promise((res) => setTimeout(res, 120));
+    assert.equal(B.store.getGroup().serverName, '研发服务器');
+    await A.setServerName('测试服务器');
+    await new Promise((res) => setTimeout(res, 120));
+    assert.equal(B.store.getGroup().serverName, '测试服务器');
   } finally { await h.stop(); }
 });

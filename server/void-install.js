@@ -102,6 +102,7 @@ export function ensureVoidWrapper({ appDir, platform = process.platform, shareDi
   fs.writeFileSync(commonJs, VOID_SHARED_JS, 'utf8');
   writeUtf16(path.join(binDir, 'void-app.txt'), root);
   if (platform === 'win32') {
+    try { fs.rmSync(path.join(binDir, 'void'), { force: true }); } catch { /* ignore stale sh wrapper */ }
     const openVbs = path.join(binDir, 'void-open.vbs');
     fs.writeFileSync(openVbs, VOID_OPEN_VBS, 'utf8');
     const file = path.join(binDir, 'void.cmd');
@@ -144,6 +145,11 @@ function writeWindowsUserPath(next) {
     'param([string]$ValueFile)',
     '$v = Get-Content -LiteralPath $ValueFile -Raw -Encoding UTF8',
     "New-ItemProperty -Path 'HKCU:\\Environment' -Name Path -PropertyType ExpandString -Value $v -Force | Out-Null",
+    "try {",
+    "  $sig = '[DllImport(\"user32.dll\", CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'",
+    "  if (-not ('VoidEnv.Notify' -as [type])) { Add-Type -MemberDefinition $sig -Name Notify -Namespace VoidEnv }",
+    "  $res = [UIntPtr]::Zero; [void][VoidEnv.Notify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$res)",
+    "} catch { }",
     '',
   ].join('\r\n'), 'utf8');
   try {

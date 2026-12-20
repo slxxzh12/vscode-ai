@@ -5,13 +5,21 @@ import { ref } from 'vue';
 // 内存优先：所有增删改只改内存，随后防抖刷盘，避免频繁请求。
 export interface HistoryMessage { text: string; ts: number; sessionId?: string; tabName?: string; }
 
+type HistoryOp =
+  | { op: 'append'; message: HistoryMessage }
+  | { op: 'remove'; message: HistoryMessage }
+  | { op: 'rename'; sessionId: string; tabName: string }
+  | { op: 'clear' };
+
 const messages = ref<HistoryMessage[]>([]);
 // 会话自定义页签名（sessionId → 名）：改名时同步记录，供左侧「全部会话」树展示。
 // 不参与刷盘；持久化由 TerminalView 的 localStorage 负责，挂载时用 setNames 回灌。
 const names = ref<Record<string, string>>({});
 let loadPromise: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushPromise: Promise<void> | null = null;
 let pendingEvents: { ts: number; chars: number; sessionId?: string; tabName?: string }[] = [];
+let pendingOps: HistoryOp[] = [];
 
 function norm(x: unknown): HistoryMessage | null {
   if (typeof x === 'string') return { text: x, ts: 0 };
@@ -38,19 +46,36 @@ async function load(): Promise<void> {
 
 async function flush(): Promise<void> {
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+  if (flushPromise) await flushPromise;
+  if (!pendingEvents.length && !pendingOps.length) return;
   const events = pendingEvents;
   pendingEvents = [];
-  try {
-    const r = await fetch('/api/history', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: messages.value, ...(events.length ? { events } : {}) }),
-      keepalive: true,
-    });
-    if (r && r.ok === false) throw new Error('flush-failed');
-  } catch {
-    pendingEvents = [...events, ...pendingEvents];
-  }
+  const ops = pendingOps;
+  pendingOps = [];
+  flushPromise = (async () => {
+    try {
+      const payload: Record<string, unknown> = {};
+      if (events.length) payload.events = events;
+      if (ops.length) payload.ops = ops;
+      const r = await fetch('/api/history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      });
+      if (r && r.ok === false) throw new Error('flush-failed');
+      let data: any = null;
+      try { data = r && typeof (r as Response).json === 'function' ? await (r as Response).json() : null; } catch { data = null; }
+      if (Array.isArray(data?.messages) && !pendingOps.length && !pendingEvents.length) {
+        messages.value = data.messages.map(norm).filter(Boolean) as HistoryMessage[];
+      }
+    } catch {
+      pendingOps = [...ops, ...pendingOps];
+      pendingEvents = [...events, ...pendingEvents];
+      if (typeof window !== 'undefined') scheduleFlush(2000);
+    }
+  })();
+  try { await flushPromise; } finally { flushPromise = null; }
 }
 
 function scheduleFlush(delay = 800): void {
@@ -59,31 +84,35 @@ function scheduleFlush(delay = 800): void {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => { void flush(); });
+  const flushNow = () => { void flush(); };
+  window.addEventListener('beforeunload', flushNow);
+  window.addEventListener('pagehide', flushNow);
 }
 
 export function useMessageHistory() {
   async function push(text: string, opts: { sessionId?: string; tabName?: string } = {}) {
     const t = text.trim();
     if (!t) return;
+    await load();
     const ev: { ts: number; chars: number; sessionId?: string; tabName?: string } = { ts: Date.now(), chars: t.length };
     if (opts.sessionId) ev.sessionId = opts.sessionId;
     if (opts.tabName) ev.tabName = opts.tabName;
     pendingEvents.push(ev);
     scheduleFlush();
-    await load();
     if (messages.value[0]?.text === t) return;           // 连续重复不记录
-    const m: HistoryMessage = { text: t, ts: Date.now() };
+    const m: HistoryMessage = { text: t, ts: ev.ts };
     if (opts.sessionId) m.sessionId = opts.sessionId;
     if (opts.tabName) m.tabName = opts.tabName;
     messages.value = [m, ...messages.value.filter((x) => x.text !== t)];
+    pendingOps.push({ op: 'append', message: m });
     scheduleFlush();
   }
   function remove(msg: HistoryMessage) {
     messages.value = messages.value.filter((x) => x !== msg);
+    pendingOps.push({ op: 'remove', message: { ...msg } });
     scheduleFlush();
   }
-  function clear() { messages.value = []; scheduleFlush(); }
+  function clear() { messages.value = []; pendingOps.push({ op: 'clear' }); scheduleFlush(); }
   // 批量回灌会话自定义名（过滤非法项）
   function setNames(map: Record<string, string>) {
     const next: Record<string, string> = {};
@@ -101,7 +130,10 @@ export function useMessageHistory() {
       if (m.sessionId === sessionId && m.tabName !== tabName) { changed = true; return { ...m, tabName }; }
       return m;
     });
-    if (changed) scheduleFlush();
+    if (changed) {
+      pendingOps.push({ op: 'rename', sessionId, tabName });
+      scheduleFlush();
+    }
     if (sessionId && tabName.trim()) names.value = { ...names.value, [sessionId]: tabName };
   }
   return { messages, names, load, push, remove, clear, flush, renameTab, setNames };

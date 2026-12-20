@@ -226,7 +226,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 </template>
 
 <style scoped>
-.report-view { display: flex; flex-direction: column; height: 100%; background: var(--bg0, var(--bg1)); }
+.report-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg0, var(--bg1)); }
 .rv-head { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
 .rv-back, .rv-session, .rv-continue { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .rv-continue { color: var(--ac2); }

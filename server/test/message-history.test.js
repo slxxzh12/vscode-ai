@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseJsonc, readHistory, writeHistory, appendHistory } from '../message-history.js';
+import { parseJsonc, readHistory, writeHistory, appendHistory, applyHistoryOps } from '../message-history.js';
 
 function tmpFile() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msg-history-'));
@@ -71,4 +71,36 @@ test('writeHistory/readHistory 保留 sessionId 与 tabName', () => {
     { text: 'hi', ts: 1, sessionId: 's1', tabName: 'foo' },
     { text: 'yo', ts: 2 },
   ]);
+});
+
+test('appendHistory 支持对象条目并保留 sessionId/tabName', () => {
+  const f = tmpFile();
+  appendHistory(f, { text: ' hi ', ts: 9, sessionId: 's1', tabName: 'foo' });
+  assert.deepEqual(readHistory(f), [{ text: 'hi', ts: 9, sessionId: 's1', tabName: 'foo' }]);
+});
+
+test('applyHistoryOps：append 合并去重不丢其他会话，remove/rename/clear 生效', () => {
+  const base = [
+    { text: 'old', ts: 1, sessionId: 's1', tabName: 'A' },
+    { text: 'other', ts: 2, sessionId: 's2', tabName: 'B' },
+  ];
+  const added = applyHistoryOps(base, [
+    { op: 'append', message: { text: 'new1', ts: 10, sessionId: 's1', tabName: 'A' } },
+    { op: 'append', message: { text: 'new2', ts: 11, sessionId: 's2', tabName: 'B' } },
+  ]);
+  assert.deepEqual(added.map((m) => m.text), ['new2', 'new1', 'other', 'old']);
+
+  const renamed = applyHistoryOps(added, [{ op: 'rename', sessionId: 's1', tabName: 'A2' }]);
+  assert.equal(renamed.find((m) => m.sessionId === 's1' && m.text === 'new1').tabName, 'A2');
+  assert.equal(renamed.find((m) => m.sessionId === 's2').tabName, 'B');
+
+  const removed = applyHistoryOps(renamed, [{ op: 'remove', message: { text: 'new2', ts: 11, sessionId: 's2', tabName: 'B' } }]);
+  assert.equal(removed.some((m) => m.text === 'new2'), false);
+  assert.equal(removed.length, 3);
+
+  const reopened = applyHistoryOps(removed, [{ op: 'append', message: { text: 'old', ts: 20, sessionId: 's1', tabName: 'A2' } }]);
+  assert.equal(reopened.filter((m) => m.text === 'old').length, 1);
+  assert.equal(reopened[0].text, 'old');
+
+  assert.deepEqual(applyHistoryOps(reopened, [{ op: 'clear' }]), []);
 });

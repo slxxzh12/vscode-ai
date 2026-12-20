@@ -1186,14 +1186,14 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sched { display: flex; flex-direction: column; height: 100%; background: var(--bg0, var(--bg1)); }
-.bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
+.bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
 .bar .spacer { flex: 1; }
 .bar .err { color: var(--warn, #e5534b); font-size: 12px; }
 .bar .task-filter { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; font-size: 12px; }
 .hidden-file { display: none; }
 .bar button, .modalacts button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .bar button.primary, .modalacts button.primary { background: var(--ac3, var(--ac2)); border-color: var(--ac3, var(--ac2)); color: #fff; }
-.body { flex: 1; overflow: auto; padding: 8px 12px; }
+.body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px; }
 .modal.dir-task-modal { width: 640px; }
 .dir-task-head { display: flex; align-items: center; gap: 8px; }
 .dir-task-head .spacer { flex: 1; }
@@ -1231,7 +1231,7 @@ onBeforeUnmount(() => {
 .dir-task-schedule select.unit { width: auto; padding: 4px 6px; }
 .dir-task-schedule input.time { width: auto; }
 .dir-task-acts { display: flex; justify-content: flex-end; gap: 8px; }
-.main-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--bd); }
+.main-tabs { flex: none; display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--bd); }
 .main-tabs button { background: var(--bg5, var(--bg4)); color: var(--tx2); border: 1px solid var(--bd); border-bottom: none; border-radius: 5px 5px 0 0; padding: 5px 14px; cursor: pointer; font-size: 12px; }
 .main-tabs button.on { background: var(--bg1); color: var(--tx1); }
 .summary { display: flex; gap: 8px; margin-bottom: 10px; }

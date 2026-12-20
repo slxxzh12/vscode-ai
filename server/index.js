@@ -62,6 +62,7 @@ import { createOpencodeMount } from './opencode-mount.js';
 import { projectDir } from './project-data.js';
 import { createTranslator, createTranslateMount, defaultCatalog, defaultProviderResolver } from './translate.js';
 import { loadRemoteAccess, saveRemoteAccess, isRemoteEnabled, resolveRemoteTtlMs, REMOTE_TTL_DEFAULT_MS } from './remote-access.js';
+import { loadServerMode, saveServerMode, loadServerName, saveServerName } from './server-mode.js';
 import { CollabS2C } from '@devflow/shared/collab';
 import { SchedulerS2C } from '@devflow/shared/scheduler';
 import { S2C } from '@devflow/shared';
@@ -78,7 +79,7 @@ import { fallbackWorkflows } from './workflow-xml.js';
 import { setLocale, getLocale, t } from './i18n.js';
 import { isPeerRequest, resolveBindHost, hostRestartNeeded } from './remote-gate.js';
 import { LOCALES } from '@devflow/shared/i18n';
-import { readHistory, writeHistory, appendHistory } from './message-history.js';
+import { readHistory, writeHistory, appendHistory, applyHistoryOps as applyHistoryOpsToList } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
 import { createInputStats } from './input-stats.js';
 import { installAgentAssetsAtStartup } from './agent-assets-install.js';
@@ -132,7 +133,11 @@ const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
 // 定时工作流库的种子目录（与 workflows 并列，同样 2 级结构）
 const WORKFLOW_TIMER_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows_timer');
 let BOOT_CFG = loadDevflowConfig(configFile);
-const HOST = resolveBindHost({ masterOn: isRemoteEnabled(loadRemoteAccess(portPaths(resolvePort()).remoteFile)), envHost: process.env.DEVFLOW_HOST });
+const BOOT_PATHS = portPaths(resolvePort());
+const HOST = resolveBindHost({
+  masterOn: loadServerMode(BOOT_PATHS.serverModeFile) || isRemoteEnabled(loadRemoteAccess(BOOT_PATHS.remoteFile)),
+  envHost: process.env.DEVFLOW_HOST,
+});
 const PORT = resolvePort();
 const PORT_SOURCE = validPort(process.env.DEVFLOW_PORT) ? 'env' : (readPortFile() ? 'file' : 'default');
 setLocale(BOOT_CFG.server.language);
@@ -170,7 +175,10 @@ function parseCookies(req) {
 const ACCESS_COOKIE = 'devflow-access';
 // 远程访问开关：默认关闭（落盘 collab/remote.json）；开启后限时授权（默认 4 小时、最长 8 小时，到期自动关闭）
 let remoteAccess = { enabled: false, expiresAt: 0 };
+let serverModeEnabled = false;   // Server 模式开关（落盘 collab/server-mode.json），与远程访问相互独立
 let remoteCloseTimer = null;
+function serverModeOn() { return serverModeEnabled === true; }
+function publicBindNeeded() { return serverModeOn() || remoteActive(); }
 function clearRemoteCloseTimer() {
   if (remoteCloseTimer) { clearTimeout(remoteCloseTimer); remoteCloseTimer = null; }
 }
@@ -653,16 +661,29 @@ function buildWorkspace({ paths, port }) {
     return all.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
   }
   // 拆分写入：按 sessionId 归属项目，把全量列表写回各项目文件（无归属落 _global）
+  // 未出现在本次列表里的项目也要写空，避免删除/清空最后一个会话后旧文件残留。
   function writeHistorySplit(messages, userId = '') {
     const list = Array.isArray(messages) ? messages : [];
     const byId = new Map(sessionLedger.read().sessions.map((s) => [s.id, s.projectId || '']));
     const buckets = new Map();
     for (const m of list) {
-      const projectId = (m && m.sessionId && byId.get(m.sessionId)) || '';
+      const rawPid = (m && m.sessionId && byId.get(m.sessionId)) || '';
+      const projectId = rawPid && projectRootOf(rawPid) ? rawPid : '';
       if (!buckets.has(projectId)) buckets.set(projectId, []);
       buckets.get(projectId).push(m);
     }
-    for (const [projectId, items] of buckets) writeHistory(historyFileFor(projectId, userId), items);
+    for (const scope of listHistoryScopes()) {
+      const items = buckets.get(scope.projectId) || [];
+      const file = path.join(scope.dir, historyFileName(userId));
+      if (items.length) writeHistory(file, items);
+      else if (fs.existsSync(file)) writeHistory(file, []);
+    }
+    return readHistoryAll(userId);
+  }
+  // 服务端权威应用前端操作（append/remove/rename/clear），不再用客户端整表覆盖磁盘。
+  function applyHistoryOpsForUser(ops, userId = '') {
+    const list = applyHistoryOpsToList(readHistoryAll(userId), ops);
+    writeHistorySplit(list, userId);
     return readHistoryAll(userId);
   }
   const localUsername = (() => { try { return os.userInfo().username || 'host'; } catch { return 'host'; } })();
@@ -973,7 +994,7 @@ function buildWorkspace({ paths, port }) {
   const usageMount = createUsageMount({
     peers: usagePeers,
     reporter: usageReporter,
-    checkToken: (tk) => { if (!remoteActive()) return false; try { return !!(auth && auth.verify(String(tk || ''))); } catch { return false; } },
+    checkToken: (tk) => { if (!serverModeOn()) return false; try { return !!(auth && auth.verify(String(tk || ''))); } catch { return false; } },
     pullFromHub: async (masterId) => {
       const owned = engine.store.ownedGroup(engine.pub.machineId);
       if (owned && (!masterId || owned.hubId === masterId)) {
@@ -1370,7 +1391,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1384,7 +1405,7 @@ function initWorkspace(paths, port) {
   void llmRelay.start();
   // 远程访问令牌校验注入：slave 入群时用统一授权 JWT 校验，并返回用户（含工号 employeeId）
   ws.engine.verifyAccessToken = (tk) => {
-    if (!remoteActive()) return false;
+    if (!serverModeOn()) return false;
     try { return ws.auth ? ws.auth.verify(String(tk || '')) : false; } catch { return false; }
   };
   if (!gateway) {
@@ -1418,6 +1439,9 @@ function initWorkspace(paths, port) {
   remoteAccess = loadRemoteAccess(paths.remoteFile);   // 远程访问开关（默认关闭；到期自动关闭）
   if (remoteAccess.enabled && !isRemoteEnabled(remoteAccess)) closeRemoteAccess();
   else scheduleRemoteClose();
+  serverModeEnabled = loadServerMode(paths.serverModeFile);   // Server 模式开关（持久化，独立于远程访问）
+  if (ws && ws.engine) ws.engine.serverName = loadServerName(paths.serverModeFile);
+  if (serverModeEnabled) ws.engine.ensureGroup();
   // 用量上报：每天 13:00-14:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
   if (ws.usageReporter) { ws.usageReporter.stop(); ws.usageReporter.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）
@@ -1456,20 +1480,27 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 远程访问门禁：远程访问开关默认关闭；开启后非回环客户端才可用统一授权 JWT 登录/连接
+  // 非回环请求门禁：机器↔机器 peer 端点由 Server 模式开关控制（鉴权交给信封签名 + JWT 令牌校验）；
+  // 其余远程页面/API 由远程访问开关独立控制（限时授权 + 统一授权 JWT 登录）
   if (!isLocalReq(req)) {
-    if (!remoteActive()) {
-      if (isPeerRequest(url.pathname, req.method) || url.pathname.startsWith('/api/')) {
+    const peerReq = isPeerRequest(url.pathname, req.method);
+    if (peerReq) {
+      if (!serverModeOn()) {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'remote-disabled' }));
+        res.end(JSON.stringify({ error: 'server-mode-disabled' }));
         return;
       }
-      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(remoteBlockPage());
-      return;
-    }
-    // 机器↔机器 peer 端点豁免 Cookie 门禁（鉴权交给信封签名 + JWT 令牌校验）
-    if (!isPeerRequest(url.pathname, req.method)) {
+    } else {
+      if (!remoteActive()) {
+        if (url.pathname.startsWith('/api/')) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'remote-disabled' }));
+          return;
+        }
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(remoteBlockPage());
+        return;
+      }
       // ?access=<JWT> 自动登录：校验通过下发会话 Cookie 并跳回干净地址（与 AI 工具网站一致）
       const access = url.searchParams.get('access');
       if (access && (req.method === 'GET' || req.method === 'HEAD') && url.pathname !== '/__access') {
@@ -1747,6 +1778,11 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/void/install' && req.method === 'POST') {
     try {
       const r = installVoid({ appDir: APP_DIR });
+      const binDir = String(r?.binDir || '').trim();
+      if (binDir) {
+        const cur = String(process.env.PATH || process.env.Path || '');
+        if (!cur.toLowerCase().split(path.delimiter).includes(binDir.toLowerCase())) process.env.PATH = `${binDir}${path.delimiter}${cur}`;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, ...r }));
     } catch (e) {
@@ -1883,7 +1919,69 @@ const server = http.createServer(async (req, res) => {
       local: isLocalReq(req),
       address: lanAddress(),
       users,
-      needRestart: hostRestartNeeded({ current: HOST, masterOn: active, envHost: process.env.DEVFLOW_HOST }),
+      needRestart: hostRestartNeeded({ current: HOST, masterOn: active || serverModeOn(), envHost: process.env.DEVFLOW_HOST }),
+    }));
+    return;
+  }
+  if (url.pathname === '/api/server-mode/state' && req.method === 'GET') {
+    let name = '';
+    try { name = ws && ws.engine && ws.engine.serverName ? ws.engine.serverName : loadServerName(ws?.paths?.serverModeFile || ''); } catch { name = ''; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      enabled: serverModeOn(),
+      name,
+      host: HOST,
+      port: actualPort || PORT,
+      local: isLocalReq(req),
+      address: lanAddress(),
+      needRestart: hostRestartNeeded({ current: HOST, masterOn: publicBindNeeded(), envHost: process.env.DEVFLOW_HOST }),
+    }));
+    return;
+  }
+  if (url.pathname === '/api/server-mode/name' && (req.method === 'POST' || req.method === 'PUT')) {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    let body = {};
+    try {
+      const raw = await new Promise((resolve) => {
+        let s = '';
+        req.on('data', (c) => { s += c; });
+        req.on('end', () => resolve(s));
+        req.on('error', () => resolve(''));
+      });
+      body = raw ? JSON.parse(raw) : {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
+    } catch { body = {}; }
+    const effective = ws && ws.paths ? saveServerName(ws.paths.serverModeFile, body.name) : String(body.name || '').trim();
+    if (ws && ws.engine) {
+      try { await ws.engine.setServerName?.(effective); } catch { /* ignore */ }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, name: effective }));
+    return;
+  }
+  if (url.pathname === '/api/server-mode/enable' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    serverModeEnabled = true;
+    if (ws && ws.paths) saveServerMode(ws.paths.serverModeFile, true);
+    if (ws && ws.engine) ws.engine.ensureGroup();
+    if (ws && ws.engine) ws.engine._emit?.('synced', {});
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      enabled: true,
+      name: ws && ws.engine ? ws.engine.serverName : '',
+      host: HOST, port: actualPort || PORT, address: lanAddress(),
+      needRestart: hostRestartNeeded({ current: HOST, masterOn: true, envHost: process.env.DEVFLOW_HOST }),
+    }));
+    return;
+  }
+  if (url.pathname === '/api/server-mode/disable' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    serverModeEnabled = false;
+    if (ws && ws.paths) saveServerMode(ws.paths.serverModeFile, false);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      enabled: false,
+      needRestart: hostRestartNeeded({ current: HOST, masterOn: remoteActive(), envHost: process.env.DEVFLOW_HOST }),
     }));
     return;
   }
@@ -1911,7 +2009,6 @@ const server = http.createServer(async (req, res) => {
     if (ws && ws.paths) saveRemoteAccess(ws.paths.remoteFile, remoteAccess);
     scheduleRemoteClose();
     const needRestart = hostRestartNeeded({ current: HOST, masterOn: true, envHost: process.env.DEVFLOW_HOST });
-    if (ws && ws.engine) ws.engine.ensureGroup();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({
       enabled: true, expiresAt: remoteAccess.expiresAt, ttlHours: Math.round((ttlMs / 3600000) * 100) / 100,
@@ -1923,7 +2020,7 @@ const server = http.createServer(async (req, res) => {
     if (!isLocalReq(req)) { denyRemote(res); return; }
     closeRemoteAccess();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ enabled: false, needRestart: hostRestartNeeded({ current: HOST, masterOn: false, envHost: process.env.DEVFLOW_HOST }) }));
+    res.end(JSON.stringify({ enabled: false, needRestart: hostRestartNeeded({ current: HOST, masterOn: serverModeOn(), envHost: process.env.DEVFLOW_HOST }) }));
     return;
   }
   if (url.pathname === '/api/config/xml' && req.method === 'GET') {
@@ -2138,9 +2235,28 @@ const server = http.createServer(async (req, res) => {
         ws.inputStats?.recordMany({ userId: uid, userName: ru?.username || '', projectId, events: body.events });
       }
       let messages;
-      if (typeof body.append === 'string') messages = appendHistory(ws.historyFileFor(projectId, uid), body.append);
-      else if (Array.isArray(body.messages)) messages = ws.writeHistorySplit(body.messages, uid);
-      else { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'messages[] or append required' })); return; }
+      if (Array.isArray(body.ops) && body.ops.length) {
+        messages = ws.applyHistoryOpsForUser(body.ops, uid);
+      } else if (typeof body.append === 'string') {
+        messages = appendHistory(ws.historyFileFor(projectId, uid), body.append);
+      } else if (body.append && typeof body.append === 'object') {
+        const sid = typeof body.append.sessionId === 'string' ? body.append.sessionId : '';
+        const pid = projectId || (() => {
+          try {
+            const s = ws.sessionLedger?.read?.().sessions?.find((x) => x.id === sid);
+            return s && s.projectId ? s.projectId : '';
+          } catch { return ''; }
+        })();
+        messages = appendHistory(ws.historyFileFor(pid, uid), body.append);
+      } else if (Array.isArray(body.messages)) {
+        messages = ws.writeHistorySplit(body.messages, uid);
+      } else if (Array.isArray(body.events)) {
+        messages = ws.readHistoryAll(uid);
+      } else {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'messages[], ops[], or append required' }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ messages }));
     });
@@ -2308,7 +2424,15 @@ function startListening(port = currentPort) {
     log.info(`listening on http://${HOST}:${actual}  (ws: ws://${HOST}:${actual}/ws)  ${VERSION}`);
 
     try {
-      installVoid({ appDir: APP_DIR });
+      const vr = installVoid({ appDir: APP_DIR });
+      const binDir = String(vr?.binDir || '').trim();
+      if (binDir) {
+        const cur = String(process.env.PATH || process.env.Path || '');
+        const low = cur.toLowerCase();
+        if (!low.split(path.delimiter).includes(binDir.toLowerCase())) {
+          process.env.PATH = `${binDir}${path.delimiter}${cur}`;
+        }
+      }
     } catch (e) { log.warn?.('void command install failed', (e && e.message) || e); }
     try {
       if (fileAssocAvailable({ appDir: APP_DIR }).ok) runFileAssoc(APP_DIR, 'apply', { port: actual });

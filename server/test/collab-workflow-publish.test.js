@@ -65,14 +65,16 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     B.setWorkflowCwdResolver(() => dir);
 
     const zip = wfZip([{ name: '100_发布流程/100_执行步骤.md', data: '# step' }]);
-    const pub = await A.publishWorkflowZip({ zip, fileName: 'flow.zip' });
+    const pub = await A.publishWorkflowZip({ zip, fileName: 'flow.zip', content: '# 发布说明\n执行流程' });
     assert.equal(pub.code, 'ok');
+    assert.equal(pub.task.content, '# 发布说明\n执行流程');
     const taskId = pub.task.id;
 
-    // Master 本机已安装并开始执行，上传包落到端口数据目录 share_workflow/<taskId>/
+    // Master 本机已安装并开始执行，上传包与文本落到端口数据目录 share_workflow/<taskId>/
     assert.ok(fs.existsSync(path.join(A.workflowsTimerDir, '100_发布流程', '100_执行步骤.md')));
     const shareDir = path.join(dir, 'a', 'share_workflow', taskId);
     assert.ok(fs.existsSync(path.join(shareDir, 'flow.zip')), 'share_workflow 保存上传 zip');
+    assert.equal(fs.readFileSync(path.join(shareDir, 'workflow-content.md'), 'utf8'), '# 发布说明\n执行流程');
     assert.ok(fs.existsSync(path.join(shareDir, '100_发布流程', '100_执行步骤.md')), 'share_workflow 保存工作流文件');
     assert.equal(runsA.length, 1);
     assert.deepEqual(runsA[0].workflowIds, ['100_发布流程']);
@@ -99,6 +101,7 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(poll.results[0].code, 'ok');
     assert.ok(fs.existsSync(path.join(B.workflowsTimerDir, '100_发布流程', '100_执行步骤.md')));
     assert.ok(fs.existsSync(path.join(dir, 'b', 'share_workflow', taskId, 'flow.zip')), '成员侧 share_workflow 保存收到的 zip');
+    assert.equal(fs.readFileSync(path.join(dir, 'b', 'share_workflow', taskId, 'workflow-content.md'), 'utf8'), '# 发布说明\n执行流程');
     assert.equal(runsB.length, 1);
     const runB = B.store.getWorkflowRun(taskId);
     assert.equal(runB.status, 'running');
@@ -120,6 +123,23 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
   } finally { await h.stop(); }
 });
 
+test('publishWorkflowZip：必填内容、只允许 zip 文件', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A] = h.nodes;
+    A.workflowsTimerDir = path.join(tmpDir('df-wfp-check-'), 'workflows_timer');
+    A.ensureGroup();
+    const zip = wfZip([{ name: '100_校验/100_x.md', data: 'x' }]);
+    const noContent = await A.publishWorkflowZip({ zip, fileName: 'ok.zip', content: '   ' });
+    assert.equal(noContent.code, 'empty-content');
+    const notZip = await A.publishWorkflowZip({ zip, fileName: 'bad.txt', content: 'content' });
+    assert.equal(notZip.code, 'not-zip');
+    const good = await A.publishWorkflowZip({ zip, fileName: 'ok.zip', content: 'content' });
+    assert.equal(good.code, 'ok');
+    assert.equal(A.store.findWorkflowTask(good.task.id).content, 'content');
+  } finally { await h.stop(); }
+});
+
 test('离线成员不进入下发：轮询拿不到任务、状态标记离线', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
@@ -135,7 +155,7 @@ test('离线成员不进入下发：轮询拿不到任务、状态标记离线',
     B.setWorkflowExecutor(async () => ({ ok: true, jobs: [] }));
     B.setWorkflowAutoRun(true);
 
-    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_离线/100_x.md', data: 'x' }]), fileName: 'off.zip' });
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_离线/100_x.md', data: 'x' }]), fileName: 'off.zip', content: 'offline content' });
     assert.equal(pub.code, 'ok');
     const target = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
     assert.equal(target.online, false);
