@@ -93,6 +93,61 @@ describe('TokenStatsView 会话汇总', () => {
     window.removeEventListener('df-open-session', onOpen);
     w.unmount();
   });
+
+  it('按授权用户工号统计每日活跃会话数并绘制折线图', async () => {
+    const d1 = dayStr(-1);
+    const d0 = dayStr(0);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: {
+        ...STATS,
+        authUsers: [
+          { id: 'u1', employeeId: 'z00196335', username: 'slxxzh11', name: '张三' },
+          { id: 'u2', employeeId: 'z00196336', username: 'other', name: '李四' },
+        ],
+        voidSessionDays: [
+          { userId: '', userName: 'slxxzh11', day: d1, sessionId: 's1', messages: 4, chars: 2 },
+          { userId: '', userName: 'slxxzh11', day: d1, sessionId: 's2', messages: 5, chars: 2 },
+          { userId: '', userName: 'slxxzh11', day: d0, sessionId: 's1', messages: 6, chars: 2 },
+        ],
+      } });
+      if (u.startsWith('/api/usage/peers')) return ok({ peers: {
+        m2: { agent: 'opencode', days: 60, username: 'Bob2', voidSessionDays: [
+          { day: d0, userId: '', userName: '张三', sessionId: 'p1', messages: 3, chars: 1 },
+          { day: d0, userId: '', userName: 'other', sessionId: 'p2', messages: 8, chars: 1 },
+        ] },
+      } });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    await flushPromises();
+
+    const opts = h.chart.setOption.mock.calls.map((c) => c[0] as any);
+    const opt = opts.find((o) => Array.isArray(o?.series) && o.series.some((s: any) => s.name === 'z00196335'));
+    expect(opt).toBeTruthy();
+    expect(opt.xAxis.data).toEqual([d1, d0]);
+    const series = opt.series as Array<{ name: string; data: number[] }>;
+    expect(series.map((s) => s.name)).toEqual(['z00196335', 'z00196336']);
+    expect(series[0].data).toEqual([2, 2]);
+    expect(series[1].data).toEqual([0, 1]);
+    const msgOpt = opts.find((o) => Array.isArray(o?.series) && o.series.length === 1 && o.series[0]?.name === t('usage.messages') && Array.isArray(o.xAxis?.data) && o.xAxis.data.length === 2);
+    expect(msgOpt).toBeTruthy();
+    expect(msgOpt.xAxis.data).toEqual([d1, d0]);
+    expect(msgOpt.series[0].data).toEqual([9, 17]);
+    expect(w.text()).toContain(t('master.sessions_daily_messages_title'));
+    expect(w.text()).not.toContain('slxxzh11');
+    w.unmount();
+  });
 });
 
 describe('TokenStatsView 多服务器', () => {
@@ -253,7 +308,125 @@ describe('TokenStatsView 消息统计（按天合并）', () => {
   });
 });
 
-describe('TokenStatsView 工作情况', () => {
+describe('TokenStatsView 每月输入统计（各 Client）', () => {
+  it('按 Client 聚合月度数据、兜底旧版明细，点击单元格展开分用户明细', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: {
+        totals: { messages: 3, chars: 30, sessions: 1, users: 1 },
+        users: [{ userId: 'u1', userName: 'Alice', messages: 3, chars: 30, sessions: 1, firstTs: NOW, lastTs: NOW }],
+        months: [{ userId: 'u1', userName: 'Alice', month: '2026-10', messages: 3, chars: 30 }],
+        days: [], sessions: [],
+      } });
+      if (u.startsWith('/api/usage/peers')) return ok({ peers: {
+        m2: { agent: 'opencode', days: 60, username: 'ClientB', voidMonths: [
+          { month: '2026-10', userId: 'u2', userName: 'Bob', messages: 5, chars: 50 },
+          { month: '2026-10', userId: 'u3', userName: 'Cindy', messages: 2, chars: 20 },
+        ] },
+        m3: { agent: 'opencode', days: 60, username: 'OldClient', voidSessionDays: [
+          { day: '2026-09-15', sessionId: 's1', messages: 4, chars: 40 },
+        ] },
+        m9: { agent: 'opencode', days: 60, username: 'Outsider', voidMonths: [
+          { month: '2026-10', userId: 'u9', userName: 'Zed', messages: 9, chars: 90 },
+        ] },
+      } });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const me = { machineId: 'me', username: 'me', host: '10.0.0.1', port: 22222, publicKey: 'k' };
+    const group = { id: 'g1', name: 'g1', serverName: 'Srv', hubId: 'me', createdAt: 1, members: [
+      me,
+      { machineId: 'm2', username: 'ClientB', host: '10.0.0.2', port: 22222, publicKey: 'k2' },
+      { machineId: 'm3', username: 'OldClient', host: '10.0.0.3', port: 22222, publicKey: 'k3' },
+    ] };
+    const snap = { ...EMPTY_SNAPSHOT, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'me' }, groups: [group] as never };
+    const collab = { state: ref(snap), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { teleport: true, MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    await flushPromises();
+
+    const table = w.find('.client-tbl');
+    expect(table.exists()).toBe(true);
+    expect(table.findAll('thead th').map((x) => x.text())).toEqual([t('master.col_client'), '2026-10', '2026-09']);
+
+    const rowFor = (name: string) => table.findAll('tbody tr').find((r) => r.findAll('td')[0]?.text() === name);
+    expect(rowFor(t('master.this_machine'))).toBeTruthy();
+    const rowB = rowFor('ClientB');
+    expect(rowB).toBeTruthy();
+    expect(rowFor('OldClient')).toBeTruthy();
+    expect(rowFor('Outsider')).toBeUndefined();
+
+    const selfCell = rowFor(t('master.this_machine'))!.findAll('td')[1].text();
+    expect(selfCell).toContain('3');
+    expect(selfCell).toContain('30');
+    const cellB = rowB!.findAll('td')[1];
+    expect(cellB.text()).toContain('7');
+    expect(cellB.text()).toContain('70');
+    const cellOld = rowFor('OldClient')!.findAll('td')[2];
+    expect(cellOld.text()).toContain('4');
+    expect(cellOld.text()).toContain('40');
+
+    await cellB.trigger('click');
+    await flushPromises();
+    const detail = table.find('tr.detailrow');
+    expect(detail.exists()).toBe(true);
+    expect(detail.text()).toContain('Bob');
+    expect(detail.text()).toContain('Cindy');
+    expect(detail.text()).toContain('2026-10');
+
+    await cellB.trigger('click');
+    await flushPromises();
+    expect(table.find('tr.detailrow').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('授权用户按工号展示，并把 OS 用户名映射为工号，无数据的授权用户也列出', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: {
+        totals: { messages: 3, chars: 30, sessions: 1, users: 1 },
+        users: [{ userId: '', userName: 'slxxzh11', messages: 3, chars: 30, sessions: 1, firstTs: NOW, lastTs: NOW }],
+        months: [{ userId: '', userName: 'slxxzh11', month: '2026-10', messages: 3, chars: 30 }],
+        authUsers: [
+          { id: 'u1', employeeId: 'z00196335', username: 'slxxzh11', name: '张三' },
+          { id: 'u2', employeeId: 'z00196336', username: 'other', name: '李四' },
+        ],
+        days: [], sessions: [],
+      } });
+      if (u.startsWith('/api/usage/peers')) return ok({ peers: {} });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { teleport: true, MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    await flushPromises();
+
+    const box = w.find('.client-tbl').element.parentElement!.parentElement!;
+    const userTable = Array.from(box.querySelectorAll('table')).find((el) => el.textContent?.includes(t('master.col_user')))!;
+    const rows = Array.from(userTable.querySelectorAll('tbody tr')).map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent || ''));
+    expect(rows.some((r) => r[0] === 'z00196335' && r[1].includes('3'))).toBe(true);
+    expect(rows.some((r) => r[0] === 'z00196336' && r[1].trim() === '-')).toBe(true);
+    expect(userTable.textContent).not.toContain('slxxzh11');
+    w.unmount();
+  });
+});
+
+describe('TokenStatsView 工作流情况', () => {
   it('列出所有机器下发的工作流执行情况，成功项打钩', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url);

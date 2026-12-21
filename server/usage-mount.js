@@ -4,6 +4,7 @@ const MAX_BODY = 8 * 1024 * 1024;   // 上报体会带会话清单（最多 5000
 const MAX_IMAGE_BODY = 10 * 1024 * 1024;   // 统计截图（多模态识别）上限
 const MAX_SESSION_ROWS = 5000;   // 与会话账本 MAX_SESSIONS 对齐，避免 slave 会话被截断
 const MAX_VOID_SESSION_ROWS = 500;
+const MAX_VOID_MONTH_ROWS = 5000;   // 月×用户汇总行数上限
 
 // 上报随附的会话清单：只留展示所需字段并限条数，防过大/脏数据。
 function sanitizeSessionRows(v) {
@@ -46,6 +47,26 @@ function sanitizeVoidSessionDays(v) {
       chars: Number(r && r.chars) || 0,
     });
     if (out.length >= MAX_VOID_SESSION_ROWS) break;
+  }
+  return out;
+}
+
+// 上报随附的「月×用户」输入汇总：字段规整 + 条数上限。
+function sanitizeVoidMonths(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const r of v) {
+    if (!r || typeof r !== 'object') continue;
+    const month = String((r && r.month) || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    out.push({
+      month,
+      userId: String((r && r.userId) || ''),
+      userName: String((r && r.userName) || ''),
+      messages: Number(r && r.messages) || 0,
+      chars: Number(r && r.chars) || 0,
+    });
+    if (out.length >= MAX_VOID_MONTH_ROWS) break;
   }
   return out;
 }
@@ -128,6 +149,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         ...(Number.isFinite(Number(body.voidChars)) ? { voidChars: Math.max(0, Math.round(Number(body.voidChars))) } : {}),
         ...(Array.isArray(body.sessionRows) ? { sessionRows: sanitizeSessionRows(body.sessionRows) } : {}),
         ...(Array.isArray(body.voidSessionDays) ? { voidSessionDays: sanitizeVoidSessionDays(body.voidSessionDays) } : {}),
+        ...(Array.isArray(body.voidMonths) ? { voidMonths: sanitizeVoidMonths(body.voidMonths) } : {}),
       });
       if (body.chatDaily && typeof body.chatDaily === 'object' && !Array.isArray(body.chatDaily)) {
         for (const [day, n] of Object.entries(body.chatDaily)) {
@@ -155,17 +177,23 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
               online: (r.online && typeof r.online === 'object') ? r.online : {},
               server: r.server && typeof r.server === 'object' ? r.server : null,
               daily: r.daily && typeof r.daily === 'object' ? r.daily : {},
+              ...(Array.isArray(r.authUsers) ? { authUsers: r.authUsers } : {}),
             };
             freshCache.set(key, payload);
             return sendJson(res, 200, {
               updatedAt: r.updatedAt || Date.now(), peers: payload.members, online: payload.online,
               server: payload.server, daily: payload.daily,
+              ...(Array.isArray(payload.authUsers) ? { authUsers: payload.authUsers } : {}),
             });
           }
         } catch (e) { logger?.warn?.('usage fresh pull failed', (e && e.message) || e); }
       }
       const cached = freshCache.get(key);
-      if (cached) return sendJson(res, 200, { updatedAt: Date.now(), peers: cached.members || {}, online: cached.online || {}, server: cached.server || null, daily: cached.daily || {}, stale: true });
+      if (cached) return sendJson(res, 200, {
+        updatedAt: Date.now(), peers: cached.members || {}, online: cached.online || {},
+        server: cached.server || null, daily: cached.daily || {}, stale: true,
+        ...(Array.isArray(cached.authUsers) ? { authUsers: cached.authUsers } : {}),
+      });
       return sendJson(res, 200, { ...peers.snapshot(), stale: true });
     }
 

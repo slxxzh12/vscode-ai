@@ -17,6 +17,8 @@ beforeEach(() => {
       targets: [
         { machineId: 'm1', label: 'me', status: 'running', local: true },
         { machineId: 'm2', label: 'remote', status: 'done' },
+        { machineId: 'm3', label: 'bad', status: 'failed' },
+        { machineId: 'm4', label: 'wait', status: 'pending' },
       ],
       schedulerJobs: [{ schedulerTaskId: 't_wf', jobId: 'j_wf', workflowId: 'time', status: 'running' }],
     }],
@@ -27,8 +29,8 @@ describe('WorkflowPublishTasks', () => {
   it('点击已发布的工作流进入任务队列并按作业 ID 筛选', async () => {
     const w = mountC(WorkflowPublishTasks);
     await flushPromises();
-    const row = w.find('tbody tr');
-    expect(row.classes()).toContain('clickable');
+    const row = w.find('.target.clickable');
+    expect(row.exists()).toBe(true);
     await row.trigger('click');
     expect(pendingSchedulerOpen.value).toEqual({ taskId: 't_wf', jobId: 'j_wf', selectOnly: true });
     const sp = new URLSearchParams(window.location.search);
@@ -41,11 +43,15 @@ describe('WorkflowPublishTasks', () => {
   it('点击非本机执行的机器行不跳转任务队列', async () => {
     const w = mountC(WorkflowPublishTasks);
     await flushPromises();
-    const rows = w.findAll('tbody tr');
-    expect(rows.length).toBe(2);
+    const rows = w.findAll('.target');
+    expect(rows.length).toBe(4);
     expect(rows[1].classes()).not.toContain('clickable');
     await rows[1].trigger('click');
     expect(pendingSchedulerOpen.value).toBeNull();
+    expect(w.find('.status-dot.done').exists()).toBe(true);
+    expect(w.find('.status-dot.failed').exists()).toBe(true);
+    expect(w.find('.status-dot.running').exists()).toBe(true);
+    expect(w.find('.status-dot.pending').exists()).toBe(true);
     w.unmount();
   });
 });

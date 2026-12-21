@@ -86,6 +86,27 @@ test('POST /api/usage/report：voidSessionDays 规整后随快照落库', async 
   ]);
 });
 
+test('POST /api/usage/report：voidMonths 规整后随快照落库', async (t) => {
+  const A = await start();
+  t.after(() => A.server.close());
+  await call(A.port, 'POST', '/api/usage/report', {
+    headers: { 'X-DF-Token': 'good' },
+    body: {
+      machineId: 'slave1',
+      usage: { sessions: 1 },
+      voidMonths: [
+        { month: '2026-10', userId: 'u1', userName: 'Alice', messages: 3, chars: 12, extra: 'drop' },
+        { month: 'bad-month', userId: 'u1', messages: 1 },
+        'nope',
+      ],
+    },
+  });
+  const rec = A.peers.get('slave1');
+  assert.deepEqual(rec.voidMonths, [
+    { month: '2026-10', userId: 'u1', userName: 'Alice', messages: 3, chars: 12 },
+  ]);
+});
+
 test('POST /api/usage/report：错误令牌 → 403 bad-token，不落库', async (t) => {
   const A = await start();
   t.after(() => A.server.close());

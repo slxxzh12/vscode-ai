@@ -290,6 +290,44 @@ describe('MemberUsageTable', () => {
     w.unmount();
   });
 
+  it('传入用户授权清单时只展示授权用户，并把用户名对齐为用户授权里的用户名', async () => {
+    const now = Date.now();
+    const group = {
+      id: 'g', name: 'srv', serverName: '研发服务器', hubId: 'hub', createdAt: 1,
+      members: [
+        { machineId: 'hub', username: 'owner', host: '1.1.1.1', port: 22222 },
+        { machineId: 'm1', username: 'old-os', employeeId: 'E100', host: '10.0.0.1', port: 22222 },
+      ],
+    };
+    const peers = {
+      hub: { agent: '*', days: 1, machineId: 'hub', username: 'owner', host: '1.1.1.1', port: 22222, messages: 1, receivedAt: now },
+      m1: { agent: '*', days: 1, machineId: 'm1', username: 'old-os', employeeId: 'E100', host: '10.0.0.1', port: 22222, messages: 2, receivedAt: now },
+      m2: { agent: '*', days: 1, machineId: 'm2', username: 'Bob', host: '10.0.0.2', port: 22222, messages: 3, receivedAt: now },
+      ghost: { agent: '*', days: 1, machineId: 'ghost', username: 'historical', host: '10.0.0.3', port: 22222, messages: 9, receivedAt: now },
+    };
+    const authUsers = [
+      { id: 'u1', employeeId: 'E100', username: 'alice_auth', name: 'Alice' },
+      { id: 'u2', employeeId: 'E200', username: 'bob_auth', name: 'Bob' },
+    ];
+    const snap = { ...EMPTY_SNAPSHOT, group: group as never, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'client-1' } };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const w = mountC(MemberUsageTable, {
+      props: { collab, peers, group: group as never, authUsers },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    expect(w.text()).toContain('alice_auth');
+    expect(w.text()).toContain('bob_auth');
+    expect(w.text()).not.toContain('historical');
+    expect(w.findAll('.el-table__row').length).toBe(2);
+    const rows = w.findAll('.el-table__row');
+    const aliceRow = rows.find((r) => r.text().includes('alice_auth'));
+    expect(aliceRow).toBeTruthy();
+    expect(w.text()).not.toContain('old-os');
+    expect(w.find('.el-table__header').text()).toContain(t('collab.member.username'));
+    w.unmount();
+  });
+
   it('展示成员的用户名与工号（含 JWT 写入的身份）', async () => {
     const now = Date.now();
     const group = {

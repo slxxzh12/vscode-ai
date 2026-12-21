@@ -33,6 +33,8 @@
   --xterm-bg: #0e1116;
   --xterm-fg: #d5dae1;
   --scrollbar: #2a323e;
+  --selbg: #2f6feb;
+  --selfg: #ffffff;
   --hlk: #ff7b72;
   --hls: #a5d6ff;
   --hlc: #8b949e;
@@ -76,6 +78,8 @@
   --xterm-bg: #ffffff;
   --xterm-fg: #1f2937;
   --scrollbar: #cbd5e1;
+  --selbg: #bfdbfe;
+  --selfg: #111827;
   --hlk: #cf222e;
   --hls: #0a3069;
   --hlc: #6e7781;
@@ -87,6 +91,8 @@
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
 body { background: var(--bg0); color: var(--tx); font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+::selection { background: var(--selbg); color: var(--selfg); }
+::-moz-selection { background: var(--selbg); color: var(--selfg); }
 .xterm { height: 100%; padding: 4px 0; }
 *::-webkit-scrollbar { width: 9px; height: 9px; }
 *::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 5px; }

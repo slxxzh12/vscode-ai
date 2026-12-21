@@ -120,6 +120,14 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(runB.status, 'running');
     assert.equal(runB.hubId, A.pub.machineId);
     assert.equal(A.store.findWorkflowTask(taskId).targets.find((t) => t.machineId === B.pub.machineId).status, 'running');
+    const bTasks0 = B.listWorkflowTasks();
+    assert.equal(bTasks0.length, 1);
+    assert.equal(bTasks0[0].id, taskId);
+    assert.equal(bTasks0[0].name, 'flow.zip');
+    const bSelf0 = bTasks0[0].targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(bSelf0.local, true);
+    assert.equal(bSelf0.status, 'running');
+    assert.equal(bTasks0[0].schedulerJobs[0].schedulerTaskId, 'b-job-100_发布流程');
 
     // 重复轮询：本机已有标签，不再重复执行
     const pollAgain = await B.pollWorkflowTasks();
@@ -143,6 +151,12 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(bJobs[0].schedulerTaskId, 'b-job-100_发布流程');
     assert.equal(bJobs[0].status, 'done');
     assert.equal(bJobs[0].result, 'remote result');
+    const bTasks1 = B.listWorkflowTasks();
+    const bSelf1 = bTasks1[0].targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(bSelf1.status, 'done');
+    assert.equal(bSelf1.jobs[0].status, 'done');
+    assert.equal(bSelf1.jobs[0].result, 'remote result');
+    assert.equal(bTasks1[0].schedulerJobs[0].status, 'done');
     const pubTask = A.listWorkflowTasks()[0];
     assert.equal(pubTask.targets.find((t) => t.machineId === A.pub.machineId).local, true);
     assert.equal(pubTask.targets.find((t) => t.machineId === B.pub.machineId).local, false);

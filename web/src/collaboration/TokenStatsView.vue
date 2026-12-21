@@ -24,9 +24,10 @@ interface StatSession { userId: string; userName: string; projectId: string; ses
 interface StatMonth { userId: string; userName: string; month: string; messages: number; chars: number }
 interface StatDay { userId: string; userName: string; day: string; messages: number; chars: number }
 interface StatVoidSessionDay { userId: string; userName: string; day: string; sessionId: string; tabName: string; projectId: string; messages: number; chars: number }
-interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[] }
+interface StatAuthUser { id?: string; employeeId: string; username?: string; name?: string }
+interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[]; authUsers?: StatAuthUser[] }
 
-const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [] };
+const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [], authUsers: [] };
 const { isDark } = useTheme();
 const state = ref<RemoteState>({ enabled: false });
 const stats = ref<Stats>(EMPTY);
@@ -69,6 +70,7 @@ interface TokenRow {
 const usagePeers = ref<Record<string, CollabUsage>>({});
 const usageOnline = ref<Record<string, boolean>>({});
 const usageServer = ref<{ id?: string; name?: string; host?: string; port?: number } | null>(null);
+const usageAuthUsers = ref<StatAuthUser[] | null>(null);
 const serverModeState = ref<{ enabled: boolean; name?: string; host?: string; port?: number; address?: string }>({ enabled: false });
 
 // 已登录/加入的服务器列表：加入了多台服务器时可分别切换查看各自的 token 统计
@@ -138,10 +140,28 @@ const selectedServerLabel = computed(() => {
   const sameInfo = info && String(info.id || '') === String(selectedServerId.value || '');
   return String((sameInfo ? info?.name : '') || selectedServer.value?.name || '').trim();
 });
-const activeTab = ref<'overview' | 'members' | 'monthly' | 'sessions' | 'work'>('overview');
+const memberAuthUsers = computed<StatAuthUser[] | null>(() => {
+  if (Array.isArray(usageAuthUsers.value)) return usageAuthUsers.value;
+  if (!selectedServerId.value || selectedServer.value?.own) return stats.value.authUsers || [];
+  return null;
+});
+function memberProfileOf(mid: string): { username?: string; employeeId?: string } | null {
+  const s = props.collab.state.value;
+  for (const g of (s?.groups || []) as CollabGroup[]) {
+    const m = (g?.members || []).find((x) => x && x.machineId === mid);
+    if (m) return m as { username?: string; employeeId?: string };
+  }
+  return null;
+}
+function peerDisplayName(mid: string, peer?: CollabUsage): string {
+  const member = memberProfileOf(mid);
+  const eid = String(peer?.employeeId || member?.employeeId || '').trim();
+  if (eid) return eid;
+  return String(peer?.username || member?.username || mid || '').trim();
+}
 const usageRows = computed<TokenRow[]>(() => Object.values(usagePeers.value).map((p) => ({
   machineId: String(p.machineId || ''),
-  name: p.username || p.employeeId || p.machineId || '',
+  name: peerDisplayName(String(p.machineId || ''), p),
   input: Number(p.input) || 0,
   output: Number(p.output) || 0,
   cacheRead: Number(p.cacheRead) || 0,
@@ -174,11 +194,13 @@ async function loadPeers() {
     const url = '/api/usage/peers?fresh=1&days=' + rangeDays.value + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
     const up = await fetch(url)
       .then((x) => (x.ok ? x.json() : { peers: {} }))
-      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null; daily?: DailyMap };
+      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null; daily?: DailyMap; authUsers?: StatAuthUser[] };
     usagePeers.value = (up && up.peers) || {};
     usageOnline.value = (up && up.online && typeof up.online === 'object') ? up.online : {};
     usageServer.value = (up && up.server && typeof up.server === 'object') ? up.server : null;
     remoteDaily.value = (up && up.daily && typeof up.daily === 'object') ? up.daily : null;
+    const upAuth = up ? (up as { authUsers?: StatAuthUser[] }).authUsers : undefined;
+    usageAuthUsers.value = Array.isArray(upAuth) ? upAuth : null;
     const srv = usageServer.value;
     const key = srv?.id || sid;
     const name = String(srv?.name || '').trim();
@@ -190,6 +212,7 @@ async function loadPeers() {
     usageOnline.value = {};
     usageServer.value = null;
     remoteDaily.value = null;
+    usageAuthUsers.value = null;
   }
 }
 watch(selectedServerId, () => { void loadPeers(); });
@@ -228,10 +251,31 @@ function fmtNum(v: number | null | undefined) {
   const n = Number(v);
   return Number.isFinite(n) ? n.toLocaleString() : '0';
 }
+function authUserOf(userId = '', userName = ''): StatAuthUser | null {
+  const list = stats.value.authUsers || [];
+  const id = String(userId || '').trim();
+  const name = String(userName || '').trim().toLowerCase();
+  const key = (v?: string) => String(v || '').trim().toLowerCase();
+  if (id && !id.startsWith('auth:')) {
+    const byId = list.find((u) => (u.id && u.id === id) || (u.employeeId && key(u.employeeId) === key(id)));
+    if (byId) return byId;
+  }
+  if (name) {
+    return list.find((u) => (u.username && key(u.username) === name) || (u.name && key(u.name) === name) || (u.employeeId && key(u.employeeId) === name)) || null;
+  }
+  return null;
+}
+function authDisplayName(userId = '', userName = ''): string {
+  const raw = String(userName || '').trim();
+  const u = authUserOf(userId, raw);
+  if (u && u.employeeId) return u.employeeId;
+  return raw;
+}
 function nameOf(userId: string, fallback = '') {
-  if (!userId) return fallback || t('master.host_user');
+  if (!userId || userId.startsWith('auth:')) return authDisplayName(userId, fallback) || fallback || userId || t('master.host_user');
   const u = stats.value.users.find((x) => x.userId === userId);
-  return u?.userName || fallback || userId;
+  const name = authDisplayName(userId, u?.userName || fallback);
+  return name || fallback || t('master.host_user');
 }
 function sessionLabel(s: StatSession) {
   return s.tabName || s.sessionId || t('master.unbound_session');
@@ -268,7 +312,7 @@ const allSessions = computed<SessionView[]>(() => {
   }
   for (const [mid, peer] of Object.entries(usagePeers.value)) {
     if (!mid || mid === own) continue;
-    const label = peer.username || peer.employeeId || mid;
+    const label = peerDisplayName(mid, peer);
     const host = String(peer.host || '');
     const port = Number(peer.port) || 0;
     for (const r of (peer.sessionRows || [])) {
@@ -290,8 +334,146 @@ const allSessions = computed<SessionView[]>(() => {
 // 会话汇总按时间范围过滤（按最后活跃时间）
 const filteredSessions = computed(() => allSessions.value.filter((s) => (Number(s.lastTs) || 0) >= startTs.value));
 
+// 会话趋势：按授权用户工号聚合每日活跃会话数（去重同一会话在同一天内只计一次）
+function dayKeyOfTs(ts: number): string {
+  const n = Number(ts) || 0;
+  if (n <= 0) return '';
+  const d = new Date(n);
+  return Number.isFinite(d.getTime()) ? dayKeyOf(d) : '';
+}
+function sessionUserLabel(userId = '', userName = ''): string {
+  const mapped = authDisplayName(userId, userName);
+  return mapped || String(userId || '').trim() || t('master.host_user');
+}
+const sessionDayMap = computed(() => {
+  const map = new Map<string, { day: string; user: string; messages: number }>();
+  const add = (day: string, userId: string, userName: string, sessionId: string, tabName: string, projectId: string, messages = 0) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < startDayStr.value) return;
+    const user = sessionUserLabel(userId, userName);
+    const sess = String(sessionId || '').trim() || String(tabName || '').trim() || String(projectId || '').trim() || '-';
+    const key = `${day}\u0000${user}\u0000${sess}`;
+    if (!map.has(key)) map.set(key, { day, user, messages: 0 });
+    const rec = map.get(key)!;
+    rec.messages += Math.max(0, Number(messages) || 0);
+  };
+  const localDays = Array.isArray(stats.value.voidSessionDays) ? stats.value.voidSessionDays : [];
+  if (localDays.length) {
+    for (const r of localDays) add(String(r.day || ''), String(r.userId || ''), String(r.userName || ''), String(r.sessionId || ''), String(r.tabName || ''), String(r.projectId || ''), Number(r.messages) || 0);
+  } else {
+    for (const s of stats.value.sessions || []) add(dayKeyOfTs(Number(s.lastTs) || 0), String(s.userId || ''), String(s.userName || ''), String(s.sessionId || ''), String(s.tabName || ''), String(s.projectId || ''), Number(s.messages) || 0);
+  }
+  const own = ownMachineId.value;
+  for (const [mid, peer] of Object.entries(usagePeers.value)) {
+    if (!mid || mid === own) continue;
+    const peerDays = Array.isArray(peer.voidSessionDays) ? peer.voidSessionDays : [];
+    if (peerDays.length) {
+      for (const r of peerDays) add(String(r.day || ''), String(r.userId || ''), String(r.userName || ''), String(r.sessionId || ''), String(r.tabName || ''), String(r.projectId || ''), Number(r.messages) || 0);
+    } else {
+      const label = peerDisplayName(mid, peer);
+      for (const r of peer.sessionRows || []) add(dayKeyOfTs(Number(r.lastTs) || 0), String(r.userId || ''), String(r.userName || label), String(r.sessionId || ''), String(r.tabName || ''), String(r.projectId || ''), Number(r.messages) || 0);
+    }
+  }
+  return map;
+});
+const sessionDailyMessageRows = computed(() => {
+  const byDay = new Map<string, number>();
+  for (const rec of sessionDayMap.value.values()) byDay.set(rec.day, (byDay.get(rec.day) || 0) + (Number(rec.messages) || 0));
+  return [...byDay.entries()]
+    .filter(([, messages]) => messages > 0)
+    .map(([day, messages]) => ({ day, messages }))
+    .sort((a, b) => b.day.localeCompare(a.day));
+});
+const sessionDailyMessageTotal = computed(() => sessionDailyMessageRows.value.reduce((sum, r) => sum + r.messages, 0));
+const sessionDailyMessageChartRows = computed(() => [...sessionDailyMessageRows.value].sort((a, b) => a.day.localeCompare(b.day)));
+const sessionChartDays = computed(() => [...new Set([...sessionDayMap.value.values()].map((x) => x.day))].sort());
+const sessionChartSeries = computed(() => {
+  const days = sessionChartDays.value;
+  const idx = new Map(days.map((d, i) => [d, i]));
+  const byUser = new Map<string, number[]>();
+  for (const rec of sessionDayMap.value.values()) {
+    let arr = byUser.get(rec.user);
+    if (!arr) { arr = days.map(() => 0); byUser.set(rec.user, arr); }
+    const i = idx.get(rec.day);
+    if (i != null) arr[i] += 1;
+  }
+  return [...byUser.entries()]
+    .map(([name, data]) => ({ name, total: data.reduce((a, b) => a + b, 0), data }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .map(({ name, data }) => ({ name, type: 'line' as const, smooth: true, symbolSize: 4, data }));
+});
+
+interface ClientMonthUser { userId: string; userName: string; messages: number; chars: number }
+interface ClientMonthCell { messages: number; chars: number; users: ClientMonthUser[] }
+interface ClientMonthRow { machineId: string; name: string; isSelf: boolean; months: Record<string, ClientMonthCell> }
+
+function addClientMonthCell(out: Record<string, ClientMonthCell>, month: string, userId: string, userName: string, messages: number, chars: number) {
+  if (!/^\d{4}-\d{2}$/.test(month)) return;
+  if (!messages && !chars) return;
+  if (!out[month]) out[month] = { messages: 0, chars: 0, users: [] };
+  const cell = out[month];
+  cell.messages += messages;
+  cell.chars += chars;
+  const key = userId || userName;
+  let u = cell.users.find((x) => (x.userId || x.userName) === key);
+  if (!u) {
+    u = { userId, userName, messages: 0, chars: 0 };
+    cell.users.push(u);
+  }
+  if (!u.userName && userName) u.userName = userName;
+  u.messages += messages;
+  u.chars += chars;
+}
+function finalizeClientMonth(out: Record<string, ClientMonthCell>) {
+  for (const cell of Object.values(out)) cell.users.sort((a, b) => b.messages - a.messages || b.chars - a.chars);
+  return out;
+}
+function peerMonthly(p: CollabUsage): Record<string, ClientMonthCell> {
+  const out: Record<string, ClientMonthCell> = {};
+  const months = Array.isArray(p.voidMonths) ? p.voidMonths : [];
+  if (months.length) {
+    for (const r of months) {
+      addClientMonthCell(out, String(r?.month || ''), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
+    }
+  } else {
+    // 旧版 Client 没有 voidMonths：用每日×用户明细按天兜底汇总到月
+    for (const r of p.voidSessionDays || []) {
+      addClientMonthCell(out, String(r?.day || '').slice(0, 7), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
+    }
+  }
+  return finalizeClientMonth(out);
+}
+const clientRows = computed<ClientMonthRow[]>(() => {
+  const own = ownMachineId.value;
+  const group = selectedServerGroup.value;
+  const members = (group?.members || []) as Array<{ machineId?: string; username?: string; employeeId?: string }>;
+  const memberIds = new Set(members.map((m) => String(m?.machineId || '')).filter(Boolean));
+  const selfMonths: Record<string, ClientMonthCell> = {};
+  for (const r of stats.value.months) {
+    addClientMonthCell(selfMonths, String(r?.month || ''), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
+  }
+  const rows: ClientMonthRow[] = [{
+    machineId: own || '__self__',
+    name: t('master.this_machine'),
+    isSelf: true,
+    months: finalizeClientMonth(selfMonths),
+  }];
+  for (const [mid, peer] of Object.entries(usagePeers.value)) {
+    if (!mid || mid === own) continue;
+    // 只展示当前服务器/群的成员（含离线但有数据的）；未选到群时退回展示全部已上报机器
+    if (memberIds.size && !memberIds.has(mid)) continue;
+    const name = peerDisplayName(mid, peer);
+    rows.push({ machineId: mid, name, isSelf: false, months: peerMonthly(peer || ({} as CollabUsage)) });
+  }
+  rows.sort((a, b) => (a.isSelf === b.isSelf ? a.name.localeCompare(b.name) : a.isSelf ? -1 : 1));
+  return rows;
+});
+
 const monthList = computed(() => {
-  const set = new Set(stats.value.months.filter((m) => m.month && m.month >= startMonthStr.value).map((m) => m.month));
+  const set = new Set<string>();
+  for (const m of stats.value.months) if (m.month && m.month >= startMonthStr.value) set.add(m.month);
+  for (const row of clientRows.value) {
+    for (const mk of Object.keys(row.months)) if (mk >= startMonthStr.value) set.add(mk);
+  }
   return [...set].sort().reverse().slice(0, 12);
 });
 const monthMap = computed(() => {
@@ -304,8 +486,40 @@ const monthlyUsers = computed(() => {
   const ids = new Set(stats.value.months
     .filter((m) => m.month && m.month >= startMonthStr.value && (Number(m.messages) > 0 || Number(m.chars) > 0))
     .map((m) => m.userId));
-  return stats.value.users.filter((u) => ids.has(u.userId));
+  const rows: StatUser[] = stats.value.users.filter((u) => ids.has(u.userId)).map((u) => ({ ...u, userName: authDisplayName(u.userId, u.userName) }));
+  const seen = new Set(rows.map((u) => `${u.userId}\u0000${u.userName}`));
+  const hasUser = (au: StatAuthUser) => rows.some((u) => {
+    if (au.id && (u.userId === au.id || authUserOf(u.userId, u.userName)?.id === au.id)) return true;
+    if (au.employeeId && u.userName === au.employeeId) return true;
+    return false;
+  });
+  for (const au of stats.value.authUsers || []) {
+    if (!au.employeeId || hasUser(au)) continue;
+    const key = `auth:${au.id || au.employeeId}\u0000${au.employeeId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ userId: `auth:${au.id || au.employeeId}`, userName: au.employeeId, messages: 0, chars: 0, sessions: 0, firstTs: 0, lastTs: 0 });
+  }
+  return rows;
 });
+
+// Client × 月份：点击某格展开该 Client 该月的分用户明细
+const expandedCell = ref('');
+function cellKey(machineId: string, month: string) { return `${machineId}|${month}`; }
+function toggleClientCell(row: ClientMonthRow, month: string) {
+  if (!row.months[month]) return;
+  const key = cellKey(row.machineId, month);
+  expandedCell.value = expandedCell.value === key ? '' : key;
+}
+function expandedMonthOf(row: ClientMonthRow): string {
+  if (!expandedCell.value.startsWith(`${row.machineId}|`)) return '';
+  const month = expandedCell.value.slice(row.machineId.length + 1);
+  return row.months[month] ? month : '';
+}
+function clientUserLabel(u: ClientMonthUser, row: ClientMonthRow): string {
+  const mapped = authDisplayName(u.userId, u.userName);
+  return mapped || (u.userId ? u.userId : (row.isSelf ? t('master.host_user') : row.name));
+}
 
 // 合并（按天）：OpenCode agent 用量（全量 daily，机器·天）+ 黑洞本应用输入（本机 days + 各成员 voidSessionDays）
 const ocDailyByDay = computed(() => {
@@ -365,6 +579,45 @@ const mergeTotals = computed(() => mergedRows.value.reduce((acc, r) => ({
 const showOcCols = computed(() => statsSource.value !== 'void');
 const showVoidCols = computed(() => statsSource.value !== 'opencode');
 
+const sessionChartEl = ref<HTMLElement | null>(null);
+let sessionChart: echarts.ECharts | null = null;
+function drawSessionChart() {
+  if (!sessionChartEl.value) return;
+  if (!sessionChart) sessionChart = echarts.init(sessionChartEl.value, isDark.value ? 'dark' : null);
+  const axis = isDark.value ? '#8b96a5' : '#6b7280';
+  const split = isDark.value ? '#2a323e' : '#e5e7eb';
+  sessionChart.setOption({
+    grid: { left: 46, right: 16, top: 28, bottom: 24 },
+    tooltip: { trigger: 'axis' },
+    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
+    xAxis: { type: 'category', data: sessionChartDays.value, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
+    series: sessionChartSeries.value,
+  }, true);
+  sessionChart.resize();
+}
+const dailyMsgChartEl = ref<HTMLElement | null>(null);
+let dailyMsgChart: echarts.ECharts | null = null;
+function drawDailyMsgChart() {
+  if (!dailyMsgChartEl.value) return;
+  if (!dailyMsgChart) dailyMsgChart = echarts.init(dailyMsgChartEl.value, isDark.value ? 'dark' : null);
+  const axis = isDark.value ? '#8b96a5' : '#6b7280';
+  const split = isDark.value ? '#2a323e' : '#e5e7eb';
+  const rows = sessionDailyMessageChartRows.value;
+  dailyMsgChart.setOption({
+    grid: { left: 46, right: 16, top: 28, bottom: 24 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: rows.map((r) => r.day), axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
+    series: [{
+      name: t('usage.messages'), type: 'line', smooth: true, symbolSize: 5,
+      label: { show: true, position: 'top', color: axis, fontSize: 10 },
+      data: rows.map((r) => r.messages),
+    }],
+  }, true);
+  dailyMsgChart.resize();
+}
+
 // 合并趋势折线图（黑洞消息等）：按来源页签展示 消息 条数趋势
 const mergeChartEl = ref<HTMLElement | null>(null);
 let mergeChart: echarts.ECharts | null = null;
@@ -399,17 +652,20 @@ onMounted(async () => {
   window.addEventListener('resize', onResize);
   peersTimer = setInterval(() => { void loadPeers(); }, 30000);
 });
-function onResize() { mergeChart?.resize(); }
+function onResize() { mergeChart?.resize(); sessionChart?.resize(); dailyMsgChart?.resize(); }
 onBeforeUnmount(() => {
   if (peersTimer) { clearInterval(peersTimer); peersTimer = null; }
   window.removeEventListener('resize', onResize);
   mergeChart?.dispose(); mergeChart = null;
+  sessionChart?.dispose(); sessionChart = null;
+  dailyMsgChart?.dispose(); dailyMsgChart = null;
 });
 watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
-watch(isDark, async () => { await nextTick(); drawMergeChart(); });
+watch(isDark, async () => { await nextTick(); drawMergeChart(); drawSessionChart(); drawDailyMsgChart(); });
 watch(mergedRows, async () => { await nextTick(); drawMergeChart(); });
+watch(sessionChartSeries, async () => { await nextTick(); drawSessionChart(); });
+watch(sessionDailyMessageChartRows, async () => { await nextTick(); drawDailyMsgChart(); });
 watch(range, () => { void loadPeers(); void loadDaily(); });
-watch(activeTab, async (tab) => { if (tab === 'overview') { await nextTick(); drawMergeChart(); } });
 
 async function onClientChanged() {
   try { await props.collab.refresh(); } catch { /* ignore */ }
@@ -444,7 +700,6 @@ function buildReport(): string {
       <button class="mvbtn" @click="reportOpen = true">{{ $t('report.export') }}</button>
     </header>
     <div v-if="err" class="mverr">{{ err }}</div>
-    <div v-if="!state.enabled" class="mverr">{{ $t('master.need_master') }}</div>
 
     <ClientSettings @changed="onClientChanged" />
 
@@ -469,9 +724,7 @@ function buildReport(): string {
       <span v-if="selectedServerLabel" class="srv-head-name">{{ selectedServerLabel }}</span>
     </div>
 
-    <el-tabs v-model="activeTab" class="token-tabs">
-      <el-tab-pane :label="$t('master.tab_overview')" name="overview">
-        <div class="tab-pane">
+    <div class="stats-flat">
     <section class="cards">
       <div class="card">
         <div class="clabel">{{ $t('master.status') }}</div>
@@ -528,21 +781,13 @@ function buildReport(): string {
         </table>
       </div>
     </section>
-        </div>
-      </el-tab-pane>
 
-      <el-tab-pane :label="$t('master.member_usage_title')" name="members">
-        <div class="tab-pane">
     <section class="box">
       <h4>{{ $t('master.member_usage_title') }}</h4>
       <div class="hint">{{ $t('master.member_usage_hint') }}</div>
-      <MemberUsageTable :collab="collab" :peers="usagePeers" :online="usageOnline" :server-info="usageServer" :group="selectedServerGroup" />
+      <MemberUsageTable :collab="collab" :peers="usagePeers" :online="usageOnline" :server-info="usageServer" :group="selectedServerGroup" :auth-users="memberAuthUsers" />
     </section>
-        </div>
-      </el-tab-pane>
 
-      <el-tab-pane :label="$t('master.monthly_title')" name="monthly">
-        <div class="tab-pane">
     <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>
       <div class="hint">{{ $t('master.monthly_hint') }}</div>
@@ -564,12 +809,61 @@ function buildReport(): string {
           </tbody>
         </table>
       </div>
-    </section>
+      <template v-if="monthList.length">
+        <h5 class="sub-title">{{ $t('master.client_monthly_title') }}</h5>
+        <div class="hint">{{ $t('master.client_monthly_hint') }}</div>
+        <div class="scroll">
+          <table class="tbl client-tbl">
+            <thead><tr>
+              <th>{{ $t('master.col_client') }}</th>
+              <th v-for="m in monthList" :key="m">{{ m }}</th>
+            </tr></thead>
+            <tbody>
+              <template v-for="row in clientRows" :key="row.machineId">
+                <tr>
+                  <td>{{ row.name }}</td>
+                  <td
+                    v-for="m in monthList"
+                    :key="m"
+                    class="cell"
+                    :class="{ clickable: !!row.months[m], on: expandedCell === cellKey(row.machineId, m) }"
+                    @click="toggleClientCell(row, m)"
+                  >
+                    <template v-if="row.months[m]">
+                      <b>{{ row.months[m].messages }}</b>
+                      <span class="sub">{{ row.months[m].chars }} {{ $t('master.chars') }}</span>
+                    </template>
+                    <span v-else class="sub">-</span>
+                  </td>
+                </tr>
+                <tr v-if="expandedMonthOf(row)" class="detailrow">
+                  <td :colspan="monthList.length + 1">
+                    <span class="detail-title">{{ row.name }} · {{ expandedMonthOf(row) }} · {{ $t('master.month_detail_title') }}</span>
+                    <span v-for="u in row.months[expandedMonthOf(row)].users" :key="u.userId || u.userName" class="detail-item">
+                      <b>{{ clientUserLabel(u, row) }}</b>
+                      {{ u.messages }} {{ $t('master.col_messages') }} / {{ u.chars }} {{ $t('master.chars') }}
+                    </span>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
         </div>
-      </el-tab-pane>
+      </template>
+    </section>
 
-      <el-tab-pane :label="$t('master.sessions_title')" name="sessions">
-        <div class="tab-pane">
+    <section class="box">
+      <h4>{{ $t('master.sessions_chart_title') }}</h4>
+      <div class="hint">{{ $t('master.sessions_chart_hint') }}</div>
+      <div v-if="!sessionChartDays.length" class="hint">{{ $t('master.no_sessions') }}</div>
+      <div v-else ref="sessionChartEl" class="chart" />
+    </section>
+    <section class="box">
+      <h4>{{ $t('master.sessions_daily_messages_title') }}</h4>
+      <div class="hint">{{ $t('master.sessions_daily_messages_hint') }}</div>
+      <div v-if="!sessionDailyMessageRows.length" class="hint">{{ $t('master.no_sessions') }}</div>
+      <div v-else ref="dailyMsgChartEl" class="chart" />
+    </section>
     <section class="box">
       <h4>{{ $t('master.sessions_title') }}</h4>
       <div v-if="!filteredSessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
@@ -606,15 +900,9 @@ function buildReport(): string {
         </table>
       </div>
     </section>
-        </div>
-      </el-tab-pane>
 
-      <el-tab-pane :label="$t('work_status.title')" name="work">
-        <div class="tab-pane">
-          <WorkStatusList ref="workStatusRef" />
-        </div>
-      </el-tab-pane>
-    </el-tabs>
+    <WorkStatusList ref="workStatusRef" />
+    </div>
 
     <ReportExportDialog
       :open="reportOpen"
@@ -640,10 +928,7 @@ function buildReport(): string {
 .srv-head-label { color: var(--tx4); }
 .srv-head-addr { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--tx1); word-break: break-all; }
 .srv-head-name { font-weight: 600; color: var(--tx1); }
-.token-tabs { flex: none; display: flex; flex-direction: column; }
-.token-tabs :deep(.el-tabs__header) { margin: 0 0 10px; }
-.token-tabs :deep(.el-tabs__content) { overflow: visible; }
-.tab-pane { display: flex; flex-direction: column; gap: 12px; }
+.stats-flat { display: flex; flex-direction: column; gap: 12px; }
 .mvhead h3 { margin: 0; font-size: 16px; color: var(--tx1); }
 .mvhint { color: var(--tx4); font-size: 12px; flex: 1; }
 .range { display: flex; gap: 4px; }
@@ -678,6 +963,13 @@ function buildReport(): string {
 .tbl th, .tbl td { border: 1px solid var(--bd); padding: 4px 8px; text-align: left; white-space: nowrap; color: var(--tx2); }
 .tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
 .cell .sub { display: block; color: var(--tx4); font-size: 10px; }
+.cell.clickable { cursor: pointer; }
+.cell.clickable:hover { background: var(--bg4); }
+.cell.on { background: color-mix(in srgb, var(--ac) 18%, transparent); }
+.detailrow td { white-space: normal; background: var(--bg3); color: var(--tx2); }
+.detail-title { display: inline-block; margin-right: 10px; color: var(--tx4); font-size: 11px; }
+.detail-item { display: inline-block; margin-right: 12px; color: var(--tx2); }
+.sub-title { margin: 8px 0 0; font-size: 13px; color: var(--tx1); }
 .sub { color: var(--tx4); }
 .tbl tr.totalrow td { font-weight: 600; color: var(--tx1); border-top: 1px solid var(--bd); background: var(--bg4); }
 .tbl tr.clickable { cursor: pointer; }

@@ -9,12 +9,15 @@ import type { CollabUsage, CollabGroup } from './types';
 import { toCsv, downloadZip, zipStamp } from '../csv';
 import UsageProbeDialog from './UsageProbeDialog.vue';
 
+interface MemberAuthUser { id?: string; employeeId?: string; username?: string; name?: string }
+type MemberRow = MachineRow & { authUsername?: string };
 const props = defineProps<{
   collab: CollabApi;
   peers: Record<string, CollabUsage>;
   group?: CollabGroup | null;
   online?: Record<string, boolean>;
   serverInfo?: { id?: string; name?: string; host?: string; port?: number } | null;
+  authUsers?: MemberAuthUser[] | null;
 }>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
 const activeGroup = computed(() => {
@@ -34,8 +37,35 @@ const activeGroup = computed(() => {
 });
 const hubId = computed(() => activeGroup.value?.hubId || '');
 const me = computed(() => snap.value.identity.machineId);
-// 机器列表与 token 用量统一以 Server 返回的快照（peers）为准，Server 与各 Client 展示一致
-const rows = computed(() => mergeMachines(props.peers, []).map((r) => ({ ...r, inGroup: true })));
+const norm = (v?: unknown) => String(v || '').trim().toLowerCase();
+function matchAuthUser(row: MachineRow, list: MemberAuthUser[]): MemberAuthUser | null {
+  const eid = norm(row.employeeId);
+  const uname = norm(row.username);
+  if (eid) {
+    const byEid = list.find((u) => norm(u.employeeId) === eid || norm(u.id) === eid);
+    if (byEid) return byEid;
+  }
+  if (uname) {
+    return list.find((u) => norm(u.username) === uname || norm(u.employeeId) === uname || norm(u.name) === uname) || null;
+  }
+  return null;
+}
+// 机器列表与 token 用量统一以 Server 返回的快照（peers）为准，Server 与各 Client 展示一致；
+// 传入用户授权清单时仅展示授权用户，并以授权里的用户名/工号对齐显示。
+const rows = computed<MemberRow[]>(() => {
+  const base = mergeMachines(props.peers, []).map((r) => ({ ...r, inGroup: true }));
+  const authList = Array.isArray(props.authUsers) ? props.authUsers : null;
+  if (!authList) return base;
+  const out: MemberRow[] = [];
+  for (const r of base) {
+    const au = matchAuthUser(r, authList);
+    if (!au) continue;
+    const username = String(au.username || r.username || '').trim();
+    const employeeId = String(au.employeeId || r.employeeId || '').trim();
+    out.push({ ...r, username, employeeId, authUsername: username });
+  }
+  return out;
+});
 const hubMember = computed(() => {
   const g = activeGroup.value;
   if (!g) return null;
@@ -221,6 +251,9 @@ async function exportCsv() {
             <span v-if="!row.inGroup" class="tag">{{ $t('usage.not_in_group') }}</span>
           </div>
         </template>
+      </el-table-column>
+      <el-table-column :label="$t('collab.member.username')" min-width="120">
+        <template #default="{ row }">{{ row.authUsername || row.username || '-' }}</template>
       </el-table-column>
       <el-table-column prop="messages" :label="$t('usage.messages')" sortable width="80" align="right">
         <template #default="{ row }">{{ num(row.messages) }}</template>

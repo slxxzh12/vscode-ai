@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises } from '@vue/test-utils';
 import { mountC } from '../test-utils';
 import WelcomeView from './WelcomeView.vue';
@@ -106,6 +108,12 @@ describe('WelcomeView', () => {
     expect(w.find('.wrsearch').exists()).toBe(true);
     await w.find('.wrsearch').trigger('click');
     expect(w.emitted('open-message-search')).toHaveLength(1);
+  });
+
+  it('首页背景先写纯色兜底，避免旧浏览器不支持 color-mix 时透出黑色终端', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/components/WelcomeView.vue'), 'utf8');
+    expect(css).toMatch(/\.welcome \{[^}]*background: var\(--bg1\); background: radial-gradient/);
+    expect(css).toMatch(/\.wrecent \{[^}]*background: var\(--bg1\); background: linear-gradient/);
   });
 
   it('最近会话面板可最小化为右侧图标，点击图标重新展开', async () => {

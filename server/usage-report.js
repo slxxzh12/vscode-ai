@@ -3,8 +3,9 @@ import { collectAgentStats, isClaudeFamily, readStatsFile, refreshStatsOutput } 
 import { SOURCE_AUTO, SOURCE_IMAGE } from './usage-store.js';
 import path from 'node:path';
 
-// 自动采集窗口：每天 13:00-14:00 与 22:00 之后各一次，其他时间不主动调用 stats。
-export const REPORT_SLOT_HOURS = [13, 22];
+// 自动采集窗口：每天 13:00-14:00、18:00-19:00 与 22:00 之后各一次，其他时间不主动调用 stats。
+export const REPORT_SLOT_HOURS = [13, 18, 22];
+const LAST_SLOT_HOUR = REPORT_SLOT_HOURS[REPORT_SLOT_HOURS.length - 1];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CONFIG = { masterUrl: '', token: '', days: 60, masterPublicKey: '', lastSlot: '' };
 
@@ -15,8 +16,34 @@ export const MAX_SESSION_ROWS = 5000;
 // 「黑洞」每日×会话输入明细：按最近天数窗口 + 条数上限截断。
 export const MAX_VOID_SESSION_ROWS = 500;
 
+// 「黑洞」按月×用户输入汇总条数上限。
+export const MAX_VOID_MONTH_ROWS = 5000;
+
 function numOr0(v) {
   return Math.max(0, Math.round(Number(v) || 0));
+}
+
+// 把本机「月×用户」输入汇总规整成上报用的最小字段集（含历史 seed，不受最近天数窗口限制）。
+export function pickVoidMonths(rows, { maxRows = MAX_VOID_MONTH_ROWS } = {}) {
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const month = String(r.month || '');
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    const messages = numOr0(r.messages);
+    const chars = numOr0(r.chars);
+    if (!messages && !chars) continue;
+    out.push({
+      month,
+      userId: String(r.userId || ''),
+      userName: String(r.userName || ''),
+      messages,
+      chars,
+    });
+  }
+  out.sort((a, b) => b.month.localeCompare(a.month) || b.messages - a.messages || b.chars - a.chars);
+  return out.slice(0, Math.max(0, Number(maxRows) || MAX_VOID_MONTH_ROWS));
 }
 
 // 把本机「天×会话」输入明细规整成上报用最小字段集，并按窗口/上限截断。
@@ -91,15 +118,15 @@ function localDayKey(ts = Date.now()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// 当前所处的采集窗口 key（13 点窗口为 "<日期>:13"，22 点后为 "<日期>:22"），不在窗口返回 ''。
+// 当前所处的采集窗口 key（13 点窗口为 "<日期>:13"，18 点窗口为 "<日期>:18"，22 点后为 "<日期>:22"），不在窗口返回 ''。
 export function currentSlotKey(ts = Date.now()) {
   const hour = new Date(ts).getHours();
-  if (hour === 13) return `${localDayKey(ts)}:13`;
-  if (hour >= 22) return `${localDayKey(ts)}:22`;
+  if (hour >= LAST_SLOT_HOUR) return `${localDayKey(ts)}:${LAST_SLOT_HOUR}`;
+  if (REPORT_SLOT_HOURS.includes(hour)) return `${localDayKey(ts)}:${hour}`;
   return '';
 }
 
-// 下一个自动采集点：处于窗口内且本窗口尚未跑过 → 立刻；否则等到下一个 13:00 / 22:00。
+// 下一个自动采集点：处于窗口内且本窗口尚未跑过 → 立刻；否则等到下一个 13:00 / 18:00 / 22:00。
 // lastSlot 用于避免同一天同一窗口因重启重复采集。
 export function nextSlot(ts = Date.now(), lastSlot = '') {
   const cur = currentSlotKey(ts);
@@ -150,7 +177,7 @@ export function saveReportConfig(file, cfg) {
   return next;
 }
 
-// slave 侧上报器：只在每天 13:00-14:00 与 22:00 之后各采集上报一次（先本地落库自己这份，再发给 master）；
+// slave 侧上报器：只在每天 13:00-14:00、18:00-19:00 与 22:00 之后各采集上报一次（先本地落库自己这份，再发给 master）；
 // 其他时间不主动调用 stats。手动「立即上报」与图片识别上报不受此限制。
 export function createUsageReporter({
   file, identity, peers = null, onLocal = null, onCollected = null, cmd = 'opencode', statsCmd = '', resolveAgent = null, collect = null,
@@ -160,6 +187,7 @@ export function createUsageReporter({
   getSessions = null,   // () => 本机会话行数组（含 sessionId/tabName 等），随用量一起上报给 master
   getVoidTotals = null, // () => { messages, chars } 本应用（黑洞）自身记录的用户消息总数/字符数
   getVoidSessionDays = null, // () => 每日×会话输入明细（黑洞口径）
+  getVoidMonths = null, // () => 月×用户输入汇总（黑洞口径，含历史 seed）
   readStats = readStatsFile,     // 读采集结果文件（消费）
   refresh = refreshStatsOutput,  // 后台刷新采集文件（生产）
   fetchFn = fetch, logger = console,
@@ -188,6 +216,9 @@ export function createUsageReporter({
     const vtot = typeof getVoidTotals === 'function' ? (getVoidTotals() || {}) : null;
     const voidSessionDays = typeof getVoidSessionDays === 'function'
       ? pickVoidSessionDays(getVoidSessionDays(), { days: cfg.days, nowTs: now() })
+      : null;
+    const voidMonths = typeof getVoidMonths === 'function'
+      ? pickVoidMonths(getVoidMonths())
       : null;
     const voidFields = vtot && Number.isFinite(Number(vtot.messages)) && Number.isFinite(Number(vtot.chars))
       ? { voidMessages: Math.max(0, Math.round(Number(vtot.messages))), voidChars: Math.max(0, Math.round(Number(vtot.chars))) }
@@ -229,6 +260,7 @@ export function createUsageReporter({
       ...voidFields,
       ...(sessionRows ? { sessionRows } : {}),
       ...(voidSessionDays && voidSessionDays.length ? { voidSessionDays } : {}),
+      ...(voidMonths && voidMonths.length ? { voidMonths } : {}),
       ...(Object.keys(chatDaily).length ? { chatDaily } : {}),
     };
     try {

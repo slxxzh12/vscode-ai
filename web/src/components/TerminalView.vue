@@ -1713,7 +1713,7 @@ function onRefreshKey(e: KeyboardEvent) {
   }
 }
 // 选区高亮改为自绘（按左右分栏逐行截断），原生选区背景设透明避免整行横跨到右侧提示栏。
-const SELECTION_COLOR_DARK = '#2f6feb66';
+const SELECTION_COLOR_DARK = '#3b82f6aa';
 
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 

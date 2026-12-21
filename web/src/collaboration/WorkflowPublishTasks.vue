@@ -61,6 +61,14 @@ function openTargetJob(task: WorkflowTask, tg: WorkflowTarget) {
   if (!isLocalTarget(tg)) return;
   openTaskJob(task);
 }
+function targetLabel(tg: WorkflowTarget): string {
+  return tg.employeeId || tg.username || tg.label || tg.machineId || '-';
+}
+function targetTitle(tg: WorkflowTarget): string {
+  const parts = [wfStatusText(tg.status), tg.label || tg.machineId || ''];
+  if (tg.error) parts.push(tg.error);
+  return parts.filter(Boolean).join(' · ');
+}
 async function deleteTask(taskId: string) {
   try {
     await ElMessageBox.confirm(t('wfpub.delete_confirm'), t('wfpub.action_delete'), {
@@ -94,40 +102,29 @@ defineExpose({ load: loadWorkflowTasks });
       <span class="hint">{{ $t('wfpub.retention_hint') }}</span>
     </div>
     <div v-if="!workflowTasks.length" class="hint">{{ $t('wfpub.no_tasks') }}</div>
-    <div v-else class="scroll">
-      <table class="tbl">
-        <thead><tr>
-          <th>{{ $t('wfpub.col_workflow') }}</th>
-          <th>{{ $t('wfpub.col_content') }}</th>
-          <th>{{ $t('wfpub.col_time') }}</th>
-          <th>{{ $t('wfpub.col_machine') }}</th>
-          <th>{{ $t('wfpub.col_user') }}</th>
-          <th>{{ $t('wfpub.col_status') }}</th>
-          <th>{{ $t('wfpub.col_updated') }}</th>
-          <th>{{ $t('wfpub.col_error') }}</th>
-          <th>{{ $t('wfpub.col_actions') }}</th>
-        </tr></thead>
-        <tbody>
-          <template v-for="task in workflowTasks" :key="task.id">
-            <tr v-for="(tg, i) in (task.targets || [])" :key="`${task.id}|${tg.machineId}`" :class="{ clickable: isLocalTarget(tg) && !!pickJob(task) }" @click="openTargetJob(task, tg)">
-              <td v-if="i === 0" :rowspan="(task.targets || []).length">
-                <button v-if="localJobOf(task)" class="wlink" :title="$t('workflow_autorun.open')" @click.stop="openTaskJob(task)">{{ wfTaskLabel(task) }}</button>
-                <span v-else>{{ wfTaskLabel(task) }}</span>
-              </td>
-              <td v-if="i === 0" :rowspan="(task.targets || []).length"><span class="wfc" :title="task.content || ''">{{ task.content || '-' }}</span></td>
-              <td v-if="i === 0" :rowspan="(task.targets || []).length">{{ fmtTime(task.createdAt) }}</td>
-              <td>{{ tg.label || tg.machineId }}</td>
-              <td>{{ tg.employeeId || tg.username || '-' }}</td>
-              <td><span class="wfst" :class="tg.status">{{ wfStatusText(tg.status) }}</span></td>
-              <td>{{ fmtTime(Number(tg.finishedAt || tg.startedAt || 0)) }}</td>
-              <td>{{ tg.error || '-' }}</td>
-              <td v-if="i === 0" :rowspan="(task.targets || []).length">
-                <button class="wdel" data-action="delete-workflow-task" @click.stop="deleteTask(task.id)">{{ $t('wfpub.action_delete') }}</button>
-              </td>
-            </tr>
-          </template>
-        </tbody>
-      </table>
+    <div v-else class="task-list">
+      <div v-for="task in workflowTasks" :key="task.id" class="task-card">
+        <div class="task-head">
+          <button v-if="localJobOf(task)" class="wlink" :title="$t('workflow_autorun.open')" @click.stop="openTaskJob(task)">{{ wfTaskLabel(task) }}</button>
+          <span v-else class="wfname">{{ wfTaskLabel(task) }}</span>
+          <span class="wftime">{{ fmtTime(task.createdAt) }}</span>
+          <button class="wdel" data-action="delete-workflow-task" @click.stop="deleteTask(task.id)">{{ $t('wfpub.action_delete') }}</button>
+        </div>
+        <div v-if="task.content" class="wfc" :title="task.content">{{ task.content }}</div>
+        <div class="targets">
+          <button
+            v-for="tg in (task.targets || [])"
+            :key="`${task.id}|${tg.machineId}`"
+            class="target"
+            :class="[tg.status, { clickable: isLocalTarget(tg) && !!pickJob(task) }]"
+            :title="targetTitle(tg)"
+            @click="openTargetJob(task, tg)"
+          >
+            <span class="status-dot" :class="tg.status" :title="wfStatusText(tg.status)"></span>
+            <span class="tname">{{ targetLabel(tg) }}</span>
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -137,19 +134,23 @@ defineExpose({ load: loadWorkflowTasks });
 .wpthead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wpthead h4 { margin: 0; font-size: 13px; color: var(--tx1); }
 .hint { color: var(--tx4); font-size: 12px; }
-.wfst { font-size: 11px; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 6px; }
-.wfst.done { color: #4caf50; border-color: rgba(76, 175, 80, .5); }
-.wfst.failed { color: var(--err); border-color: var(--err); }
-.wfst.running { color: var(--ac2); border-color: var(--ac2); }
-.wfst.offline { color: var(--tx6); }
-.scroll { max-height: 320px; overflow: auto; }
-.tbl { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; }
-.tbl th, .tbl td { border: 1px solid var(--bd); padding: 4px 8px; text-align: left; white-space: nowrap; color: var(--tx2); }
-.tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
-.wfc { display: inline-block; max-width: 260px; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
-.wlink { background: none; border: none; padding: 0; color: var(--ac2); text-decoration: underline dotted; cursor: pointer; font-family: inherit; font-size: inherit; }
-.tbl tr.clickable { cursor: pointer; }
-.tbl tr.clickable:hover td { background: var(--bg4); }
-.wdel { background: none; border: 1px solid var(--err); color: var(--err); border-radius: 4px; padding: 1px 8px; cursor: pointer; font-size: 11px; font-family: inherit; }
+.task-list { display: flex; flex-wrap: wrap; gap: 10px; max-height: 420px; overflow: auto; padding-bottom: 2px; }
+.task-card { flex: 1 1 300px; min-width: 280px; max-width: 100%; border: 1px solid var(--bd); border-radius: 8px; padding: 8px 10px; background: var(--bg1); display: flex; flex-direction: column; gap: 6px; }
+.task-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wfname { font-size: 12px; font-weight: 600; color: var(--tx1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wftime { margin-left: auto; color: var(--tx4); font-size: 11px; white-space: nowrap; }
+.wfc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--tx3); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.targets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.target { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--bd); border-radius: 999px; padding: 2px 8px; background: var(--bg4); color: var(--tx2); font-size: 11px; font-family: inherit; cursor: default; max-width: 100%; }
+.target.clickable { cursor: pointer; }
+.target.clickable:hover { border-color: var(--ac2); }
+.tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.status-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--tx6); background: transparent; box-sizing: border-box; }
+.status-dot.done { border-color: #4caf50; background: #4caf50; }
+.status-dot.failed { border-color: var(--err); background: transparent; }
+.status-dot.running { border-color: var(--ac2); background: transparent; }
+.status-dot.pending, .status-dot.offline { border-color: var(--tx6); background: transparent; }
+.wlink { background: none; border: none; padding: 0; color: var(--ac2); text-decoration: underline dotted; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wdel { background: none; border: 1px solid var(--err); color: var(--err); border-radius: 4px; padding: 1px 8px; cursor: pointer; font-size: 11px; font-family: inherit; white-space: nowrap; }
 .wdel:hover { background: color-mix(in srgb, var(--err) 12%, transparent); }
 </style>

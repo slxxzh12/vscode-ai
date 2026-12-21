@@ -82,6 +82,7 @@ import { isPeerRequest, resolveBindHost, hostRestartNeeded } from './remote-gate
 import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory, applyHistoryOps as applyHistoryOpsToList } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
+import { collectStatsAuthUsers, statsDisplayName, remapStatsNames } from './stats-auth.js';
 import { createInputStats } from './input-stats.js';
 import { installAgentAssetsAtStartup } from './agent-assets-install.js';
 import { dataHome, instanceName, instanceSeedDir, instanceFpRoot } from './data-home.js';
@@ -696,9 +697,11 @@ function buildWorkspace({ paths, port }) {
   function historyFileList() {
     const files = [];
     const remote = ws?.auth ? ws.auth.listUsers() : [];
+    const authUsers = collectStatsAuthUsers(ws?.auth);
+    const localName = statsDisplayName(authUsers, '', localUsername);
     for (const scope of listHistoryScopes()) {
-      files.push({ file: path.join(scope.dir, historyFileName('')), userId: '', userName: localUsername, projectId: scope.projectId });
-      for (const u of remote) files.push({ file: path.join(scope.dir, historyFileName(u.id)), userId: u.id, userName: u.username || u.employeeId, projectId: scope.projectId });
+      files.push({ file: path.join(scope.dir, historyFileName('')), userId: '', userName: localName, projectId: scope.projectId });
+      for (const u of remote) files.push({ file: path.join(scope.dir, historyFileName(u.id)), userId: u.id, userName: u.employeeId || u.username || '', projectId: scope.projectId });
     }
     return files;
   }
@@ -760,7 +763,8 @@ function buildWorkspace({ paths, port }) {
     }
     const users = [...merged.values()];
     const hasExact = exact.users.length > 0;
-    return {
+    const authUsers = collectStatsAuthUsers(ws?.auth);
+    const out = {
       totals: {
         messages: hasExact ? exact.totals.messages : base.totals.messages,
         chars: hasExact ? exact.totals.chars : base.totals.chars,
@@ -772,7 +776,9 @@ function buildWorkspace({ paths, port }) {
       months: hasExact ? exact.months : base.months,
       days: hasExact ? exact.days : base.days,
       voidSessionDays: exact.sessionDays || [],
+      authUsers,
     };
+    return remapStatsNames(out, authUsers);
   }
   function chatDailyCounts() {
     const nowTs = Date.now();
@@ -989,6 +995,7 @@ function buildWorkspace({ paths, port }) {
     getSessions: () => historyStats().sessions,
     getVoidTotals: () => { const tt = historyStats().totals; return { messages: tt.messages, chars: tt.chars }; },
     getVoidSessionDays: () => historyStats().voidSessionDays,
+    getVoidMonths: () => historyStats().months,
     onCollected: (u) => saveProbe(paths.usageProbeFile, toProbeRecord(u)),
   });
   engine.setLocalUsageSnapshot?.(() => {
@@ -996,8 +1003,10 @@ function buildWorkspace({ paths, port }) {
     return {
       voidMessages: hs.totals.messages, voidChars: hs.totals.chars,
       voidSessionDays: hs.voidSessionDays || [],
+      voidMonths: hs.months || [],
     };
   });
+  engine.setAuthUsersProvider?.(() => collectStatsAuthUsers(ws?.auth));
   const usageMount = createUsageMount({
     peers: usagePeers,
     reporter: usageReporter,
@@ -1035,7 +1044,7 @@ function buildWorkspace({ paths, port }) {
     logger: log,
   });
   // 默认上报目标：入群时记住 master 的地址与邀请令牌（无需手填链接）；
-  // 不在入群时立即采集，交给 13:00-14:00 / 22:00 后的定时窗口（或用户手动「立即上报」）。
+  // 不在入群时立即采集，交给 13:00-14:00 / 18:00-19:00 / 22:00 后的定时窗口（或用户手动「立即上报」）。
   engine.onJoined = ({ host, port, token }) => {
     if (!host || !port || !token) return;
     const cfg = usageReporter.setConfig({ masterUrl: `http://${host}:${port}`, token });
@@ -1476,7 +1485,7 @@ function initWorkspace(paths, port) {
   serverModeEnabled = loadServerMode(paths.serverModeFile);   // Server 模式开关（持久化，独立于远程访问）
   if (ws && ws.engine) ws.engine.serverName = loadServerName(paths.serverModeFile);
   if (serverModeEnabled) ws.engine.ensureGroup();
-  // 用量上报：每天 13:00-14:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
+  // 用量上报：每天 13:00-14:00、18:00-19:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
   if (ws.usageReporter) { ws.usageReporter.stop(); ws.usageReporter.start(); }
   if (ws.memberHeartbeat) { ws.memberHeartbeat.stop(); ws.memberHeartbeat.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）
@@ -2023,7 +2032,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/master/stats' && req.method === 'GET') {
     if (!isLocalReq(req)) { denyRemote(res); return; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ stats: ws ? ws.historyStats() : { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [] } }));
+    res.end(JSON.stringify({ stats: ws ? ws.historyStats() : { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], authUsers: [] } }));
     return;
   }
   if (url.pathname === '/api/remote/enable' && req.method === 'POST') {
@@ -2267,7 +2276,7 @@ const server = http.createServer(async (req, res) => {
       const ru = remoteUserOf(req);
       const uid = ru?.id || '';
       if (Array.isArray(body.events)) {
-        ws.inputStats?.recordMany({ userId: uid, userName: ru?.username || '', projectId, events: body.events });
+        ws.inputStats?.recordMany({ userId: uid, userName: ru?.employeeId || ru?.username || '', projectId, events: body.events });
       }
       let messages;
       if (Array.isArray(body.ops) && body.ops.length) {

@@ -954,6 +954,7 @@ export class CollabEngine {
         online: data.online && typeof data.online === 'object' ? data.online : {},
         server: data.server && typeof data.server === 'object' ? data.server : null,
         daily: data.daily && typeof data.daily === 'object' ? data.daily : {},
+        ...(Array.isArray(data.authUsers) ? { authUsers: data.authUsers } : {}),
       };
     });
   }
@@ -987,6 +988,8 @@ export class CollabEngine {
   }
   // 本机（Server）自身黑洞统计，供远程 Client 在快照里拿到 Server 自己的黑洞消息
   setLocalUsageSnapshot(fn) { this.getLocalUsageSnapshot = typeof fn === 'function' ? fn : null; }
+  // 用户授权清单（工号/用户名），供成员用量按授权用户过滤并对齐用户名
+  setAuthUsersProvider(fn) { this.getAuthUsers = typeof fn === 'function' ? fn : null; }
   setQueueConfigProvider(fn) { this.queueConfigProvider = fn; }
   _localDaily(members, days) {
     try {
@@ -1022,7 +1025,15 @@ export class CollabEngine {
       host: String((hub && hub.host) || '').trim(),
       port: Number(hub && hub.port) || 0,
     };
-    return { updatedAt: now, members, online, server, daily: this._localDaily(members, days) };
+    let authUsers;
+    try {
+      const list = typeof this.getAuthUsers === 'function' ? this.getAuthUsers() : null;
+      if (Array.isArray(list)) authUsers = list;
+    } catch { authUsers = undefined; }
+    return {
+      updatedAt: now, members, online, server, daily: this._localDaily(members, days),
+      ...(Array.isArray(authUsers) ? { authUsers } : {}),
+    };
   }
   // Server 端机器汇总：以 Server 本群的已连接成员为准，合并各机器上报的用量与 token 消耗
   usageMembers() {
@@ -1774,15 +1785,15 @@ export class CollabEngine {
     });
     const jobList = this._workflowJobList(run);
     const hubSelf = !hubId || hubId === this.pub.machineId;
-    if (hubSelf) {
+    if (this.store.findWorkflowTask(taskId)) {
       this._updateWorkflowTarget(taskId, this.pub.machineId, {
         status: run.status, error: run.error || null,
         ...(run.startedAt ? { startedAt: run.startedAt } : {}),
         ...(run.finishedAt ? { finishedAt: run.finishedAt } : { finishedAt: null }),
         jobs: jobList,
       });
-      return run;
     }
+    if (hubSelf) return run;
     const g = this.store.findGroup(groupId);
     const hub = (g && (g.members || []).find((m) => m.machineId === hubId)) || this._knownProfile(hubId);
     if (hub) {
@@ -1946,9 +1957,37 @@ export class CollabEngine {
     }
     return { code: 'ok', results };
   }
+  _ensureLocalWorkflowTask(g, task) {
+    const id = String((task && task.id) || '');
+    if (!id) return null;
+    const existing = this.store.findWorkflowTask(id);
+    if (existing) return existing;
+    const me = this.pub.machineId;
+    const rec = {
+      id,
+      groupId: (g && g.id) || task.groupId || '',
+      name: task.name || 'workflow.zip',
+      hash: task.hash || '',
+      size: Number(task.size) || 0,
+      zipName: task.zipName || '',
+      content: task.content || '',
+      workflowIds: Array.isArray(task.workflowIds) ? task.workflowIds : [],
+      workflows: Array.isArray(task.workflows) ? task.workflows : [],
+      createdBy: (g && g.hubId) || '',
+      createdAt: Number(task.createdAt) || Date.now(),
+      targets: [{
+        machineId: me, username: this.pub.username || '', employeeId: this.pub.employeeId || '',
+        label: profileLabel(this.pub) || this.pub.employeeId || this.pub.username || me,
+        host: this.pub.host || '', port: Number(this.pub.port) || 0,
+        online: true, status: 'pending', error: null, startedAt: null, finishedAt: null,
+      }],
+    };
+    return this.store.addWorkflowTask(rec);
+  }
   async _pullAndRunWorkflowTask(g, task) {
     const startedAt = Date.now();
     const base = { taskId: task.id, groupId: g.id, hubId: g.hubId, startedAt };
+    this._ensureLocalWorkflowTask(g, task);
     try {
       const dl = await this.pullDownloads([task.zipName], g.hubId);
       if (!dl || dl.code !== 'ok') {

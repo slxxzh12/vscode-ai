@@ -85,7 +85,7 @@ describe('ClientSettings', () => {
       if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
       return ok({});
     }));
-    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus] } });
+    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus], stubs: { teleport: true } } });
     await flushPromises();
     await w.find('button[data-action="add-client"]').trigger('click');
     await flushPromises();

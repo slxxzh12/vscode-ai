@@ -24,6 +24,13 @@ export interface CollabVoidSessionDay {
   messages?: number;
   chars?: number;
 }
+export interface CollabVoidMonth {
+  month: string;
+  userId?: string;
+  userName?: string;
+  messages?: number;
+  chars?: number;
+}
 export interface CollabUsage {
   agent: string; days: number;
   sessions?: number; messages?: number; totalCost?: number;
@@ -35,6 +42,7 @@ export interface CollabUsage {
   voidChars?: number;
   sessionRows?: CollabSessionRow[];
   voidSessionDays?: CollabVoidSessionDay[];
+  voidMonths?: CollabVoidMonth[];
 }
 export interface CollabSnapshot {
   identity: CollabProfile;

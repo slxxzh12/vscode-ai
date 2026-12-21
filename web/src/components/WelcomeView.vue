@@ -181,7 +181,7 @@ onMounted(async () => {
   </div>
 </template>
 <style scoped>
-.welcome { position: absolute; inset: 0; z-index: 4; background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+.welcome { position: absolute; inset: 0; z-index: 4; background: var(--bg1); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .wlayout { margin: auto; width: 100%; max-width: 1180px; display: flex; align-items: flex-start; justify-content: center; gap: 36px; }
 .winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .whero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 640px; }
@@ -213,8 +213,8 @@ onMounted(async () => {
 .ticon { font-size: 22px; line-height: 1; }
 .tname { font-size: 13px; font-weight: 600; }
 .tdesc { color: var(--tx4); font-size: 11px; line-height: 1.35; }
-.wrecent { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 380px; display: flex; flex-direction: column; background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 70%, transparent), color-mix(in srgb, var(--bg1) 90%, transparent)); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 14px; padding: 14px; gap: 10px; box-sizing: border-box; }
-.wrcollapse { position: absolute; left: 0; top: 50%; transform: translate(-50%, -50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.wrecent { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 380px; display: flex; flex-direction: column; background: var(--bg1); background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 70%, transparent), color-mix(in srgb, var(--bg1) 90%, transparent)); border: 1px solid var(--bd); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 14px; padding: 14px; gap: 10px; box-sizing: border-box; }
+.wrcollapse { position: absolute; left: 0; top: 50%; transform: translate(-50%, -50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: var(--bg2); background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid var(--bd); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-radius: 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
 .wrcollapse:hover { color: var(--ac2); border-color: var(--ac2); }
 .wrcollapse svg { width: 10px; height: 10px; }
 .wrhead { display: flex; align-items: center; gap: 8px; color: var(--tx1); font-size: 13px; font-weight: 600; padding: 2px 4px 2px; flex: none; }
@@ -241,7 +241,7 @@ onMounted(async () => {
 .wrmore:hover { border-color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }
 .wrsearch { flex: none; width: 100%; background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--tx2); padding: 8px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }
 .wrsearch:hover { border-color: var(--ac2); color: var(--ac2); background: color-mix(in srgb, var(--ac) 10%, transparent); }
-.wrecent-fab { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-right: none; border-radius: 999px 0 0 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.wrecent-fab { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 16px; height: 46px; display: inline-flex; align-items: center; justify-content: center; padding: 0; background: var(--bg2); background: color-mix(in srgb, var(--bg2) 80%, transparent); border: 1px solid var(--bd); border: 1px solid color-mix(in srgb, var(--bd) 60%, transparent); border-right: none; border-radius: 999px 0 0 999px; color: var(--tx4); cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
 .wrecent-fab:hover { color: var(--ac2); border-color: var(--ac2); }
 .wrecent-fab svg { width: 10px; height: 10px; }
 @media (max-width: 1040px) {

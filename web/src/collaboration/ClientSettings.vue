@@ -140,6 +140,7 @@ async function join() {
       serverAddress: `${u.hostname}:${port}`,
     };
     joinInput.value = '';
+    addOpen.value = false;
     askAutoChecked.value = false;
     askAutoOpen.value = true;
     emit('changed');
@@ -155,6 +156,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (hubTimer) { clearInterval(hubTimer); hubTimer = null; }
 });
+defineExpose({ openAddClient });
 </script>
 
 <template>
@@ -167,7 +169,7 @@ onBeforeUnmount(() => {
           <span>{{ joinedServerName || '-' }}</span>
         </span>
       </div>
-      <button class="mvbtn primary" data-action="add-client" @click="openAddClient">{{ $t('master_mode.add_client') }}</button>
+      <button class="mvbtn primary add-client-big" data-action="add-client" @click="openAddClient">{{ $t('master_mode.add_client') }}</button>
     </div>
 
     <section v-if="joinedGroup" class="card">
@@ -205,36 +207,49 @@ onBeforeUnmount(() => {
       <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
     </section>
 
-    <section v-if="addOpen" class="card add-card">
-      <div class="ch">{{ $t('collab.join_link.title') }}</div>
-      <div class="hint">{{ $t('master_mode.join_link_hint') }}</div>
-      <div class="row">
-        <input v-model="joinInput" class="joininput" :placeholder="$t('collab.join_link.placeholder')" @keyup.enter="join" />
-        <button class="mvbtn primary" @click="join">{{ $t('collab.join_link.join') }}</button>
-        <button class="mvbtn" @click="addOpen = false">{{ $t('common.cancel') }}</button>
+    <el-dialog
+      v-model="addOpen"
+      :title="$t('master_mode.client_config_title')"
+      width="560px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="true"
+      append-to-body
+    >
+      <div class="cs-dialog">
+        <div class="hint">{{ $t('master_mode.join_link_hint') }}</div>
+        <div class="wffield">
+          <span class="wflabel">{{ $t('master_mode.remote_invite_link') }}</span>
+          <input v-model="joinInput" class="joininput" :placeholder="$t('collab.join_link.placeholder')" @keyup.enter="join" />
+        </div>
+        <div class="hint">{{ $t('master_mode.join_hint') }}</div>
+        <div v-if="joinErr" class="err">{{ joinErr }}</div>
+        <div v-if="joinResult" class="joinok">
+          <div class="joinok-title">{{ $t('collab.join_link.success') }}</div>
+          <div class="kv">
+            <span class="kl">{{ $t('collab.join_link.username') }}</span>
+            <span>{{ joinResult.username || '-' }}</span>
+          </div>
+          <div class="kv">
+            <span class="kl">{{ $t('collab.join_link.employee_id') }}</span>
+            <span>{{ joinResult.employeeId || '-' }}</span>
+          </div>
+          <div class="kv">
+            <span class="kl">{{ $t('master_mode.server_name') }}</span>
+            <span>{{ joinResult.serverName || '-' }}</span>
+          </div>
+          <div class="kv">
+            <span class="kl">{{ $t('master_mode.server_address') }}</span>
+            <code>{{ joinResult.serverAddress || '-' }}</code>
+          </div>
+        </div>
       </div>
-      <div class="hint">{{ $t('master_mode.join_hint') }}</div>
-      <div v-if="joinErr" class="err">{{ joinErr }}</div>
-      <div v-if="joinResult" class="joinok">
-        <div class="joinok-title">{{ $t('collab.join_link.success') }}</div>
-        <div class="kv">
-          <span class="kl">{{ $t('collab.join_link.username') }}</span>
-          <span>{{ joinResult.username || '-' }}</span>
+      <template #footer>
+        <div class="row modalrow">
+          <button class="mvbtn" @click="addOpen = false">{{ $t('common.cancel') }}</button>
+          <button class="mvbtn primary" data-action="add-client-join" @click="join">{{ $t('collab.join_link.join') }}</button>
         </div>
-        <div class="kv">
-          <span class="kl">{{ $t('collab.join_link.employee_id') }}</span>
-          <span>{{ joinResult.employeeId || '-' }}</span>
-        </div>
-        <div class="kv">
-          <span class="kl">{{ $t('master_mode.server_name') }}</span>
-          <span>{{ joinResult.serverName || '-' }}</span>
-        </div>
-        <div class="kv">
-          <span class="kl">{{ $t('master_mode.server_address') }}</span>
-          <code>{{ joinResult.serverAddress || '-' }}</code>
-        </div>
-      </div>
-    </section>
+      </template>
+    </el-dialog>
 
     <div v-if="askAutoOpen" class="modalmask">
       <div class="modaldlg">
@@ -291,6 +306,8 @@ onBeforeUnmount(() => {
 .mvbtn { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
 .mvbtn:hover { border-color: var(--ac2); color: var(--ac2); }
 .mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
+.add-client-big { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 700; font-size: 14px; padding: 8px 18px; border-radius: 6px; box-shadow: 0 2px 8px color-mix(in srgb, var(--ac) 35%, transparent); }
+.add-client-big:hover { color: var(--onac); filter: brightness(1.08); }
 .kv { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); flex-wrap: wrap; }
 .srvname { display: inline-flex; align-items: center; gap: 6px; }
 .online-breath { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); }
@@ -302,7 +319,9 @@ onBeforeUnmount(() => {
 }
 .kl { color: var(--tx4); }
 .kv code { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
-.joininput { flex: 1; min-width: 220px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 6px 8px; box-sizing: border-box; }
+.wffield { display: flex; flex-direction: column; gap: 4px; }
+.wflabel { font-size: 12px; color: var(--tx4); }
+.joininput { flex: 1; width: 100%; min-width: 220px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 6px 8px; box-sizing: border-box; }
 .addrinput { width: 150px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 3px 6px; box-sizing: border-box; }
 .portinput { width: 80px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 3px 6px; box-sizing: border-box; }
 .colon { color: var(--tx4); }

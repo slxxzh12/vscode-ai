@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  parseInviteLink, nextSlot, loadReportConfig, saveReportConfig, createUsageReporter, pickVoidSessionDays,
+  parseInviteLink, nextSlot, loadReportConfig, saveReportConfig, createUsageReporter, pickVoidSessionDays, pickVoidMonths,
 } from '../usage-report.js';
 
 function tmpFile() {
@@ -29,14 +29,18 @@ test('parseInviteLink：缺 token / 非 http / 空串都报 bad-link', () => {
   assert.deepEqual(parseInviteLink('随便一串'), { error: 'bad-link' });
 });
 
-test('nextSlot：只在 13:00-14:00 与 22:00 之后各安排一次', () => {
+test('nextSlot：只在 13:00-14:00、18:00-19:00 与 22:00 之后各安排一次', () => {
   const at = (h, m = 0, day = 19) => new Date(2026, 9, day, h, m, 0, 0).getTime();
-  // 13 点窗口内：未跑过立即执行；跑过后等 22 点
+  // 13 点窗口内：未跑过立即执行；跑过后等 18 点
   assert.deepEqual(nextSlot(at(13, 30), ''), { key: '2026-10-19:13', at: at(13, 30) });
-  assert.deepEqual(nextSlot(at(13, 30), '2026-10-19:13'), { key: '2026-10-19:22', at: at(22, 0) });
+  assert.deepEqual(nextSlot(at(13, 30), '2026-10-19:13'), { key: '2026-10-19:18', at: at(18, 0) });
   // 窗口外：等下一个时间点
   assert.deepEqual(nextSlot(at(12, 30), ''), { key: '2026-10-19:13', at: at(13, 0) });
-  assert.deepEqual(nextSlot(at(14, 5), ''), { key: '2026-10-19:22', at: at(22, 0) });
+  assert.deepEqual(nextSlot(at(14, 5), ''), { key: '2026-10-19:18', at: at(18, 0) });
+  // 18 点窗口内：未跑过立即执行；跑过后等 22 点
+  assert.deepEqual(nextSlot(at(18, 30), ''), { key: '2026-10-19:18', at: at(18, 30) });
+  assert.deepEqual(nextSlot(at(18, 30), '2026-10-19:18'), { key: '2026-10-19:22', at: at(22, 0) });
+  assert.deepEqual(nextSlot(at(19, 5), ''), { key: '2026-10-19:22', at: at(22, 0) });
   // 22 点之后：未跑过立即执行；跑过后等次日 13 点
   assert.deepEqual(nextSlot(at(23, 0), ''), { key: '2026-10-19:22', at: at(23, 0) });
   assert.deepEqual(nextSlot(at(23, 0), '2026-10-19:22'), { key: '2026-10-20:13', at: at(13, 0, 20) });
@@ -249,6 +253,40 @@ test('reportNow：getVoidSessionDays 随上报体发送 voidSessionDays', async 
   assert.equal(body.voidSessionDays[0].messages, 2);
 });
 
+test('pickVoidMonths：校验月份、去零、按月份/消息排序、字段规整', () => {
+  const rows = [
+    { month: '2026-09', userId: 'u1', userName: 'Alice', messages: 2, chars: 5, extra: 'x' },
+    { month: '2026-10', userId: 'u1', userName: 'Alice', messages: 5, chars: 9 },
+    { month: '2026-11', userId: 'u2', messages: 5, chars: 9 },
+    { month: 'bad', userId: 'u1', messages: 1 },
+    { month: '2026-12', userId: 'u1', messages: 0, chars: 0 },
+  ];
+  const out = pickVoidMonths(rows);
+  assert.deepEqual(out.map((r) => r.month), ['2026-11', '2026-10', '2026-09']);
+  assert.deepEqual(Object.keys(out[0]).sort(), ['chars', 'messages', 'month', 'userId', 'userName']);
+  assert.equal(out[1].messages, 5);
+  assert.equal(out[1].chars, 9);
+});
+
+test('reportNow：getVoidMonths 随上报体发送 voidMonths（不受 days 窗口限制）', async () => {
+  const file = tmpFile();
+  saveReportConfig(file, { masterUrl: 'http://h:22222', token: 'tk', days: 7 });
+  let body = null;
+  const r = createUsageReporter({
+    file, identity: () => ({ machineId: 'm1' }),
+    collect: async () => ({ sessions: 1 }),
+    getVoidMonths: () => [
+      { month: '2025-01', userId: 'u1', userName: 'Alice', messages: 3, chars: 8 },
+      { month: '2026-10', userId: 'u1', userName: 'Alice', messages: 2, chars: 5 },
+    ],
+    fetchFn: async (_u, opts) => { body = JSON.parse(opts.body); return { ok: true, json: async () => ({ ok: true }) }; },
+  });
+  await r.reportNow();
+  assert.equal(body.voidMonths.length, 2);
+  assert.equal(body.voidMonths[0].month, '2026-10');
+  assert.equal(body.voidMonths[1].month, '2025-01');
+});
+
 test('setConfig：保存配置并回读', () => {
   const file = tmpFile();
   const r = createUsageReporter({ file, identity: () => ({ machineId: 'm1' }) });
@@ -275,7 +313,7 @@ test('start：窗口内启动立即上报并记住本窗口，下一窗口不重
   assert.equal(reported, 1);
   assert.equal(delays[0], 0);
   assert.equal(loadReportConfig(file).lastSlot, '2026-10-19:13');
-  assert.equal(delays[1], new Date(2026, 9, 19, 22, 0, 0, 0).getTime() - nowTs);
+  assert.equal(delays[1], new Date(2026, 9, 19, 18, 0, 0, 0).getTime() - nowTs);
   r.stop();
 });
 
@@ -295,7 +333,7 @@ test('start：窗口外启动不立即上报，等到下一个窗口', async () 
   r.start();
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(reported, 0);
-  assert.deepEqual(delays, [new Date(2026, 9, 19, 22, 0, 0, 0).getTime() - nowTs]);
+  assert.deepEqual(delays, [new Date(2026, 9, 19, 18, 0, 0, 0).getTime() - nowTs]);
   r.stop();
 });
 
