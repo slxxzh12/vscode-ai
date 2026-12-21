@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodePromptBase64, parseSchedulerPromptFromSearch, parseSchedulerEditFromSearch } from './schedulerIntent';
+import { decodePromptBase64, parseSchedulerPromptFromSearch, parseSchedulerEditFromSearch, parseSchedulerOpenFromSearch, schedulerOpenUrl } from './schedulerIntent';
 
 function b64(text: string): string {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -46,5 +46,21 @@ describe('schedulerIntent', () => {
     expect(byHash).toEqual({ taskId: 't1', promptId: '', promptHash: 'h3', prompt: '' });
 
     expect(parseSchedulerEditFromSearch('?prompt=abc')).toBeNull();
+  });
+
+  it('解析任务队列定位参数：taskId/jobId/selectOnly', () => {
+    expect(parseSchedulerOpenFromSearch('?schedTaskId=t1&schedJobId=j1&schedSelectOnly=1'))
+      .toEqual({ taskId: 't1', jobId: 'j1', selectOnly: true });
+    expect(parseSchedulerOpenFromSearch('?schedJobId=j2&schedSelectOnly=true'))
+      .toEqual({ taskId: '', jobId: 'j2', selectOnly: true });
+    expect(parseSchedulerOpenFromSearch('?schedTaskId=t3')).toEqual({ taskId: 't3', jobId: '', selectOnly: false });
+    expect(parseSchedulerOpenFromSearch('?foo=bar')).toBeNull();
+  });
+
+  it('生成任务队列深链：写入参数并保留原有 query 与 hash', () => {
+    expect(schedulerOpenUrl(
+      { taskId: 't1', jobId: 'j1', selectOnly: true },
+      'http://localhost:5173/?sessionid=s1#stat/scheduler',
+    )).toBe('/?sessionid=s1&schedTaskId=t1&schedJobId=j1&schedSelectOnly=1#stat/scheduler');
   });
 });

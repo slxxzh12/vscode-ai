@@ -19,6 +19,8 @@ export function defaultData() {
     workflowTasks: [],   // master 发布的工作流任务 { id, groupId, name, hash, size, zipName, workflowIds, workflows, createdAt, targets }
     workflowRuns: {},    // 本机执行标签 { taskId: { taskId, groupId, hubId, status, workflowIds, startedAt, finishedAt, error, jobs } }
     workflowAutoRun: false, // 成员侧是否自动接收并执行 Master 发来的工作流（默认关闭，需用户显式勾选）
+    hubTokens: {},      // 入群时保存的访问令牌 { [groupId]: token }，Server 换 IP/端口后可直接重连
+    memberHeartbeats: {}, // Server 侧记录的成员最近心跳时间 { [machineId]: ts }
   };
 }
 
@@ -91,14 +93,56 @@ export class CollabStore {
     this.save();
     return g;
   }
+  removeGroup(id) {
+    const key = String(id || '');
+    const i = this.data.groups.findIndex((g) => g && g.id === key);
+    if (i < 0) return false;
+    this.data.groups.splice(i, 1);
+    if (this.data.hubTokens && typeof this.data.hubTokens === 'object') delete this.data.hubTokens[key];
+    this.save();
+    return true;
+  }
+  setHubToken(groupId, token) {
+    const key = String(groupId || '');
+    if (!key) return;
+    if (!this.data.hubTokens || typeof this.data.hubTokens !== 'object') this.data.hubTokens = {};
+    this.data.hubTokens[key] = String(token || '');
+    this.save();
+  }
+  getHubToken(groupId) {
+    const key = String(groupId || '');
+    if (!key) return '';
+    const map = this.data.hubTokens && typeof this.data.hubTokens === 'object' ? this.data.hubTokens : {};
+    return String(map[key] || '');
+  }
   removeGroupMembers(groupId, machineIds) {
     const g = this.findGroup(groupId);
     if (!g) return null;
     const drop = new Set((Array.isArray(machineIds) ? machineIds : [machineIds])
       .map((x) => String(x || '')).filter(Boolean));
     g.members = (g.members || []).filter((m) => !drop.has(String(m && m.machineId)));
+    this.removeMemberHeartbeats([...drop]);
     this.save();
     return g;
+  }
+  setMemberHeartbeat(machineId, at = Date.now()) {
+    const id = String(machineId || '');
+    if (!id) return 0;
+    if (!this.data.memberHeartbeats || typeof this.data.memberHeartbeats !== 'object') this.data.memberHeartbeats = {};
+    this.data.memberHeartbeats[id] = Number(at) || Date.now();
+    this.save();
+    return this.data.memberHeartbeats[id];
+  }
+  listMemberHeartbeats() {
+    const map = this.data.memberHeartbeats;
+    return map && typeof map === 'object' ? { ...map } : {};
+  }
+  removeMemberHeartbeats(machineIds) {
+    if (!this.data.memberHeartbeats || typeof this.data.memberHeartbeats !== 'object') return;
+    for (const id of (Array.isArray(machineIds) ? machineIds : [machineIds])) {
+      const key = String(id || '');
+      if (key) delete this.data.memberHeartbeats[key];
+    }
   }
 
   // inbox
@@ -191,6 +235,15 @@ export class CollabStore {
     if (this.data.workflowTasks.length > 100) this.data.workflowTasks.length = 100;
     this.save();
     return task;
+  }
+  deleteWorkflowTask(id) {
+    const key = String(id || '');
+    const list = this.listWorkflowTasks();
+    const i = list.findIndex((t) => t && t.id === key);
+    if (i < 0) return null;
+    const [removed] = list.splice(i, 1);
+    this.save();
+    return removed;
   }
   saveWorkflowTasks() { this.save(); }
   setWorkflowTasks(list) {

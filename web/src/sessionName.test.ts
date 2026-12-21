@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compactDate, withDateSuffix, splitLeadingDate, moveDateToEnd } from './sessionName';
+import { compactDate, withDateSuffix, splitLeadingDate, moveDateToEnd, normalizeSessionLabel, sessionDisplayLabel } from './sessionName';
 
 describe('sessionName', () => {
   it('compactDate 输出本地 YYYYMMDD', () => {
@@ -23,5 +23,13 @@ describe('sessionName', () => {
     expect(moveDateToEnd('修bug_20261127')).toBe('修bug_20261127');
     expect(moveDateToEnd('修bug')).toBe('修bug');
     expect(moveDateToEnd('  ')).toBe('');
+  });
+
+  it('兼容历史数据：把误写成 ? 的 Agent 前缀恢复为 ◈', () => {
+    expect(normalizeSessionLabel('? OpenCode')).toBe('◈ OpenCode');
+    expect(normalizeSessionLabel('◈ OpenCode')).toBe('◈ OpenCode');
+    expect(normalizeSessionLabel('20261127_? OpenCode')).toBe('20261127_◈ OpenCode');
+    expect(sessionDisplayLabel('? OpenCode_20261127')).toBe('◈ OpenCode 2026-11-27');
+    expect(sessionDisplayLabel('20261127_? OpenCode')).toBe('◈ OpenCode 2026-11-27');
   });
 });

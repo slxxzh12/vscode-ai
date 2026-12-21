@@ -63,6 +63,24 @@ function resolveInside(root, rel) {
   return abs;
 }
 
+// 扁平 zip（根目录直接放 .md 文件，没有工作流目录层）→ 用 zip 文件名包一层工作流目录
+function flatWorkflowName(name) {
+  const base = String(name || '').trim().replace(/\.zip$/i, '');
+  const safe = base.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim();
+  return (safe || 'workflow').slice(0, 80);
+}
+
+function wrapFlatEntries(entries, workflowName) {
+  if (entries.some((e) => /\.md$/i.test(e.name))) {
+    const id = flatWorkflowName(workflowName);
+    return {
+      entries: entries.map((e) => ({ name: `${id}/${e.name}`, data: e.data })),
+      workflows: [{ id, label: stripWorkflowPrefix(id) || id }],
+    };
+  }
+  return null;
+}
+
 function removeExistingWorkflows(destDir, workflowKeySet) {
   let existing = [];
   try { existing = fs.readdirSync(destDir, { withFileTypes: true }); } catch { return; }
@@ -75,7 +93,7 @@ function removeExistingWorkflows(destDir, workflowKeySet) {
 
 // 解析并安装工作流 zip：顶层每个 <数字前缀_工作流>/ 目录视为一个工作流（内部可含 .md 与语言子目录）。
 // 同名（去掉数字前缀后相同）覆盖已有目录；返回安装的工作流列表。
-export function extractWorkflowZip(zip, { destDir, logger = null } = {}) {
+export function extractWorkflowZip(zip, { destDir, logger = null, workflowName = '' } = {}) {
   let entries;
   try { entries = readEntries(zip); } catch (e) {
     const err = new Error('invalid-zip');
@@ -85,9 +103,13 @@ export function extractWorkflowZip(zip, { destDir, logger = null } = {}) {
   }
   entries = unwrapEntries(entries);
   const toplevel = [...new Set(entries.map((e) => e.name.split('/')[0]).filter(Boolean))];
-  const workflows = [];
+  let workflows = [];
   for (const dir of toplevel) {
     if (hasWorkflowContent(entries, dir)) workflows.push({ id: dir, label: stripWorkflowPrefix(dir) || dir });
+  }
+  if (!workflows.length) {
+    const flat = wrapFlatEntries(entries, workflowName);
+    if (flat) { entries = flat.entries; workflows = flat.workflows; }
   }
   if (!workflows.length) {
     const err = new Error('no-workflow');

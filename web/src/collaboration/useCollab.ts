@@ -101,6 +101,14 @@ export function useCollab() {
       await refresh();
       return r;
     },
+    async updateHubAddress(groupId: string, host: string, port: number) {
+      const r = await post<{
+        code: string; group?: CollabGroup; serverName?: string;
+        user?: { username?: string; employeeId?: string };
+      }>('/api/collab/hub-address', { groupId, host, port });
+      await refresh();
+      return r;
+    },
     async syncDownloads() {
       const r = await post<{ code: string; files?: string[] }>('/api/collab/downloads/sync');
       await refresh();

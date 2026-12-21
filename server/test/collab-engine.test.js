@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createPairHarness } from '../collaboration/engine.js';
+import { CollabEngine, createPairHarness } from '../collaboration/engine.js';
+import { CollabStore } from '../collaboration/store.js';
+import { loadIdentity } from '../collaboration/identity.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'collab-eng-')); }
 
@@ -73,6 +75,45 @@ test('multi-group: joinByLink 校验令牌后入群并记录 hub', async () => {
   } finally { await h.stop(); }
 });
 
+test('reconnectHub：Server 换 IP/端口后用已保存 token 直接重连并替换旧群', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    const first = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(first.code, 'joined');
+    const oldId = first.group.id;
+    assert.equal(B.store.getHubToken(oldId), 'good');
+
+    // 模拟 Server 换 IP 并换端口：machineId/群 id 变化
+    A.identity.machineId = '10.0.0.9:39992';
+    const newGroup = A.ensureGroup();
+    assert.notEqual(newGroup.id, oldId);
+
+    const r = await B.reconnectHub({ groupId: oldId, host: '10.0.0.9', port: 39992 });
+    assert.equal(r.code, 'joined');
+    assert.equal(r.group.id, newGroup.id);
+    assert.equal(B.store.getHubToken(newGroup.id), 'good');
+    assert.equal(B.store.findGroup(oldId), null, '旧群记录已移除');
+    const joined = B.store.findGroup(newGroup.id);
+    const hub = joined.members.find((m) => m.machineId === A.pub.machineId);
+    assert.equal(hub.host, '10.0.0.9');
+    assert.equal(hub.port, 39992);
+  } finally { await h.stop(); }
+});
+
+test('reconnectHub：没有 token 时返回 no-token，不发起连接', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = () => null;
+    B.store.upsertGroup({ id: 'g-old', name: 'old', hubId: 'h-old', createdAt: 1, members: [{ machineId: B.pub.machineId }] });
+    const r = await B.reconnectHub({ groupId: 'g-old', host: '10.0.0.9', port: 22222 });
+    assert.equal(r.code, 'no-token');
+  } finally { await h.stop(); }
+});
+
 test('joinByLink：JWT 校验返回工号时，群主记录成员为 JWT 的 employeeId', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
@@ -92,6 +133,116 @@ test('joinByLink：JWT 校验返回工号时，群主记录成员为 JWT 的 emp
     const again = A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId);
     assert.equal(again.employeeId, 'E778');
     assert.equal(again.username, 'jwt-user');
+  } finally { await h.stop(); }
+});
+
+test('同一应用换 JWT 重新入群：顶替旧身份，不产生第二条成员', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = (tk) => (tk === 'jwt-old' ? { employeeId: 'E001', username: 'old-user' }
+      : (tk === 'jwt-new' ? { employeeId: 'E002', username: 'new-user' } : null));
+    A.ensureGroup();
+    const first = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'jwt-old' });
+    assert.equal(first.code, 'joined');
+    assert.equal(A.store.getGroup().members.find((m) => m.machineId === B.pub.machineId).employeeId, 'E001');
+
+    const dropped = [];
+    A.peers = { remove: (ids) => { dropped.push(...(Array.isArray(ids) ? ids : [ids])); return ids.length; }, get: () => null, list: () => ({}) };
+    const second = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'jwt-new' });
+    assert.equal(second.code, 'joined');
+    const members = A.store.getGroup().members.filter((m) => m.machineId === B.pub.machineId);
+    assert.equal(members.length, 1);
+    assert.equal(members[0].employeeId, 'E002');
+    assert.equal(members[0].username, 'new-user');
+    assert.equal(A.store.getGroup().members.length, 2);
+    assert.deepEqual(dropped, [B.pub.machineId]);
+  } finally { await h.stop(); }
+});
+
+test('同一 IP+端口以新身份（新 machineId 或新密钥）重新入群：顶替旧成员', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = () => ({ employeeId: 'E1', username: 'u' });
+    A.ensureGroup();
+    const r1 = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 't' });
+    assert.equal(r1.code, 'joined');
+    const oldId = B.pub.machineId;
+    const oldAddr = { host: B.pub.host, port: B.pub.port };
+    assert.equal(A.store.getGroup().members.length, 2);
+
+    // 同地址、新 machineId（旧式随机身份）重新接入
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-rejoin-'));
+    const store2 = new CollabStore({ file: path.join(dir, 'collab.json') });
+    const id2 = loadIdentity({ file: path.join(dir, 'identity.json'), username: 'bob2', host: '127.0.0.1', port: 0 });
+    const C = new CollabEngine({ store: store2, identity: id2 });
+    C.setAdvertised({ host: oldAddr.host, port: oldAddr.port });
+    assert.notEqual(C.pub.machineId, oldId);
+    C.peer = { post: (host, port, envelope) => A.handleIncoming(JSON.parse(JSON.stringify(envelope))).then((r) => (r.ok ? { ok: true, data: r.data } : { ok: false, error: r.error })) };
+    const dropped = [];
+    A.peers = { remove: (ids) => { dropped.push(...(Array.isArray(ids) ? ids : [ids])); return ids.length; }, get: () => null, list: () => ({}) };
+    const joined = await C.joinByLink({ host: '127.0.0.1', port: 39991, token: 't' });
+    assert.equal(joined.code, 'joined');
+    const ids = A.store.getGroup().members.map((m) => m.machineId);
+    assert.equal(ids.includes(oldId), false, '旧身份已被顶替');
+    assert.equal(ids.includes(C.pub.machineId), true);
+    assert.equal(A.store.getGroup().members.length, 2);
+    assert.deepEqual(dropped, [oldId]);
+
+    // 同 machineId、同地址但换了密钥对（应用重装身份）也顶替旧公钥
+    const oldPub = A.store.getGroup().members.find((m) => m.machineId === C.pub.machineId).publicKey;
+    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-rejoin-'));
+    const id3 = loadIdentity({ file: path.join(dir3, 'identity.json'), username: 'bob3', host: '127.0.0.1', port: 0 });
+    const D = new CollabEngine({ store: new CollabStore({ file: path.join(dir3, 'collab.json') }), identity: id3 });
+    D.identity.machineId = C.pub.machineId;
+    D.setAdvertised({ host: oldAddr.host, port: oldAddr.port });
+    D.peer = { post: (host, port, envelope) => A.handleIncoming(JSON.parse(JSON.stringify(envelope))).then((r) => (r.ok ? { ok: true, data: r.data } : { ok: false, error: r.error })) };
+    const re = await D.joinByLink({ host: '127.0.0.1', port: 39991, token: 't' });
+    assert.equal(re.code, 'joined');
+    const member = A.store.getGroup().members.find((m) => m.machineId === C.pub.machineId);
+    assert.equal(member.publicKey, D.pub.publicKey);
+    assert.notEqual(member.publicKey, oldPub);
+  } finally { await h.stop(); }
+});
+
+test('hubOnline：已连接的 Server 可达为在线，不可达为离线', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = () => ({ employeeId: 'E1', username: 'u' });
+    A.ensureGroup();
+    const r = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 't' });
+    assert.equal(r.code, 'joined');
+    const on = await B.hubOnline();
+    assert.equal(on.online, true);
+    assert.equal(on.code, 'ok');
+    B.peer = { post: async () => ({ ok: false, error: 'down' }) };
+    const off = await B.hubOnline();
+    assert.equal(off.online, false);
+    assert.equal(off.code, 'unreachable');
+  } finally { await h.stop(); }
+});
+
+test('membersOnline：探测群成员在线状态（本机恒在线，可达成员在线）', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = () => ({ employeeId: 'E1', username: 'u' });
+    const g = A.ensureGroup();
+    const r = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 't' });
+    assert.equal(r.code, 'joined');
+    const on = await A.membersOnline(g.id);
+    assert.equal(on.code, 'ok');
+    assert.equal(on.online[A.pub.machineId], true);
+    assert.equal(on.online[B.pub.machineId], true);
+    const orig = A.peer.post;
+    A.peer = { post: async (host, port, env, headers, path, opts) => (
+      env && env.type === 'update-check' ? { ok: false, error: 'down' } : orig(host, port, env, headers, path, opts)
+    ) };
+    const off = await A.membersOnline(g.id);
+    assert.equal(off.online[A.pub.machineId], true);
+    assert.equal(off.online[B.pub.machineId], false);
   } finally { await h.stop(); }
 });
 

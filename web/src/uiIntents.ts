@@ -6,6 +6,10 @@ export const pendingTool = ref<ToolId | null>(null);
 export const pendingToolTab = ref<ToolId | null>(null);
 export type ProxyTab = 'ai' | 'nginx' | 'static' | 'llm' | 'master' | 'auth';
 export const pendingProxyTab = ref<ProxyTab | null>(null);
+// 当前选中的代理子页签与 Agent 集群（master）子页签：与 URL hash 双向同步，刷新/深链可直达
+export const activeProxyTab = ref<ProxyTab>('master');
+export type ClusterTab = 'server' | 'token';
+export const activeClusterTab = ref<ClusterTab>('server');
 export const pendingStartAgent = ref(false);
 export const pendingStartAgentName = ref<string | null>(null);
 

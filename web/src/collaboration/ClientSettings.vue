@@ -1,0 +1,320 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { t } from '../i18n';
+import { useCollab } from './useCollab';
+
+const emit = defineEmits<{ (e: 'changed'): void }>();
+const collab = useCollab();
+
+const addOpen = ref(false);
+const joinInput = ref('');
+const joinErr = ref('');
+const joinResult = ref<{ username: string; employeeId: string; serverName: string; serverAddress: string } | null>(null);
+const joinedGroup = computed(() => {
+  const snap = collab.state.value;
+  if (!snap) return null;
+  const me = snap.identity?.machineId || '';
+  const list = (snap.groups || []).filter((g) => g.hubId && g.hubId !== me);
+  return list.find((g) => (g.members || []).some((m) => m && m.machineId === me)) || null;
+});
+const joinedServerName = computed(() => {
+  const g = joinedGroup.value;
+  if (!g) return '';
+  const hub = (g.members || []).find((m) => m.machineId === g.hubId);
+  return String(g.serverName || hub?.username || hub?.employeeId || g.name || '').trim();
+});
+const hubHostInput = ref('');
+const hubPortInput = ref('');
+const hubAddrSaving = ref(false);
+const hubAddrMsg = ref('');
+const hubAddrErr = ref('');
+function syncHubAddress() {
+  const g = joinedGroup.value;
+  if (!g) { hubHostInput.value = ''; hubPortInput.value = ''; return; }
+  const hub = (g.members || []).find((m) => m.machineId === g.hubId);
+  hubHostInput.value = String(hub?.host || '').trim();
+  const port = Number(hub?.port) || 0;
+  hubPortInput.value = port ? String(port) : '';
+}
+watch(() => joinedGroup.value?.id || '', () => { hubAddrMsg.value = ''; hubAddrErr.value = ''; syncHubAddress(); }, { immediate: true });
+async function saveHubAddress() {
+  const g = joinedGroup.value;
+  if (!g || hubAddrSaving.value) return;
+  const host = hubHostInput.value.trim();
+  const port = Number(hubPortInput.value);
+  hubAddrErr.value = ''; hubAddrMsg.value = '';
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    hubAddrErr.value = t('master_mode.hub_address_invalid');
+    return;
+  }
+  hubAddrSaving.value = true;
+  try {
+    const r = await collab.updateHubAddress(g.id, host, port);
+    if (r.code !== 'joined') {
+      const code = String(r.code || 'unreachable');
+      const key = `master_mode.hub_address_err.${code}`;
+      const text = t(key);
+      hubAddrErr.value = text === key ? t('collab.join_link.failed', { code }) : text;
+      return;
+    }
+    await loadHubStatus();
+    hubAddrMsg.value = t('master_mode.hub_address_saved');
+    emit('changed');
+  } catch (e) {
+    hubAddrErr.value = t('master_mode.hub_address_failed', { msg: (e as Error)?.message || String(e) });
+  } finally { hubAddrSaving.value = false; }
+}
+const hubOnline = ref(false);
+async function loadHubStatus() {
+  const g = joinedGroup.value;
+  if (!g) { hubOnline.value = false; return; }
+  try {
+    const r = await fetch(`/api/collab/hub-status?groupId=${encodeURIComponent(g.id || '')}`)
+      .then((x) => (x.ok ? x.json() : {})) as { online?: boolean };
+    hubOnline.value = !!r.online;
+  } catch { hubOnline.value = false; }
+}
+const autoRun = ref(false);
+const autoRunBusy = ref(false);
+const autoRunMsg = ref('');
+const autoRunErr = ref('');
+const askAutoOpen = ref(false);
+const askAutoChecked = ref(false);
+
+async function loadAutoRun() {
+  try {
+    const r = await fetch('/api/collab/workflow-auto-run').then((x) => x.json());
+    autoRun.value = !!r.enabled;
+  } catch { /* ignore */ }
+}
+async function saveAutoRun(enabled: boolean) {
+  autoRunBusy.value = true; autoRunErr.value = ''; autoRunMsg.value = '';
+  try {
+    const r = await fetch('/api/collab/workflow-auto-run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+    }).then((x) => x.json());
+    if (r.error) throw new Error(r.error);
+    autoRun.value = !!r.enabled;
+    autoRunMsg.value = t('master_mode.auto_workflow_saved');
+    setTimeout(() => { autoRunMsg.value = ''; }, 1500);
+  } catch (e) {
+    autoRunErr.value = t('master_mode.auto_workflow_failed', { msg: (e as Error)?.message || String(e) });
+    autoRun.value = !enabled;
+  } finally { autoRunBusy.value = false; }
+}
+function onAutoRunToggle(e: Event) {
+  const checked = (e.target as HTMLInputElement).checked;
+  void saveAutoRun(checked);
+}
+async function confirmAskAutoRun() {
+  await saveAutoRun(askAutoChecked.value);
+  if (!autoRunErr.value) askAutoOpen.value = false;
+}
+
+function openAddClient() {
+  joinErr.value = '';
+  addOpen.value = true;
+}
+async function join() {
+  joinErr.value = '';
+  try {
+    const u = new URL(joinInput.value.trim());
+    const token = u.searchParams.get('access') || '';
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    if (!token || !u.hostname || !port) throw new Error(t('collab.join_link.invalid'));
+    const r = await collab.join(u.hostname, port, token);
+    if (r.code !== 'joined') throw new Error(t('collab.join_link.failed', { code: r.code }));
+    await collab.refresh();
+    void loadHubStatus();
+    const snap = collab.state.value;
+    const hub = r.group && Array.isArray(r.group.members)
+      ? r.group.members.find((m) => m.machineId === r.group!.hubId)
+      : null;
+    const joinUserName = String(r.user?.username || snap?.identity?.username || '').trim();
+    const joinEmployeeId = String(r.user?.employeeId || snap?.identity?.employeeId || '').trim();
+    const joinServerName = String(r.serverName || r.group?.serverName || hub?.username || '').trim();
+    joinResult.value = {
+      username: joinUserName,
+      employeeId: joinEmployeeId,
+      serverName: joinServerName,
+      serverAddress: `${u.hostname}:${port}`,
+    };
+    joinInput.value = '';
+    askAutoChecked.value = false;
+    askAutoOpen.value = true;
+    emit('changed');
+  } catch (e) { joinErr.value = (e as Error).message || String(e); }
+}
+
+let hubTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  void loadAutoRun();
+  collab.refresh().then(() => loadHubStatus()).catch(() => {});
+  hubTimer = setInterval(() => { void loadHubStatus(); }, 10000);
+});
+onBeforeUnmount(() => {
+  if (hubTimer) { clearInterval(hubTimer); hubTimer = null; }
+});
+</script>
+
+<template>
+  <section class="cs">
+    <div class="cs-head">
+      <div class="cs-title">
+        <h4>{{ $t('master_mode.client_settings_title') }}</h4>
+        <span v-if="joinedGroup" class="cs-srv">
+          <span class="online-breath" :class="{ on: hubOnline }" />
+          <span>{{ joinedServerName || '-' }}</span>
+        </span>
+      </div>
+      <button class="mvbtn primary" data-action="add-client" @click="openAddClient">{{ $t('master_mode.add_client') }}</button>
+    </div>
+
+    <section v-if="joinedGroup" class="card">
+      <div class="ch">{{ $t('master_mode.connected_server') }}</div>
+      <div class="kv">
+        <span class="kl">{{ $t('master_mode.server_name') }}</span>
+        <span class="srvname">
+          <span v-if="hubOnline" class="online-breath on" :title="$t('usage.online')" />
+          <span>{{ joinedServerName || '-' }}</span>
+        </span>
+      </div>
+      <div class="kv">
+        <span class="kl">{{ $t('master_mode.server_address') }}</span>
+        <input v-model="hubHostInput" class="addrinput" :placeholder="'192.168.x.x'" @keyup.enter="saveHubAddress" />
+        <span class="colon">:</span>
+        <input v-model="hubPortInput" class="portinput" type="number" min="1" max="65535" placeholder="22222" @keyup.enter="saveHubAddress" />
+        <button class="mvbtn" :disabled="hubAddrSaving" @click="saveHubAddress">{{ $t('master_mode.hub_address_save') }}</button>
+      </div>
+      <div class="hint">{{ $t('master_mode.hub_address_hint') }}</div>
+      <div v-if="hubAddrMsg" class="authmsg">{{ hubAddrMsg }}</div>
+      <div v-if="hubAddrErr" class="err">{{ hubAddrErr }}</div>
+    </section>
+
+    <section class="card auto-card">
+      <div class="ch">
+        <span>{{ $t('master_mode.auto_workflow_title') }}</span>
+        <span class="badge" :class="{ ok: autoRun }">{{ autoRun ? $t('master_mode.on') : $t('master_mode.off') }}</span>
+      </div>
+      <div class="hint">{{ $t('master_mode.auto_workflow_hint') }}</div>
+      <label class="autochk">
+        <input type="checkbox" :checked="autoRun" :disabled="autoRunBusy" @change="onAutoRunToggle" />
+        <span>{{ $t('master_mode.auto_workflow_label') }}</span>
+      </label>
+      <div v-if="autoRunMsg" class="authmsg">{{ autoRunMsg }}</div>
+      <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
+    </section>
+
+    <section v-if="addOpen" class="card add-card">
+      <div class="ch">{{ $t('collab.join_link.title') }}</div>
+      <div class="hint">{{ $t('master_mode.join_link_hint') }}</div>
+      <div class="row">
+        <input v-model="joinInput" class="joininput" :placeholder="$t('collab.join_link.placeholder')" @keyup.enter="join" />
+        <button class="mvbtn primary" @click="join">{{ $t('collab.join_link.join') }}</button>
+        <button class="mvbtn" @click="addOpen = false">{{ $t('common.cancel') }}</button>
+      </div>
+      <div class="hint">{{ $t('master_mode.join_hint') }}</div>
+      <div v-if="joinErr" class="err">{{ joinErr }}</div>
+      <div v-if="joinResult" class="joinok">
+        <div class="joinok-title">{{ $t('collab.join_link.success') }}</div>
+        <div class="kv">
+          <span class="kl">{{ $t('collab.join_link.username') }}</span>
+          <span>{{ joinResult.username || '-' }}</span>
+        </div>
+        <div class="kv">
+          <span class="kl">{{ $t('collab.join_link.employee_id') }}</span>
+          <span>{{ joinResult.employeeId || '-' }}</span>
+        </div>
+        <div class="kv">
+          <span class="kl">{{ $t('master_mode.server_name') }}</span>
+          <span>{{ joinResult.serverName || '-' }}</span>
+        </div>
+        <div class="kv">
+          <span class="kl">{{ $t('master_mode.server_address') }}</span>
+          <code>{{ joinResult.serverAddress || '-' }}</code>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="askAutoOpen" class="modalmask">
+      <div class="modaldlg">
+        <template v-if="joinResult">
+          <div class="modalttl">{{ $t('collab.join_link.success') }}</div>
+          <div class="joinok">
+            <div class="kv">
+              <span class="kl">{{ $t('collab.join_link.username') }}</span>
+              <span>{{ joinResult.username || '-' }}</span>
+            </div>
+            <div class="kv">
+              <span class="kl">{{ $t('collab.join_link.employee_id') }}</span>
+              <span>{{ joinResult.employeeId || '-' }}</span>
+            </div>
+            <div class="kv">
+              <span class="kl">{{ $t('master_mode.server_name') }}</span>
+              <span>{{ joinResult.serverName || '-' }}</span>
+            </div>
+            <div class="kv">
+              <span class="kl">{{ $t('master_mode.server_address') }}</span>
+              <code>{{ joinResult.serverAddress || '-' }}</code>
+            </div>
+          </div>
+        </template>
+        <div class="modalttl">{{ $t('master_mode.auto_workflow_ask_title') }}</div>
+        <div class="hint">{{ $t('master_mode.auto_workflow_ask_desc') }}</div>
+        <label class="autochk">
+          <input v-model="askAutoChecked" type="checkbox" />
+          <span>{{ $t('master_mode.auto_workflow_label') }}</span>
+        </label>
+        <div class="row modalrow">
+          <button class="mvbtn primary" :disabled="autoRunBusy" @click="confirmAskAutoRun">{{ $t('common.ok') }}</button>
+          <button class="mvbtn" :disabled="autoRunBusy" @click="askAutoOpen = false">{{ $t('master_mode.auto_workflow_later') }}</button>
+        </div>
+        <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.cs { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 10px; }
+.cs-head { display: flex; align-items: center; gap: 8px; }
+.cs-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.cs-title h4 { margin: 0; font-size: 13px; color: var(--tx1); }
+.cs-srv { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg1); display: flex; flex-direction: column; gap: 8px; }
+.auto-card { border: none; padding: 4px 0 0; background: transparent; border-top: 1px dashed var(--bd); border-radius: 0; }
+.ch { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--tx1); }
+.badge { font-size: 11px; font-weight: 400; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 8px; color: var(--tx4); }
+.badge.ok { color: var(--ac2); border-color: var(--ac2); }
+.hint { color: var(--tx4); font-size: 12px; line-height: 1.6; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mvbtn { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
+.mvbtn:hover { border-color: var(--ac2); color: var(--ac2); }
+.mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
+.kv { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); flex-wrap: wrap; }
+.srvname { display: inline-flex; align-items: center; gap: 6px; }
+.online-breath { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); }
+.online-breath.on { background: #2ecc71; box-shadow: 0 0 0 0 rgba(46, 204, 113, .6); animation: srv-breath 1.6s ease-in-out infinite; }
+@keyframes srv-breath {
+  0% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, .55); }
+  50% { opacity: 1; box-shadow: 0 0 0 6px rgba(46, 204, 113, 0); }
+  100% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); }
+}
+.kl { color: var(--tx4); }
+.kv code { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
+.joininput { flex: 1; min-width: 220px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 6px 8px; box-sizing: border-box; }
+.addrinput { width: 150px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 3px 6px; box-sizing: border-box; }
+.portinput { width: 80px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 3px 6px; box-sizing: border-box; }
+.colon { color: var(--tx4); }
+.authmsg { color: var(--ac2); font-size: 12px; }
+.joinok { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--ac2) 45%, var(--bd)); border-radius: 6px; background: color-mix(in srgb, var(--ac2) 8%, transparent); }
+.joinok-title { font-weight: 700; color: var(--ac2); font-size: 13px; }
+.cs-dialog { display: flex; flex-direction: column; gap: 10px; }
+.autochk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tx1); cursor: pointer; }
+.autochk input { cursor: pointer; }
+.modalmask { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; z-index: 3000; }
+.modaldlg { width: min(460px, calc(100vw - 32px)); background: var(--bg1); border: 1px solid var(--bd); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+.modalttl { font-size: 15px; font-weight: 700; color: var(--tx1); }
+.modalrow { justify-content: flex-end; margin-top: 4px; }
+.err { color: var(--err); font-size: 12px; }
+</style>

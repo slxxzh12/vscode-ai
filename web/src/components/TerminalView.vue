@@ -219,7 +219,7 @@ function persistTabNames() { try { localStorage.setItem(tabNamesKey, JSON.string
 function tabLabel(id: string) {
   const custom = (tabNames.value[id] || '').trim();
   if (custom) return moveDateToEnd(custom);
-  return id === agentSid.value ? `? ${currentAgent.value.name}` : sessionLabel(id);
+  return id === agentSid.value ? `◈ ${currentAgent.value.name}` : sessionLabel(id);
 }
 // —— 页签双击弹框：页签名 + 详细描述（描述仅提示展示，随会话持久化）——
 const tabDescs = ref<Record<string, string>>({});

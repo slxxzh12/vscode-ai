@@ -33,7 +33,7 @@ export function useJobs() {
     jobs: [] as Job[], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 0, total: 0 } as JobSummary,
     partitions: [] as PartitionStat[], partitionCount: 16, topic: 'scheduler.jobs', retentionDays: 90,
     recordRetentionDays: 30, onceRetentionDays: 15, role: 'master',
-    status: null as number | null, partition: null as number | null, taskId: '',
+    status: null as number | null, partition: null as number | null, taskId: '', jobId: '',
     category: 'all',
     from: null as number | null, to: null as number | null,
     page: 1, pageSize: 50, total: 0,
@@ -46,6 +46,7 @@ export function useJobs() {
       const q = new URLSearchParams();
       if (state.status !== null) q.set('status', String(state.status));
       if (state.partition !== null) q.set('partition', String(state.partition));
+      if (state.jobId.trim()) q.set('jobId', state.jobId.trim());
       if (state.taskId.trim()) q.set('taskId', state.taskId.trim());
       if (state.category !== 'all') q.set('category', state.category);
       if (state.from) q.set('from', String(state.from));

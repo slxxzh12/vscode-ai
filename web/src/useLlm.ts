@@ -2,7 +2,7 @@ import type { OpencodeConfigFile } from './opencodeConfig';
 
 export interface ProviderSelection { id: string; name?: string; baseURL?: string; apiKey: string; models: string[]; modelVision?: Record<string, boolean> }
 
-export interface LlmToken { id: string; employeeId: string; jwt: string; iat: number; exp: number; jti: string; revoked: boolean; }
+export interface LlmToken { id: string; employeeId: string; jwt: string; iat: number; exp: number; jti: string; revoked: boolean; lastUsedAt?: number; uses?: number; }
 export interface LlmProvider { id: string; name: string; baseURL: string; hasKey: boolean; models: string[]; }
 export interface LlmPluginEntry { file: string; name: string; priority: number; error: string | null; }
 export interface LlmStatus {

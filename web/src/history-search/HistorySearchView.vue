@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { HistoryMessage } from '../useMessageHistory';
-import { moveDateToEnd } from '../sessionName';
+import { moveDateToEnd, normalizeSessionLabel } from '../sessionName';
 import { t } from '../i18n';
 import { filterHistoryMessages, highlightText, sortMessagesByTimeDesc, type HighlightSeg } from './historySearch';
 import { splitPathForEllipsis } from '../pathEllipsis';
@@ -49,7 +49,7 @@ function sessionLabel(m: HistoryMessage): string {
   const custom = String(props.sessionNames[sid] || '').trim();
   if (custom) return custom;
   const fromMsg = String(m.tabName || '').trim();
-  if (fromMsg) return moveDateToEnd(fromMsg);
+  if (fromMsg) return moveDateToEnd(normalizeSessionLabel(fromMsg));
   const name = String(sessionById.value.get(sid)?.name || '').trim();
   return name || sid;
 }

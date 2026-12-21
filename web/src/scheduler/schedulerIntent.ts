@@ -87,8 +87,50 @@ export interface SchedulerOpenIntent {
 // 从其它页面跳回「定时任务 → 任务队列」并定位到某作业（如流水线自动提交的 US）。
 export const pendingSchedulerOpen = ref<SchedulerOpenIntent | null>(null);
 
+export const SCHEDULER_OPEN_PARAMS = ['schedTaskId', 'schedJobId', 'schedSelectOnly'];
+
+export function parseSchedulerOpenFromSearch(search: string): SchedulerOpenIntent | null {
+  const sp = new URLSearchParams(search);
+  const taskId = (sp.get('schedTaskId') || '').trim();
+  const jobId = (sp.get('schedJobId') || '').trim();
+  if (!taskId && !jobId) return null;
+  const sel = (sp.get('schedSelectOnly') || '').toLowerCase();
+  return {
+    taskId,
+    jobId,
+    selectOnly: sel === '1' || sel === 'true' || sel === 'yes',
+  };
+}
+
+export function schedulerOpenUrl(intent: SchedulerOpenIntent, href: string): string {
+  const u = new URL(href);
+  for (const k of SCHEDULER_OPEN_PARAMS) u.searchParams.delete(k);
+  if (intent.taskId) u.searchParams.set('schedTaskId', String(intent.taskId));
+  if (intent.jobId) u.searchParams.set('schedJobId', String(intent.jobId));
+  if (intent.selectOnly) u.searchParams.set('schedSelectOnly', '1');
+  return `${u.pathname}${u.search}${u.hash}`;
+}
+
+export function clearSchedulerOpenUrl() {
+  try {
+    if (typeof window === 'undefined' || !window.location) return;
+    const u = new URL(window.location.href);
+    let dirty = false;
+    for (const k of SCHEDULER_OPEN_PARAMS) {
+      if (u.searchParams.has(k)) { u.searchParams.delete(k); dirty = true; }
+    }
+    if (dirty) window.history.replaceState({}, '', `${u.pathname}${u.search}${u.hash}`);
+  } catch { /* ignore */ }
+}
+
 export function requestSchedulerOpen(intent: SchedulerOpenIntent) {
   pendingSchedulerOpen.value = { ...intent };
+  try {
+    if (typeof window === 'undefined' || !window.location) return;
+    const next = schedulerOpenUrl(intent, window.location.href);
+    const cur = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== cur) window.history.replaceState({}, '', next);
+  } catch { /* ignore */ }
 }
 
 export function clearSchedulerOpen() {

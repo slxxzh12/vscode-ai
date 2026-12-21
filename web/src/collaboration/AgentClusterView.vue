@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { useCollab } from './useCollab';
 import MasterModeView from './MasterModeView.vue';
 import TokenStatsView from './TokenStatsView.vue';
+import { activeClusterTab, type ClusterTab } from '../uiIntents';
 
 const collab = useCollab();
-const tab = ref<'master' | 'token'>('master');
+const tab = computed<ClusterTab>({
+  get: () => activeClusterTab.value,
+  set: (v) => { activeClusterTab.value = v; },
+});
 
-function onTabChange(v: string | number) {
+watch(tab, (v) => {
   if (v === 'token') void collab.refresh().catch(() => {});
-}
+});
 
 onMounted(() => {
   collab.refresh().catch(() => {});
@@ -18,8 +22,8 @@ onMounted(() => {
 
 <template>
   <div class="ac">
-    <el-tabs v-model="tab" class="actabs" @tab-change="onTabChange">
-      <el-tab-pane :label="$t('master_mode.title')" name="master">
+    <el-tabs v-model="tab" class="actabs">
+      <el-tab-pane :label="$t('master_mode.title')" name="server">
         <MasterModeView />
       </el-tab-pane>
       <el-tab-pane :label="$t('codestat.tab.token')" name="token">

@@ -49,6 +49,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
       if (p === '/api/scheduler/jobs' && req.method === 'GET') {
         const status = url.searchParams.get('status');
         const partition = url.searchParams.get('partition');
+        const jobId = url.searchParams.get('jobId');
         const taskId = url.searchParams.get('taskId');
         const groupName = url.searchParams.get('groupName');
         const categoryRaw = url.searchParams.get('category');
@@ -65,6 +66,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
+          jobId: jobId ? String(jobId).trim() : null,
           taskIds: taskIdsOf(taskId),
           groupName: groupName || null,
           category,
@@ -85,6 +87,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
       if (p === '/api/scheduler/jobs/stats' && req.method === 'GET') {
         const status = url.searchParams.get('status');
         const partition = url.searchParams.get('partition');
+        const jobId = url.searchParams.get('jobId');
         const taskId = url.searchParams.get('taskId');
         const categoryRaw = url.searchParams.get('category');
         const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
@@ -95,6 +98,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const filters = {
           status: status === null || status === '' ? null : Number(status),
           partitionId: partition === null || partition === '' ? null : Number(partition),
+          jobId: jobId ? String(jobId).trim() : null,
           taskIds: taskIdsOf(taskId),
           category,
           from,

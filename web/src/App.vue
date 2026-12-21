@@ -43,8 +43,8 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
-import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen } from './scheduler/schedulerIntent';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, activeClusterTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
+import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
 interface AutoRunJob { workflowId?: string; schedulerTaskId?: string; jobId?: string }
@@ -284,9 +284,10 @@ watch(pendingToolTab, (id) => {
   clearPendingToolTab();
   pushToolHash(id);
 }, { immediate: true });
-// 合并后的代理页：由 ProxyHubView 消费 pendingProxyTab 并选中子页签，这里只负责切 rail
+// 合并后的代理页：子页签状态由 activeProxyTab 持有并与 URL hash 同步
 watch(pendingProxyTab, (tab) => {
   if (!tab) return;
+  activeProxyTab.value = tab;
   rail.value = 'proxy';
 }, { immediate: true });
 // 磁盘清理磁贴等入口：直接打开设置弹窗的「清理」页签
@@ -335,7 +336,7 @@ function hashToolOf(): ToolId | null {
   return r === 'tools' && sub && (TOOL_IDS as string[]).includes(sub) ? (sub as ToolId) : null;
 }
 function applyHash() {
-  const [r, sub] = parseHashSegs();
+  const [r, sub, third] = parseHashSegs();
   if (r === 'msgsearch') {
     messageSearchOpen.value = true;
     return;
@@ -355,7 +356,10 @@ function applyHash() {
   }
   if (r === 'proxy') {
     rail.value = 'proxy';
-    if (sub === 'nginx' || sub === 'static' || sub === 'llm' || sub === 'master' || sub === 'auth') requestProxyTab(sub);
+    if (sub === 'nginx' || sub === 'static' || sub === 'llm' || sub === 'master' || sub === 'auth' || sub === 'ai') {
+      requestProxyTab(sub);
+      if (sub === 'master') activeClusterTab.value = third === 'token' ? 'token' : 'server';
+    }
     return;
   }
   // 兼容旧活动栏深链：#ai → 代理页的 AI 子页签
@@ -380,6 +384,7 @@ function applyHash() {
   if (r === 'stat' && (sub === 'token' || sub === 'group' || sub === 'master')) {
     rail.value = 'proxy';
     requestProxyTab('master');
+    if (sub === 'token') activeClusterTab.value = 'token';
     return;
   }
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
@@ -395,6 +400,10 @@ function currentHash() {
     return `#explorer/${historyTab.value}`;
   }
   if (rail.value === 'stat') return `#stat/${statTab.value}`;
+  if (rail.value === 'proxy') {
+    if (activeProxyTab.value === 'master') return `#proxy/master/${activeClusterTab.value}`;
+    return `#proxy/${activeProxyTab.value}`;
+  }
   return `#${rail.value}`;
 }
 function syncHash() {
@@ -411,11 +420,23 @@ function pushToolHash(id: string) {
     window.history.pushState({}, '', window.location.pathname + window.location.search + next);
   }
 }
-watch([rail, historyTab, statTab, () => center.activeId.value, messageSearchOpen], syncHash);
+watch([rail, historyTab, statTab, activeProxyTab, activeClusterTab, () => center.activeId.value, messageSearchOpen], syncHash);
 watch(pendingSchedulerOpen, (v) => {
   if (!v) return;
   rail.value = 'stat';
   statTab.value = 'scheduler';
+});
+// 离开「定时任务」页时清掉任务队列的深链筛选参数，避免刷新后又跳回队列。
+watch([rail, statTab], ([r, s]) => {
+  if (r === 'stat' && s === 'scheduler') return;
+  try {
+    const u = new URL(window.location.href);
+    let dirty = false;
+    for (const k of SCHEDULER_OPEN_PARAMS) {
+      if (u.searchParams.has(k)) { u.searchParams.delete(k); dirty = true; }
+    }
+    if (dirty) window.history.replaceState({}, '', `${u.pathname}${u.search}${u.hash}`);
+  } catch { /* ignore */ }
 });
 const workflowAutoRunNotices = ref<AutoRunNotice[]>([]);
 const workflowAutoRunNotice = computed(() => workflowAutoRunNotices.value[0] || null);
@@ -873,7 +894,7 @@ const displayPath = computed(() => {
   if (!af) return base;
   return base + '/' + af.replace(/\\/g, '/').replace(/^\/+/, '');
 });
-// 双击顶栏路径：在系统文件管理器打开对应目录（文件则定位到其所在目录）
+// 点击顶栏路径：在系统文件管理器打开对应目录（文件则定位到其所在目录）
 async function revealDisplayPath() {
   const pid = currentProject.value;
   if (!pid) return;
@@ -1194,6 +1215,13 @@ onMounted(async () => {
     for (const k of SCHEDULER_PROMPT_PARAMS) u.searchParams.delete(k);
     window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   }
+  const openIntent = parseSchedulerOpenFromSearch(window.location.search);
+  if (openIntent) {
+    rail.value = 'stat';
+    statTab.value = 'scheduler';
+    requestSchedulerOpen(openIntent);
+    syncHash();
+  }
   initFileHistory();
   // 目录（项目）列表优先加载：首次运行检查里有 PowerShell 探测（file-assoc 约 800ms），
   // 不能放在项目列表前面，否则启动后顶栏目录下拉要等校验完才出现。
@@ -1324,7 +1352,7 @@ onBeforeUnmount(() => {
             </div>
           </el-popover>
         </div>
-        <span v-if="displayPath" class="projpath" :title="displayPath + '\n' + $t('top.path_open_dir')" @dblclick="revealDisplayPath">{{ displayPath }}</span>
+        <span v-if="displayPath" class="projpath" :title="displayPath + '\n' + $t('top.path_open_dir')" @click="revealDisplayPath">{{ displayPath }}</span>
       </div>
       <div class="top-center">
         <span class="brand-center">{{ $t('brand.title') }}</span>

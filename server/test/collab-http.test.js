@@ -266,6 +266,13 @@ test('HTTP 工作流发布：multipart 提交内容与 zip，落盘端口数据�
     assert.equal(fs.readFileSync(path.join(shareDir, 'workflow-content.md'), 'utf8'), '工作流内容文本');
     assert.ok(fs.existsSync(path.join(workflowsTimerDir, '100_发布', '100_步骤.md')));
 
+    const delRes = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks/${encodeURIComponent(body.task.id)}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const after = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks`).then((r) => r.json());
+    assert.equal(after.tasks.some((t) => t.id === body.task.id), false);
+    const missRes = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks/missing`, { method: 'DELETE' });
+    assert.equal(missRes.status, 404);
+
     const badForm = new FormData();
     badForm.append('name', 'bad.txt');
     badForm.append('content', 'content');

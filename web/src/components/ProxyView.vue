@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
 import { useLlm, type LlmStatus, type LlmToken, type LlmPluginEntry } from '../useLlm';
 import { useAuth, type AuthUser } from '../auth/useAuth';
+import { isOnline, fmtTime } from '../collaboration/usagePeers';
 import ModelSetupCard from './ModelSetupCard.vue';
 import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
@@ -66,7 +67,7 @@ async function loadAuthTokens() {
       const tr = await authApi.tokens(u.id);
       for (const tk of tr.tokens || []) {
         if (tk.revoked) continue;
-        out.push({ id: tk.id, employeeId: tk.employeeId, jwt: tk.jwt, iat: tk.iat, exp: tk.exp, jti: tk.jti, revoked: tk.revoked });
+        out.push({ id: tk.id, employeeId: tk.employeeId, jwt: tk.jwt, iat: tk.iat, exp: tk.exp, jti: tk.jti, revoked: tk.revoked, lastUsedAt: tk.lastUsedAt, uses: tk.uses });
       }
     } catch { /* ignore per-user token fetch failure */ }
   }
@@ -88,7 +89,22 @@ async function refresh() {
     err.value = t('llm.failed', { msg: e?.message || e });
   }
 }
-onMounted(refresh);
+function tokenOnline(tk: LlmToken): boolean { return isOnline(tk.lastUsedAt); }
+function tokenStateTitle(tk: LlmToken): string {
+  const state = tokenOnline(tk) ? t('usage.online') : t('usage.offline');
+  return tk.lastUsedAt ? `${state} · ${t('llm.token.last_used')} ${fmtTime(tk.lastUsedAt)}` : state;
+}
+
+let tokenTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  void refresh();
+  tokenTimer = setInterval(() => { void loadAuthTokens(); }, 15000);
+});
+onBeforeUnmount(() => {
+  if (tokenTimer) { clearInterval(tokenTimer); tokenTimer = null; }
+  if (copyTimer) clearTimeout(copyTimer);
+  if (curlTimer) clearTimeout(curlTimer);
+});
 
 async function run(fn: () => Promise<unknown>) {
   err.value = '';
@@ -262,7 +278,9 @@ async function copyConfig() {
       <div v-if="!tokens.length" class="muted">{{ $t('llm.token.none') }}</div>
       <div v-for="tk in tokens" :key="tk.id" class="tok">
         <div class="trow trow-click" @click="toggleToken(tk)">
+          <span class="tok-dot" :class="{ on: tokenOnline(tk) }" :title="tokenStateTitle(tk)" :aria-label="tokenOnline(tk) ? $t('usage.online') : $t('usage.offline')" />
           <b>{{ tk.employeeId }}</b>
+          <span class="tokstate" :class="{ on: tokenOnline(tk) }">{{ tokenOnline(tk) ? $t('usage.online') : $t('usage.offline') }}</span>
           <span class="muted">{{ tk.exp > 0 ? new Date(tk.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}{{ tk.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
         </div>
         <div v-if="expanded === tk.id" class="tok-body">
@@ -321,6 +339,15 @@ button:disabled { opacity: .5; cursor: default; }
 .warn { color: var(--warn); font-size: 12px; }
 .err { color: var(--err); font-size: 12px; }
 .prow, .trow { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.tok-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .5; }
+.tok-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 0 rgba(46, 204, 113, .6); animation: tok-breath 1.6s ease-in-out infinite; }
+@keyframes tok-breath {
+  0% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, .55); }
+  50% { opacity: 1; box-shadow: 0 0 0 6px rgba(46, 204, 113, 0); }
+  100% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); }
+}
+.tokstate { flex: none; color: var(--tx4); font-size: 11px; }
+.tokstate.on { color: var(--ac2); }
 .prow .muted, .trow .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw { font-weight: 400; font-size: 12px; display: flex; gap: 4px; align-items: center; }
 .tok { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }

@@ -26,6 +26,16 @@ test('addChatMessage 幂等：同 id 重复送达不重复入库', () => {
   assert.equal(s.data.chatMessages.filter((x) => x.id === 'm1').length, 1);
 });
 
+test('hubToken 保存/读取与 removeGroup 清理', () => {
+  const s = new CollabStore({ file: tmpFile() });
+  s.upsertGroup({ id: 'g1', name: 'g', hubId: 'h', createdAt: 1, members: [] });
+  s.setHubToken('g1', 'tk');
+  assert.equal(s.getHubToken('g1'), 'tk');
+  assert.equal(s.removeGroup('g1'), true);
+  assert.equal(s.findGroup('g1'), null);
+  assert.equal(s.getHubToken('g1'), '');
+});
+
 test('旧结构群组迁移：ownerId→hubId 并去掉 role', () => {
   const f = tmpFile();
   fs.writeFileSync(f, JSON.stringify({

@@ -55,16 +55,18 @@ test('GET /api/scheduler/jobs 返回作业与统计', async () => {
 
 test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
   const { mount, calls } = setup();
-  await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=2&taskId=t1&from=1000&to=2000');
+  await call(mount, 'GET', '/api/scheduler/jobs?status=0&partition=2&jobId=j_abc&taskId=t1&from=1000&to=2000');
   const list = calls.find((c) => c.fn === 'listJobs');
   const sum = calls.find((c) => c.fn === 'summary');
   assert.deepEqual(list.opts.status, 0);
   assert.deepEqual(list.opts.partitionId, 2);
+  assert.deepEqual(list.opts.jobId, 'j_abc');
   assert.deepEqual(list.opts.taskIds, ['t1']);
   assert.deepEqual(list.opts.from, 1000);
   assert.deepEqual(list.opts.to, 2000);
   assert.deepEqual(sum.filters.status, 0);
   assert.deepEqual(sum.filters.partitionId, 2);
+  assert.deepEqual(sum.filters.jobId, 'j_abc');
   assert.deepEqual(sum.filters.taskIds, ['t1']);
   assert.deepEqual(sum.filters.from, 1000);
   assert.deepEqual(sum.filters.to, 2000);
@@ -82,7 +84,7 @@ test('按父任务查作业时包含派生的子任务作业', async () => {
 
 test('GET /jobs/stats 返回聚合统计并透传筛选条件', async () => {
   const { mount, calls } = setup();
-  const r = await call(mount, 'GET', '/api/scheduler/jobs/stats?status=1&category=peak&taskId=t1&from=1000&to=2000');
+  const r = await call(mount, 'GET', '/api/scheduler/jobs/stats?status=1&category=peak&jobId=j_abc&taskId=t1&from=1000&to=2000');
   assert.equal(r.status, 200);
   const body = JSON.parse(r.body);
   assert.equal(body.total, 2);
@@ -90,6 +92,7 @@ test('GET /jobs/stats 返回聚合统计并透传筛选条件', async () => {
   const stat = calls.find((c) => c.fn === 'jobStats');
   assert.deepEqual(stat.filters.status, 1);
   assert.deepEqual(stat.filters.category, 'peak');
+  assert.deepEqual(stat.filters.jobId, 'j_abc');
   assert.deepEqual(stat.filters.taskIds, ['t1']);
   assert.deepEqual(stat.filters.from, 1000);
   assert.deepEqual(stat.filters.to, 2000);

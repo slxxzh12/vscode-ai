@@ -10,8 +10,9 @@ import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
 import WorkStatusList from './WorkStatusList.vue';
+import ClientSettings from './ClientSettings.vue';
 import type { CollabApi } from './useCollab';
-import type { CollabUsage, CollabSessionRow } from './types';
+import type { CollabUsage, CollabSessionRow, CollabGroup } from './types';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -32,9 +33,9 @@ const stats = ref<Stats>(EMPTY);
 
 // 时间筛选：最近一个月 / 半年 / 一年。本机数据（会话/消息/字符/每日/每月）按范围重算，
 // 顶部「各 Agent」输入/输出等为上报快照（无按天增量，无法按范围重算，保持全量）。
-type RangeKey = '1m' | '6m' | '1y';
-const RANGE_DAYS: Record<RangeKey, number> = { '1m': 30, '6m': 180, '1y': 365 };
-const range = ref<RangeKey>('1m');
+type RangeKey = 'all' | '1m' | '6m' | '1y';
+const RANGE_DAYS: Record<RangeKey, number> = { all: 36500, '1m': 30, '6m': 180, '1y': 365 };
+const range = ref<RangeKey>('all');
 const rangeDays = computed(() => RANGE_DAYS[range.value]);
 function dayKeyOf(d: Date) {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -42,13 +43,14 @@ function dayKeyOf(d: Date) {
 }
 const cutoff = computed(() => {
   const d = new Date();
+  if (range.value === 'all') { d.setTime(0); return d; }
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - rangeDays.value + 1);
   return d;
 });
-const startDayStr = computed(() => dayKeyOf(cutoff.value));
-const startMonthStr = computed(() => startDayStr.value.slice(0, 7));
-const startTs = computed(() => cutoff.value.getTime());
+const startDayStr = computed(() => range.value === 'all' ? '0000-00-00' : dayKeyOf(cutoff.value));
+const startMonthStr = computed(() => range.value === 'all' ? '0000-00' : startDayStr.value.slice(0, 7));
+const startTs = computed(() => range.value === 'all' ? 0 : cutoff.value.getTime());
 // 范围内本机每日记录
 const localDays = computed(() => stats.value.days.filter((d) => !!d.day && d.day >= startDayStr.value));
 // 范围内本机合计（消息/字符/会话）
@@ -65,6 +67,78 @@ interface TokenRow {
   messages: number; chatMessages: number; at: number;
 }
 const usagePeers = ref<Record<string, CollabUsage>>({});
+const usageOnline = ref<Record<string, boolean>>({});
+const usageServer = ref<{ id?: string; name?: string; host?: string; port?: number } | null>(null);
+const serverModeState = ref<{ enabled: boolean; name?: string; host?: string; port?: number; address?: string }>({ enabled: false });
+
+// 已登录/加入的服务器列表：加入了多台服务器时可分别切换查看各自的 token 统计
+interface TokenServer { id: string; name: string; host: string; port: number; own: boolean }
+const serverNames = ref<Record<string, string>>({});
+const servers = computed<TokenServer[]>(() => {
+  const s = props.collab.state.value;
+  const me = String(s?.identity?.machineId || '');
+  const groups = (s?.groups || []) as CollabGroup[];
+  const out: TokenServer[] = [];
+  const seen = new Set<string>();
+  const add = (g: CollabGroup, own: boolean) => {
+    if (!g || !g.hubId) return;
+    const id = String(g.hubId);
+    if (!id || seen.has(id)) return;
+    const hub = (g.members || []).find((m) => m && m.machineId === id) || null;
+    seen.add(id);
+    out.push({
+      id, own,
+      name: String(serverNames.value[id] || g.serverName || hub?.username || hub?.employeeId || g.name || id),
+      host: String(hub?.host || ''),
+      port: Number(hub?.port) || 0,
+    });
+  };
+  for (const g of groups) {
+    if (g && g.hubId && g.hubId !== me && (g.members || []).some((m) => m && m.machineId === me)) add(g, false);
+  }
+  const owned = me ? groups.find((g) => g && g.hubId === me) : null;
+  if (owned) add(owned, true);
+  // 开启了 Server 模式但本机群组尚未出现在快照里时，也默认展示自己的 Server
+  if (serverModeState.value.enabled && !out.some((x) => x.own)) {
+    const sm = serverModeState.value;
+    const host = String(sm.address || '').trim()
+      || (sm.host && sm.host !== '0.0.0.0' ? String(sm.host) : '')
+      || (typeof location !== 'undefined' ? location.hostname : '');
+    const port = Number(sm.port) || 0;
+    const id = me || (host && port ? `${host}:${port}` : '');
+    if (id) out.push({ id, own: true, name: String(sm.name || id), host, port });
+  }
+  return out;
+});
+const selectedServerId = ref('');
+watch(servers, (list) => {
+  if (!list.length) return;
+  if (!list.some((x) => x.id === selectedServerId.value)) selectedServerId.value = list[0].id;
+}, { immediate: true });
+const selectedServer = computed(() => servers.value.find((x) => x.id === selectedServerId.value) || null);
+const selectedServerGroup = computed<CollabGroup | null>(() => {
+  const s = props.collab.state.value;
+  const id = selectedServerId.value;
+  if (!s || !id) return null;
+  return ((s.groups || []) as CollabGroup[]).find((g) => g && g.hubId === id) || null;
+});
+const selectedServerAddress = computed(() => {
+  const info = usageServer.value;
+  const sameInfo = info && String(info.id || '') === String(selectedServerId.value || '');
+  const sel = selectedServer.value;
+  const host = String((sameInfo ? info?.host : '') || sel?.host || '').trim();
+  const port = Number((sameInfo ? info?.port : 0) || sel?.port || 0);
+  if (host && port) return `${host}:${port}`;
+  if (state.value.address) return String(state.value.address);
+  if (state.value.host && state.value.port) return `${state.value.host}:${state.value.port}`;
+  return '';
+});
+const selectedServerLabel = computed(() => {
+  const info = usageServer.value;
+  const sameInfo = info && String(info.id || '') === String(selectedServerId.value || '');
+  return String((sameInfo ? info?.name : '') || selectedServer.value?.name || '').trim();
+});
+const activeTab = ref<'overview' | 'members' | 'monthly' | 'sessions' | 'work'>('overview');
 const usageRows = computed<TokenRow[]>(() => Object.values(usagePeers.value).map((p) => ({
   machineId: String(p.machineId || ''),
   name: p.username || p.employeeId || p.machineId || '',
@@ -91,17 +165,41 @@ const usageDaily = ref<Record<string, Record<string, Record<string, number> | un
 const statsSource = ref<'all' | 'opencode' | 'void'>('all');
 const workStatusRef = ref<{ load?: () => Promise<void> } | null>(null);
 
+async function loadPeers() {
+  try {
+    const sid = selectedServerId.value;
+    const url = '/api/usage/peers?fresh=1' + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
+    const up = await fetch(url)
+      .then((x) => (x.ok ? x.json() : { peers: {} }))
+      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null };
+    usagePeers.value = (up && up.peers) || {};
+    usageOnline.value = (up && up.online && typeof up.online === 'object') ? up.online : {};
+    usageServer.value = (up && up.server && typeof up.server === 'object') ? up.server : null;
+    const srv = usageServer.value;
+    const key = srv?.id || sid;
+    const name = String(srv?.name || '').trim();
+    if (key && name && serverNames.value[key] !== name) {
+      serverNames.value = { ...serverNames.value, [key]: name };
+    }
+  } catch {
+    usagePeers.value = {};
+    usageOnline.value = {};
+    usageServer.value = null;
+  }
+}
+watch(selectedServerId, () => { void loadPeers(); });
 async function load() {
   loading.value = true; err.value = '';
   try {
-    const [st, ss, up] = await Promise.all([
+    const [st, ss, sm] = await Promise.all([
       fetch('/api/remote/state').then((x) => x.json()),
       fetch('/api/master/stats').then((x) => x.json()),
-      fetch('/api/usage/peers?fresh=1').then((x) => (x.ok ? x.json() : { peers: {} })).catch(() => ({ peers: {} })),
+      fetch('/api/server-mode/state').then((x) => (x.ok ? x.json() : { enabled: false })).catch(() => ({ enabled: false })),
+      loadPeers(),
     ]);
     state.value = st || { enabled: false };
+    serverModeState.value = sm || { enabled: false };
     stats.value = ss.stats || EMPTY;
-    usagePeers.value = (up && up.peers) || {};
     await Promise.all([loadDaily(), workStatusRef.value?.load?.()]);
   } catch (e) { err.value = t('master.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { loading.value = false; }
@@ -315,18 +413,27 @@ function drawMergeChart() {
   mergeChart.resize();
 }
 
+let peersTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   await load();
   window.addEventListener('resize', onResize);
+  peersTimer = setInterval(() => { void loadPeers(); }, 30000);
 });
 function onResize() { mergeChart?.resize(); }
 onBeforeUnmount(() => {
+  if (peersTimer) { clearInterval(peersTimer); peersTimer = null; }
   window.removeEventListener('resize', onResize);
   mergeChart?.dispose(); mergeChart = null;
 });
 watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
 watch(isDark, async () => { await nextTick(); drawMergeChart(); });
 watch(range, () => { void loadDaily(); });
+watch(activeTab, async (tab) => { if (tab === 'overview') { await nextTick(); drawMergeChart(); } });
+
+async function onClientChanged() {
+  try { await props.collab.refresh(); } catch { /* ignore */ }
+  await load();
+}
 
 function buildReport(): string {
   return buildTokenReport({
@@ -347,6 +454,7 @@ function buildReport(): string {
       <h3>{{ $t('master.title') }}</h3>
       <span class="mvhint">{{ $t('master.subtitle') }}</span>
       <div class="range">
+        <button class="mvbtn small" :class="{ on: range === 'all' }" @click="range = 'all'">{{ $t('master.range_all') }}</button>
         <button class="mvbtn small" :class="{ on: range === '1m' }" @click="range = '1m'">{{ $t('master.range_1m') }}</button>
         <button class="mvbtn small" :class="{ on: range === '6m' }" @click="range = '6m'">{{ $t('master.range_6m') }}</button>
         <button class="mvbtn small" :class="{ on: range === '1y' }" @click="range = '1y'">{{ $t('master.range_1y') }}</button>
@@ -357,6 +465,32 @@ function buildReport(): string {
     <div v-if="err" class="mverr">{{ err }}</div>
     <div v-if="!state.enabled" class="mverr">{{ $t('master.need_master') }}</div>
 
+    <ClientSettings @changed="onClientChanged" />
+
+    <div v-if="servers.length" class="srv-tabs">
+      <button
+        v-for="s in servers"
+        :key="s.id"
+        class="srv-tab"
+        :class="{ on: s.id === selectedServerId }"
+        :title="s.name + (s.host && s.port ? ` · ${s.host}:${s.port}` : '')"
+        @click="selectedServerId = s.id"
+      >
+        <span class="srv-tab-name">{{ s.name }}</span>
+        <span v-if="s.host && s.port" class="srv-tab-addr">{{ s.host }}:{{ s.port }}</span>
+        <span v-if="s.own" class="srv-tab-own">{{ $t('collab.member.me') }}</span>
+      </button>
+    </div>
+
+    <div v-if="selectedServerAddress" class="srv-head">
+      <span class="srv-head-label">{{ $t('master_mode.server_address') }}</span>
+      <code class="srv-head-addr">{{ selectedServerAddress }}</code>
+      <span v-if="selectedServerLabel" class="srv-head-name">{{ selectedServerLabel }}</span>
+    </div>
+
+    <el-tabs v-model="activeTab" class="token-tabs">
+      <el-tab-pane :label="$t('master.tab_overview')" name="overview">
+        <div class="tab-pane">
     <section class="cards">
       <div class="card">
         <div class="clabel">{{ $t('master.status') }}</div>
@@ -413,13 +547,21 @@ function buildReport(): string {
         </table>
       </div>
     </section>
+        </div>
+      </el-tab-pane>
 
+      <el-tab-pane :label="$t('master.member_usage_title')" name="members">
+        <div class="tab-pane">
     <section class="box">
       <h4>{{ $t('master.member_usage_title') }}</h4>
       <div class="hint">{{ $t('master.member_usage_hint') }}</div>
-      <MemberUsageTable :collab="collab" :peers="usagePeers" />
+      <MemberUsageTable :collab="collab" :peers="usagePeers" :online="usageOnline" :server-info="usageServer" :group="selectedServerGroup" />
     </section>
+        </div>
+      </el-tab-pane>
 
+      <el-tab-pane :label="$t('master.monthly_title')" name="monthly">
+        <div class="tab-pane">
     <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>
       <div class="hint">{{ $t('master.monthly_hint') }}</div>
@@ -442,7 +584,11 @@ function buildReport(): string {
         </table>
       </div>
     </section>
+        </div>
+      </el-tab-pane>
 
+      <el-tab-pane :label="$t('master.sessions_title')" name="sessions">
+        <div class="tab-pane">
     <section class="box">
       <h4>{{ $t('master.sessions_title') }}</h4>
       <div v-if="!filteredSessions.length" class="hint">{{ $t('master.no_sessions') }}</div>
@@ -479,8 +625,15 @@ function buildReport(): string {
         </table>
       </div>
     </section>
+        </div>
+      </el-tab-pane>
 
-    <WorkStatusList ref="workStatusRef" />
+      <el-tab-pane :label="$t('work_status.title')" name="work">
+        <div class="tab-pane">
+          <WorkStatusList ref="workStatusRef" />
+        </div>
+      </el-tab-pane>
+    </el-tabs>
 
     <ReportExportDialog
       :open="reportOpen"
@@ -495,6 +648,21 @@ function buildReport(): string {
 <style scoped>
 .mv { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; height: 100%; overflow: auto; padding: 14px; box-sizing: border-box; }
 .mvhead { display: flex; align-items: center; gap: 10px; }
+.srv-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.srv-tab { display: inline-flex; align-items: center; gap: 6px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px; font-family: inherit; }
+.srv-tab:hover { border-color: var(--ac2); color: var(--ac2); }
+.srv-tab.on { background: var(--ac); border-color: var(--ac); color: var(--onac); }
+.srv-tab-name { font-weight: 600; }
+.srv-tab-addr { font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: .75; }
+.srv-tab-own { font-size: 10px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 18%, transparent); }
+.srv-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); font-size: 12px; color: var(--tx2); }
+.srv-head-label { color: var(--tx4); }
+.srv-head-addr { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--tx1); word-break: break-all; }
+.srv-head-name { font-weight: 600; color: var(--tx1); }
+.token-tabs { flex: none; display: flex; flex-direction: column; }
+.token-tabs :deep(.el-tabs__header) { margin: 0 0 10px; }
+.token-tabs :deep(.el-tabs__content) { overflow: visible; }
+.tab-pane { display: flex; flex-direction: column; gap: 12px; }
 .mvhead h3 { margin: 0; font-size: 16px; color: var(--tx1); }
 .mvhint { color: var(--tx4); font-size: 12px; flex: 1; }
 .range { display: flex; gap: 4px; }

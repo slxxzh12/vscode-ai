@@ -9,19 +9,55 @@ import type { CollabUsage, CollabGroup } from './types';
 import { toCsv, downloadZip, zipStamp } from '../csv';
 import UsageProbeDialog from './UsageProbeDialog.vue';
 
-const props = defineProps<{ collab: CollabApi; peers: Record<string, CollabUsage>; group?: CollabGroup | null }>();
+const props = defineProps<{
+  collab: CollabApi;
+  peers: Record<string, CollabUsage>;
+  group?: CollabGroup | null;
+  online?: Record<string, boolean>;
+  serverInfo?: { id?: string; name?: string; host?: string; port?: number } | null;
+}>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
-const activeGroup = computed(() => props.group ?? snap.value.group);
-const rows = computed(() => mergeMachines(props.peers, activeGroup.value?.members || []));
+const activeGroup = computed(() => {
+  if (props.group) return props.group;
+  const s = snap.value;
+  const meId = s.identity?.machineId || '';
+  const groups = s.groups || [];
+  // 客户端以「已加入的 Server 群」为准（可能还存在本机旧群，不能只看 groups[0]）
+  const joined = meId
+    ? groups.find((g) => g && g.hubId && g.hubId !== meId && (g.members || []).some((m) => m && m.machineId === meId))
+    : null;
+  if (joined) return joined;
+  const owned = meId ? groups.find((g) => g && g.hubId === meId) : null;
+  if (owned) return owned;
+  if (s.group) return s.group;
+  return groups[0] || null;
+});
 const hubId = computed(() => activeGroup.value?.hubId || '');
 const me = computed(() => snap.value.identity.machineId);
+// 机器列表与 token 用量统一以 Server 返回的快照（peers）为准，Server 与各 Client 展示一致
+const rows = computed(() => mergeMachines(props.peers, []).map((r) => ({ ...r, inGroup: true })));
 const hubMember = computed(() => {
   const g = activeGroup.value;
   if (!g) return null;
   return (g.members || []).find((m) => m.machineId === g.hubId) || null;
 });
 const hubRow = computed(() => rows.value.find((r) => r.machineId === hubId.value) || null);
+function rowOnline(row: { machineId?: string; receivedAt?: number }): boolean {
+  const mid = String(row?.machineId || '');
+  if (mid && props.online && Object.prototype.hasOwnProperty.call(props.online, mid)) return !!props.online[mid];
+  return isOnline(row?.receivedAt);
+}
+const serverOnline = computed(() => {
+  const id = hubId.value;
+  if (!id) return false;
+  if (props.online && Object.prototype.hasOwnProperty.call(props.online, id)) return !!props.online[id];
+  if (id === me.value) return true;
+  return isOnline(hubRow.value?.receivedAt);
+});
 const serverName = computed(() => {
+  const info = props.serverInfo;
+  const fromServer = String((info && info.name) || '').trim();
+  if (fromServer) return fromServer;
   const g = activeGroup.value;
   if (!g) return '';
   const hub = hubMember.value;
@@ -30,12 +66,17 @@ const serverName = computed(() => {
   return String(g.serverName || user || g.name || '').trim();
 });
 const serverAddress = computed(() => {
+  const info = props.serverInfo;
+  if (info) {
+    const h = String(info.host || '').trim();
+    const p = Number(info.port) || 0;
+    if (h && p) return `${h}:${p}`;
+  }
   const hub = hubMember.value || hubRow.value;
   const host = String(hub?.host || '').trim();
   const port = Number(hub?.port) || 0;
   return host && port ? `${host}:${port}` : '';
 });
-const serverOnline = computed(() => isOnline(hubRow.value?.receivedAt));
 function displayName(row: MachineRow): string {
   if (row.machineId === hubId.value && serverName.value) return serverName.value;
   return machineLabel(row);
@@ -148,7 +189,7 @@ async function exportCsv() {
     </div>
     <div v-if="activeGroup" class="srvbar">
       <span class="srvtag">{{ $t('usage.server_side') }}</span>
-      <span class="dot" :class="{ on: serverOnline }" />
+      <span class="dot" :class="{ on: serverOnline }" :title="serverOnline ? $t('usage.online') : $t('usage.offline')" />
       <span class="srvname">{{ serverName || '-' }}</span>
       <span class="srvstate">{{ serverOnline ? $t('usage.online') : $t('usage.offline') }}</span>
       <span class="kl">{{ $t('master_mode.server_address') }}</span>
@@ -171,7 +212,7 @@ async function exportCsv() {
       <el-table-column :label="$t('usage.machine')" sortable :sort-by="(r: any) => machineLabel(r)" min-width="190">
         <template #default="{ row }">
           <div class="mcell">
-            <span class="dot" :class="{ on: isOnline(row.receivedAt) }" />
+            <span class="dot" :class="{ on: rowOnline(row) }" :title="rowOnline(row) ? $t('usage.online') : $t('usage.offline')" />
             <span v-if="row.machineId === hubId" class="crown">👑 {{ $t('collab.member.master') }}</span>
             <span v-if="row.machineId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
             <span class="mname" :class="{ probe: row.machineId === me }" :title="row.machineId === me ? $t('usage.probe.hint') : machineFullLabel(row)">{{ displayName(row) }}</span>
@@ -227,7 +268,12 @@ async function exportCsv() {
 .srvbar .kl { color: var(--tx4); }
 .srvaddr { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 1px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
 .dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); margin-right: 6px; }
-.dot.on { background: #4caf50; }
+.dot.on { background: #2ecc71; box-shadow: 0 0 0 0 rgba(46, 204, 113, .6); animation: dot-breath 1.6s ease-in-out infinite; }
+@keyframes dot-breath {
+  0% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, .55); }
+  50% { opacity: 1; box-shadow: 0 0 0 6px rgba(46, 204, 113, 0); }
+  100% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); }
+}
 .mname { color: var(--tx1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mname.probe { cursor: pointer; text-decoration: underline dotted; }
 .mid { flex: none; margin-left: 6px; color: var(--tx4); font-size: 11px; white-space: nowrap; }

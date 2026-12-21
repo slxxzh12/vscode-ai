@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { CollabPeer } from '@devflow/shared/collab';
+import { CollabPeer, COLLAB_HEARTBEAT_TIMEOUT_MS } from '@devflow/shared/collab';
 import { serializeWorkflowsFragment } from '@devflow/shared/workflow-xml';
 
 // 成员从群主拉聊天时的单次上限（群主侧保留全量，按需分页拉取）
@@ -56,6 +56,26 @@ export function profileLabel(p) {
   return id ? `${id}@${host}:${p.port || 0}` : `${host}:${p.port || 0}`;
 }
 
+// 应用地址键：IP+端口（通配/未知地址不参与匹配）
+function addrKey(m) {
+  const host = String((m && m.host) || '').trim().toLowerCase();
+  const port = Number(m && m.port) || 0;
+  if (!host || !port || host === '0.0.0.0' || host === '::') return '';
+  return `${host}:${port}`;
+}
+
+// 已登记身份与本次 JWT 身份是否不同（不同则视为换了人/换了接入身份）
+function authIdentityChanged(existing, { authEmployeeId = '', authUsername = '' } = {}) {
+  if (!existing || (!authEmployeeId && !authUsername)) return false;
+  const oldEmp = String(existing.authEmployeeId || existing.employeeId || '').trim();
+  const oldUser = String(existing.authUsername || existing.username || '').trim();
+  if (authEmployeeId) {
+    if (oldEmp) return oldEmp !== authEmployeeId;
+    return !!(oldUser && authUsername && oldUser !== authUsername);
+  }
+  return !!(oldUser && oldUser !== authUsername);
+}
+
 // events 注入（便于 web 层广播到浏览器 /ws）；peer 注入（真实 HTTP 或测试直连）
 export class CollabEngine {
   constructor({ store, identity, events = null, peer = null, peers = null, seedStore = null, collabDb = null, taskStore = null, downloadStore = null, syncStore = null, skillsRoot = null, inboxDir = null, uploadDir = null, downloadDir = null, downloadsDir = null, workflowsTimerDir = null, shareWorkflowDir = null, runner = null, logger = console, getWorkflows = null, mergeWorkflows = null, getAgents = null, executeWorkflowJobs = null, resolveWorkflowCwd = null }) {
@@ -71,7 +91,8 @@ export class CollabEngine {
     this.skillDefaultRoot = skillsRoot;   // opencode 技能根（env 覆盖优先）
     this.uploadDir = uploadDir;           // 发出的 zip 落盘目录
     this.downloadDir = downloadDir || inboxDir;   // 收到的 zip 落盘目录（下载页目录）
-    this.downloadsDir = downloadsDir || path.join(os.tmpdir(), `devflow-downloads-${identity?.machineId || 'x'}`);
+    const safeMid = String(identity?.machineId || 'x').replace(/[^a-zA-Z0-9._-]+/g, '_') || 'x';
+    this.downloadsDir = downloadsDir || path.join(os.tmpdir(), `devflow-downloads-${safeMid}`);
     this.downloadStore = downloadStore || createDownloadStore({ file: ':memory:', logger });   // 下载索引（SQLite）
     this.syncStore = syncStore || createSyncStore({ file: ':memory:', logger });               // 同步种子/记录（SQLite）
     this.runner = runner || createOpenCodeRunner();
@@ -412,9 +433,9 @@ export class CollabEngine {
   _sign(type, payload) {
     return signEnvelope(this.identity.privateKey, type, this.pub, payload);
   }
-  async _post(host, port, env, headers = null, path = '/api/collab/peer') {
+  async _post(host, port, env, headers = null, path = '/api/collab/peer', opts = null) {
     if (!this.peer) { this.log?.warn?.('peer transport not configured'); return { ok: false, error: 'no-transport' }; }
-    try { return await this.peer.post(host, port, env, headers, path); }
+    try { return await this.peer.post(host, port, env, headers, path, opts); }
     catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   }
   // 按公钥反查已知身份（单例群成员），供接收方头部公钥鉴权
@@ -447,9 +468,17 @@ export class CollabEngine {
   // 返回 { ok, error?, data? }
   async handleIncoming(env) {
     // 先从 from 定位已知公钥；首次 friend-request 用 from.publicKey 自证
-    const known = this._knownProfile(env && env.from && env.from.machineId);
-    const pubKey = known ? known.publicKey : (env && env.from && env.from.publicKey);
-    if (!pubKey || !verifyEnvelope(pubKey, env)) return { ok: false, error: 'bad-signature' };
+    const from = env && env.from;
+    const known = this._knownProfile(from && from.machineId);
+    const fromPub = from && from.publicKey;
+    let pubKey = known ? known.publicKey : fromPub;
+    let verified = !!pubKey && verifyEnvelope(pubKey, env);
+    // 同一 IP+端口换成新身份/新密钥重新入群：允许用 from 自证，由 JWT 校验后再顶替旧身份
+    if (!verified && env && env.type === CollabPeer.GROUP_JOIN && fromPub && fromPub !== pubKey) {
+      pubKey = fromPub;
+      verified = verifyEnvelope(pubKey, env);
+    }
+    if (!verified) return { ok: false, error: 'bad-signature' };
     switch (env.type) {
       case CollabPeer.GROUP_JOIN: return this._inJoin(env);
       case CollabPeer.MEMBER_SYNC: return this._inMemberSync(env);
@@ -467,6 +496,7 @@ export class CollabEngine {
       case CollabPeer.LIST_DOWNLOADS: return this._inListDownloads(env);
       case CollabPeer.PKG_UPLOAD: return this._inPkgUpload(env);
       case CollabPeer.USAGE_PULL: return this._inUsagePull(env);
+      case CollabPeer.MEMBER_HEARTBEAT: return this._inHeartbeat(env);
       case CollabPeer.QUEUE_CONFIG: return this._inQueueConfig(env);
       case CollabPeer.WORKFLOW_PULL: return this._inWorkflowPull(env);
       case CollabPeer.WORKFLOW_REPORT: return this._inWorkflowReport(env);
@@ -521,11 +551,36 @@ export class CollabEngine {
       };
       const serverName = String((res.data && res.data.serverName) || group.serverName || '').trim();
       this.store.upsertGroup(group);
+      try { this.store.setHubToken?.(group.id, token); } catch { /* ignore */ }
       this._emit('synced', {});
+      // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 5-10 分钟续发）
+      void this.sendHeartbeatToGroup(group).catch(() => {});
       // 入群即知道 master 的地址与邀请令牌：交给上层作为「默认用量上报目标」
       try { this.onJoined?.({ host, port: reachablePort, token, group, user, serverName }); } catch { /* ignore */ }
       return { code: 'joined', group, user, serverName };
     });
+  }
+  // Server 换 IP/端口后重连：用已保存的 token 直接向新地址重新入群，成功后移除旧群记录
+  async reconnectHub({ groupId = '', host = '', port = 0, token = '' } = {}) {
+    const h = String(host || '').trim();
+    const p = Number(port) || 0;
+    if (!h || !Number.isInteger(p) || p < 1 || p > 65535) return { code: 'bad-address' };
+    const groups = this.store.listGroups();
+    const prev = (groupId && groups.find((g) => g && g.id === groupId))
+      || groups.find((g) => g && g.hubId && g.hubId !== this.pub.machineId)
+      || null;
+    const saved = (prev && this.store.getHubToken?.(prev.id)) || '';
+    const fallback = typeof this.fallbackJoinToken === 'function' ? (this.fallbackJoinToken() || '') : '';
+    const tk = String(token || '').trim() || saved || String(fallback || '').trim();
+    if (!tk) return { code: 'no-token' };
+    const r = await this.joinByLink({ host: h, port: p, token: tk });
+    if (!r || r.code !== 'joined' || !r.group) return r || { code: 'unreachable' };
+    // 旧的已加入 Server 群（id 随 Server IP:端口变化）用新群顶替，避免界面还显示旧地址
+    if (prev && prev.hubId !== this.pub.machineId && prev.id !== r.group.id) {
+      try { this.store.removeGroup?.(prev.id); } catch { /* ignore */ }
+      this._emit('synced', {});
+    }
+    return r;
   }
   async _inJoin(env) {
     let verified = null;
@@ -539,10 +594,24 @@ export class CollabEngine {
     if (authUsername) { member.username = authUsername; member.authUsername = authUsername; }
     const g = this.ensureGroup();
     g.hubId = this.pub.machineId;
+    const isSelf = member.machineId === this.pub.machineId;
+    const existingById = g.members.find((m) => m.machineId === member.machineId);
+    const addr = addrKey(member);
+    const existingByAddr = (!isSelf && addr)
+      ? (g.members || []).filter((m) => m.machineId !== this.pub.machineId && m.machineId !== member.machineId && addrKey(m) === addr)
+      : [];
+    // 同一个应用（同一 IP+端口）换 JWT / 换身份重新接入：顶替旧身份（删旧成员与旧身份数据，按新身份登记）
+    const staleIds = [];
+    if (existingById && !isSelf && (
+      authIdentityChanged(existingById, { authEmployeeId, authUsername })
+      || (!!existingById.publicKey && !!member.publicKey && existingById.publicKey !== member.publicKey)
+    )) staleIds.push(existingById.machineId);
+    for (const m of existingByAddr) staleIds.push(m.machineId);
+    if (staleIds.length) this._dropMemberIdentities(g, staleIds);
     const existing = g.members.find((m) => m.machineId === member.machineId);
     if (existing) {
-      if (member.machineId === this.pub.machineId) {
-        // 同机多端口共享 machineId：保留群主对外地址，不能被本地端口覆盖
+      if (isSelf) {
+        // 自加入（同 machineId）保留群主对外地址，不能被本地端口覆盖
         if (member.employeeId) existing.employeeId = member.employeeId;
         if (member.authEmployeeId) existing.authEmployeeId = member.authEmployeeId;
       } else {
@@ -568,6 +637,21 @@ export class CollabEngine {
       employeeId: String(authEmployeeId || joinedMember.employeeId || '').trim(),
     };
     return { ok: true, data: { group: g, user, serverName: String(g.serverName || this.serverName || '').trim() } };
+  }
+  // 顶替旧接入身份：从群成员、成员表/命令缓存、用量上报里清掉旧 identity
+  _dropMemberIdentities(g, machineIds = []) {
+    const ids = [...new Set((Array.isArray(machineIds) ? machineIds : [machineIds]).map((x) => String(x || '')))]
+      .filter((id) => id && id !== this.pub.machineId);
+    if (!ids.length) return [];
+    const set = new Set(ids);
+    const arr = Array.isArray(g.members) ? g.members : (g.members = []);
+    for (let i = arr.length - 1; i >= 0; i -= 1) {
+      if (set.has(String(arr[i] && arr[i].machineId))) arr.splice(i, 1);
+    }
+    try { this.collabDb?.removeMembers?.({ groupId: g.id, machineIds: ids }); } catch (e) { this.log?.warn?.('collab member delete failed', (e && e.message) || e); }
+    try { this.peers?.remove?.(ids); } catch (e) { this.log?.warn?.('peer usage delete failed', (e && e.message) || e); }
+    try { this.store.removeMemberHeartbeats?.(ids); this.store.save?.(); } catch { /* ignore */ }
+    return ids;
   }
   async _broadcastMemberSync(g, { exclude = '' } = {}) {
     const env = this._sign(CollabPeer.MEMBER_SYNC, { group: g });
@@ -763,6 +847,38 @@ export class CollabEngine {
     const newer = !!(update && update.version && update.version > ((local && local.version) || ''));
     return { code: 'ok', masterId: hit.hub.machineId, masterLabel: profileLabel(hit.hub), update, local, newer };
   }
+  // 已连接的 Server（hub）是否在线：轻量 UPDATE_CHECK 探测
+  async hubOnline(groupId = '') {
+    const groups = this.store.listGroups()
+      .filter((g) => g.hubId !== this.pub.machineId && (g.members || []).some((m) => m.machineId === this.pub.machineId));
+    const g = groupId ? groups.find((x) => x.id === groupId) : groups[0];
+    if (!g) return { online: false, code: 'no-master', checkedAt: Date.now() };
+    const hub = (g.members || []).find((m) => m.machineId === g.hubId);
+    if (!hub || !hub.host || !hub.port) return { online: false, code: 'no-master', groupId: g.id, checkedAt: Date.now() };
+    const res = await this._post(hub.host, hub.port, this._sign(CollabPeer.UPDATE_CHECK, {}));
+    return {
+      online: !!(res && res.ok),
+      code: res && res.ok ? 'ok' : 'unreachable',
+      groupId: g.id, masterId: g.hubId, checkedAt: Date.now(),
+    };
+  }
+  // 群成员在线状态：用轻量 UPDATE_CHECK 探测各成员（本机恒为在线）
+  async membersOnline(groupId = '') {
+    const groups = this.store.listGroups();
+    const g = groupId
+      ? groups.find((x) => x.id === groupId)
+      : (groups.find((x) => x.hubId !== this.pub.machineId) || groups[0]);
+    if (!g) return { code: 'no-group', online: {}, checkedAt: Date.now() };
+    const online = {};
+    await Promise.all((g.members || []).map(async (m) => {
+      if (!m || !m.machineId) return;
+      if (m.machineId === this.pub.machineId) { online[m.machineId] = true; return; }
+      if (!m.host || !Number(m.port)) { online[m.machineId] = false; return; }
+      const res = await this._post(m.host, m.port, this._sign(CollabPeer.UPDATE_CHECK, {}), null, '/api/collab/peer', { timeoutMs: 3000 });
+      online[m.machineId] = !!(res && res.ok);
+    }));
+    return { code: 'ok', groupId: g.id, online, checkedAt: Date.now() };
+  }
   async listRemoteFiles(masterId) {
     const hit = this._hubFor(masterId);
     if (!hit) return { code: 'no-master' };
@@ -829,13 +945,98 @@ export class CollabEngine {
     return this._post(hit.hub.host, hit.hub.port, this._sign(CollabPeer.USAGE_PULL, {})).then((res) => {
       if (!res.ok) return { code: 'unreachable', error: res.error };
       const data = res.data || {};
-      return { code: 'ok', updatedAt: data.updatedAt || 0, members: data.members || {} };
+      return {
+        code: 'ok',
+        updatedAt: data.updatedAt || 0,
+        members: data.members || {},
+        online: data.online && typeof data.online === 'object' ? data.online : {},
+        server: data.server && typeof data.server === 'object' ? data.server : null,
+      };
     });
+  }
+  // 接入 Server 的客户端：向已加入的 Hub 发送心跳（定时器随机 5-10 分钟调用）
+  async sendHeartbeatToGroup(g) {
+    if (!g || !g.hubId || g.hubId === this.pub.machineId) return { ok: false, error: 'not-client' };
+    const hub = (g.members || []).find((m) => m && m.machineId === g.hubId);
+    if (!hub || !hub.host || !Number(hub.port)) return { ok: false, error: 'no-hub' };
+    const res = await this._post(hub.host, hub.port, this._sign(CollabPeer.MEMBER_HEARTBEAT, { groupId: g.id }));
+    return { ok: !!(res && res.ok), error: res && res.error };
+  }
+  async sendHeartbeats() {
+    const results = [];
+    for (const g of this.store.listGroups()) {
+      if (!g || !g.hubId || g.hubId === this.pub.machineId) continue;
+      if (!(g.members || []).some((m) => m && m.machineId === this.pub.machineId)) continue;
+      results.push({ groupId: g.id, ...(await this.sendHeartbeatToGroup(g)) });
+    }
+    return results;
+  }
+  _inHeartbeat(env) {
+    const fromId = env && env.from && env.from.machineId;
+    if (!fromId) return { ok: false, error: 'bad-from' };
+    const groupId = env.payload && env.payload.groupId;
+    const g = groupId ? this.store.findGroup(groupId) : this.store.ownedGroup(this.pub.machineId);
+    if (!g || g.hubId !== this.pub.machineId) return { ok: false, error: 'not-hub' };
+    if (!(g.members || []).some((m) => m && m.machineId === fromId)) return { ok: false, error: 'not-member' };
+    const at = this.store.setMemberHeartbeat ? this.store.setMemberHeartbeat(fromId, Date.now()) : Date.now();
+    this._emit('heartbeat', { groupId: g.id, machineId: fromId, at });
+    return { ok: true, data: { at } };
+  }
+  // Server 端权威快照：同一服务器下 Server 与所有 Client 都展示这一份（机器、用量、在线、服务器信息）
+  serverSnapshot(now = Date.now()) {
+    const g = this.store.ownedGroup(this.pub.machineId) || this.store.getGroup();
+    const members = this.usageMembers();
+    const heartbeats = this.store.listMemberHeartbeats ? this.store.listMemberHeartbeats() : {};
+    const hubId = (g && g.hubId) || this.pub.machineId;
+    const online = {};
+    for (const mid of Object.keys(members)) {
+      if (mid === hubId) { online[mid] = true; continue; }
+      const at = Number(heartbeats[mid]) || 0;
+      online[mid] = !!at && (now - at) <= COLLAB_HEARTBEAT_TIMEOUT_MS;
+    }
+    const hub = g ? ((g.members || []).find((m) => m && m.machineId === hubId) || this.pub) : this.pub;
+    const server = {
+      id: hubId,
+      name: String((g && g.serverName) || (hub && (hub.username || hub.employeeId)) || (g && g.name) || '').trim(),
+      host: String((hub && hub.host) || '').trim(),
+      port: Number(hub && hub.port) || 0,
+    };
+    return { updatedAt: now, members, online, server };
+  }
+  // Server 端机器汇总：以 Server 本群的已连接成员为准，合并各机器上报的用量与 token 消耗
+  usageMembers() {
+    const g = this.store.ownedGroup(this.pub.machineId) || this.store.getGroup();
+    const peers = (this.peers && typeof this.peers.list === 'function') ? this.peers.list() : {};
+    const out = {};
+    const memberIds = new Set((g && Array.isArray(g.members) ? g.members : []).map((m) => String((m && m.machineId) || '')).filter(Boolean));
+    const memberNames = new Set((g && Array.isArray(g.members) ? g.members : []).map((m) => String((m && m.username) || '').trim()).filter(Boolean));
+    for (const [id, u] of Object.entries(peers || {})) {
+      const mid = String((u && u.machineId) || id || '');
+      if (!mid) continue;
+      // 同一用户换 IP/端口或旧版本 UUID 遗留的用量记录：不在当前群成员里且用户名已被现有成员占用 → 视为旧身份丢弃
+      const uname = String((u && u.username) || '').trim();
+      if (!memberIds.has(mid) && uname && memberNames.has(uname)) continue;
+      out[mid] = { ...u, machineId: mid };
+    }
+    for (const m of (g && Array.isArray(g.members) ? g.members : [])) {
+      const mid = String((m && m.machineId) || '');
+      if (!mid) continue;
+      const cur = out[mid] || {};
+      out[mid] = {
+        ...cur,
+        machineId: mid,
+        ...(m.username ? { username: m.username } : {}),
+        ...(m.employeeId ? { employeeId: m.employeeId } : {}),
+        ...(m.host ? { host: m.host } : {}),
+        ...(m.port ? { port: m.port } : {}),
+      };
+    }
+    return out;
   }
   _inUsagePull(env) {
     const g = this.store.ownedGroup(this.pub.machineId) || this.store.getGroup();
     if (!g || !g.members.find((m) => m.machineId === env.from.machineId)) return { ok: false, error: 'not-member' };
-    return { ok: true, data: { updatedAt: Date.now(), members: (this.peers && this.peers.list) ? this.peers.list() : {} } };
+    return { ok: true, data: this.serverSnapshot() };
   }
   setQueueConfigProvider(fn) { this.queueConfigProvider = fn; }
   _inQueueConfig(env) {
@@ -1380,7 +1581,18 @@ export class CollabEngine {
   }
   listWorkflowTasks() {
     this.cleanupWorkflowTasks();
-    return this.store.listWorkflowTasks().map((t) => ({ ...t, targets: (t.targets || []).map((x) => ({ ...x })) }));
+    return this.store.listWorkflowTasks().map((t) => this._publicWorkflowTask(t));
+  }
+  setWorkflowCleaner(fn) { this.deleteWorkflowJobs = typeof fn === 'function' ? fn : null; }
+  deleteWorkflowTask(taskId) {
+    const id = String(taskId || '');
+    const task = this.store.findWorkflowTask(id);
+    if (!task) return { code: 'not-found' };
+    this.store.deleteWorkflowTask(id);
+    this.store.deleteWorkflowRun(id);
+    try { this.deleteWorkflowJobs?.(id); } catch (e) { this.log?.warn?.('delete workflow jobs failed', (e && e.message) || e); }
+    this._emit('synced', {});
+    return { code: 'ok', id };
   }
   _isPeerWorkflowOnline(machineId, now = Date.now()) {
     if (machineId === this.pub.machineId) return true;
@@ -1412,7 +1624,23 @@ export class CollabEngine {
   }
   _publicWorkflowTask(task) {
     if (!task) return null;
-    return { ...task, targets: (task.targets || []).map((x) => ({ ...x })) };
+    const me = this.pub.machineId;
+    const out = { ...task, targets: (task.targets || []).map((x) => ({ ...x, local: x.machineId === me })) };
+    const run = this.store.getWorkflowRun(task.id);
+    const jobs = run && run.jobs && typeof run.jobs === 'object' ? run.jobs : {};
+    const schedulerJobs = Object.entries(jobs)
+      .filter(([sid]) => !!sid)
+      .map(([schedulerTaskId, j]) => ({
+        schedulerTaskId,
+        jobId: (j && j.jobId) || '',
+        workflowId: (j && j.workflowId) || '',
+        status: (j && j.status) || '',
+        startedAt: (j && j.startedAt) || null,
+        finishedAt: (j && j.finishedAt) || null,
+        error: (j && j.error) || null,
+      }));
+    if (schedulerJobs.length) out.schedulerJobs = schedulerJobs;
+    return out;
   }
   _saveShareWorkflow(taskId, fileName, zip, content = '') {
     const shareRoot = this.shareWorkflowDir || (this.workflowsTimerDir ? path.join(path.dirname(this.workflowsTimerDir), 'share_workflow') : '');
@@ -1425,7 +1653,7 @@ export class CollabEngine {
       fs.writeFileSync(path.join(dir, safeBase), zip);
       const text = String(content ?? '').trim();
       if (text) fs.writeFileSync(path.join(dir, 'workflow-content.md'), text, 'utf8');
-      try { extractWorkflowZip(zip, { destDir: dir, logger: this.log }); } catch { /* zip 已落盘，解压副本失败不阻断 */ }
+      try { extractWorkflowZip(zip, { destDir: dir, logger: this.log, workflowName: fileName }); } catch { /* zip 已落盘，解压副本失败不阻断 */ }
       return dir;
     } catch (e) {
       this.log?.warn?.('share workflow save failed', (e && e.message) || e);
@@ -1442,7 +1670,7 @@ export class CollabEngine {
     if (!Buffer.isBuffer(zip) || !zip.length) return { code: 'empty-zip' };
     if (!this.workflowsTimerDir) return { code: 'no-workflow-dir' };
     let inst;
-    try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log }); }
+    try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log, workflowName: rawName }); }
     catch (e) { return { code: (e && e.code) || 'invalid-zip', message: String((e && e.message) || e) }; }
     const hash = crypto.createHash('sha256').update(zip).digest('hex');
     const safeBase = path.basename(rawName).replace(/[^\w.\-]+/g, '_') || 'workflow.zip';
@@ -1493,6 +1721,21 @@ export class CollabEngine {
     this.store.setWorkflowRun(key, next);
     return next;
   }
+  _workflowJobList(run) {
+    const jobs = run && run.jobs && typeof run.jobs === 'object' ? run.jobs : {};
+    return Object.entries(jobs)
+      .filter(([sid]) => !!sid)
+      .map(([schedulerTaskId, j]) => ({
+        schedulerTaskId,
+        jobId: (j && j.jobId) || '',
+        workflowId: (j && j.workflowId) || '',
+        status: (j && j.status) || '',
+        startedAt: (j && j.startedAt) || null,
+        finishedAt: (j && j.finishedAt) || null,
+        error: (j && j.error) || null,
+        result: (j && j.result) != null ? j.result : null,
+      }));
+  }
   async _reportWorkflowStatus({ taskId, groupId, hubId, status, error = null, startedAt = null, finishedAt = null, jobs = null } = {}) {
     const at = Date.now();
     const run = this._setLocalWorkflowRun(taskId, {
@@ -1504,12 +1747,14 @@ export class CollabEngine {
       ...(finishedAt ? { finishedAt } : {}),
       ...(jobs ? { jobs } : {}),
     });
+    const jobList = this._workflowJobList(run);
     const hubSelf = !hubId || hubId === this.pub.machineId;
     if (hubSelf) {
       this._updateWorkflowTarget(taskId, this.pub.machineId, {
         status: run.status, error: run.error || null,
         ...(run.startedAt ? { startedAt: run.startedAt } : {}),
         ...(run.finishedAt ? { finishedAt: run.finishedAt } : { finishedAt: null }),
+        jobs: jobList,
       });
       return run;
     }
@@ -1520,6 +1765,7 @@ export class CollabEngine {
         await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_REPORT, {
           groupId, taskId, status: run.status, error: run.error || null,
           startedAt: run.startedAt || at, finishedAt: run.finishedAt || null,
+          jobs: jobList,
         }));
       } catch (e) { this.log?.warn?.('workflow report failed', (e && e.message) || e); }
     }
@@ -1555,14 +1801,14 @@ export class CollabEngine {
     for (const j of (res.jobs || [])) {
       if (!j || !j.schedulerTaskId) continue;
       jobs[String(j.schedulerTaskId)] = {
-        workflowId: j.workflowId || '', status: 'running', startedAt, finishedAt: null, error: null,
+        workflowId: j.workflowId || '', jobId: j.jobId || '', status: 'running', startedAt, finishedAt: null, error: null,
       };
     }
     await this._reportWorkflowStatus({ ...base, status: 'running', jobs });
     if (target) target.status = 'running';
     return { code: 'ok', jobs: res.jobs || [] };
   }
-  async handleWorkflowJobDone({ publishTaskId, schedulerTaskId, status, error = null, finishedAt = null } = {}) {
+  async handleWorkflowJobDone({ publishTaskId, schedulerTaskId, jobId = '', status, error = null, finishedAt = null, result = null } = {}) {
     if (!publishTaskId) return { code: 'skip' };
     const run = this.store.getWorkflowRun(publishTaskId);
     if (!run) return { code: 'no-run' };
@@ -1571,7 +1817,9 @@ export class CollabEngine {
     const job = { ...(jobs[key] || {}) };
     job.status = status === 'done' ? 'done' : 'failed';
     job.finishedAt = finishedAt || Date.now();
+    if (jobId && !job.jobId) job.jobId = String(jobId);
     if (error) job.error = String(error);
+    if (result != null && result !== '') job.result = String(result).slice(0, 50000);
     jobs[key] = job;
     const states = Object.values(jobs);
     const failed = states.find((j) => j.status === 'failed');
@@ -1606,18 +1854,33 @@ export class CollabEngine {
   }
   _inWorkflowReport(env) {
     const p = env.from;
-    const { groupId, taskId, status, error, startedAt, finishedAt } = env.payload || {};
+    const { groupId, taskId, status, error, startedAt, finishedAt, jobs } = env.payload || {};
     const g = this.store.ownedGroup(this.pub.machineId);
     if (!g || (groupId && groupId !== g.id)) return { ok: false, error: 'not-hub' };
     if (!(g.members || []).some((m) => m.machineId === p.machineId)) return { ok: false, error: 'not-member' };
     const task = this.store.findWorkflowTask(taskId);
     if (!task || task.groupId !== g.id) return { ok: false, error: 'task-not-found' };
     const st = ['pending', 'running', 'done', 'failed'].includes(String(status)) ? String(status) : 'running';
+    const jobList = Array.isArray(jobs)
+      ? jobs
+        .filter((j) => j && j.schedulerTaskId)
+        .map((j) => ({
+          schedulerTaskId: String(j.schedulerTaskId),
+          jobId: String(j.jobId || ''),
+          workflowId: String(j.workflowId || ''),
+          status: ['running', 'done', 'failed'].includes(String(j.status)) ? String(j.status) : String(j.status || ''),
+          startedAt: Number(j.startedAt) || null,
+          finishedAt: Number(j.finishedAt) || null,
+          error: j.error ? String(j.error).slice(0, 500) : null,
+          result: j.result != null && j.result !== '' ? String(j.result).slice(0, 50000) : null,
+        }))
+      : [];
     const patch = {
       status: st,
       error: error ? String(error).slice(0, 500) : null,
       ...(startedAt ? { startedAt: Number(startedAt) || null } : {}),
       ...(st === 'done' || st === 'failed' ? { finishedAt: Number(finishedAt) || Date.now() } : {}),
+      ...(jobList.length ? { jobs: jobList } : {}),
     };
     this._updateWorkflowTarget(taskId, p.machineId, patch);
     return { ok: true };
@@ -1670,7 +1933,7 @@ export class CollabEngine {
       }
       this._saveShareWorkflow(task.id, task.name || path.basename(String(task.zipName || 'workflow.zip')), zip, task.content || '');
       let inst;
-      try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log }); }
+      try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log, workflowName: task.name || path.basename(String(task.zipName || 'workflow.zip')) }); }
       catch (e) {
         const code = (e && e.code) || 'invalid-zip';
         await this._reportWorkflowStatus({ ...base, status: 'failed', error: code, finishedAt: Date.now() });
@@ -1703,6 +1966,7 @@ export class CollabEngine {
     if (!ids.length) return { code: 'no-target' };
     this.store.removeGroupMembers(groupId, ids);
     try { this.collabDb?.removeMembers?.({ groupId, machineIds: ids }); } catch (e) { this.log?.warn?.('collab member delete failed', (e && e.message) || e); }
+    try { this.store.removeMemberHeartbeats?.(ids); this.store.save?.(); } catch { /* ignore */ }
     return { code: 'ok', removed: ids };
   }
 }

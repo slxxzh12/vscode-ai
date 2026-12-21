@@ -180,6 +180,11 @@ export function createCollabMount({ engine, logger = console }) {
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'tasks' && m === 'GET') {
         return ok(res, { tasks: engine.listWorkflowTasks() });
       }
+      if (seg[0] === 'workflows' && seg.length === 3 && seg[1] === 'tasks' && m === 'DELETE') {
+        const r = engine.deleteWorkflowTask(seg[2]);
+        if (r.code !== 'ok') return sendJson(res, r.code === 'not-found' ? 404 : 400, { error: r.code });
+        return ok(res, r);
+      }
       // ---- 本地资产导入（独立于群）----
       if (seg[0] === 'import' && seg.length === 1 && m === 'POST') {
         const data = await readRaw(req).catch(() => null);
@@ -228,6 +233,13 @@ export function createCollabMount({ engine, logger = console }) {
       // join（粘贴开启方链接入群）
       if (seg[0] === 'join' && seg.length === 1 && m === 'POST') {
         const r = await engine.joinByLink({ host: body.host, port: Number(body.port), token: body.token });
+        return ok(res, r);
+      }
+      // Server 换 IP/端口后重连（默认复用入群时保存的 token）
+      if (seg[0] === 'hub-address' && seg.length === 1 && m === 'POST') {
+        const r = await engine.reconnectHub({
+          groupId: body.groupId, host: body.host, port: Number(body.port), token: body.token,
+        });
         return ok(res, r);
       }
       // downloads（master 共享目录；slave 点击时才拉取）
@@ -337,6 +349,14 @@ export function createCollabMount({ engine, logger = console }) {
       if (seg[0] === 'inbox' && seg.length === 3 && seg[2] === 'install' && m === 'POST') { const r = await engine.installInbox(seg[1]); return ok(res, r); }
       if (seg[0] === 'inbox' && seg.length === 3 && seg[2] === 'ignore' && m === 'POST') { const r = await engine.ignoreInbox(seg[1]); return ok(res, r); }
       if (seg[0] === 'inbox' && seg.length === 2 && m === 'DELETE') { const it = engine.store.findInbox(seg[1]); if (it) { try { fs.unlinkSync(it.zipPath); } catch {} engine.store.removeInbox(seg[1]); } return ok(res, {}); }
+      // 已连接 Server 在线状态（轻量探测）
+      if (seg[0] === 'hub-status' && seg.length === 1 && m === 'GET') {
+        return ok(res, await engine.hubOnline(url.searchParams.get('groupId') || ''));
+      }
+      // 群成员在线状态（轻量探测，本机恒在线）
+      if (seg[0] === 'members-status' && seg.length === 1 && m === 'GET') {
+        return ok(res, await engine.membersOnline(url.searchParams.get('groupId') || ''));
+      }
       // pull
       if (seg[0] === 'pull' && m === 'POST') {
         const r = await engine.pullSync(body.machineId, { groupIds: body.groupIds || null });

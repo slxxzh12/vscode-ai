@@ -11,6 +11,13 @@ export function withDateSuffix(name: string, d: Date = new Date()): string {
 }
 
 const LEADING_DATE_RE = /^(\d{4})(\d{2})(\d{2})[_\-\s]+(\S.*)$/;
+// 兼容历史数据：早期版本把 Agent 会话默认前缀 ◈ 误写成了 ?，展示时纠正回来；
+// 同时兼容带日期前缀的旧会话名（YYYYMMDD_? 名称）。
+const CORRUPT_AGENT_PREFIX_RE = /^((?:\d{8}[_\-\s]+)?)\?\s+/;
+
+export function normalizeSessionLabel(name: string): string {
+  return String(name || '').replace(CORRUPT_AGENT_PREFIX_RE, '$1◈ ');
+}
 
 // 把名字开头的紧凑日期（YYYYMMDD_）拆出来，供展示层把日期挪到末尾。
 export function splitLeadingDate(name: string): { name: string; date: string | null } {
@@ -36,7 +43,7 @@ function fmtDay(ts: number): string {
 
 // 会话展示名：开头的紧凑日期挪到末尾；agent 会话补创建日期，避免与同名会话混淆。
 export function sessionDisplayLabel(base: string, extra?: { kind?: string; createdAt?: number } | null): string {
-  const normalized = moveDateToEnd(base);
+  const normalized = moveDateToEnd(normalizeSessionLabel(base));
   const trailing = /_(\d{8})$/.exec(normalized);
   const nameText = trailing ? normalized.slice(0, -(trailing[1].length + 1)) : normalized;
   const compactDate = trailing ? `${trailing[1].slice(0, 4)}-${trailing[1].slice(4, 6)}-${trailing[1].slice(6, 8)}` : null;

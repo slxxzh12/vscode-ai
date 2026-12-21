@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
+import { mountC } from '../test-utils';
+import { t } from '../i18n';
+import ClientSettings from './ClientSettings.vue';
+
+function ok(payload: unknown) {
+  return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('ClientSettings', () => {
+  it('已连接服务器展示服务器名称、地址并可修改 IP/端口重连', async () => {
+    const joinedGroup = {
+      id: 'g1', name: 'srv', serverName: '研发服务器', hubId: 'hub-1', createdAt: 1,
+      members: [
+        { machineId: 'hub-1', username: 'owner', employeeId: '', host: '192.168.54.142', port: 22222, publicKey: 'k2' },
+        { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      ],
+    };
+    const snapshot = {
+      identity: { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      group: null, groups: [joinedGroup], heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
+    };
+    const calls: Array<{ url: string; body: any }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.startsWith('/api/collab/hub-address') && init?.method === 'POST') {
+        calls.push({ url: u, body: JSON.parse(String(init.body || '{}')) });
+        return ok({ code: 'joined', group: joinedGroup, user: { username: 'jwt-user', employeeId: 'E778' }, serverName: '研发服务器' });
+      }
+      if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
+      if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
+      return ok({});
+    }));
+    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    expect(w.text()).toContain(t('master_mode.connected_server'));
+    expect(w.text()).toContain('研发服务器');
+    const hostInput = w.find('.addrinput');
+    const portInput = w.find('.portinput');
+    expect((hostInput.element as HTMLInputElement).value).toBe('192.168.54.142');
+    expect((portInput.element as HTMLInputElement).value).toBe('22222');
+    expect(w.find('.online-breath.on').exists()).toBe(true);
+    await hostInput.setValue('10.0.0.9');
+    await portInput.setValue('33333');
+    const saveBtn = w.findAll('button').find((b) => b.text().trim() === t('master_mode.hub_address_save'));
+    expect(saveBtn).toBeTruthy();
+    await saveBtn!.trigger('click');
+    await flushPromises();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ groupId: 'g1', host: '10.0.0.9', port: 33333 });
+    expect(w.text()).toContain(t('master_mode.hub_address_saved'));
+    w.unmount();
+  });
+
+  it('点击添加 Client 后粘贴邀请链接接入，展示从服务器获取的用户与服务器信息', async () => {
+    const joinedGroup = {
+      id: 'g1', name: 'srv', serverName: '研发服务器', hubId: 'hub-1', createdAt: 1,
+      members: [
+        { machineId: 'hub-1', username: 'owner', employeeId: '', host: '192.168.54.142', port: 22222, publicKey: 'k2' },
+        { machineId: 'client-1', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      ],
+    };
+    const snapshot = {
+      identity: { machineId: 'client-1', username: 'local', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      group: null,
+      groups: [joinedGroup],
+      heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
+    };
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      calls.push(`${init?.method || 'GET'} ${u}`);
+      if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
+      if (u.startsWith('/api/collab/join') && init?.method === 'POST') {
+        return ok({ code: 'joined', group: joinedGroup, user: { username: 'jwt-user', employeeId: 'E778' }, serverName: '研发服务器' });
+      }
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
+      if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
+      return ok({});
+    }));
+    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('button[data-action="add-client"]').trigger('click');
+    await flushPromises();
+    await w.find('.joininput').setValue('http://192.168.54.142:22222/?access=tok');
+    const joinBtn = w.findAll('button').find((b) => b.text().trim() === t('collab.join_link.join'));
+    expect(joinBtn).toBeTruthy();
+    await joinBtn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(calls).toContain('POST /api/collab/join');
+    expect(w.text()).toContain(t('collab.join_link.success'));
+    expect(w.text()).toContain('jwt-user');
+    expect(w.text()).toContain('E778');
+    expect(w.text()).toContain('研发服务器');
+    expect(w.text()).toContain('192.168.54.142:22222');
+    w.unmount();
+  });
+});

@@ -418,6 +418,7 @@ export function createConsumer({
     } catch (e) {
       result = { exitCode: null, error: String(e?.message || e), durationMs: now() - startedAt, reason: 'failed' };
     } finally {
+      if (cwd) result.cwd = cwd;
       if (ngaSessionId) result.ngaSessionId = ngaSessionId;
       running.delete(job.jobId);
       callbacks.delete(job.jobId);

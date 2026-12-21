@@ -203,12 +203,14 @@ test('GET /api/usage/daily������ÿ�����棨��ѡ���
   assert.deepEqual(none.body.daily, {});
 });
 
-test('GET /api/usage/peers?fresh=1：成功返回群主汇总', async (t) => {
-  const A = await start({ pullFromHub: async () => ({ code: 'ok', updatedAt: 123, members: { m2: { machineId: 'm2', messages: 9 } } }) });
+test('GET /api/usage/peers?fresh=1：成功返回群主汇总（含在线状态与服务器信息）', async (t) => {
+  const A = await start({ pullFromHub: async () => ({ code: 'ok', updatedAt: 123, members: { m2: { machineId: 'm2', messages: 9 } }, online: { m2: true }, server: { id: 'm2', name: 'srv', host: '1.1.1.1', port: 22222 } }) });
   t.after(() => A.server.close());
   const r = await call(A.port, 'GET', '/api/usage/peers?fresh=1');
   assert.equal(r.status, 200);
   assert.equal(r.body.peers.m2.messages, 9);
+  assert.equal(r.body.online.m2, true);
+  assert.equal(r.body.server.name, 'srv');
   assert.equal(r.body.stale, undefined);
 });
 

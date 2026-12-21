@@ -95,6 +95,70 @@ describe('TokenStatsView 会话汇总', () => {
   });
 });
 
+describe('TokenStatsView 多服务器', () => {
+  it('加入多台服务器时顶部按服务器区分，下面展示选中服务器的 token 统计', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
+      if (u.startsWith('/api/usage/peers')) {
+        calls.push(u);
+        if (u.includes('masterId=srvA')) return ok({
+          peers: { a1: { agent: '*', days: 1, machineId: 'a1', username: 'aliceA', input: 111, output: 1, receivedAt: NOW } },
+          online: { a1: true },
+          server: { id: 'srvA', name: '服务器A', host: '1.1.1.1', port: 22222 },
+        });
+        if (u.includes('masterId=srvB')) return ok({
+          peers: { b1: { agent: '*', days: 1, machineId: 'b1', username: 'bobB', input: 222, output: 2, receivedAt: NOW } },
+          online: { b1: true },
+          server: { id: 'srvB', name: '服务器B', host: '2.2.2.2', port: 22222 },
+        });
+        return ok({ peers: {} });
+      }
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const me = { machineId: 'me', username: 'me', host: '10.0.0.1', port: 22222, publicKey: 'k' };
+    const groupA = {
+      id: 'srvA', name: 'srvA', serverName: '服务器A', hubId: 'srvA', createdAt: 1,
+      members: [{ machineId: 'srvA', username: 'ownerA', host: '1.1.1.1', port: 22222, publicKey: 'ka' }, me],
+    };
+    const groupB = {
+      id: 'srvB', name: 'srvB', serverName: '服务器B', hubId: 'srvB', createdAt: 2,
+      members: [{ machineId: 'srvB', username: 'ownerB', host: '2.2.2.2', port: 22222, publicKey: 'kb' }, me],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'me' }, groups: [groupA, groupB] as never };
+    const collab = { state: ref(snap), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    const tabs = w.findAll('.srv-tab');
+    expect(tabs.length).toBe(2);
+    expect(tabs[0].text()).toContain('服务器A');
+    expect(tabs[1].text()).toContain('服务器B');
+    expect(w.find('.srvbar').text()).toContain('服务器A');
+    expect(w.find('.srvbar').text()).toContain('1.1.1.1:22222');
+    expect(w.text()).toContain('aliceA');
+    expect(w.text()).not.toContain('bobB');
+    expect(calls.some((u) => u.includes('masterId=srvA'))).toBe(true);
+
+    await tabs[1].trigger('click');
+    await flushPromises();
+    expect(w.find('.srvbar').text()).toContain('服务器B');
+    expect(w.find('.srvbar').text()).toContain('2.2.2.2:22222');
+    expect(w.text()).toContain('bobB');
+    expect(w.text()).not.toContain('aliceA');
+    expect(calls.some((u) => u.includes('masterId=srvB'))).toBe(true);
+    w.unmount();
+  });
+});
+
 describe('TokenStatsView 消息统计（按天合并）', () => {
   it('合并 OpenCode 每日用量与黑洞输入，并按来源页签筛选', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -127,7 +191,14 @@ describe('TokenStatsView 消息统计（按天合并）', () => {
     expect(dayRow).toBeTruthy();
     // 列：日期 | OpenCode消息(5+1=6) | 聊天(2+1=3) | 黑洞消息(3+4=7) | 黑洞字符(12+20=32)
     expect(dayRow!.findAll('td').map((c) => c.text())).toEqual([dayStr(0), '6', '3', '7', '32']);
-    // 超出「最近一个月」范围的行不展示
+    // 默认「全部」范围：更早的行也展示
+    expect(rowFor(dayStr(-400))).toBeTruthy();
+    // 切到「最近一个月」后，超出范围的行不展示
+    const m1Btn = w.findAll('button').find((b) => b.text().trim() === t('master.range_1m'));
+    expect(m1Btn).toBeTruthy();
+    await m1Btn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
     expect(rowFor(dayStr(-400))).toBeUndefined();
 
     // 切到「黑洞」页签：只剩 日期 + 黑洞消息 + 黑洞字符 三列

@@ -181,6 +181,52 @@ describe('JobsView', () => {
     expect(w.find('.job-drawer').exists()).toBe(false);
   }, 15000);
 
+  it('selectOnly 按作业 ID 筛选并选中，不弹出右侧详情', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url));
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_wf', status: 3, partitionId: 0, createTime: 50, lastUpdateTime: 50,
+          methodName: 'ai',
+          paramStr: JSON.stringify({ task: { name: '工作流任务 · 流程', type: 'ai', ai: { workflowPublishTaskId: 'pub1' } } }),
+        }], summary: { queued: 0, running: 1, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { props: { initialTaskId: 't_wf', initialJobId: 'j_wf', selectOnly: true }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(calls.some((u) => u.startsWith('/api/scheduler/jobs?') && u.includes('jobId=j_wf'))).toBe(true);
+    expect(w.find('.el-table__row').exists()).toBe(true);
+    expect(w.find('.job-drawer').exists()).toBe(false);
+  }, 15000);
+
+  it('发布工作流的作业点击标题或整行也恢复会话，不展示右侧详情', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_wf2', status: 1, partitionId: 0, createTime: 60, lastUpdateTime: 60,
+          methodName: 'ai',
+          result: JSON.stringify({ ngaSessionId: 'ses_wf2' }),
+          paramStr: JSON.stringify({ task: { name: '工作流任务 · 流程', type: 'ai', ai: { workflowPublishTaskId: 'pub1' } } }),
+        }], summary: { queued: 0, running: 0, pending: 0, success: 1, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/jobs/j_wf2/resume') return ok({ ok: true, sessionId: 's_wf2' });
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const link = w.find('.task-title-link');
+    expect(link.exists()).toBe(true);
+    await link.trigger('click');
+    await flushPromises();
+    expect(onOpenSession).toHaveBeenCalledWith('s_wf2', undefined);
+    expect(w.find('.job-drawer').exists()).toBe(false);
+  }, 15000);
+
   it('文档仓初始化作业记录会话后可点击标题跳转到 agent 会话', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {

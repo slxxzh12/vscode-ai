@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { t } from '../i18n';
+import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
 interface WorkTarget {
   machineId: string; label?: string; username?: string; employeeId?: string;
   status: string; error?: string | null; startedAt?: number | null; finishedAt?: number | null; online?: boolean;
+  local?: boolean;
+}
+interface ScheduledJob {
+  schedulerTaskId: string; jobId?: string; workflowId?: string; status?: string;
 }
 interface WorkTask {
   id: string; name: string; createdAt: number;
   workflows?: { id: string; label?: string }[];
   targets?: WorkTarget[];
+  schedulerJobs?: ScheduledJob[];
 }
 interface WorkRow {
   key: string; workflow: string; machineId: string; machine: string; user: string;
-  status: string; updatedAt: number; error: string;
+  status: string; updatedAt: number; error: string; local: boolean;
+  schedulerJobs?: ScheduledJob[];
 }
 
 const tasks = ref<WorkTask[]>([]);
@@ -53,11 +60,27 @@ const rows = computed<WorkRow[]>(() => {
         status: tg.status || 'pending',
         updatedAt: Number(tg.finishedAt || tg.startedAt || 0),
         error: tg.error || '',
+        local: tg.local === true,
+        schedulerJobs: task.schedulerJobs || [],
       });
     }
   }
   return out;
 });
+function pickJob(row: WorkRow): ScheduledJob | null {
+  const list = Array.isArray(row.schedulerJobs) ? row.schedulerJobs.filter((j) => j && j.schedulerTaskId) : [];
+  if (!list.length) return null;
+  return list.find((j) => j.status === 'running') || list.find((j) => j.status === 'failed') || list[0];
+}
+function openRow(row: WorkRow) {
+  if (!row.local) return;
+  const job = pickJob(row);
+  if (!job) return;
+  requestSchedulerOpen({ taskId: job.schedulerTaskId, jobId: job.jobId || '', selectOnly: true });
+}
+function rowClass({ row }: { row: WorkRow }): string {
+  return row.local && pickJob(row) ? 'clickable-row' : '';
+}
 
 let timer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -72,7 +95,7 @@ defineExpose({ load });
   <section class="box wsl">
     <h4>{{ $t('work_status.title') }}</h4>
     <div class="hint">{{ $t('work_status.hint') }}</div>
-    <el-table :data="rows" size="small" class="wtable" :empty-text="t('work_status.empty')" max-height="320">
+    <el-table :data="rows" size="small" class="wtable" :empty-text="t('work_status.empty')" max-height="320" :row-class-name="rowClass" @row-click="openRow">
       <el-table-column :label="$t('wfpub.col_workflow')" min-width="160">
         <template #default="{ row }">
           <span class="wcell" :title="row.workflow">{{ row.workflow || '-' }}</span>
@@ -111,6 +134,7 @@ defineExpose({ load });
 .wsl h4 { margin: 0; font-size: 13px; color: var(--tx1); }
 .hint { color: var(--tx4); font-size: 12px; }
 .wtable { width: 100%; }
+.wtable :deep(tr.clickable-row) { cursor: pointer; }
 .wtable :deep(.cell) { white-space: nowrap; word-break: normal; }
 .wcell { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .werr { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

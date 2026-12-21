@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
 import ElementPlus from 'element-plus';
@@ -15,6 +15,10 @@ function mount(peers: Record<string, CollabUsage>, group: unknown = null) {
   const collab = { state: ref({ ...EMPTY_SNAPSHOT, group: group as never }) } as unknown as CollabApi;
   return mountC(MemberUsageTable, { props: { collab, peers, group: group as never }, global: { plugins: [ElementPlus], stubs: { teleport: true } } });
 }
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
+});
 
 describe('MemberUsageTable', () => {
   it('渲染机器行与用量列', async () => {
@@ -109,8 +113,9 @@ describe('MemberUsageTable', () => {
     await flushPromises();
     await w.find('.mtool button').trigger('click');
     await flushPromises();
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    const body = JSON.parse(String(init.body));
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+    const exportCall = calls.find((c) => c[1] && c[1].method === 'POST');
+    const body = JSON.parse(String(exportCall![1].body));
     expect(String(body.zipName)).toContain('group-members');
     const csv = body.files[0].content as string;
     expect(csv).toContain('alice');
@@ -174,6 +179,115 @@ describe('MemberUsageTable', () => {
     expect(bar.text()).toContain('192.168.54.142:22222');
     expect(bar.text()).toContain(t('usage.online'));
     expect(w.find('.el-table__row .mname').text()).toBe('研发服务器');
+  });
+
+  it('本机即服务器时服务器端恒为在线（不依赖用量上报时间）', async () => {
+    const group = {
+      id: 'g', name: 'me@127.0.0.1:22222', serverName: '研发服务器', hubId: 'me', createdAt: 1,
+      members: [{ machineId: 'me', username: 'owner', host: '127.0.0.1', port: 22222 }],
+    };
+    const w = mountWithIdentity({}, group, 'me');
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.exists()).toBe(true);
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(bar.find('.dot').classes()).toContain('on');
+  });
+
+  it('在线状态以 Server 快照为准（即使上次用量上报时间很旧）', async () => {
+    const group = {
+      id: 'g', name: 'owner@192.168.54.142:22222', serverName: '研发服务器', hubId: 'h', createdAt: 1,
+      members: [{ machineId: 'h', username: 'owner', host: '192.168.54.142', port: 22222 }],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, group: group as never, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'client-1' } };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const w = mountC(MemberUsageTable, {
+      props: {
+        collab,
+        peers: { h: { agent: '*', days: 1, machineId: 'h', username: 'owner', host: '192.168.54.142', port: 22222, messages: 1, receivedAt: 1000 } },
+        online: { h: true },
+        serverInfo: { id: 'h', name: '研发服务器', host: '192.168.54.142', port: 22222 },
+      },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(bar.find('.dot').classes()).toContain('on');
+    expect(w.find('.el-table__row .dot').classes()).toContain('on');
+    w.unmount();
+  });
+
+  it('Server 本机优先展示自己拥有的当前群，不被 snapshot 里的旧群带偏', async () => {
+    const stale = {
+      id: 'old', name: 'owner@192.168.2.19:22222', serverName: '旧服务器', hubId: 'old-hub', createdAt: 1,
+      members: [{ machineId: 'old-hub', username: 'owner', host: '192.168.2.19', port: 22222 }],
+    };
+    const owned = {
+      id: 'me-node', name: 'owner@192.168.2.11:22222', serverName: '研发服务器', hubId: 'me-node', createdAt: 2,
+      members: [{ machineId: 'me-node', username: 'owner', host: '192.168.2.11', port: 22222 }],
+    };
+    const snap = {
+      ...EMPTY_SNAPSHOT, group: stale as never, groups: [stale, owned] as never,
+      identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'me-node' },
+    };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const w = mountC(MemberUsageTable, { props: { collab, peers: {} }, global: { plugins: [ElementPlus], stubs: { teleport: true } } });
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.text()).toContain('192.168.2.11:22222');
+    expect(bar.text()).not.toContain('192.168.2.19:22222');
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(bar.find('.dot').classes()).toContain('on');
+    w.unmount();
+  });
+
+  it('client 有旧群时仍以已加入的 Server 群展示服务器与自己的在线呼吸灯', async () => {
+    const oldOwned = { id: 'old', name: 'old@127.0.0.1:22222', hubId: 'client-1', createdAt: 1, members: [{ machineId: 'client-1' }] };
+    const joined = {
+      id: 'g-joined', name: 'srv', serverName: '研发服务器', hubId: 'hub', createdAt: 2,
+      members: [
+        { machineId: 'hub', username: 'owner', host: '192.168.54.142', port: 22222 },
+        { machineId: 'client-1', username: 'client', host: '10.0.0.2', port: 22222 },
+      ],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, group: oldOwned as never, groups: [oldOwned, joined] as never, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'client-1' } };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const peers = {
+      hub: { agent: '*', days: 1, machineId: 'hub', username: 'owner', host: '192.168.54.142', port: 22222, receivedAt: Date.now() },
+      'client-1': { agent: '*', days: 1, machineId: 'client-1', username: 'client', host: '10.0.0.2', port: 22222, receivedAt: Date.now() },
+    };
+    const w = mountC(MemberUsageTable, { props: { collab, peers, online: { hub: true, 'client-1': true } }, global: { plugins: [ElementPlus], stubs: { teleport: true } } });
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.text()).toContain('研发服务器');
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(bar.find('.dot').classes()).toContain('on');
+    const rows = w.findAll('.el-table__row');
+    expect(rows.length).toBe(2);
+    for (const row of rows) expect(row.find('.dot').classes()).toContain('on');
+    w.unmount();
+  });
+
+  it('已连接 Server 的机器列表以服务器返回为准，不展示本地群配置里多出的机器', async () => {
+    const now = Date.now();
+    const group = {
+      id: 'g', name: 'srv', serverName: '研发服务器', hubId: 'hub', createdAt: 1,
+      members: [
+        { machineId: 'hub', username: 'owner', host: '192.168.54.142', port: 22222 },
+        { machineId: 'local-only', username: 'ghost-local', host: '10.0.0.9', port: 22222 },
+      ],
+    };
+    const peers = {
+      hub: { agent: '*', days: 1, machineId: 'hub', username: 'owner', host: '192.168.54.142', port: 22222, input: 100, output: 50, receivedAt: now },
+      c2: { agent: '*', days: 1, machineId: 'c2', username: 'server-client', host: '10.0.0.3', port: 22222, input: 7, output: 3, receivedAt: now },
+    };
+    const w = mountWithIdentity(peers, group, 'client-1');
+    await flushPromises();
+    expect(w.text()).toContain('server-client');
+    expect(w.text()).not.toContain('ghost-local');
+    expect(w.findAll('.el-table__row').length).toBe(2);
+    w.unmount();
   });
 
   it('展示成员的用户名与工号（含 JWT 写入的身份）', async () => {

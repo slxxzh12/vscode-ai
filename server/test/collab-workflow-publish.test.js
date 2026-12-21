@@ -37,6 +37,16 @@ test('extractWorkflowZip：无可识别工作流返回 no-workflow', () => {
   assert.throws(() => extractWorkflowZip(zip, { destDir: tmpDir('df-wfzip-bad-') }), (e) => e.code === 'no-workflow');
 });
 
+test('extractWorkflowZip：扁平 zip（根目录直接放 .md）按 zip 名包成工作流目录', () => {
+  const dir = tmpDir('df-wfzip-flat-');
+  const zip = wfZip([{ name: '1.md', data: 'time prompt' }]);
+  const r = extractWorkflowZip(zip, { destDir: dir, workflowName: 'time.zip' });
+  assert.equal(r.workflows.length, 1);
+  assert.equal(r.workflows[0].id, 'time');
+  assert.equal(r.workflows[0].label, 'time');
+  assert.equal(fs.readFileSync(path.join(dir, 'time', '1.md'), 'utf8'), 'time prompt');
+});
+
 test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并打标签 → 上报状态回 Master', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
@@ -79,6 +89,9 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(runsA.length, 1);
     assert.deepEqual(runsA[0].workflowIds, ['100_发布流程']);
     assert.equal(A.store.getWorkflowRun(taskId).status, 'running');
+    assert.equal(pub.task.schedulerJobs.length, 1);
+    assert.equal(pub.task.schedulerJobs[0].schedulerTaskId, 'a-job-100_发布流程');
+    assert.equal(A.listWorkflowTasks()[0].schedulerJobs.length, 1);
     const selfTarget = A.store.findWorkflowTask(taskId).targets.find((t) => t.machineId === A.pub.machineId);
     assert.equal(selfTarget.status, 'running');
     const bTarget0 = A.store.findWorkflowTask(taskId).targets.find((t) => t.machineId === B.pub.machineId);
@@ -113,13 +126,48 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(pollAgain.results.length, 0);
     assert.equal(runsB.length, 1);
 
-    // 执行完成反馈回 Master
-    await A.handleWorkflowJobDone({ publishTaskId: taskId, schedulerTaskId: 'a-job-100_发布流程', status: 'done' });
-    await B.handleWorkflowJobDone({ publishTaskId: taskId, schedulerTaskId: 'b-job-100_发布流程', status: 'done' });
+    // 执行完成反馈回 Master：子任务状态与结果都要记录到 Master 侧
+    await A.handleWorkflowJobDone({ publishTaskId: taskId, schedulerTaskId: 'a-job-100_发布流程', status: 'done', result: 'local result' });
+    await B.handleWorkflowJobDone({ publishTaskId: taskId, schedulerTaskId: 'b-job-100_发布流程', status: 'done', result: 'remote result' });
     const task = A.store.findWorkflowTask(taskId);
     assert.equal(task.targets.find((t) => t.machineId === A.pub.machineId).status, 'done');
     assert.equal(task.targets.find((t) => t.machineId === B.pub.machineId).status, 'done');
     assert.equal(task.targets.find((t) => t.machineId === B.pub.machineId).finishedAt > 0, true);
+    const aJobs = task.targets.find((t) => t.machineId === A.pub.machineId).jobs;
+    assert.equal(aJobs.length, 1);
+    assert.equal(aJobs[0].schedulerTaskId, 'a-job-100_发布流程');
+    assert.equal(aJobs[0].status, 'done');
+    assert.equal(aJobs[0].result, 'local result');
+    const bJobs = task.targets.find((t) => t.machineId === B.pub.machineId).jobs;
+    assert.equal(bJobs.length, 1);
+    assert.equal(bJobs[0].schedulerTaskId, 'b-job-100_发布流程');
+    assert.equal(bJobs[0].status, 'done');
+    assert.equal(bJobs[0].result, 'remote result');
+    const pubTask = A.listWorkflowTasks()[0];
+    assert.equal(pubTask.targets.find((t) => t.machineId === A.pub.machineId).local, true);
+    assert.equal(pubTask.targets.find((t) => t.machineId === B.pub.machineId).local, false);
+    assert.equal(pubTask.targets.find((t) => t.machineId === B.pub.machineId).jobs[0].result, 'remote result');
+  } finally { await h.stop(); }
+});
+
+test('deleteWorkflowTask：删除发布任务并清理运行记录、触发清理钩子', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A] = h.nodes;
+    A.workflowsTimerDir = path.join(tmpDir('df-wfp-del-'), 'workflows_timer');
+    A.ensureGroup();
+    A.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'del-job-' + id })) }));
+    const cleaned = [];
+    A.setWorkflowCleaner((id) => cleaned.push(id));
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_待删/100_x.md', data: 'x' }]), fileName: 'del.zip', content: 'del content' });
+    assert.equal(pub.code, 'ok');
+    assert.ok(A.store.getWorkflowRun(pub.task.id));
+    const r = A.deleteWorkflowTask(pub.task.id);
+    assert.equal(r.code, 'ok');
+    assert.equal(A.store.findWorkflowTask(pub.task.id), null);
+    assert.equal(A.store.getWorkflowRun(pub.task.id), null);
+    assert.deepEqual(cleaned, [pub.task.id]);
+    assert.equal(A.deleteWorkflowTask(pub.task.id).code, 'not-found');
   } finally { await h.stop(); }
 });
 

@@ -24,13 +24,21 @@ function resetFiltersForSelect() {
   jobs.state.from = null;
   jobs.state.to = null;
   jobs.state.partition = null;
+  jobs.state.taskId = '';
+  jobs.state.jobId = '';
   jobs.state.page = 1;
+}
+function rowClass({ row }: { row: Job }) {
+  return String(row.jobId) === String(selectedJobId.value) ? 'job-selected' : '';
+}
+function findJob(jobId: string): Job | undefined {
+  return jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
 }
 async function selectJobById(jobId: string) {
   const id = String(jobId || '').trim();
   if (!id) return;
   selectedJobId.value = id;
-  const hit = jobs.state.jobs.find((j) => String(j.jobId) === id);
+  const hit = findJob(id);
   await nextTick();
   if (!hit) return;
   jobsTableRef.value?.setCurrentRow?.(hit);
@@ -38,14 +46,14 @@ async function selectJobById(jobId: string) {
   const rowEl = jobsTableRef.value?.$el?.querySelector?.('.job-selected, .current-row');
   rowEl?.scrollIntoView?.({ block: 'center' });
 }
-function rowClass({ row }: { row: Job }) {
-  return String(row.jobId) === String(selectedJobId.value) ? 'job-selected' : '';
+function applySelectFilters(tid?: string, jid?: string) {
+  resetFiltersForSelect();
+  if (jid) jobs.state.jobId = String(jid).trim();
+  else if (tid) jobs.state.taskId = String(tid).trim();
 }
 onMounted(async () => {
-  if (props.selectOnly) {
-    resetFiltersForSelect();
-    jobs.state.taskId = props.initialTaskId || '';
-  } else if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
+  if (props.selectOnly) applySelectFilters(props.initialTaskId, props.initialJobId);
+  else if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
   await jobs.refresh();
   void jobs.loadPeriodStats();
   void loadWorkers();
@@ -54,16 +62,20 @@ onMounted(async () => {
     if (props.selectOnly) await selectJobById(props.initialJobId);
     else openJobById(props.initialJobId);
   }
-  timer = setInterval(() => { void jobs.refresh(); void jobs.loadPeriodStats(); void loadWorkers(); }, 2000);
+  timer = setInterval(async () => {
+    await jobs.refresh();
+    syncDetail();
+    void jobs.loadPeriodStats();
+    void loadWorkers();
+  }, 2000);
 });
 function openJobById(jobId: string) {
-  const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(jobId));
+  const hit = findJob(jobId);
   if (hit) openRow(hit);
 }
 watch([() => props.initialTaskId, () => props.initialJobId, () => props.selectOnly], async ([tid, jid, sel]) => {
   if (sel) {
-    resetFiltersForSelect();
-    jobs.state.taskId = tid || '';
+    applySelectFilters(tid, jid);
     await jobs.refresh();
     if (jid) await selectJobById(jid);
     return;
@@ -101,6 +113,11 @@ async function reclassify() {
 function openDetail(row: Job) {
   detail.value = row;
   priorityInput.value = Number(row.weight) || 0;
+}
+function syncDetail() {
+  if (!detail.value) return;
+  const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(detail.value!.jobId));
+  if (hit) detail.value = hit;
 }
 function isAiJob(job: Job): boolean {
   const task = paramOf(job).task || {};
@@ -366,6 +383,15 @@ onMounted(() => { void loadPipelineAutoDev(); });
           :end-placeholder="$t('jobs.filter.date_end')"
           :range-separator="'→'"
           @change="applyFilters()"
+        />
+        <el-input
+          v-model="jobs.state.jobId"
+          size="small"
+          clearable
+          class="f-input f-input-id"
+          :placeholder="$t('jobs.filter.job_id')"
+          @keyup.enter="applyFilters()"
+          @clear="applyFilters()"
         />
         <el-input
           v-model="jobs.state.taskId"
@@ -635,6 +661,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .f-select { width: 120px; }
 .f-date { width: 260px !important; }
 .f-input { width: 190px; }
+.f-input-id { width: 160px; }
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 0 0 12px; }
 .sum-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--bd, var(--border-color, #333)); border-left: 3px solid var(--ac2, #3b82f6); border-radius: 10px; background: var(--bg2, transparent); transition: border-color .15s, box-shadow .15s; }
 .sum-card:hover { box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }

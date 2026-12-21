@@ -51,6 +51,7 @@ import { createSyncStore } from './sync-store.js';
 import { mergeWorkflowList } from './collaboration/workflow-merge.js';
 import { createCollabDb } from './collab-db.js';
 import { createUsageReporter } from './usage-report.js';
+import { createMemberHeartbeat } from './collaboration/member-heartbeat.js';
 import { createUsageMount } from './usage-mount.js';
 import { createUsageVision, callChat } from './usage-vision.js';
 import { recognizeViaMaster } from './usage-recognize.js';
@@ -929,9 +930,8 @@ function buildWorkspace({ paths, port }) {
     logger: log,
   });
 
-  // 机器级密钥文件：同机各端口共用同一 machineId/公私钥（NODE 多实例模式保持各自隔离）
-  const identityKeyFile = NODE ? null : path.join(dataHome(), 'identity.json');
-  const identity = loadIdentity({ file: paths.identityFile, keyFile: identityKeyFile, employeeId: detectEmployeeId(), host: HOST, port });
+  // 每个应用实例独立身份：machineId 取启动时 IP+端口，公私钥各自落盘（不再整机共享）
+  const identity = loadIdentity({ file: paths.identityFile, employeeId: detectEmployeeId(), host: HOST, port });
   const eventBus = createEventBus();
   const collabDb = createCollabDb({ file: usageDbFile, logger: log });
   const engine = new CollabEngine({
@@ -998,7 +998,7 @@ function buildWorkspace({ paths, port }) {
     pullFromHub: async (masterId) => {
       const owned = engine.store.ownedGroup(engine.pub.machineId);
       if (owned && (!masterId || owned.hubId === masterId)) {
-        return { code: 'ok', updatedAt: Date.now(), members: usagePeers.list() };
+        return { code: 'ok', ...engine.serverSnapshot() };
       }
       return engine.pullUsageFrom(masterId);
     },
@@ -1035,6 +1035,12 @@ function buildWorkspace({ paths, port }) {
     log.info(`usage report target set: ${cfg.masterUrl}`);
     void engine.pollDistTasks?.().catch((e) => log.warn?.('poll after join failed', (e && e.message) || e));
   };
+  // 兼容旧数据：没在 collab.json 存 token 时，用用量上报配置里的 token 重连
+  engine.fallbackJoinToken = () => {
+    try { return String(usageReporter.config().token || ''); } catch { return ''; }
+  };
+  // 成员接入 Server 后定期（随机 5-10 分钟）发送心跳
+  const memberHeartbeat = createMemberHeartbeat({ engine, logger: log });
   eventBus.on('friend-request', (payload) => broadcastCollab(CollabS2C.COLLAB_FRIEND_REQ, payload));
   eventBus.on('group-invite', (payload) => broadcastCollab(CollabS2C.COLLAB_GROUP_INVITE, payload));
   eventBus.on('inbox', (payload) => broadcastCollab(CollabS2C.COLLAB_INBOX, payload));
@@ -1078,19 +1084,22 @@ function buildWorkspace({ paths, port }) {
             const ok = Number(payload.status) === 1;
             void (async () => {
               let err = null;
-              if (!ok) {
-                try {
-                  const job = payload.jobId ? await scheduler.queue.getJob(payload.jobId) : null;
-                  let r = {};
-                  try { r = JSON.parse((job && job.result) || '{}'); } catch { r = {}; }
-                  err = r.error || r.reason || 'workflow-failed';
-                } catch { err = 'workflow-failed'; }
-              }
+              let result = null;
+              try {
+                const job = payload.jobId ? await scheduler.queue.getJob(payload.jobId) : null;
+                let r = {};
+                try { r = JSON.parse((job && job.result) || '{}'); } catch { r = {}; }
+                if (!ok) err = r.error || r.reason || 'workflow-failed';
+                else if (job && job.result) result = String(job.result).slice(0, 50000);
+                else if (r && Object.keys(r).length) result = JSON.stringify(r).slice(0, 50000);
+              } catch { if (!ok) err = 'workflow-failed'; }
               engine.handleWorkflowJobDone({
                 publishTaskId: String(publishTaskId),
                 schedulerTaskId: String(payload.taskId),
+                jobId: String(payload.jobId || ''),
                 status: ok ? 'done' : 'failed',
                 error: err,
+                result,
               }).catch((e) => log.warn?.('workflow job report failed', (e && e.message) || e));
             })();
           }
@@ -1113,9 +1122,10 @@ function buildWorkspace({ paths, port }) {
       const wfPath = path.join(workflowDir, workflowId);
       if (!fs.existsSync(wfPath)) return { ok: false, error: 'workflow-dir-missing', jobs };
       const label = String(workflowId).replace(/^\d+_/, '');
+      // 用 runCwd 指定执行目录，不占用任务 cwd（cwd 会作为 manifest 目录，重复会被判 dir-taken）
       const input = {
         name: `${t('sched.type.workflow')} · ${label}`,
-        type: 'ai', once: true, enabled: false, cwd, onlyLocal: true,
+        type: 'ai', once: true, enabled: false, runCwd: cwd, onlyLocal: true,
         ai: { source: 'prompt', prompt: '', workflowDir: wfPath, workflowPublishTaskId: taskId, workflowPublishWorkflowId: workflowId },
         schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
       };
@@ -1129,6 +1139,14 @@ function buildWorkspace({ paths, port }) {
       jobs.push({ workflowId, schedulerTaskId: created.task.id, jobId: run && run.job ? run.job.jobId : '' });
     }
     return { ok: true, jobs };
+  });
+  // 删除发布任务时，一并清理它派生的内部调度任务与作业，避免残留
+  engine.setWorkflowCleaner((publishTaskId) => {
+    const tasks = scheduler.store.listTasks().filter((tk) => tk && tk.ai && tk.ai.workflowPublishTaskId === publishTaskId);
+    for (const tk of tasks) {
+      try { scheduler.store.deleteTask(tk.id); } catch { /* ignore */ }
+      try { Promise.resolve(scheduler.queue.purgeTaskJobs?.(tk.id)).catch(() => {}); } catch { /* ignore */ }
+    }
   });
   // 定时任务来源：workflows_timer 里的【Every/Daily/Weekly/Monthly】工作流 → 调度任务定义。
   // 启动先同步一次，之后定期重扫：新增/更新/删除（工作流被删则对应定时任务也消失）。
@@ -1160,33 +1178,42 @@ function buildWorkspace({ paths, port }) {
     const agentSessionId = String(result.sessionId || result.agentSessionId || result.ngaSessionId || snap.sessionId || (regHit && regHit.agentSessionId) || '');
     if (!agentSessionId) return { ok: false, error: 'no-session' };
     const existing = (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId);
-    if (existing && existing.id) {
+    if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId && (!existing.cwd || fs.existsSync(existing.cwd))) {
       const r = await restoreSessionById(existing.id, { name: existing.name });
       if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
     }
     const projectRoot = snap.task?.projectId ? (projects.listProjects().find((p) => p.id === snap.task.projectId)?.root || '') : '';
-    const agentId = String(result.agentId || (regHit && regHit.agentId) || snap.task?.codegen?.agent || '').trim();
-    const agentObj = agentId ? (agentList().find((a) => a.id === agentId) || null) : null;
-    const cwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.cwd || projectRoot || '');
+    const agents = agentList();
+    const explicitAgentId = String(result.agentId || (regHit && regHit.agentId) || snap.task?.codegen?.agent || '').trim();
+    const agentObj = (explicitAgentId ? agents.find((a) => a.id === explicitAgentId) : null)
+      || (regHit && regHit.agentCmd ? agents.find((a) => a.cmd === regHit.agentCmd) : null)
+      || defaultAgent();
+    const explicitCwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.runCwd || snap.task?.cwd || projectRoot || '').trim();
+    let cwd = explicitCwd;
+    let info = null;
+    if ((!cwd || !fs.existsSync(cwd) || !agentObj || !agentObj.id) && agentObj) {
+      try { info = (await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId })) || null; } catch { info = null; }
+      if (info && info.cwd && (!cwd || !fs.existsSync(cwd))) cwd = String(info.cwd);
+    }
     if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
-    let sessionEnv = regHit && regHit.env ? regHit.env : null;
+    let sessionEnv = (regHit && regHit.env) || (info && info.env) || null;
     if (!sessionEnv && agentObj) {
-      try {
-        const info = await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId });
-        if (info && info.env) sessionEnv = info.env;
-      } catch { /* best-effort */ }
+      if (!info) {
+        try { info = (await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId })) || null; } catch { info = null; }
+      }
+      if (info && info.env) sessionEnv = info.env;
     }
     if (!sessionEnv && agentObj && isOpencodeAgent(agentObj)) {
       sessionEnv = { XDG_DATA_HOME: path.join(paths.dir, 'opencode-data') };
     }
-    // û�ж�Ӧ�˱���¼ʱ�ȸ�һ�� draft������ͳһ restoreSessionById���ؽ������ӡ���־��״̬������ͬһ�ף���
+    // 没有对应账本记录时先落一条 draft，后续统一 restoreSessionById 走重建终端、注入日志、状态与正文同一套逻辑
     const id = `s_${crypto.randomBytes(4).toString('hex')}`;
     const draft = {
-      name: snap.task?.name || (regHit && regHit.name) || '',
-      projectId: snap.task?.projectId || null,
+      name: snap.task?.name || (info && info.name) || (regHit && regHit.name) || '',
+      projectId: snap.task?.projectId || (info && info.projectId) || null,
       cwd,
       kind: 'agent',
-      agentId: agentObj?.id || agentId || null,
+      agentId: agentObj?.id || explicitAgentId || null,
       agentCmd: agentObj?.cmd || String((regHit && regHit.agentCmd) || result.agentCmd || '') || 'opencode',
       ...(sessionEnv ? { env: sessionEnv } : {}),
       createdAt: Date.now(),
@@ -1391,7 +1418,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1444,6 +1471,7 @@ function initWorkspace(paths, port) {
   if (serverModeEnabled) ws.engine.ensureGroup();
   // 用量上报：每天 13:00-14:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
   if (ws.usageReporter) { ws.usageReporter.stop(); ws.usageReporter.start(); }
+  if (ws.memberHeartbeat) { ws.memberHeartbeat.stop(); ws.memberHeartbeat.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）
   upgradeChecker.check().catch(() => { /* ignore */ });
   const upgradeTimer = setInterval(() => { upgradeChecker.check().catch(() => { /* ignore */ }); }, 10 * 24 * 3600 * 1000);

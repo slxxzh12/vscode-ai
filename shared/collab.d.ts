@@ -25,4 +25,8 @@ export declare const CollabPeer: Readonly<{
   PKG_UPLOAD: 'pkg-upload';
   WORKFLOW_PULL: 'workflow-pull';
   WORKFLOW_REPORT: 'workflow-report';
+  MEMBER_HEARTBEAT: 'member-heartbeat';
 }>;
+export declare const COLLAB_HEARTBEAT_MIN_MS: number;
+export declare const COLLAB_HEARTBEAT_MAX_MS: number;
+export declare const COLLAB_HEARTBEAT_TIMEOUT_MS: number;

@@ -6,7 +6,7 @@ import JobsView from '../jobs/JobsView.vue';
 import JobsStatsView from '../jobs/JobsStatsView.vue';
 import NgaProcessTerminal from './NgaProcessTerminal.vue';
 import { formatNgaEvents } from './ngaProcess';
-import { pendingSchedulerPrompt, clearSchedulerPrompt, pendingSchedulerEdit, clearSchedulerEdit, pendingSchedulerOpen, clearSchedulerOpen } from './schedulerIntent';
+import { pendingSchedulerPrompt, clearSchedulerPrompt, pendingSchedulerEdit, clearSchedulerEdit, pendingSchedulerOpen, clearSchedulerOpen, clearSchedulerOpenUrl } from './schedulerIntent';
 import { scheduleSummary, formatTime, runStatusLabel, recentJobsOf, typeLabel } from './format';
 import { t } from '../i18n';
 import { pickErrorText } from '../pickFolder';
@@ -54,6 +54,9 @@ watch(pendingSchedulerOpen, (v) => {
   mainTab.value = 'jobs';
   clearSchedulerOpen();
 }, { immediate: true });
+watch(mainTab, (tab) => {
+  if (tab !== 'jobs') clearSchedulerOpenUrl();
+});
 const cleanupOpen = ref(false);
 const filteredTasks = computed(() => state.tasks);
 // 分组展示：周期性任务 / 一次性任务

@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { buildSessionTree, type SessionNode, type SessionExtra } from '../sessionTree';
 import TreeView from './TreeView.vue';
 import { projectTreeSource } from '../tree/projectTreeSource';
-import { moveDateToEnd, sessionDisplayLabel } from '../sessionName';
+import { moveDateToEnd, normalizeSessionLabel, sessionDisplayLabel } from '../sessionName';
 import PromptCollectAddon from '../prompts/PromptCollectAddon.vue';
 import { splitPathForEllipsis } from '../pathEllipsis';
 
@@ -372,7 +372,7 @@ function cwdTail(p: string): string { return splitPathForEllipsis(p).tail; }
                 <span class="mmeta">
                   <span v-if="row.item.tabName" class="mtab" :class="[msgSessionClass(row.item), { clickable: !!row.item.sessionId }]" :title="row.item.sessionId ? $t('hist.tree.open_title') : ''" @click.stop="openMsgSession(row.item)">
                     <span class="live-dot" :class="{ on: isLiveSession(row.item.sessionId) }" :title="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
-                    <span class="mtab-tx"><span v-for="(s, si) in segments(moveDateToEnd(row.item.tabName))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
+                    <span class="mtab-tx"><span v-for="(s, si) in segments(moveDateToEnd(normalizeSessionLabel(row.item.tabName)))" :key="'t' + si" :class="{ hlm: s.hit }">{{ s.text }}</span></span>
                   </span>
                   <span v-else-if="row.item.sessionId" class="live-dot" :class="{ on: isLiveSession(row.item.sessionId) }" :title="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" :aria-label="isLiveSession(row.item.sessionId) ? $t('hist.live.running') : $t('hist.live.idle')" />
                   <span v-if="row.item.ts" class="mdate">{{ fmtBelow(row.item.ts) }}</span>

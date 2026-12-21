@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import NginxTool from '../tools/nginx/NginxTool.vue';
 import StaticSitesView from '../tools/nginx/StaticSitesView.vue';
 import AiSiteView from '../tools/ai-site/AiSiteView.vue';
 import LlmProxyView from './ProxyView.vue';
 import AgentClusterView from '../collaboration/AgentClusterView.vue';
 import AuthUsersView from '../auth/AuthUsersView.vue';
-import { pendingProxyTab, clearPendingProxyTab, type ProxyTab } from '../uiIntents';
+import { pendingProxyTab, clearPendingProxyTab, activeProxyTab, type ProxyTab } from '../uiIntents';
 
 const KEY = 'devflow-proxy-tab';
 function loadTab(): ProxyTab {
@@ -32,12 +32,24 @@ onMounted(async () => {
     inviteBase.value = fallbackInviteBase();
   }
 });
-const tab = ref<ProxyTab>(loadTab());
-
+const tab = computed<ProxyTab>({
+  get: () => activeProxyTab.value,
+  set: (v) => { activeProxyTab.value = v; },
+});
 function setTab(v: ProxyTab) {
   tab.value = v;
-  try { sessionStorage.setItem(KEY, v); } catch { /* ignore */ }
 }
+watch(tab, (v) => {
+  try { sessionStorage.setItem(KEY, v); } catch { /* ignore */ }
+}, { immediate: true });
+// URL 未指定代理子页签时，沿用上次保存的子页签
+try {
+  const hasHashSub = /^#\/?proxy\/[^/?#]+/.test(window.location.hash || '');
+  if (!hasHashSub && !pendingProxyTab.value) {
+    const saved = loadTab();
+    if (saved !== activeProxyTab.value) tab.value = saved;
+  }
+} catch { /* ignore */ }
 
 watch(pendingProxyTab, (v) => {
   if (!v) return;

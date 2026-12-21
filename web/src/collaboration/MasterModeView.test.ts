@@ -148,6 +148,7 @@ describe('MasterModeView Server 模式与远程访问开关分离', () => {
       }
       if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
       if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
       if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
       return ok({});
     }));
@@ -165,57 +166,6 @@ describe('MasterModeView Server 模式与远程访问开关分离', () => {
     await flushPromises();
     expect(calls).toContain('POST /api/server-mode/name');
     expect(JSON.parse(nameBodies[0])).toEqual({ name: '新服务器名' });
-
-    expect(w.text()).toContain(t('master_mode.connected_server'));
-    expect(w.text()).toContain('研发服务器');
-    expect(w.text()).toContain('192.168.54.142:22222');
-    w.unmount();
-  });
-
-  it('Client 接入成功后展示用户名、工号与服务器名称', async () => {
-    const joinedGroup = {
-      id: 'g1', name: 'srv', serverName: '研发服务器', hubId: 'hub-1', createdAt: 1,
-      members: [
-        { machineId: 'hub-1', username: 'owner', employeeId: '', host: '192.168.54.142', port: 22222, publicKey: 'k2' },
-        { machineId: 'client-1', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.2', port: 22222, publicKey: 'k' },
-      ],
-    };
-    const snapshot = {
-      identity: { machineId: 'client-1', username: 'local', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
-      group: null,
-      groups: [joinedGroup],
-      heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
-    };
-    const calls: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url);
-      calls.push(`${init?.method || 'GET'} ${u}`);
-      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
-      if (u.startsWith('/api/server-mode/state')) return ok({ enabled: false, name: 'owner' });
-      if (u.startsWith('/api/server-mode/name')) return ok({ ok: true, name: 'owner' });
-      if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
-      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
-      if (u.startsWith('/api/collab/join') && init?.method === 'POST') {
-        return ok({ code: 'joined', group: joinedGroup, user: { username: 'jwt-user', employeeId: 'E778' }, serverName: '研发服务器' });
-      }
-      if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
-      return ok({});
-    }));
-    const w = mountC(MasterModeView, { global: { plugins: [ElementPlus] } });
-    await flushPromises();
-    await flushPromises();
-    await w.find('.joininput').setValue('http://192.168.54.142:22222/?access=tok');
-    const joinBtn = w.findAll('button').find((b) => b.text().trim() === t('collab.join_link.join'));
-    expect(joinBtn).toBeTruthy();
-    await joinBtn!.trigger('click');
-    await flushPromises();
-    await flushPromises();
-    expect(calls).toContain('POST /api/collab/join');
-    expect(w.text()).toContain(t('collab.join_link.success'));
-    expect(w.text()).toContain('jwt-user');
-    expect(w.text()).toContain('E778');
-    expect(w.text()).toContain('研发服务器');
-    expect(w.text()).toContain('192.168.54.142:22222');
     w.unmount();
   });
 });

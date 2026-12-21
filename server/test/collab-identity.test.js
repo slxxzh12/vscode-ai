@@ -66,42 +66,38 @@ test('开关远程访问（开关落盘）不重置公钥/私钥与 machineId', 
   assert.equal(closed.privateKey, before.privateKey);
 });
 
-test('keyFile 让不同端口复用同一 machineId/公私钥（端口各自保留 host/port）', () => {
+test('每个应用实例独立身份：不同端口各自 machineId（IP+端口）与公私钥', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-id-'));
-  const keyFile = path.join(dir, 'identity.json');
-  const a = loadIdentity({ file: path.join(dir, 'ports', '111', 'identity.json'), keyFile, host: '127.0.0.1', port: 111 });
-  const b = loadIdentity({ file: path.join(dir, 'ports', '222', 'identity.json'), keyFile, host: '127.0.0.1', port: 222 });
-  assert.equal(b.machineId, a.machineId);
-  assert.equal(b.publicKey, a.publicKey);
-  assert.equal(b.privateKey, a.privateKey);
+  const a = loadIdentity({ file: path.join(dir, 'ports', '111', 'identity.json'), host: '127.0.0.1', port: 111 });
+  const b = loadIdentity({ file: path.join(dir, 'ports', '222', 'identity.json'), host: '127.0.0.1', port: 222 });
+  assert.notEqual(a.machineId, b.machineId);
+  assert.notEqual(a.publicKey, b.publicKey);
+  assert.notEqual(a.privateKey, b.privateKey);
+  assert.ok(a.machineId.endsWith(':111'));
+  assert.ok(b.machineId.endsWith(':222'));
   assert.equal(a.port, 111);
   assert.equal(b.port, 222);
 });
 
-test('旧实例（端口文件已有密钥）首次启动回填 keyFile，实现一次性迁移', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-id-'));
-  const keyFile = path.join(dir, 'identity.json');
-  const legacy = loadIdentity({ file: path.join(dir, 'ports', '22222', 'identity.json'), host: '127.0.0.1', port: 22222 });
-  assert.equal(fs.existsSync(keyFile), false);
-  const again = loadIdentity({ file: path.join(dir, 'ports', '22222', 'identity.json'), keyFile, host: '0.0.0.0', port: 22222 });
-  assert.equal(again.publicKey, legacy.publicKey);
-  const seeded = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
-  assert.equal(seeded.publicKey, legacy.publicKey);
-  const other = loadIdentity({ file: path.join(dir, 'ports', '33333', 'identity.json'), keyFile, host: '127.0.0.1', port: 33333 });
-  assert.equal(other.machineId, legacy.machineId);
-  assert.equal(other.publicKey, legacy.publicKey);
+test('同一 IP+端口重启保持身份与密钥；换 IP 生成新身份', () => {
+  const f = tmpFile();
+  const a = loadIdentity({ file: f, host: '192.168.1.5', port: 3001 });
+  const again = loadIdentity({ file: f, host: '192.168.1.5', port: 3001 });
+  assert.equal(a.machineId, '192.168.1.5:3001');
+  assert.equal(again.machineId, a.machineId);
+  assert.equal(again.publicKey, a.publicKey);
+  assert.equal(again.privateKey, a.privateKey);
+  const moved = loadIdentity({ file: f, host: '10.0.0.9', port: 3001 });
+  assert.equal(moved.machineId, '10.0.0.9:3001');
+  assert.notEqual(moved.publicKey, a.publicKey);
 });
 
-test('已有 keyFile 不被端口自有身份覆盖', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-id-'));
-  const keyFile = path.join(dir, 'identity.json');
-  const first = loadIdentity({ file: path.join(dir, 'ports', '1', 'identity.json'), keyFile, host: '127.0.0.1', port: 1 });
-  const own = loadIdentity({ file: path.join(dir, 'ports', '2', 'identity.json'), host: '127.0.0.1', port: 2 });
-  assert.notEqual(own.publicKey, first.publicKey);
-  const port2 = loadIdentity({ file: path.join(dir, 'ports', '2', 'identity.json'), keyFile, host: '127.0.0.1', port: 2 });
-  assert.equal(port2.publicKey, own.publicKey);
-  const seeded = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
-  assert.equal(seeded.publicKey, first.publicKey);
-  const fresh = loadIdentity({ file: path.join(dir, 'ports', '3', 'identity.json'), keyFile, host: '127.0.0.1', port: 3 });
-  assert.equal(fresh.publicKey, first.publicKey);
+test('端口未知（0）时退回随机 UUID 并持久化', () => {
+  const f = tmpFile();
+  const a = loadIdentity({ file: f, host: '127.0.0.1', port: 0 });
+  assert.ok(a.machineId);
+  assert.ok(!a.machineId.endsWith(':0'));
+  const b = loadIdentity({ file: f, host: '127.0.0.1', port: 0 });
+  assert.equal(b.machineId, a.machineId);
+  assert.equal(b.publicKey, a.publicKey);
 });

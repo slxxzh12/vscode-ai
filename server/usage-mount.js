@@ -149,13 +149,18 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         try {
           const r = await pullFromHub(masterId);
           if (r && r.code === 'ok') {
-            freshCache.set(key, r.members || {});
-            return sendJson(res, 200, { updatedAt: r.updatedAt || Date.now(), peers: r.members || {} });
+            const payload = {
+              members: r.members || {},
+              online: (r.online && typeof r.online === 'object') ? r.online : {},
+              server: r.server && typeof r.server === 'object' ? r.server : null,
+            };
+            freshCache.set(key, payload);
+            return sendJson(res, 200, { updatedAt: r.updatedAt || Date.now(), peers: payload.members, online: payload.online, server: payload.server });
           }
         } catch (e) { logger?.warn?.('usage fresh pull failed', (e && e.message) || e); }
       }
       const cached = freshCache.get(key);
-      if (cached) return sendJson(res, 200, { updatedAt: Date.now(), peers: cached, stale: true });
+      if (cached) return sendJson(res, 200, { updatedAt: Date.now(), peers: cached.members || {}, online: cached.online || {}, server: cached.server || null, stale: true });
       return sendJson(res, 200, { ...peers.snapshot(), stale: true });
     }
 
