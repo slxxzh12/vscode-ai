@@ -939,10 +939,12 @@ export class CollabEngine {
       return { code: 'ok', files: (data.files || []).map((f) => f.name) };
     });
   }
-  pullUsageFrom(masterId = null) {
+  pullUsageFrom(masterId = null, { days = 0 } = {}) {
     const hit = this._hubFor(masterId);
     if (!hit) return Promise.resolve({ code: 'no-master' });
-    return this._post(hit.hub.host, hit.hub.port, this._sign(CollabPeer.USAGE_PULL, {})).then((res) => {
+    const win = Number(days) > 0 ? Number(days) : 0;
+    const payload = win > 0 ? { days: win } : {};
+    return this._post(hit.hub.host, hit.hub.port, this._sign(CollabPeer.USAGE_PULL, payload)).then((res) => {
       if (!res.ok) return { code: 'unreachable', error: res.error };
       const data = res.data || {};
       return {
@@ -951,6 +953,7 @@ export class CollabEngine {
         members: data.members || {},
         online: data.online && typeof data.online === 'object' ? data.online : {},
         server: data.server && typeof data.server === 'object' ? data.server : null,
+        daily: data.daily && typeof data.daily === 'object' ? data.daily : {},
       };
     });
   }
@@ -982,10 +985,28 @@ export class CollabEngine {
     this._emit('heartbeat', { groupId: g.id, machineId: fromId, at });
     return { ok: true, data: { at } };
   }
+  // 本机（Server）自身黑洞统计，供远程 Client 在快照里拿到 Server 自己的黑洞消息
+  setLocalUsageSnapshot(fn) { this.getLocalUsageSnapshot = typeof fn === 'function' ? fn : null; }
+  setQueueConfigProvider(fn) { this.queueConfigProvider = fn; }
+  _localDaily(members, days) {
+    try {
+      if (!this.peers || typeof this.peers.listDaily !== 'function') return {};
+      const win = Number(days) > 0 ? Number(days) : undefined;
+      const all = this.peers.listDaily(undefined, win) || {};
+      const out = {};
+      for (const [mid, rows] of Object.entries(all)) if (members[mid]) out[mid] = rows;
+      return out;
+    } catch { return {}; }
+  }
   // Server 端权威快照：同一服务器下 Server 与所有 Client 都展示这一份（机器、用量、在线、服务器信息）
-  serverSnapshot(now = Date.now()) {
+  serverSnapshot(now = Date.now(), { days = 0 } = {}) {
     const g = this.store.ownedGroup(this.pub.machineId) || this.store.getGroup();
     const members = this.usageMembers();
+    const local = typeof this.getLocalUsageSnapshot === 'function' ? (this.getLocalUsageSnapshot() || null) : null;
+    if (local && typeof local === 'object') {
+      const selfId = this.pub.machineId;
+      members[selfId] = { ...(members[selfId] || { machineId: selfId }), ...local };
+    }
     const heartbeats = this.store.listMemberHeartbeats ? this.store.listMemberHeartbeats() : {};
     const hubId = (g && g.hubId) || this.pub.machineId;
     const online = {};
@@ -1001,7 +1022,7 @@ export class CollabEngine {
       host: String((hub && hub.host) || '').trim(),
       port: Number(hub && hub.port) || 0,
     };
-    return { updatedAt: now, members, online, server };
+    return { updatedAt: now, members, online, server, daily: this._localDaily(members, days) };
   }
   // Server 端机器汇总：以 Server 本群的已连接成员为准，合并各机器上报的用量与 token 消耗
   usageMembers() {
@@ -1036,9 +1057,9 @@ export class CollabEngine {
   _inUsagePull(env) {
     const g = this.store.ownedGroup(this.pub.machineId) || this.store.getGroup();
     if (!g || !g.members.find((m) => m.machineId === env.from.machineId)) return { ok: false, error: 'not-member' };
-    return { ok: true, data: this.serverSnapshot() };
+    const days = Number(env && env.payload && env.payload.days) || 0;
+    return { ok: true, data: this.serverSnapshot(Date.now(), { days }) };
   }
-  setQueueConfigProvider(fn) { this.queueConfigProvider = fn; }
   _inQueueConfig(env) {
     const groupId = env.payload && env.payload.groupId;
     const g = this.store.getGroup(groupId);
@@ -1596,6 +1617,10 @@ export class CollabEngine {
   }
   _isPeerWorkflowOnline(machineId, now = Date.now()) {
     if (machineId === this.pub.machineId) return true;
+    let beats = {};
+    try { beats = this.store.listMemberHeartbeats ? this.store.listMemberHeartbeats() : {}; } catch { beats = {}; }
+    const beatAt = Number(beats && beats[machineId]) || 0;
+    if (beatAt > 0) return (now - beatAt) <= COLLAB_HEARTBEAT_TIMEOUT_MS;
     let rec = null;
     try { rec = this.peers?.get?.(machineId) || null; } catch { rec = null; }
     if (!rec && this.peers?.list) {
@@ -1838,18 +1863,32 @@ export class CollabEngine {
     if (!g || g.hubId !== this.pub.machineId || (groupId && groupId !== g.id)) return { ok: false, error: 'not-hub' };
     if (!(g.members || []).some((m) => m.machineId === env.from.machineId)) return { ok: false, error: 'not-member' };
     this.cleanupWorkflowTasks();
-    const tasks = this.store.listWorkflowTasks()
-      .filter((t) => t && t.groupId === g.id)
-      .map((t) => {
-        const target = (t.targets || []).find((x) => x.machineId === env.from.machineId);
-        if (!target || target.online === false) return null;
-        if (!['pending', 'running'].includes(target.status)) return null;
-        return {
-          id: t.id, groupId: t.groupId, name: t.name, hash: t.hash, size: t.size, zipName: t.zipName,
-          content: t.content || '', workflowIds: t.workflowIds, workflows: t.workflows, createdAt: t.createdAt,
-        };
-      })
-      .filter(Boolean);
+    const mid = env.from.machineId;
+    const member = (g.members || []).find((m) => m && m.machineId === mid) || null;
+    const tasks = [];
+    for (const t of this.store.listWorkflowTasks()) {
+      if (!t || t.groupId !== g.id) continue;
+      let target = (t.targets || []).find((x) => x.machineId === mid);
+      if (!target) {
+        this._updateWorkflowTarget(t.id, mid, {
+          username: (member && member.username) || '', employeeId: (member && member.employeeId) || '',
+          label: (member && profileLabel(member)) || (member && member.employeeId) || (member && member.username) || mid,
+          host: (member && member.host) || '', port: Number(member && member.port) || 0,
+          online: true, status: 'pending',
+        });
+        target = ((this.store.findWorkflowTask(t.id) || {}).targets || []).find((x) => x.machineId === mid) || null;
+      } else if (target.status === 'offline' || target.online === false) {
+        const patch = { online: true };
+        if (target.status === 'offline') patch.status = 'pending';
+        this._updateWorkflowTarget(t.id, mid, patch);
+        target = { ...target, ...patch };
+      }
+      if (!target || !['pending', 'running'].includes(target.status)) continue;
+      tasks.push({
+        id: t.id, groupId: t.groupId, name: t.name, hash: t.hash, size: t.size, zipName: t.zipName,
+        content: t.content || '', workflowIds: t.workflowIds, workflows: t.workflows, createdAt: t.createdAt,
+      });
+    }
     return { ok: true, data: { tasks } };
   }
   _inWorkflowReport(env) {

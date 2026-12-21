@@ -188,7 +188,7 @@ test('publishWorkflowZip：必填内容、只允许 zip 文件', async () => {
   } finally { await h.stop(); }
 });
 
-test('离线成员不进入下发：轮询拿不到任务、状态标记离线', async () => {
+test('离线成员发布时标记离线；重新上线轮询后补领任务并上报结果', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
     const [A, B] = h.nodes;
@@ -199,17 +199,64 @@ test('离线成员不进入下发：轮询拿不到任务、状态标记离线',
     A.ensureGroup();
     await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
     A.peers = { get: () => null, list: () => ({}) };
-    A.setWorkflowExecutor(async () => ({ ok: true, jobs: [] }));
-    B.setWorkflowExecutor(async () => ({ ok: true, jobs: [] }));
+    A.store.setMemberHeartbeat(B.pub.machineId, 1);
+    const runsB = [];
+    A.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'a-job-' + id })) }));
+    B.setWorkflowExecutor(async ({ taskId, workflowIds }) => {
+      runsB.push({ taskId, workflowIds });
+      return { ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-job-' + id })) };
+    });
     B.setWorkflowAutoRun(true);
 
     const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_离线/100_x.md', data: 'x' }]), fileName: 'off.zip', content: 'offline content' });
     assert.equal(pub.code, 'ok');
-    const target = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
-    assert.equal(target.online, false);
-    assert.equal(target.status, 'offline');
+    const target0 = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(target0.online, false);
+    assert.equal(target0.status, 'offline');
+
+    // 离线期间客户端没跑过；重新连上后主动查询，拉到任务并执行，状态重置为待领取→执行中
     const poll = await B.pollWorkflowTasks();
-    assert.equal(poll.results.length, 0);
-    assert.equal(fs.existsSync(path.join(B.workflowsTimerDir, '100_离线')), false);
+    assert.equal(poll.results.length, 1);
+    assert.equal(poll.results[0].code, 'ok');
+    assert.equal(runsB.length, 1);
+    assert.deepEqual(runsB[0].workflowIds, ['100_离线']);
+    assert.ok(fs.existsSync(path.join(B.workflowsTimerDir, '100_离线')));
+    const target1 = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(target1.online, true);
+    assert.equal(target1.status, 'running');
+
+    // 失败同样要回传给 Server：目标状态与错误信息落库
+    await B.handleWorkflowJobDone({
+      publishTaskId: pub.task.id, schedulerTaskId: 'b-job-100_离线', status: 'failed', error: 'boom',
+    });
+    const target2 = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(target2.status, 'failed');
+    assert.equal(target2.error, 'boom');
+    assert.ok(target2.finishedAt > 0);
+  } finally { await h.stop(); }
+});
+
+test('成员做完了（成功/失败）要回报给 Server；成功回报 done', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    const dir = tmpDir('df-wfp-done-');
+    A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
+    B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    A.peers = { get: () => null, list: () => ({}) };
+    A.setWorkflowExecutor(async () => ({ ok: true, jobs: [] }));
+    B.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-job-' + id })) }));
+    B.setWorkflowAutoRun(true);
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_完成/100_x.md', data: 'x' }]), fileName: 'done.zip', content: 'done content' });
+    assert.equal(pub.code, 'ok');
+    const poll = await B.pollWorkflowTasks();
+    assert.equal(poll.results[0].code, 'ok');
+    await B.handleWorkflowJobDone({ publishTaskId: pub.task.id, schedulerTaskId: 'b-job-100_完成', status: 'done', result: 'ok' });
+    const t = A.store.findWorkflowTask(pub.task.id).targets.find((x) => x.machineId === B.pub.machineId);
+    assert.equal(t.status, 'done');
+    assert.ok(t.finishedAt > 0);
   } finally { await h.stop(); }
 });

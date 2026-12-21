@@ -142,25 +142,30 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
 
     if (seg[0] === 'peers' && seg.length === 1 && m === 'GET') {
       const fresh = ['1', 'true', 'yes'].includes(String(url.searchParams.get('fresh') || '').toLowerCase());
+      const days = Number(url.searchParams.get('days')) || 0;
       if (!fresh) return sendJson(res, 200, peers.snapshot());
       const masterId = url.searchParams.get('masterId') || undefined;
       const key = masterId || '*';
       if (typeof pullFromHub === 'function') {
         try {
-          const r = await pullFromHub(masterId);
+          const r = await pullFromHub(masterId, { days });
           if (r && r.code === 'ok') {
             const payload = {
               members: r.members || {},
               online: (r.online && typeof r.online === 'object') ? r.online : {},
               server: r.server && typeof r.server === 'object' ? r.server : null,
+              daily: r.daily && typeof r.daily === 'object' ? r.daily : {},
             };
             freshCache.set(key, payload);
-            return sendJson(res, 200, { updatedAt: r.updatedAt || Date.now(), peers: payload.members, online: payload.online, server: payload.server });
+            return sendJson(res, 200, {
+              updatedAt: r.updatedAt || Date.now(), peers: payload.members, online: payload.online,
+              server: payload.server, daily: payload.daily,
+            });
           }
         } catch (e) { logger?.warn?.('usage fresh pull failed', (e && e.message) || e); }
       }
       const cached = freshCache.get(key);
-      if (cached) return sendJson(res, 200, { updatedAt: Date.now(), peers: cached.members || {}, online: cached.online || {}, server: cached.server || null, stale: true });
+      if (cached) return sendJson(res, 200, { updatedAt: Date.now(), peers: cached.members || {}, online: cached.online || {}, server: cached.server || null, daily: cached.daily || {}, stale: true });
       return sendJson(res, 200, { ...peers.snapshot(), stale: true });
     }
 

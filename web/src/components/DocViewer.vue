@@ -4,8 +4,6 @@ import { EditorView, basicSetup } from 'codemirror';
 import { Decoration, type DecorationSet } from '@codemirror/view';
 import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { undo, redo, historyField } from '@codemirror/commands';
-import { oneDark } from '@codemirror/theme-one-dark';
-import { useTheme } from '../theme';
 import { cmLangFor } from '../cmLang';
 import '@devflow/markdown-viewer/style.css';
 import { useProjects, type FileMeta } from '../useProjects';
@@ -80,7 +78,6 @@ const locateHighlightField = StateField.define<DecorationSet>({
 });
 // 压缩（/api/format）与来源无关，直接调用；其余读写/树/详情等一律走注入的 DocSource。
 const { format } = useProjects();
-const { isDark } = useTheme();
 
 // 能力（DocSource 未提供的方法）→ 隐藏对应 UI
 const capList = computed(() => !!props.source.list);
@@ -646,7 +643,6 @@ function mountEditor(doc: string) {
   const savedTop = readScrollState(scrollKey.value).editorTop;
   const extensions = [
     basicSetup,
-    ...(isDark.value ? [oneDark] : []),
     EditorView.lineWrapping,
     locateHighlightField,
     ...(lang ? [lang] : []),
@@ -687,18 +683,6 @@ function destroyEditor() {
   view.destroy();
   view = null;
 }
-watch(isDark, () => {
-  if (view) {
-    const doc = view.state.doc.toString();
-    destroyEditor();
-    mountEditor(doc);
-    requestMeasure();
-  }
-  // 预览里的表格/图表按新主题重新渲染与增强
-  if (isMd.value && status.value === 'ok' && (viewMode.value === 'preview' || viewMode.value === 'split')) {
-    void applyPreview();
-  }
-});
 function requestMeasure() {
   requestAnimationFrame(() => { view?.requestMeasure(); });
 }
@@ -862,7 +846,7 @@ async function applyPreview() {
   const body = mdBodyRef.value;
   if (!body) { previewPending.value = false; return; }
   try {
-    await enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path) });
+    await enhanceMarkdown(body, { readAsset: makeReadAsset(props.source, props.path), theme: 'light' });
   } catch (e: any) {
     mdErr.value = String(e?.message || e);
   } finally {
@@ -1640,7 +1624,68 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.preview { display: flex; flex-direction: column; height: 100%; background: var(--bg3); overflow: hidden; }
+/* 文档/文本预览固定浅色：黑色背景只保留给 Agent 终端，其他界面不跟随深色主题变黑 */
+.preview {
+  --bg0: #eef1f5;
+  --bg1: #ffffff;
+  --bg2: #eef1f5;
+  --bg3: #fafbfc;
+  --bg4: #f0f2f5;
+  --bg5: #e3e7ec;
+  --bg6: #f6f8fa;
+  --bd: #d7dce3;
+  --bd2: #e6eaef;
+  --bd3: #cfd6de;
+  --tx: #1f2937;
+  --tx1: #111827;
+  --tx2: #4b5563;
+  --tx3: #6b7280;
+  --tx4: #374151;
+  --tx5: #9aa3af;
+  --tx6: #6b7280;
+  --ac: #2563eb;
+  --ac2: #2563eb;
+  --ac3: #1d4ed8;
+  --onac: #fff;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --warn2: #92400e;
+  --err: #dc2626;
+  --errtx: #b91c1c;
+  --scrollbar: #cbd5e1;
+  --hlk: #cf222e;
+  --hls: #0a3069;
+  --hlc: #6e7781;
+  --hln: #0550ae;
+  --hlt: #8250df;
+  --hla: #953800;
+  --hlb: #0550ae;
+  --el-bg-color: var(--bg1);
+  --el-bg-color-page: var(--bg0);
+  --el-bg-color-overlay: var(--bg1);
+  --el-text-color-primary: var(--tx);
+  --el-text-color-regular: var(--tx2);
+  --el-text-color-secondary: var(--tx3);
+  --el-text-color-placeholder: var(--tx6);
+  --el-border-color: var(--bd);
+  --el-border-color-light: var(--bd);
+  --el-border-color-lighter: var(--bd);
+  --el-border-color-extra-light: var(--bd);
+  --el-fill-color: var(--bg4);
+  --el-fill-color-light: var(--bg4);
+  --el-fill-color-lighter: var(--bg4);
+  --el-fill-color-blank: var(--bg1);
+  --el-table-bg-color: var(--bg1);
+  --el-table-tr-bg-color: var(--bg1);
+  --el-table-header-bg-color: var(--bg4);
+  --el-table-header-text-color: var(--tx2);
+  --el-table-text-color: var(--tx);
+  --el-table-row-hover-bg-color: var(--bg4);
+  --el-table-border-color: var(--bd);
+  --el-table-border: 1px solid var(--bd);
+  color-scheme: light;
+  display: flex; flex-direction: column; height: 100%; background: var(--bg3); overflow: hidden;
+}
 .media { flex: 1; min-height: 0; overflow: hidden; display: flex; }
 .media .img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
 .media .pdf { width: 100%; height: 100%; border: none; background: #fff; display: block; }

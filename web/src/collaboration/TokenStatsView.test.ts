@@ -210,6 +210,47 @@ describe('TokenStatsView 消息统计（按天合并）', () => {
 
     w.unmount();
   });
+
+  it('默认展示所有 client 的消息与黑洞消息：本机用 days 兜底、远端用快照 daily', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/remote/users')) return ok({ items: [] });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: {
+        totals: { messages: 3, chars: 12, sessions: 1, users: 1 },
+        users: [{ userId: 'u1', userName: 'Alice', messages: 3, chars: 12, sessions: 1, firstTs: NOW, lastTs: NOW }],
+        months: [], sessions: [],
+        days: [{ userId: 'u1', userName: 'Alice', day: dayStr(0), messages: 3, chars: 12 }],
+        voidSessionDays: [],
+      } });
+      if (u.startsWith('/api/usage/peers')) return ok({
+        peers: { m2: { agent: 'opencode', days: 60, username: 'Bob2', voidSessionDays: [
+          { day: dayStr(0), sessionId: 'r_1', tabName: '远端输入', messages: 4, chars: 20 },
+        ] } },
+        daily: {
+          m1: { [dayStr(0)]: { messages: 5, chatMessages: 2 } },
+          m2: { [dayStr(0)]: { messages: 1, chatMessages: 1 } },
+        },
+      });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      return ok({});
+    }));
+    const collab = { state: ref(EMPTY_SNAPSHOT), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { MemberUsageTable: true, UsageTrendChart: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    const row = w.findAll('tr').find((r) => r.text().includes(dayStr(0)));
+    expect(row).toBeTruthy();
+    expect(row!.findAll('td').map((c) => c.text())).toEqual([dayStr(0), '6', '3', '7', '32']);
+    expect(urls.some((u) => u.startsWith('/api/usage/peers') && u.includes('days='))).toBe(true);
+    w.unmount();
+  });
 });
 
 describe('TokenStatsView 工作情况', () => {

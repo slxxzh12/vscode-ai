@@ -161,20 +161,24 @@ const usageTotals = computed(() => usageRows.value.reduce((acc, r) => ({
 const loading = ref(false);
 const err = ref('');
 const reportOpen = ref(false);
-const usageDaily = ref<Record<string, Record<string, Record<string, number> | undefined> | undefined> | null>(null);
+type DailyMap = Record<string, Record<string, Record<string, number> | undefined> | undefined>;
+const localDaily = ref<DailyMap | null>(null);
+const remoteDaily = ref<DailyMap | null>(null);
+const usageDaily = computed<DailyMap>(() => remoteDaily.value ?? localDaily.value ?? {});
 const statsSource = ref<'all' | 'opencode' | 'void'>('all');
 const workStatusRef = ref<{ load?: () => Promise<void> } | null>(null);
 
 async function loadPeers() {
   try {
     const sid = selectedServerId.value;
-    const url = '/api/usage/peers?fresh=1' + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
+    const url = '/api/usage/peers?fresh=1&days=' + rangeDays.value + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
     const up = await fetch(url)
       .then((x) => (x.ok ? x.json() : { peers: {} }))
-      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null };
+      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null; daily?: DailyMap };
     usagePeers.value = (up && up.peers) || {};
     usageOnline.value = (up && up.online && typeof up.online === 'object') ? up.online : {};
     usageServer.value = (up && up.server && typeof up.server === 'object') ? up.server : null;
+    remoteDaily.value = (up && up.daily && typeof up.daily === 'object') ? up.daily : null;
     const srv = usageServer.value;
     const key = srv?.id || sid;
     const name = String(srv?.name || '').trim();
@@ -185,6 +189,7 @@ async function loadPeers() {
     usagePeers.value = {};
     usageOnline.value = {};
     usageServer.value = null;
+    remoteDaily.value = null;
   }
 }
 watch(selectedServerId, () => { void loadPeers(); });
@@ -205,12 +210,12 @@ async function load() {
   finally { loading.value = false; }
 }
 
-// OpenCode agent 每日用量（机器·天，/api/usage/daily），用于与黑洞按天合并
+// OpenCode agent 每日用量（机器·天，/api/usage/daily）本机兜底；选中服务器可达时用快照里的全量 daily
 async function loadDaily() {
   try {
     const r = await fetch('/api/usage/daily?days=' + rangeDays.value).then((x) => (x.ok ? x.json() : { daily: {} })).catch(() => ({ daily: {} }));
-    usageDaily.value = (r && r.daily) || {};
-  } catch { usageDaily.value = {}; }
+    localDaily.value = (r && r.daily) || {};
+  } catch { localDaily.value = {}; }
   await nextTick();
   drawMergeChart();
 }
@@ -285,43 +290,6 @@ const allSessions = computed<SessionView[]>(() => {
 // 会话汇总按时间范围过滤（按最后活跃时间）
 const filteredSessions = computed(() => allSessions.value.filter((s) => (Number(s.lastTs) || 0) >= startTs.value));
 
-// 每日×会话输入明细（黑洞口径）：本机 stats + 各成员 peer 合并，跟随时间范围筛选。
-interface VoidSessionRow {
-  key: string; day: string; machineId: string; machine: string;
-  userId: string; userName: string; sessionId: string; tabName: string; projectId: string;
-  messages: number; chars: number;
-}
-const voidSessionRows = computed<VoidSessionRow[]>(() => {
-  const own = ownMachineId.value;
-  const rows: VoidSessionRow[] = [];
-  const push = (r: Partial<StatVoidSessionDay>, machineId: string, machine: string) => {
-    if (!r || !r.day) return;
-    const day = r.day;
-    const sessionId = String(r.sessionId || '');
-    const tabName = String(r.tabName || '');
-    const userId = String(r.userId || '');
-    const messages = Number(r.messages) || 0;
-    const chars = Number(r.chars) || 0;
-    if (!messages && !chars) return;
-    rows.push({
-      key: `${machineId}|${userId}|${sessionId}|${tabName}|${day}`,
-      day, machineId, machine,
-      userId, userName: String(r.userName || ''),
-      sessionId, tabName, projectId: String(r.projectId || ''),
-      messages, chars,
-    });
-  };
-  for (const r of stats.value.voidSessionDays || []) push(r, own, t('master.this_machine'));
-  for (const [mid, peer] of Object.entries(usagePeers.value)) {
-    if (!mid || mid === own) continue;
-    const label = peer.username || peer.employeeId || mid;
-    for (const r of peer.voidSessionDays || []) push(r, mid, label);
-  }
-  return rows
-    .filter((r) => r.day >= startDayStr.value)
-    .sort((a, b) => b.day.localeCompare(a.day) || b.messages - a.messages || a.machine.localeCompare(b.machine));
-});
-
 const monthList = computed(() => {
   const set = new Set(stats.value.months.filter((m) => m.month && m.month >= startMonthStr.value).map((m) => m.month));
   return [...set].sort().reverse().slice(0, 12);
@@ -339,7 +307,7 @@ const monthlyUsers = computed(() => {
   return stats.value.users.filter((u) => ids.has(u.userId));
 });
 
-// 合并（按天）：OpenCode agent 用量（/api/usage/daily，机器·天）+ 黑洞本应用输入（voidSessionRows）
+// 合并（按天）：OpenCode agent 用量（全量 daily，机器·天）+ 黑洞本应用输入（本机 days + 各成员 voidSessionDays）
 const ocDailyByDay = computed(() => {
   const m = new Map<string, { messages: number; chatMessages: number }>();
   for (const days of Object.values(usageDaily.value || {})) {
@@ -355,12 +323,24 @@ const ocDailyByDay = computed(() => {
 });
 const voidDailyByDay = computed(() => {
   const m = new Map<string, { messages: number; chars: number }>();
-  for (const r of voidSessionRows.value) {
-    if (!r.day) continue;
-    const e = m.get(r.day) || { messages: 0, chars: 0 };
-    e.messages += r.messages;
-    e.chars += r.chars;
-    m.set(r.day, e);
+  const add = (day: string, messages: number, chars: number) => {
+    if (!day || day < startDayStr.value) return;
+    if (!messages && !chars) return;
+    const e = m.get(day) || { messages: 0, chars: 0 };
+    e.messages += messages;
+    e.chars += chars;
+    m.set(day, e);
+  };
+  const localDays = stats.value.days || [];
+  if (localDays.length) {
+    for (const d of localDays) add(String(d.day || ''), Number(d.messages) || 0, Number(d.chars) || 0);
+  } else {
+    for (const r of stats.value.voidSessionDays || []) add(String(r.day || ''), Number(r.messages) || 0, Number(r.chars) || 0);
+  }
+  const own = ownMachineId.value;
+  for (const [mid, peer] of Object.entries(usagePeers.value)) {
+    if (!mid || mid === own) continue;
+    for (const r of peer.voidSessionDays || []) add(String(r.day || ''), Number(r.messages) || 0, Number(r.chars) || 0);
   }
   return m;
 });
@@ -427,7 +407,8 @@ onBeforeUnmount(() => {
 });
 watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
 watch(isDark, async () => { await nextTick(); drawMergeChart(); });
-watch(range, () => { void loadDaily(); });
+watch(mergedRows, async () => { await nextTick(); drawMergeChart(); });
+watch(range, () => { void loadPeers(); void loadDaily(); });
 watch(activeTab, async (tab) => { if (tab === 'overview') { await nextTick(); drawMergeChart(); } });
 
 async function onClientChanged() {

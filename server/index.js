@@ -991,16 +991,23 @@ function buildWorkspace({ paths, port }) {
     getVoidSessionDays: () => historyStats().voidSessionDays,
     onCollected: (u) => saveProbe(paths.usageProbeFile, toProbeRecord(u)),
   });
+  engine.setLocalUsageSnapshot?.(() => {
+    const hs = historyStats();
+    return {
+      voidMessages: hs.totals.messages, voidChars: hs.totals.chars,
+      voidSessionDays: hs.voidSessionDays || [],
+    };
+  });
   const usageMount = createUsageMount({
     peers: usagePeers,
     reporter: usageReporter,
     checkToken: (tk) => { if (!serverModeOn()) return false; try { return !!(auth && auth.verify(String(tk || ''))); } catch { return false; } },
-    pullFromHub: async (masterId) => {
+    pullFromHub: async (masterId, opts = {}) => {
       const owned = engine.store.ownedGroup(engine.pub.machineId);
       if (owned && (!masterId || owned.hubId === masterId)) {
-        return { code: 'ok', ...engine.serverSnapshot() };
+        return { code: 'ok', ...engine.serverSnapshot(Date.now(), { days: Number(opts && opts.days) || 0 }) };
       }
-      return engine.pullUsageFrom(masterId);
+      return engine.pullUsageFrom(masterId, opts);
     },
     probe: () => probeAgentStats({ ...defaultAgent(), days: usageReporter.config().days, startDir: getStatsStartDir(), statsFile: paths.statsFile }),
     isHub: (groupId) => { try { const g = engine.store.findGroup(groupId); return !!g && g.hubId === engine.pub.machineId; } catch { return false; } },

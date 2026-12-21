@@ -7,9 +7,9 @@ function initial(): ThemeMode {
   try {
     const s = localStorage.getItem(STORE);
     if (s === 'light' || s === 'dark') return s;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light';
   } catch { /* ignore */ }
-  return 'dark';
+  // 默认浅色：只有 Agent 终端区域固定深色，首页等其他界面不跟随系统深色变成黑色
+  return 'light';
 }
 
 const theme = ref<ThemeMode>(initial());

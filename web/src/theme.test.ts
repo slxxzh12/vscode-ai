@@ -38,6 +38,15 @@ describe('theme', () => {
     expect(store['devflow-theme']).toBe('light');
   });
 
+  it('无存储时默认 light（不跟随系统深色）', async () => {
+    const store: Record<string, string> = {};
+    stubStorage(store);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    stubDom();
+    const { useTheme } = await fresh();
+    expect(useTheme().theme.value).toBe('light');
+  });
+
   it('无存储但系统浅色 → light', async () => {
     const store: Record<string, string> = {};
     stubStorage(store);
@@ -47,8 +56,8 @@ describe('theme', () => {
     expect(useTheme().theme.value).toBe('light');
   });
 
-  it('默认 dark；toggle 切换、写 dataset 与落盘', async () => {
-    const store: Record<string, string> = {};
+  it('localStorage 存 dark → dark；toggle 切换、写 dataset 与落盘', async () => {
+    const store: Record<string, string> = { 'devflow-theme': 'dark' };
     stubStorage(store);
     vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
     const { root } = stubDom();
