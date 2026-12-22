@@ -1458,6 +1458,20 @@ const activeCwd = computed(() => {
   const s = activeSession();
   return (s && s.cwd) || props.projectRoot || '';
 });
+let revealCwdAt = 0;
+async function revealActiveCwd() {
+  const now = Date.now();
+  if (now - revealCwdAt < 600) return;
+  revealCwdAt = now;
+  const s = activeSession();
+  try {
+    await fetch('/api/explorer/reveal-cwd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: s?.id || '', projectId: (s && s.projectId) || props.projectId || '' }),
+    });
+  } catch { /* ignore */ }
+}
 
 // 非翻译模式：回车直接把输入框内容送入当前会话
 async function submitComposer() {
@@ -1819,11 +1833,11 @@ function currentSelectionRange(): { start: { x: number; y: number }; end: { x: n
 }
 
 function ensureSelectionOverlay(): HTMLDivElement | null {
-  if (selOverlayEl) return selOverlayEl;
+  if (selOverlayEl && selOverlayEl.isConnected) return selOverlayEl;
   if (!term?.element) return null;
   const screen = term.element.querySelector('.xterm-screen') as HTMLElement | null;
   if (!screen) return null;
-  const el = document.createElement('div');
+  const el = selOverlayEl || document.createElement('div');
   el.className = 'term-sel-overlay';
   el.style.position = 'absolute';
   el.style.left = '0';
@@ -2344,7 +2358,7 @@ onBeforeUnmount(() => {
     <div v-show="isSessionView" class="term-wrap">
       <div v-if="activeCwd" class="term-cwd">
         <span class="term-cwd-label">{{ $t('term.cwd_label') }}</span>
-        <span class="term-cwd-path" :title="activeCwd">{{ activeCwd }}</span>
+        <span class="term-cwd-path" :title="activeCwd + '\n' + $t('top.path_open_dir')" @click="revealActiveCwd" @dblclick="revealActiveCwd">{{ activeCwd }}</span>
       </div>
       <div class="term-stage">
         <div class="term-layer" ref="hostRef" />
@@ -2758,7 +2772,8 @@ onBeforeUnmount(() => {
 .term-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .term-cwd { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--bd2); background: var(--bg2); color: var(--tx3); font-size: 12px; min-width: 0; }
 .term-cwd-label { flex: none; color: var(--tx4); }
-.term-cwd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--tx2); }
+.term-cwd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--tx2); cursor: pointer; }
+.term-cwd-path:hover { color: var(--ac2); }
 .term-stage { flex: 1; min-height: 0; position: relative; display: flex; background: #0e1116; }
 .term-layer { flex: 1; padding: 2px 6px; overflow: hidden; min-height: 0; }
 .copytip { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 2px 10px; line-height: 18px; font-size: 11px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 20%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); color: var(--tx1); pointer-events: none; }

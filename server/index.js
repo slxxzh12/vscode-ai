@@ -114,6 +114,7 @@ import { createProxyCapture } from './proxy-capture.js';
 import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
+import { createStaticUploadMount } from './static-upload-mount.js';
 import { createAiSite, DEFAULT_AI_SITE_PORT } from './ai-site/index.js';
 import { createAuth, createAuthMount } from './auth/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
@@ -1340,6 +1341,14 @@ function buildWorkspace({ paths, port }) {
   // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
   try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
   const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log });
+  const staticUploadMount = createStaticUploadMount({
+    auth,
+    store: proxyStore,
+    defaultStaticDir: defaultPptRoot,
+    recordsFile: path.join(paths.dir, 'static-upload-records.json'),
+    isLocal: isLocalReq,
+    logger: log,
+  });
   aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
@@ -1434,7 +1443,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -2312,6 +2321,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/api/opencode/')) { await ws.opencodeMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/auth')) { await ws.authMount(req, res, url); return; }
+  if (url.pathname === '/api/static-upload' || url.pathname.startsWith('/api/static-upload/')) {
+    await ws.staticUploadMount(req, res, url);
+    return;
+  }
   if (url.pathname.startsWith('/api/llm')) { await ws.llmMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/translate')) { await ws.translateMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/collab')) { await ws.collabMount(req, res); return; }

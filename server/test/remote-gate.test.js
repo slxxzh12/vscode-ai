@@ -8,6 +8,8 @@ test('isPeerRequest：peer 与用量上报/多模态识别的 POST 放行，其�
   assert.equal(isPeerRequest('/api/usage/multimodal', 'POST'), true);
   assert.equal(isPeerRequest('/api/usage/report', 'GET'), false);
   assert.equal(isPeerRequest('/api/usage/multimodal', 'GET'), false);
+  assert.equal(isPeerRequest('/api/static-upload', 'POST'), true);
+  assert.equal(isPeerRequest('/api/static-upload', 'GET'), false);
   assert.equal(isPeerRequest('/api/collab/downloads', 'POST'), false);
   assert.equal(isPeerRequest('/api/collab/stats', 'POST'), false);
 });

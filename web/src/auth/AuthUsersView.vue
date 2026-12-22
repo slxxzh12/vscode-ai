@@ -19,7 +19,6 @@ const editingId = ref('');
 const saving = ref(false);
 const form = ref({
   employeeId: '',
-  username: '',
   name: '',
   enabled: true,
   expiresAt: defaultDateStr(),
@@ -94,15 +93,14 @@ onMounted(reload);
 
 function openAdd() {
   editingId.value = '';
-  form.value = { employeeId: '', username: '', name: '', enabled: true, expiresAt: defaultDateStr() };
+  form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr() };
   formOpen.value = true;
 }
 function openEdit(row: AuthUser) {
   editingId.value = row.id;
   form.value = {
     employeeId: row.employeeId,
-    username: row.username || '',
-    name: row.name || '',
+    name: row.name || row.username || '',
     enabled: row.enabled,
     expiresAt: expToDateStr(row.exp) || defaultDateStr(),
   };
@@ -138,10 +136,11 @@ async function submitForm() {
   saving.value = true;
   try {
     const expiresAt = dateToExpiresAt(f.expiresAt);
+    const displayName = f.name.trim();
     if (editingId.value) {
       await api.update(editingId.value, {
-        username: f.username.trim(),
-        name: f.name.trim(),
+        username: displayName,
+        name: displayName,
         enabled: f.enabled,
         expiresAt,
       });
@@ -151,8 +150,8 @@ async function submitForm() {
     } else {
       const res = await api.create({
         employeeId,
-        username: f.username.trim() || undefined,
-        name: f.name.trim() || undefined,
+        username: displayName || undefined,
+        name: displayName || undefined,
         enabled: f.enabled,
         expiresAt,
       });
@@ -224,6 +223,9 @@ async function viewToken(row: AuthUser, title = '') {
 }
 async function viewInvite(row: AuthUser) {
   return viewToken(row, `${row.employeeId} · ${t('auth.invite_link.title')}`);
+}
+function opencodeBundleUrl(row: AuthUser): string {
+  return `/api/llm-admin/opencode-bundle?token=${encodeURIComponent(row.id)}`;
 }
 
 async function remove(row: AuthUser) {
@@ -324,8 +326,7 @@ async function submitSecret() {
         <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" min-width="130" />
         <el-table-column :label="$t('auth.col.user')" min-width="150">
           <template #default="{ row }">
-            <span>{{ row.username || '-' }}</span>
-            <span v-if="row.name" class="muted"> · {{ row.name }}</span>
+            <span>{{ row.name || row.username || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('auth.col.status')" width="100">
@@ -374,6 +375,9 @@ async function submitSecret() {
               <el-button link size="small" type="primary" data-action="copy-auth-token" @click="viewToken(row)">
                 {{ $t('auth.action.copy_token') }}
               </el-button>
+              <a class="action-link" :href="opencodeBundleUrl(row)" :title="$t('auth.action.download_config_hint')" download data-action="download-opencode-config">
+                {{ $t('auth.action.download_config') }}
+              </a>
               <el-button v-if="inviteBase" link size="small" type="primary" data-action="copy-auth-invite" @click="viewInvite(row)">
                 {{ $t('auth.action.copy_invite') }}
               </el-button>
@@ -407,13 +411,10 @@ async function submitSecret() {
         <el-form-item :label="$t('auth.form.employee_id')" required>
           <el-input v-model="form.employeeId" :disabled="!!editingId" data-field="employee-id" />
         </el-form-item>
-        <el-form-item :label="editingId ? $t('auth.form.name') : $t('auth.form.name_plain')">
+        <el-form-item :label="$t('auth.form.name_plain')">
           <el-input v-model="form.name" data-field="name" />
         </el-form-item>
         <template v-if="editingId">
-          <el-form-item :label="$t('auth.form.username')">
-            <el-input v-model="form.username" data-field="username" />
-          </el-form-item>
           <el-form-item :label="$t('auth.form.enabled')">
             <el-switch v-model="form.enabled" data-field="enabled" />
           </el-form-item>
@@ -490,6 +491,8 @@ async function submitSecret() {
 .muted { color: var(--tx4); font-size: 12px; }
 .dim { color: var(--tx4); }
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.action-link { font-size: 12px; color: var(--ac2); text-decoration: none; cursor: pointer; }
+.action-link:hover { text-decoration: underline; }
 .pager { flex: none; display: flex; justify-content: flex-end; }
 .token-hint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; line-height: 1.6; }
 .invite-hint { margin-top: 12px; }

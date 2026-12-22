@@ -1,7 +1,7 @@
 // 远程访问门禁的纯判定（便于单测；index.js 消费）
 export function isPeerRequest(pathname, method) {
   if (method !== 'POST') return false;
-  return pathname === '/api/collab/peer' || pathname === '/api/usage/report' || pathname === '/api/usage/multimodal';
+  return pathname === '/api/collab/peer' || pathname === '/api/usage/report' || pathname === '/api/usage/multimodal' || pathname === '/api/static-upload';
 }
 
 export const LOOPBACK_HOST = '127.0.0.1';

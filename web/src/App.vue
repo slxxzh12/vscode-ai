@@ -895,7 +895,11 @@ const displayPath = computed(() => {
   return base + '/' + af.replace(/\\/g, '/').replace(/^\/+/, '');
 });
 // 点击顶栏路径：在系统文件管理器打开对应目录（文件则定位到其所在目录）
+let revealDisplayAt = 0;
 async function revealDisplayPath() {
+  const now = Date.now();
+  if (now - revealDisplayAt < 600) return;
+  revealDisplayAt = now;
   const pid = currentProject.value;
   if (!pid) return;
   const a = center.active.value;
@@ -1352,7 +1356,7 @@ onBeforeUnmount(() => {
             </div>
           </el-popover>
         </div>
-        <span v-if="displayPath" class="projpath" :title="displayPath + '\n' + $t('top.path_open_dir')" @click="revealDisplayPath">{{ displayPath }}</span>
+        <span v-if="displayPath" class="projpath" :title="displayPath + '\n' + $t('top.path_open_dir')" @click="revealDisplayPath" @dblclick="revealDisplayPath">{{ displayPath }}</span>
       </div>
       <div class="top-center">
         <span class="brand-center">{{ $t('brand.title') }}</span>

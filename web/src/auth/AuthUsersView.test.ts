@@ -33,7 +33,7 @@ describe('AuthUsersView', () => {
     const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.text()).toContain('E1001');
-    expect(w.text()).toContain('alice');
+    expect(w.text()).toContain('Alice');
     expect(w.find('.notice').exists()).toBe(true);
     w.unmount();
   });
@@ -48,13 +48,13 @@ describe('AuthUsersView', () => {
     const w1 = mountC(AuthUsersView, { props: { embedded: true }, global: { plugins: [ElementPlus] } });
     const w2 = mountC(AuthUsersView, { props: { embedded: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
-    expect(w1.text()).toContain('alice');
-    expect(w2.text()).toContain('alice');
-    current = { ...USER, username: 'bob' };
+    expect(w1.text()).toContain('Alice');
+    expect(w2.text()).toContain('Alice');
+    current = { ...USER, name: 'Bob' };
     await w1.find('[data-action="refresh-auth-users"]').trigger('click');
     await flushPromises();
-    expect(w1.text()).toContain('bob');
-    expect(w2.text()).toContain('bob');
+    expect(w1.text()).toContain('Bob');
+    expect(w2.text()).toContain('Bob');
     w1.unmount();
     w2.unmount();
   });

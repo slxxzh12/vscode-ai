@@ -328,6 +328,31 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         sendJson(res, 200, { ok: true, platform: process.platform });
         return;
       }
+      if (url.pathname === '/api/explorer/reveal-cwd' && req.method === 'POST') {
+        let body = {};
+        try { body = await readJsonBody(req); } catch { body = {}; }
+        const sid = typeof body.sessionId === 'string' ? body.sessionId : '';
+        const pid = typeof body.projectId === 'string' ? body.projectId : '';
+        let abs = '';
+        if (sid) {
+          const live = sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(sid) : null;
+          if (live && typeof live.cwd === 'string' && live.cwd) abs = live.cwd;
+          if (!abs && sessionLedger && typeof sessionLedger.read === 'function') {
+            const hit = (sessionLedger.read().sessions || []).find((s) => s && s.id === sid);
+            if (hit && typeof hit.cwd === 'string' && hit.cwd) abs = hit.cwd;
+          }
+        }
+        if (!abs && pid) {
+          try { abs = projects.revealTarget(pid, '').abs; } catch { abs = ''; }
+        }
+        if (!abs) return sendJson(res, 404, { error: 'not-found' });
+        let isDir = false;
+        try { isDir = fs.statSync(abs).isDirectory(); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+        if (!isDir) abs = path.dirname(abs);
+        if (!revealInOsFn(abs, true)) return sendJson(res, 501, { error: 'platform not supported' });
+        sendJson(res, 200, { ok: true, platform: process.platform });
+        return;
+      }
       if (url.pathname === '/api/file' && req.method === 'GET') {
         const project = url.searchParams.get('project');
         const rel = url.searchParams.get('path') || '';

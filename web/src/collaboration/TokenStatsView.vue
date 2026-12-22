@@ -399,6 +399,7 @@ const sessionChartSeries = computed(() => {
   return [...byUser.entries()]
     .map(([name, data]) => ({ name, total: data.reduce((a, b) => a + b, 0), data }))
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .slice(0, 10)
     .map(({ name, data }) => ({ name, type: 'line' as const, smooth: true, symbolSize: 4, data }));
 });
 

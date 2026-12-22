@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listProviders, getProvider, buildOpencodeConfigMulti, opencodeConfigDir } from './llm-config.js';
+import { listProviders, getProvider, loadOpencodeProviders, buildOpencodeConfigMulti, opencodeConfigDir } from './llm-config.js';
 import { readActiveConfig, mergeAndWrite, mergeClientProviders } from './llm-opencode-config.js';
 import { validateSelections, mergeConfiguredProviders } from './llm-provider-presets.js';
 import { createProxyHandler } from './llm-proxy.js';
@@ -67,6 +67,21 @@ function selectionsToProviders(url) {
 }
 
 // 前端选中的 [{ id, models }] → 中转 provider 列表（baseURL 来自本机 opencode.json）
+// 未指定模型时使用本机 opencode.json 已配置的 provider 与模型
+function configuredProviders() {
+  const all = loadOpencodeProviders();
+  const defModel = all.model && all.model.includes('/') ? all.model.slice(all.model.indexOf('/') + 1) : '';
+  const out = [];
+  for (const p of all.providers || []) {
+    if (!p || !p.id || !p.baseURL) continue;
+    let models = Array.isArray(p.models) ? p.models.slice() : [];
+    if (!models.length && p.id === all.defaultProvider && defModel) models = [defModel];
+    if (!models.length) continue;
+    out.push({ id: p.id, baseURL: p.baseURL, models });
+  }
+  return out;
+}
+
 function providersFromSelections(list) {
   const out = [];
   if (!Array.isArray(list)) return out;
@@ -239,7 +254,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const tokenId = url.searchParams.get('token') || '';
         const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
-        const providers = selectionsToProviders(url);
+        const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
         const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
         return sendJson(res, 200, { config });
@@ -248,7 +263,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const tokenId = url.searchParams.get('token') || '';
         const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
-        const providers = selectionsToProviders(url);
+        const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
         const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
         const zip = buildZip([

@@ -455,8 +455,19 @@ async function loadPipelines(migrate = true) {
   } catch { /* 忽略 */ }
 }
 async function addPipeline() {
+  let name = '';
   try {
-    const j = await createPipeline({});
+    const res = await ElMessageBox.prompt(t('pipeline.new_name_placeholder'), t('pipeline.new_title'), {
+      confirmButtonText: t('common.ok'),
+      cancelButtonText: t('common.cancel'),
+      inputPlaceholder: t('pipeline.new_name_placeholder'),
+      inputValidator: (v: string) => (String(v || '').trim() ? true : t('pipeline.new_name_required')),
+    });
+    name = String(res.value || '').trim();
+  } catch { return; }
+  if (!name) return;
+  try {
+    const j = await createPipeline({ name });
     await loadPipelines();
     if (j?.pipeline?.id) await switchPipeline(j.pipeline.id);
   } catch (e: any) {

@@ -792,6 +792,24 @@ test('/api/explorer/reveal 注入定位器：存在→200，不存在→404，�
   assert.equal((await post(noPlatform, '/api/explorer/reveal?project=a&path=a.txt', {})).status, 501);
 });
 
+test('/api/explorer/reveal-cwd 按会话或项目定位工作目录', async (t) => {
+  const dir = tmpDir();
+  const calls = [];
+  const sessionManager = { get: (id) => (id === 's1' ? { id: 's1', cwd: path.join(dir, 'sub') } : null) };
+  fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }), {
+    sessionManager,
+    revealInOsFn: (abs, isDir) => { calls.push([abs, isDir]); return true; },
+  });
+  t.after(() => server.close());
+  assert.equal((await post(server, '/api/explorer/reveal-cwd', { sessionId: 's1' })).status, 200);
+  assert.equal(path.resolve(calls[0][0]), path.resolve(dir, 'sub'));
+  assert.equal(calls[0][1], true);
+  assert.equal((await post(server, '/api/explorer/reveal-cwd', { projectId: 'a' })).status, 200);
+  assert.equal(path.resolve(calls[1][0]), path.resolve(dir));
+  assert.equal((await post(server, '/api/explorer/reveal-cwd', {})).status, 404);
+});
+
 test('/api/file/pick 返回文本元数据；二进制标 binary；超 1MB 文本 413；取消/错误', async (t) => {
   const dir = tmpDir();
   const text = path.join(dir, 'note.txt');

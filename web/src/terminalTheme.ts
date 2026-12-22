@@ -14,8 +14,8 @@ const LIGHT_ANSI = {
 
 export function termTheme(dark: boolean) {
   const base = dark
-    ? { background: '#0e1116', foreground: '#d5dae1', cursor: '#6aa2ff', selectionBackground: '#00000000' }
-    : { background: '#ffffff', foreground: '#1f2937', cursor: '#2563eb', selectionBackground: '#00000000' };
+    ? { background: '#0e1116', foreground: '#d5dae1', cursor: '#6aa2ff', selectionBackground: '#3b82f6aa' }
+    : { background: '#ffffff', foreground: '#1f2937', cursor: '#2563eb', selectionBackground: '#93c5fdcc' };
   return { ...base, ...(dark ? DARK_ANSI : LIGHT_ANSI) };
 }
 

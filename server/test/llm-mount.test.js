@@ -313,6 +313,12 @@ test('opencode-bundle 返回含 opencode.json 与 Install.bat 的 zip', async (t
   assert.match(bat, /\.config\\opencode/);
   assert.match(bat, /opencode\.json\.bak/);
 
+  const rAll = await getBuffer(server, `/api/llm-admin/opencode-bundle?token=${tok.id}`);
+  assert.equal(rAll.status, 200);
+  const entriesAll = readZip(rAll.body);
+  const cfgAll = JSON.parse(entriesAll.find((e) => e.name === 'opencode.json').data.toString('utf8'));
+  assert.deepEqual(Object.keys(cfgAll.provider['devflow-corp'].models), ['a', 'b', 'c']);
+
   assert.equal((await getBuffer(server, '/api/llm-admin/opencode-bundle?token=nope&pid=corp')).status, 404);
   assert.equal((await getBuffer(server, `/api/llm-admin/opencode-bundle?token=${tok.id}&pid=nope&model=x`)).status, 404);
 });
