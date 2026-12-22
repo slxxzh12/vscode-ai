@@ -41,7 +41,8 @@
 - 规则（必须遵守、可自动检查的约束）：`.opencode/rules/`（代码仓 `AGENTS.md` 引用的规则文件同步到此）。
 - 技能（可复用能力说明）：`.opencode/skills/<skill-name>/SKILL.md`。
 - Agent 定义：`.opencode/agents/<name>.md`。
-- 工作流提示词：`.opencode/workflows/`。
+- 工作流提示词：`.opencode/workflows/`、`.opencode/workflows_timer/`。
+- 工作流英文内容：`workflows`、`workflows_timer` 里 `en/` 的英文内容由 `zh-CN/` 中文相关内容调用大模型翻译生成，且 `en/` 下的文件名、文件夹名也使用英文；修改中文后同步翻译更新英文，保持中英一致，不要另行手写。
 
 ### 编码与提交要求（根 `AGENTS.md` 与各代码仓 `AGENTS.md` 必须写清）
 

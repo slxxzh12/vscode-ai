@@ -1,5 +1,5 @@
 // Scan plan directories from the configured detection start date and enqueue codegen jobs per US via /api/pipeline/run. Pure script, no AI.
-// Usage: node 100_检查并加任务.js [--port=33333]
+// Usage: node 100_Check_and_enqueue_tasks.js [--port=33333]
 (function () {
   var { execFileSync } = require('node:child_process');
   var fs = require('node:fs');
@@ -13,11 +13,11 @@
     try { return fs.readFileSync(path.join(process.cwd(), 'data', 'port.txt'), 'utf8').trim() || '22222'; }
     catch (e) { return process.env.DEVFLOW_PORT || '22222'; }
   }
-  // Read 000_参数配置.md in the same folder: only `key: value` lines (comments start with #).
+  // Read 000_Parameter_config.md in the same folder: only `key: value` lines (comments start with #).
   function readParams() {
     var out = {};
     try {
-      var txt = fs.readFileSync(path.join(__dirname, '000_参数配置.md'), 'utf8');
+      var txt = fs.readFileSync(path.join(__dirname, '000_Parameter_config.md'), 'utf8');
       txt.split(/\r?\n/).forEach(function (line) {
         var m = /^\s*([A-Za-z_][\w-]*)\s*[:=]\s*(.*?)\s*$/.exec(line);
         if (m) out[m[1].toLowerCase()] = m[2].replace(/^["']|["']$/g, '');

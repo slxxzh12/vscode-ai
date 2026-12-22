@@ -1,6 +1,6 @@
 # Check new plans and add codegen tasks (pure script, no AI)
 
-The bundled script `100_检查并加任务.js` scans plan directories by the configured detection start date:
+The bundled script `100_Check_and_enqueue_tasks.js` scans plan directories by the configured detection start date:
 
 1. Fetch pipeline repos (`GET /api/pipeline/pipelines`); process only repos with `config.watch && config.autoDev`.
 2. Force-sync the docs repo to the latest remote branch (pulling must succeed; never skip it just because local changes or unpushed commits exist):
@@ -14,7 +14,7 @@ The bundled script `100_检查并加任务.js` scans plan directories by the con
 6. Read the pipeline state (`GET /api/pipeline/state?id=<id>`): `pending` / `running` are skipped (no duplicate work). Every other incomplete item (including failed ones) is processed once the 60-second cooldown has elapsed. **Completion is determined only by `status=success` in `void.done`, not by failed/success state.**
 7. For remaining plans call `POST /api/pipeline/run {id, us}` one by one (no `head` sent, no `.devflow-offset` written).
 8. If the plan already has a previous agent session (from the previous job result `agentSessionId` or the job log directory's `<jobId>.session`), the server **does not add a new job to the task queue**: it resumes the original session with that `sessionId`, reads the unfinished workflow progress (`workflow-state.json` / logs), and sends the corresponding step prompt into the session to continue, updating state and `void.done` as usual. Only plans with no session yet get a new task.
-9. First-time plans: the server creates a one-off task (copies `300_代码生成工作流` steps into `workflows_timer_subtask/<repoId>/<US>/<timestamp>_<hash>/` with a generated task prompt) and adds a `codegen` job to the task queue (serial per repo); resumed-session execution does not enter the task queue.
+9. First-time plans: the server creates a one-off task (copies `300_Code_Generation_Workflow` steps into `workflows_timer_subtask/<repoId>/<US>/<timestamp>_<hash>/` with a generated task prompt) and adds a `codegen` job to the task queue (serial per repo); resumed-session execution does not enter the task queue.
 
 The script is triggered every 15 seconds by `workflow-timer-sync` as a `type=shell, noAi` task; its output is not fed back to AI.
 With `enqueue=false` (dry run) it only prints planned actions and does not call `/api/pipeline/run`.

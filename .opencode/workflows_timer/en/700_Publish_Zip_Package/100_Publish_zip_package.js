@@ -16,7 +16,7 @@ function args() {
 }
 const opt = args();
 if (opt.help) {
-  console.log('Usage: node 100_发布zip包.js --body-file <file> [--version <v...>] [--owner <owner>] [--repo <repo>] [--body <text>]');
+  console.log('Usage: node 100_Publish_zip_package.js --body-file <file> [--version <v...>] [--owner <owner>] [--repo <repo>] [--body <text>]');
   process.exit(0);
 }
 

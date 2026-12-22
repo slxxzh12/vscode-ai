@@ -14,6 +14,7 @@ export function safeUs(us) {
 }
 
 export const CODEGEN_WF_NAME = '300_代码生成工作流';
+export const CODEGEN_WF_NAMES = [CODEGEN_WF_NAME, '300_Code_Generation_Workflow'];
 
 // 定位代码生成工作流目录：优先 <root>/300_...（旧布局）；
 // 否则在二级 <root>/<工作流目录>/300_... 里找（挂在开发工作流下）。
@@ -22,16 +23,20 @@ export function findCodegenWorkflow(workflowsDir) {
   if (!workflowsDir) return null;
   const bases = Array.from(new Set([resolveLangRoot(workflowsDir), workflowsDir]));
   for (const base of bases) {
-    const top = path.join(base, CODEGEN_WF_NAME);
-    if (fs.existsSync(top)) return { dir: top, parentDir: base, name: CODEGEN_WF_NAME };
+    for (const name of CODEGEN_WF_NAMES) {
+      const top = path.join(base, name);
+      if (fs.existsSync(top)) return { dir: top, parentDir: base, name };
+    }
     let entries = [];
     try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
       if (!e.isDirectory()) continue;
       if (/^(zh|zh-cn|en)$/i.test(e.name)) continue;
       const parentDir = path.join(base, e.name);
-      const cand = path.join(parentDir, CODEGEN_WF_NAME);
-      if (fs.existsSync(cand)) return { dir: cand, parentDir, name: CODEGEN_WF_NAME };
+      for (const name of CODEGEN_WF_NAMES) {
+        const cand = path.join(parentDir, name);
+        if (fs.existsSync(cand)) return { dir: cand, parentDir, name };
+      }
     }
   }
   return null;

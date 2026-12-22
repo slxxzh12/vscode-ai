@@ -17,6 +17,7 @@ import { resolveLangRoot } from '../workflow-store.js';
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
 export const INIT_WF_NAME = '500_\u6587\u6863\u4ed3\u521d\u59cb\u5316\u5de5\u4f5c\u6d41';
+export const INIT_WF_NAME_EN = '500_Docs_Repo_Initialization_Workflow';
 const INIT_WF_FALLBACK_ROOT = path.join(path.dirname(SERVER_DIR), '.opencode', 'workflows');
 
 function isDir(p) {
@@ -25,13 +26,15 @@ function isDir(p) {
 
 function findWorkflowInBase(base) {
   if (!base || !isDir(base)) return '';
-  const direct = path.join(base, INIT_WF_NAME);
-  if (isDir(direct)) return direct;
+  for (const name of [INIT_WF_NAME, INIT_WF_NAME_EN]) {
+    const direct = path.join(base, name);
+    if (isDir(direct)) return direct;
+  }
   let entries = [];
   try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return ''; }
   for (const e of entries) {
     if (!e.isDirectory()) continue;
-    if (!/\u521d\u59cb\u5316\u5de5\u4f5c\u6d41/.test(e.name)) continue;
+    if (!/\u521d\u59cb\u5316\u5de5\u4f5c\u6d41|Docs_Repo_Initialization/i.test(e.name)) continue;
     const cand = path.join(base, e.name);
     if (isDir(cand)) return cand;
   }

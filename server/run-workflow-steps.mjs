@@ -61,9 +61,18 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
     || all.find((w) => String(w.id).includes(workflow) || String(w.label).includes(workflow));
   if (!wf) return [];
   const steps = [];
+  const untilLabels = new Set();
+  if (until) {
+    untilLabels.add(until);
+    untilLabels.add(until.toLowerCase());
+    if (until === '\u63d0\u4ea4\u4ee3\u7801') {
+      untilLabels.add('commit code');
+      untilLabels.add('400_commit_code.md');
+    }
+  }
   for (const st of wf.stages || []) {
     const label = st.label || st.id;
-    if (until && label === until) break;
+    if (until && (untilLabels.has(label) || untilLabels.has(String(label).toLowerCase()) || untilLabels.has(String(st.id || '').toLowerCase()))) break;
     for (const p of st.prompts || []) {
       if (!p || !p.trim()) continue;
       const prompt = context ? `${context}\n\n---\n\n${p}` : p;

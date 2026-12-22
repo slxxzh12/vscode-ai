@@ -101,7 +101,8 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(taskPrompt.includes('two'));
   assert.ok(taskPrompt.includes('docs/knowledge'));
   assert.ok(/禁止生成任何 demo/.test(taskPrompt));
-  const step2 = fs.readFileSync(path.join(wfDir, '200_分析代码仓.md'), 'utf8');
+  const step2Name = ['200_分析代码仓.md', '200_Analyze_code_repos.md'].find((n) => fs.existsSync(path.join(wfDir, n)));
+  const step2 = fs.readFileSync(path.join(wfDir, step2Name), 'utf8');
   assert.ok(step2.includes(base), '步骤提示词应替换 base 占位符');
   assert.ok(step2.includes(`${base}/${'docs'}`) || step2.includes(`${base}\\docs`) || step2.includes(`${base.replace(/\\/g, '/')}/docs`));
   assert.ok(fs.existsSync(path.join(outDir, 'init-progress.json')));
@@ -339,7 +340,7 @@ test('findInitWorkflowDir：优先传入的 workflows 目录，回退包内 .ope
   const fallback = findInitWorkflowDir({});
   assert.ok(fallback, '应回退到包内 workflows 工作流');
   assert.ok(fallback.replace(/\\/g, '/').includes('.opencode/workflows/'));
-  assert.ok(fs.existsSync(path.join(fallback, '200_分析代码仓.md')));
+  assert.ok(fs.existsSync(path.join(fallback, '200_分析代码仓.md')) || fs.existsSync(path.join(fallback, '200_Analyze_code_repos.md')));
 });
 
 test('init-executor：非法 base 返回 bad-base', async () => {
