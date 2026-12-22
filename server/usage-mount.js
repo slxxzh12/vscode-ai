@@ -113,6 +113,12 @@ function tokenOf(req) {
   return m ? m[1].trim() : '';
 }
 
+function remoteIpOf(req) {
+  const xff = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
+  const raw = xff || String((req.socket && req.socket.remoteAddress) || '');
+  return raw.replace(/^::ffff:/, '').trim();
+}
+
 function verifyToken(checkToken, req) {
   if (typeof checkToken !== 'function') return null;
   try { return checkToken(tokenOf(req)); } catch { return null; }
@@ -138,6 +144,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         return sendJson(res, 400, { error: 'bad-body' });
       }
       const jwtEmployeeId = jwtEmployeeIdOf(verified);
+      const remoteIp = remoteIpOf(req);
       const rec = peers.upsert({
         ...body.usage,
         machineId: body.machineId,
@@ -145,6 +152,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         username: typeof body.username === 'string' ? body.username : '',
         host: typeof body.host === 'string' ? body.host : '',
         port: Number(body.port) || 0,
+        ...(remoteIp ? { remoteIp } : {}),
         ...(Number.isFinite(Number(body.voidMessages)) ? { voidMessages: Math.max(0, Math.round(Number(body.voidMessages))) } : {}),
         ...(Number.isFinite(Number(body.voidChars)) ? { voidChars: Math.max(0, Math.round(Number(body.voidChars))) } : {}),
         ...(Array.isArray(body.sessionRows) ? { sessionRows: sanitizeSessionRows(body.sessionRows) } : {}),

@@ -206,7 +206,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.hs-page { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; overflow: hidden; background: var(--bg1); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+.hs-page { position: fixed; inset: 0; top: 0; right: 0; bottom: 0; left: 0; z-index: 200; display: flex; flex-direction: column; overflow: hidden; background: var(--bg1); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .hs-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px; }
 .hs-back { background: transparent; border: 1px solid var(--bd); border-radius: 8px; color: var(--tx2); padding: 5px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
 .hs-back:hover { border-color: var(--ac2); color: var(--ac2); }

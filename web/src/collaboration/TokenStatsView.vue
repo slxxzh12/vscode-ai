@@ -24,7 +24,7 @@ interface StatSession { userId: string; userName: string; projectId: string; ses
 interface StatMonth { userId: string; userName: string; month: string; messages: number; chars: number }
 interface StatDay { userId: string; userName: string; day: string; messages: number; chars: number }
 interface StatVoidSessionDay { userId: string; userName: string; day: string; sessionId: string; tabName: string; projectId: string; messages: number; chars: number }
-interface StatAuthUser { id?: string; employeeId: string; username?: string; name?: string }
+interface StatAuthUser { id?: string; employeeId: string; username?: string; name?: string; online?: boolean; lastSeenAt?: number }
 interface Stats { totals: { messages: number; chars: number; sessions: number; users: number }; users: StatUser[]; sessions: StatSession[]; months: StatMonth[]; days: StatDay[]; voidSessionDays: StatVoidSessionDay[]; authUsers?: StatAuthUser[] }
 
 const EMPTY: Stats = { totals: { messages: 0, chars: 0, sessions: 0, users: 0 }, users: [], sessions: [], months: [], days: [], voidSessionDays: [], authUsers: [] };
@@ -69,7 +69,7 @@ interface TokenRow {
 }
 const usagePeers = ref<Record<string, CollabUsage>>({});
 const usageOnline = ref<Record<string, boolean>>({});
-const usageServer = ref<{ id?: string; name?: string; host?: string; port?: number } | null>(null);
+const usageServer = ref<{ id?: string; name?: string; host?: string; port?: number; agent?: string } | null>(null);
 const usageAuthUsers = ref<StatAuthUser[] | null>(null);
 const serverModeState = ref<{ enabled: boolean; name?: string; host?: string; port?: number; address?: string }>({ enabled: false });
 
@@ -194,7 +194,7 @@ async function loadPeers() {
     const url = '/api/usage/peers?fresh=1&days=' + rangeDays.value + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
     const up = await fetch(url)
       .then((x) => (x.ok ? x.json() : { peers: {} }))
-      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number } | null; daily?: DailyMap; authUsers?: StatAuthUser[] };
+      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number; agent?: string } | null; daily?: DailyMap; authUsers?: StatAuthUser[] };
     usagePeers.value = (up && up.peers) || {};
     usageOnline.value = (up && up.online && typeof up.online === 'object') ? up.online : {};
     usageServer.value = (up && up.server && typeof up.server === 'object') ? up.server : null;
@@ -264,6 +264,17 @@ function authUserOf(userId = '', userName = ''): StatAuthUser | null {
     return list.find((u) => (u.username && key(u.username) === name) || (u.name && key(u.name) === name) || (u.employeeId && key(u.employeeId) === name)) || null;
   }
   return null;
+}
+function authUserOnline(u: { userId?: string; userName?: string }): boolean {
+  const lists = [stats.value.authUsers || [], usageAuthUsers.value || []];
+  const eid = String(u.userName || '').trim().toLowerCase();
+  const id = String(u.userId || '').trim();
+  for (const list of lists) {
+    const found = list.find((x) => (eid && (String(x.employeeId || '').trim().toLowerCase() === eid || String(x.username || '').trim().toLowerCase() === eid))
+      || (id && (x.id === id || String(x.employeeId || '').trim().toLowerCase() === id.toLowerCase())));
+    if (found?.online) return true;
+  }
+  return false;
 }
 function authDisplayName(userId = '', userName = ''): string {
   const raw = String(userName || '').trim();
@@ -384,7 +395,30 @@ const sessionDailyMessageRows = computed(() => {
     .sort((a, b) => b.day.localeCompare(a.day));
 });
 const sessionDailyMessageTotal = computed(() => sessionDailyMessageRows.value.reduce((sum, r) => sum + r.messages, 0));
-const sessionDailyMessageChartRows = computed(() => [...sessionDailyMessageRows.value].sort((a, b) => a.day.localeCompare(b.day)));
+const sessionDailyMessageSeries = computed(() => {
+  const days = [...new Set([...sessionDayMap.value.values()].map((x) => x.day))].sort();
+  const idx = new Map(days.map((d, i) => [d, i]));
+  const byUser = new Map<string, number[]>();
+  const totals = days.map(() => 0);
+  for (const rec of sessionDayMap.value.values()) {
+    const i = idx.get(rec.day);
+    if (i == null) continue;
+    const n = Number(rec.messages) || 0;
+    totals[i] += n;
+    let arr = byUser.get(rec.user);
+    if (!arr) { arr = days.map(() => 0); byUser.set(rec.user, arr); }
+    arr[i] += n;
+  }
+  const users = [...byUser.entries()]
+    .map(([name, data]) => ({ name, total: data.reduce((a, b) => a + b, 0), data }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .slice(0, 10)
+    .map(({ name, data }) => ({ name, type: 'line' as const, smooth: true, symbolSize: 4, data }));
+  return {
+    days,
+    series: [{ name: t('usage.messages'), type: 'line' as const, smooth: true, symbolSize: 5, data: totals }, ...users],
+  };
+});
 const sessionChartDays = computed(() => [...new Set([...sessionDayMap.value.values()].map((x) => x.day))].sort());
 const sessionChartSeries = computed(() => {
   const days = sessionChartDays.value;
@@ -604,17 +638,14 @@ function drawDailyMsgChart() {
   if (!dailyMsgChart) dailyMsgChart = echarts.init(dailyMsgChartEl.value, isDark.value ? 'dark' : null);
   const axis = isDark.value ? '#8b96a5' : '#6b7280';
   const split = isDark.value ? '#2a323e' : '#e5e7eb';
-  const rows = sessionDailyMessageChartRows.value;
+  const chart = sessionDailyMessageSeries.value;
   dailyMsgChart.setOption({
     grid: { left: 46, right: 16, top: 28, bottom: 24 },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: rows.map((r) => r.day), axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
+    legend: { type: 'scroll', right: 0, top: 0, textStyle: { color: axis, fontSize: 11 } },
+    xAxis: { type: 'category', data: chart.days, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: split } } },
     yAxis: { type: 'value', minInterval: 1, axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: split } } },
-    series: [{
-      name: t('usage.messages'), type: 'line', smooth: true, symbolSize: 5,
-      label: { show: true, position: 'top', color: axis, fontSize: 10 },
-      data: rows.map((r) => r.messages),
-    }],
+    series: chart.series,
   }, true);
   dailyMsgChart.resize();
 }
@@ -665,7 +696,7 @@ watch(statsSource, async () => { await nextTick(); drawMergeChart(); });
 watch(isDark, async () => { await nextTick(); drawMergeChart(); drawSessionChart(); drawDailyMsgChart(); });
 watch(mergedRows, async () => { await nextTick(); drawMergeChart(); });
 watch(sessionChartSeries, async () => { await nextTick(); drawSessionChart(); });
-watch(sessionDailyMessageChartRows, async () => { await nextTick(); drawDailyMsgChart(); });
+watch(sessionDailyMessageSeries, async () => { await nextTick(); drawDailyMsgChart(); });
 watch(range, () => { void loadPeers(); void loadDaily(); });
 
 async function onClientChanged() {
@@ -798,7 +829,7 @@ function buildReport(): string {
           <thead><tr><th>{{ $t('master.col_user') }}</th><th v-for="m in monthList" :key="m">{{ m }}</th></tr></thead>
           <tbody>
             <tr v-for="u in monthlyUsers" :key="u.userId">
-              <td>{{ nameOf(u.userId, u.userName) }}</td>
+              <td><span v-if="authUserOnline(u)" class="auth-online-dot" :title="$t('auth.online')" />{{ nameOf(u.userId, u.userName) }}</td>
               <td v-for="m in monthList" :key="m" class="cell">
                 <template v-if="monthCell(u.userId, m)">
                   <b>{{ monthCell(u.userId, m)!.messages }}</b>
@@ -886,7 +917,7 @@ function buildReport(): string {
               :title="s.local && s.sessionId ? $t('master.open_session_hint') : ''"
               @click="s.local && openSession(s)">
               <td :class="{ remmachine: !s.local }">{{ s.machine }}</td>
-              <td>{{ nameOf(s.userId, s.userName) }}</td>
+              <td><span v-if="authUserOnline(s)" class="auth-online-dot" :title="$t('auth.online')" />{{ nameOf(s.userId, s.userName) }}</td>
               <td :class="{ slink: !!s.local && !!s.sessionId }">{{ sessionLabel(s) }}</td>
               <td>{{ projectLabel(s.projectId) }}</td>
               <td class="surl">
@@ -964,6 +995,7 @@ function buildReport(): string {
 .tbl th, .tbl td { border: 1px solid var(--bd); padding: 4px 8px; text-align: left; white-space: nowrap; color: var(--tx2); }
 .tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
 .cell .sub { display: block; color: var(--tx4); font-size: 10px; }
+.auth-online-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #2ecc71; vertical-align: middle; box-shadow: 0 0 0 2px rgba(46, 204, 113, .18); }
 .cell.clickable { cursor: pointer; }
 .cell.clickable:hover { background: var(--bg4); }
 .cell.on { background: color-mix(in srgb, var(--ac) 18%, transparent); }

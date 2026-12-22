@@ -359,3 +359,13 @@ test('mount：CRUD/重发/查看 token/轮换，契约与错误码', async () =>
   const removedAgain = await callMount(mount, { method: 'DELETE', path: `/api/auth/users/${id}` });
   assert.equal(removedAgain.status, 404);
 });
+
+test('mount：用户列表返回在线状态与最近在线时间', async () => {
+  const auth = mkAuth();
+  const user = auth.createUser({ employeeId: 'E-ONLINE', name: 'Online User' });
+  const mount = createAuthMount({ auth, logger: { warn() {} }, onlineUsers: () => ({ [user.id]: 98765 }) });
+  const list = await callMount(mount, { path: '/api/auth/users' });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.users[0].online, true);
+  assert.equal(list.body.users[0].lastSeenAt, 98765);
+});

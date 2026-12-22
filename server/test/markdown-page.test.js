@@ -69,3 +69,10 @@ test('空文档与 CRLF 原文仍输出可挂载页面壳', () => {
   const crlf = '# A\r\n\r\nB';
   assert.equal(readConfig(renderMarkdownDocument(crlf, 'crlf.md')).content, crlf);
 });
+
+test('内联主题脚本识别旧版 Edge，并默认浅色避免黑色背景', () => {
+  const html = renderMarkdownDocument('x', 't');
+  assert.match(html, /legacy-edge/);
+  assert.match(html, /Edg\\\/\(\\d\+\)/);
+  assert.match(html, /d\.dataset\.theme='light'/);
+});

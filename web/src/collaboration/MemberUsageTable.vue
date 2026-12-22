@@ -9,14 +9,14 @@ import type { CollabUsage, CollabGroup } from './types';
 import { toCsv, downloadZip, zipStamp } from '../csv';
 import UsageProbeDialog from './UsageProbeDialog.vue';
 
-interface MemberAuthUser { id?: string; employeeId?: string; username?: string; name?: string }
+interface MemberAuthUser { id?: string; employeeId?: string; username?: string; name?: string; online?: boolean; lastSeenAt?: number }
 type MemberRow = MachineRow & { authUsername?: string };
 const props = defineProps<{
   collab: CollabApi;
   peers: Record<string, CollabUsage>;
   group?: CollabGroup | null;
   online?: Record<string, boolean>;
-  serverInfo?: { id?: string; name?: string; host?: string; port?: number } | null;
+  serverInfo?: { id?: string; name?: string; host?: string; port?: number; agent?: string } | null;
   authUsers?: MemberAuthUser[] | null;
 }>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
@@ -72,10 +72,18 @@ const hubMember = computed(() => {
   return (g.members || []).find((m) => m.machineId === g.hubId) || null;
 });
 const hubRow = computed(() => rows.value.find((r) => r.machineId === hubId.value) || null);
-function rowOnline(row: { machineId?: string; receivedAt?: number }): boolean {
+function rowOnline(row: MemberRow): boolean {
   const mid = String(row?.machineId || '');
   if (mid && props.online && Object.prototype.hasOwnProperty.call(props.online, mid)) return !!props.online[mid];
+  const authList = Array.isArray(props.authUsers) ? props.authUsers : null;
+  if (authList) {
+    const au = matchAuthUser(row, authList);
+    if (au?.online) return true;
+  }
   return isOnline(row?.receivedAt);
+}
+function rowIp(row: MachineRow): string {
+  return String(row.remoteIp || row.host || '').trim() || '-';
 }
 const serverOnline = computed(() => {
   const id = hubId.value;
@@ -94,6 +102,12 @@ const serverName = computed(() => {
   const row = hubRow.value;
   const user = hub?.username || row?.username || hub?.employeeId || row?.employeeId || '';
   return String(g.serverName || user || g.name || '').trim();
+});
+const serverAgent = computed(() => {
+  const info = props.serverInfo;
+  const fromInfo = String((info && info.agent) || '').trim();
+  if (fromInfo) return fromInfo;
+  return String(hubRow.value?.agent || '').trim();
 });
 const serverAddress = computed(() => {
   const info = props.serverInfo;
@@ -187,9 +201,9 @@ async function exportCsv() {
   if (!rows.value.length) return;
   exporting.value = true;
   try {
-    const header = [t('usage.machine'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.void_messages'), t('usage.void_chars'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
+    const header = [t('usage.machine'), t('usage.agent'), t('usage.ip'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.void_messages'), t('usage.void_chars'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
     const data = rows.value.map((r) => [
-      machineLabel(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.voidMessages ?? '', r.voidChars ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
+      machineLabel(r), r.agent || '', rowIp(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.voidMessages ?? '', r.voidChars ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
     ]);
     await downloadZip(`group-members-${zipStamp()}.zip`, [{ name: 'group-members.csv', content: toCsv(header, data) }]);
   } catch (e) {
@@ -221,6 +235,7 @@ async function exportCsv() {
       <span class="srvtag">{{ $t('usage.server_side') }}</span>
       <span class="dot" :class="{ on: serverOnline }" :title="serverOnline ? $t('usage.online') : $t('usage.offline')" />
       <span class="srvname">{{ serverName || '-' }}</span>
+      <span class="srvagent" :title="$t('usage.agent')">{{ $t('usage.agent') }}: {{ serverAgent || '-' }}</span>
       <span class="srvstate">{{ serverOnline ? $t('usage.online') : $t('usage.offline') }}</span>
       <span class="kl">{{ $t('master_mode.server_address') }}</span>
       <code class="srvaddr">{{ serverAddress || '-' }}</code>
@@ -254,6 +269,14 @@ async function exportCsv() {
       </el-table-column>
       <el-table-column :label="$t('collab.member.username')" min-width="120">
         <template #default="{ row }">{{ row.authUsername || row.username || '-' }}</template>
+      </el-table-column>
+      <el-table-column :label="$t('usage.agent')" min-width="96">
+        <template #default="{ row }">{{ row.agent || '-' }}</template>
+      </el-table-column>
+      <el-table-column :label="$t('usage.ip')" sortable :sort-by="(r: any) => rowIp(r)" min-width="130">
+        <template #default="{ row }">
+          <span class="ipval" :title="row.host && row.remoteIp && row.host !== row.remoteIp ? `${row.remoteIp} / ${row.host}` : rowIp(row)">{{ rowIp(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column prop="messages" :label="$t('usage.messages')" sortable width="80" align="right">
         <template #default="{ row }">{{ num(row.messages) }}</template>
@@ -297,6 +320,7 @@ async function exportCsv() {
 .srvbar .dot { margin-right: 0; }
 .srvtag { font-weight: 700; color: var(--tx1); }
 .srvname { font-weight: 700; color: var(--tx1); }
+.srvagent { color: var(--tx3); }
 .srvstate { color: var(--tx4); }
 .srvbar .kl { color: var(--tx4); }
 .srvaddr { background: var(--bg4); border: 1px solid var(--bd); border-radius: 4px; padding: 1px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }

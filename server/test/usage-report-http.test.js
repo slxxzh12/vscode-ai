@@ -47,6 +47,7 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   assert.equal(seen.length, 1);
   assert.equal(seen[0].machineId, 'slave1');
   assert.ok(A.peers.get('slave1').receivedAt > 0);
+  assert.equal(A.peers.get('slave1').remoteIp, '127.0.0.1');
 });
 
 test('POST /api/usage/report：支持 Bearer JWT，并用 JWT 工号覆盖上报工号', async (t) => {

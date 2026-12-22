@@ -25,7 +25,6 @@ function filterOptions(rows: string[][], col: number): Array<{ text: string; val
     if (!seen.has(value)) seen.set(value, cellText(value) || '—');
     if (seen.size > 200) return [];
   }
-  if (seen.size > 50) return [];
   return [...seen.entries()].map(([value, text]) => ({ text, value }));
 }
 

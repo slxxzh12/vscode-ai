@@ -1,16 +1,22 @@
 // 统计展示用的授权用户清单与名称解析：授权用户统一以工号（employeeId）展示。
-export function collectStatsAuthUsers(auth) {
+export function collectStatsAuthUsers(auth, onlineUsers = null) {
   try {
     const list = auth && typeof auth.listUsers === 'function' ? auth.listUsers() : [];
     if (!Array.isArray(list)) return [];
+    const onlineMap = typeof onlineUsers === 'function' ? (onlineUsers() || {}) : (onlineUsers || {});
     return list
       .filter((u) => u && u.enabled !== false && !u.revoked)
-      .map((u) => ({
-        id: String(u.id || ''),
-        employeeId: String(u.employeeId || ''),
-        username: String(u.username || ''),
-        name: String(u.name || ''),
-      }));
+      .map((u) => {
+        const seen = Math.max(Number(onlineMap[u.id]) || 0, Number(onlineMap[u.employeeId]) || 0);
+        return {
+          id: String(u.id || ''),
+          employeeId: String(u.employeeId || ''),
+          username: String(u.username || ''),
+          name: String(u.name || ''),
+          online: seen > 0,
+          lastSeenAt: seen,
+        };
+      });
   } catch {
     return [];
   }

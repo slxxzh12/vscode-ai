@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
 import { mountC } from '../../test-utils';
 import { t, locale } from '../../i18n';
 import StaticSitesView from './StaticSitesView.vue';
@@ -66,12 +67,12 @@ describe('StaticSitesView', () => {
     }
   });
 
-  it('新建静态网站默认前缀为 /void，根目录留空（由内置 demo_ppt 动态提供）', async () => {
+  it('新建静态网站默认前缀为 /void，根目录直接展示默认 demo_ppt 路径', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();
     const card = w.find('.sscard');
     expect((card.find('[data-field="site-prefix"]').element as HTMLInputElement).value).toBe('/void');
-    expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('');
+    expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('D:/app/demo_ppt');
     w.unmount();
   });
 
@@ -87,7 +88,7 @@ describe('StaticSitesView', () => {
     w.unmount();
   });
 
-  it('恢复默认目录显示 demo_ppt 路径，保存时提交空目录', async () => {
+  it('根目录直接展示默认 demo_ppt 路径，保存时清空 staticDir 并标记默认目录', async () => {
     fetchMock.mockImplementation((u: string, opt?: RequestInit) => {
       if (String(u) === '/api/nginx/rules') {
         if (opt?.method === 'POST') {
@@ -100,12 +101,9 @@ describe('StaticSitesView', () => {
     });
     const w = mountC(StaticSitesView);
     await flushPromises();
-    const card = w.find('.sscard');
-    const restore = card.findAll('.ssrow .ssbtn').find((b) => b.text() === t('static_site.restore_default_dir'));
-    expect(restore).toBeTruthy();
-    await restore!.trigger('click');
-    expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('D:/app/demo_ppt');
-    const saveBtn = card.findAll('.ssactions .ssbtn')[0];
+    const draft = w.findAll('.sscard').find((c) => !c.attributes('data-rule-id'))!;
+    expect((draft.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('D:/app/demo_ppt');
+    const saveBtn = draft.findAll('.ssactions .ssbtn')[0];
     await saveBtn.trigger('click');
     await flushPromises();
     const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
@@ -116,17 +114,73 @@ describe('StaticSitesView', () => {
     w.unmount();
   });
 
-  it('未选择目录时不提交保存', async () => {
+  it('没有默认目录且未选择目录时不提交保存', async () => {
+    fetchMock.mockImplementation((u: string) => (String(u) === '/api/nginx/rules'
+      ? okJson({ items: [STATIC, PROXY], status: {}, site: { listenHost: '127.0.0.1', listenPort: 22300 } })
+      : okJson({})));
     const w = mountC(StaticSitesView);
     await flushPromises();
-    const card = w.find('.sscard');
-    expect(card.exists()).toBe(true);
-    const saveBtn = card.findAll('.ssactions .ssbtn')[0];
+    const draft = w.findAll('.sscard').find((c) => !c.attributes('data-rule-id'))!;
+    expect(draft.exists()).toBe(true);
+    const saveBtn = draft.findAll('.ssactions .ssbtn')[0];
     await saveBtn.trigger('click');
     await flushPromises();
-    expect(card.text()).toContain(t('static_site.pick_first'));
+    expect(draft.text()).toContain(t('static_site.pick_first'));
     const posts = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
     expect(posts).toHaveLength(0);
+    w.unmount();
+  });
+
+  it('点击上传并解压弹出对话框，选择根目录并上传 zip', async () => {
+    fetchMock.mockImplementation((u: string, opt?: RequestInit) => {
+      const s = String(u);
+      if (s === '/api/nginx/rules') return okJson({ items: [STATIC, PROXY], status: {}, site: { listenHost: '127.0.0.1', listenPort: 22300, defaultStaticDir: 'D:/app/demo_ppt' } });
+      if (s.startsWith('/api/static-upload/records')) return okJson({ items: [] });
+      if (s === '/api/static-upload' && opt?.method === 'POST') return okJson({ ok: true, record: { fileName: 'web.zip', path: '', sitePrefix: '/index', files: 2 } });
+      return okJson({});
+    });
+    const w = mountC(StaticSitesView, {
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          teleport: true,
+          ElSelect: { template: '<div class="sel-stub"><slot /></div>' },
+          ElOption: { props: ['label', 'value'], template: '<span class="opt-stub">{{ label }}</span>' },
+        },
+      },
+    });
+    await flushPromises();
+    expect(w.find('input[type="file"]').exists()).toBe(false);
+    await w.find('[data-action="open-upload-dialog"]').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain(t('static_upload.dialog_title'));
+    expect(w.text()).toContain('site · C:/www');
+    const input = w.find('input[type="file"]');
+    expect(input.exists()).toBe(true);
+    const file = new File(['zip'], 'web.zip', { type: 'application/zip' });
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+    await input.trigger('change');
+    await w.find('[data-action="upload-zip"]').trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/static-upload' && (c[1] as RequestInit | undefined)?.method === 'POST');
+    expect(post).toBeTruthy();
+    const fd = (post![1] as RequestInit).body as FormData;
+    expect(fd.get('site')).toBe('s');
+    expect(fd.get('file')).toBeTruthy();
+    w.unmount();
+  });
+
+  it('清空自定义根目录后回显默认路径', async () => {
+    const w = mountC(StaticSitesView);
+    await flushPromises();
+    const card = w.find('.sscard[data-rule-id]');
+    const input = card.find('[data-field="static-dir"]');
+    await input.setValue('C:/custom');
+    expect((input.element as HTMLInputElement).value).toBe('C:/custom');
+    const clear = card.findAll('.ssrow .ssbtn').find((b) => b.text() === t('nginx.clear_dir'));
+    expect(clear).toBeTruthy();
+    await clear!.trigger('click');
+    expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('D:/app/demo_ppt');
     w.unmount();
   });
 });

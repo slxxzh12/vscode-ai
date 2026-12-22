@@ -15,6 +15,14 @@ test('collectStatsAuthUsers 只保留启用且未吊销的授权用户', () => {
   assert.equal(list[0].username, 'slxxzh11');
 });
 
+test('collectStatsAuthUsers 附带在线状态与最近在线时间', () => {
+  const list = collectStatsAuthUsers({ listUsers: () => USERS }, () => ({ u1: 12345 }));
+  assert.equal(list[0].online, true);
+  assert.equal(list[0].lastSeenAt, 12345);
+  assert.equal(list[1].online, false);
+  assert.equal(list[1].lastSeenAt, 0);
+});
+
 test('statsDisplayName 优先展示授权用户工号', () => {
   const list = collectStatsAuthUsers({ listUsers: () => USERS });
   assert.equal(statsDisplayName(list, 'u1', 'slxxzh11'), 'z00196335');

@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import AuthUsersView from './AuthUsersView.vue';
+import { t } from '../i18n';
 
 function okJson(body: unknown) { return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response); }
 
@@ -57,6 +58,18 @@ describe('AuthUsersView', () => {
     expect(w2.text()).toContain('Bob');
     w1.unmount();
     w2.unmount();
+  });
+
+  it('用户在线时展示在线状态', async () => {
+    fetchMock.mockImplementation((u: string) => {
+      if (String(u) === '/api/auth/users') return okJson({ users: [{ ...USER, online: true, lastSeenAt: Date.now() }], migrated: false });
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.online-dot.on').exists()).toBe(true);
+    expect(w.text()).toContain(t('auth.online'));
+    w.unmount();
   });
 
   it('提供 inviteBase 时展示邀请链接（含当前 JWT）', async () => {

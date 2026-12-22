@@ -181,7 +181,7 @@ onMounted(async () => {
   </div>
 </template>
 <style scoped>
-.welcome { position: absolute; inset: 0; z-index: 4; background: var(--bg1); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
+.welcome { position: absolute; inset: 0; top: 0; right: 0; bottom: 0; left: 0; z-index: 4; background: var(--bg1); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--ac) 8%, transparent), transparent 55%), var(--bg1); color: var(--tx); overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 20px 408px 20px 28px; box-sizing: border-box; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif; }
 .wlayout { margin: auto; width: 100%; max-width: 1180px; display: flex; align-items: flex-start; justify-content: center; gap: 36px; }
 .winner { flex: 1; min-width: 0; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .whero { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 640px; }

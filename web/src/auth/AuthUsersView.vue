@@ -337,6 +337,14 @@ async function submitSecret() {
             <el-tag v-else type="success" size="small">{{ $t('auth.status.enabled') }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column :label="$t('auth.col.online')" width="96">
+          <template #default="{ row }">
+            <span class="online-cell" :title="row.lastSeenAt ? fmtTime(row.lastSeenAt) : ''">
+              <span class="online-dot" :class="{ on: !!row.online }" />
+              <span>{{ row.online ? $t('auth.online') : $t('auth.offline') }}</span>
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('auth.col.expires')" min-width="170">
           <template #default="{ row }">
             <el-tooltip :content="fmtExp(row.exp)" placement="top">
@@ -489,6 +497,9 @@ async function submitSecret() {
 .search { width: 220px; }
 .tablewrap { flex: 1; min-height: 0; }
 .muted { color: var(--tx4); font-size: 12px; }
+.online-cell { display: inline-flex; align-items: center; gap: 6px; }
+.online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }
+.online-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }
 .dim { color: var(--tx4); }
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .action-link { font-size: 12px; color: var(--ac2); text-decoration: none; cursor: pointer; }

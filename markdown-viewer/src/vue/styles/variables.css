@@ -36,7 +36,8 @@
   --hlb: #ffa657;
 }
 
-.mdv[data-mdv-theme='light'] {
+.mdv[data-mdv-theme='light'],
+html.legacy-edge[data-theme='light'] .mdv {
   --mdv-bg: #eef1f5;
   --mdv-bg-alt: #f4f6f9;
   --mdv-text: #1f2937;

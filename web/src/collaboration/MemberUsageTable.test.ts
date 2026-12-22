@@ -34,6 +34,38 @@ describe('MemberUsageTable', () => {
     expect(w.find('.mname').attributes('title')).toBe('alice@10.0.0.1:22222');
   });
 
+  it('成员用量表展示机器 IP，优先使用服务端观测的 remoteIp', async () => {
+    const now = Date.now();
+    const w = mount({
+      m1: { agent: '*', days: 1, machineId: 'm1', username: 'alice', host: '10.0.0.1', remoteIp: '172.16.0.9', port: 22222, messages: 5, receivedAt: now },
+    });
+    await flushPromises();
+    expect(w.find('.el-table__header').text()).toContain(t('usage.ip'));
+    const row = w.find('.el-table__row');
+    expect(row.find('.ipval').text()).toBe('172.16.0.9');
+  });
+
+  it('服务器端与成员行展示当前 Agent', async () => {
+    const now = Date.now();
+    const group = { id: 'g', name: 'srv', serverName: '服务器', hubId: 'm1', createdAt: 1, members: [{ machineId: 'm1', username: 'owner', host: '1.1.1.1', port: 22222 }] };
+    const snap = { ...EMPTY_SNAPSHOT, group: group as never, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'c1' } };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const w = mountC(MemberUsageTable, {
+      props: {
+        collab,
+        group: group as never,
+        peers: { m1: { agent: 'opencode', days: 1, machineId: 'm1', username: 'owner', host: '1.1.1.1', port: 22222, messages: 1, receivedAt: now } },
+        serverInfo: { id: 'm1', name: '服务器', host: '1.1.1.1', port: 22222, agent: 'opencode' },
+      },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    expect(w.find('.srvbar').text()).toContain('opencode');
+    expect(w.find('.el-table__header').text()).toContain(t('usage.agent'));
+    expect(w.find('.el-table__row').text()).toContain('opencode');
+    w.unmount();
+  });
+
   it('成员不在群内时打标签', async () => {
     const w = mount(
       { m2: { agent: '*', days: 1, machineId: 'm2', username: 'bob', host: 'h', port: 1, messages: 1, receivedAt: Date.now() } },

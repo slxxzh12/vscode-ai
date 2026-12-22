@@ -36,7 +36,7 @@ export interface CollabUsage {
   sessions?: number; messages?: number; totalCost?: number;
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number; chatMessages?: number;
   collectedAt?: number; receivedAt?: number; error?: string;
-  machineId?: string; employeeId?: string; username?: string; host?: string; port?: number;
+  machineId?: string; employeeId?: string; username?: string; host?: string; port?: number; remoteIp?: string;
   source?: 'auto' | 'image';
   voidMessages?: number;
   voidChars?: number;

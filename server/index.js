@@ -223,6 +223,18 @@ function remoteSessionOf(req) {
   s.lastSeen = Date.now();
   return s;
 }
+const REMOTE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
+function onlineUsersMap(now = Date.now()) {
+  const out = {};
+  for (const [sid, s] of remoteSessions) {
+    if (!s) continue;
+    if (now - Number(s.createdAt || 0) >= REMOTE_SESSION_MS) { remoteSessions.delete(sid); continue; }
+    if (!s.userId) continue;
+    if (now - Number(s.lastSeen || 0) > REMOTE_ONLINE_WINDOW_MS) continue;
+    out[s.userId] = Math.max(Number(out[s.userId]) || 0, Number(s.lastSeen) || 0);
+  }
+  return out;
+}
 function verifyJwtUser(token) {
   const raw = String(token || '').trim();
   if (!raw) return null;
@@ -698,7 +710,7 @@ function buildWorkspace({ paths, port }) {
   function historyFileList() {
     const files = [];
     const remote = ws?.auth ? ws.auth.listUsers() : [];
-    const authUsers = collectStatsAuthUsers(ws?.auth);
+    const authUsers = collectStatsAuthUsers(ws?.auth, onlineUsersMap);
     const localName = statsDisplayName(authUsers, '', localUsername);
     for (const scope of listHistoryScopes()) {
       files.push({ file: path.join(scope.dir, historyFileName('')), userId: '', userName: localName, projectId: scope.projectId });
@@ -764,7 +776,7 @@ function buildWorkspace({ paths, port }) {
     }
     const users = [...merged.values()];
     const hasExact = exact.users.length > 0;
-    const authUsers = collectStatsAuthUsers(ws?.auth);
+    const authUsers = collectStatsAuthUsers(ws?.auth, onlineUsersMap);
     const out = {
       totals: {
         messages: hasExact ? exact.totals.messages : base.totals.messages,
@@ -1001,13 +1013,15 @@ function buildWorkspace({ paths, port }) {
   });
   engine.setLocalUsageSnapshot?.(() => {
     const hs = historyStats();
+    const a = defaultAgent();
     return {
+      agent: a.cmd || a.id || '',
       voidMessages: hs.totals.messages, voidChars: hs.totals.chars,
       voidSessionDays: hs.voidSessionDays || [],
       voidMonths: hs.months || [],
     };
   });
-  engine.setAuthUsersProvider?.(() => collectStatsAuthUsers(ws?.auth));
+  engine.setAuthUsersProvider?.(() => collectStatsAuthUsers(ws?.auth, onlineUsersMap));
   const usageMount = createUsageMount({
     peers: usagePeers,
     reporter: usageReporter,
@@ -1340,7 +1354,7 @@ function buildWorkspace({ paths, port }) {
   });
   // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
   try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
-  const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log });
+  const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log, onlineUsers: onlineUsersMap });
   const staticUploadMount = createStaticUploadMount({
     auth,
     store: proxyStore,

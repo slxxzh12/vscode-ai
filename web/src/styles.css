@@ -136,6 +136,27 @@ html[data-theme] {
 .el-table th.el-table__cell { font-weight: 600; }
 .el-table .cell { line-height: 1.5; }
 
+/* 旧版 Edge（Chromium < 111 / EdgeHTML）不支持 color-mix/inset：浅色下首页与 Markdown 用纯色背景，避免透出终端深色 */
+html.legacy-edge[data-theme='light'] .welcome,
+html.legacy-edge[data-theme='light'] .hs-page {
+  background: var(--bg1);
+  top: 0; right: 0; bottom: 0; left: 0;
+}
+html.legacy-edge[data-theme='light'] .wrecent,
+html.legacy-edge[data-theme='light'] .wrcollapse,
+html.legacy-edge[data-theme='light'] .wrecent-fab {
+  background: var(--bg1);
+  border-color: var(--bd);
+}
+html.legacy-edge[data-theme='light'] .wrcollapse,
+html.legacy-edge[data-theme='light'] .wrecent-fab {
+  background: var(--bg2);
+}
+html.legacy-edge[data-theme='light'] .md-body {
+  background-color: var(--bg3);
+  color: var(--tx);
+}
+
 /* print: hide chrome, keep side margins, force light colors */
 @media print {
   @page { size: A4; margin: 14mm 12mm; }

@@ -34,7 +34,7 @@ function statusOf(code) {
   return 400;
 }
 
-export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = console } = {}) {
+export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = console, onlineUsers = null } = {}) {
   if (!auth) throw new Error('auth required');
 
   return async function mount(req, res, url) {
@@ -59,8 +59,16 @@ export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = conso
       if (seg[0] === 'users' && !seg[1]) {
         if (method === 'GET') {
           const users = auth.listUsers(url.searchParams.get('q') || '');
+          let onlineMap = {};
+          try {
+            if (typeof onlineUsers === 'function') onlineMap = onlineUsers() || {};
+          } catch { onlineMap = {}; }
+          const withOnline = users.map((u) => {
+            const seen = Math.max(Number(onlineMap[u.id]) || 0, Number(onlineMap[u.employeeId]) || 0);
+            return { ...u, online: seen > 0, lastSeenAt: seen };
+          });
           const m = auth.meta();
-          return sendJson(res, 200, { users, migrated: !!m.legacyMigrated });
+          return sendJson(res, 200, { users: withOnline, migrated: !!m.legacyMigrated });
         }
         if (method === 'POST') {
           const user = auth.createUser(body);

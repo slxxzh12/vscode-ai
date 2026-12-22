@@ -5,6 +5,9 @@ import 'element-plus/theme-chalk/dark/css-vars.css';
 import App from './App.vue';
 import './styles.css';
 import { t } from './i18n';
+import { applyLegacyEdgeClass } from './legacyEdge';
+
+applyLegacyEdgeClass();
 
 // 远程登录后 302 会带一次性页面令牌 __df：用后即从地址栏抹掉（一次性，刷新即失效，需重新输密码）
 try {

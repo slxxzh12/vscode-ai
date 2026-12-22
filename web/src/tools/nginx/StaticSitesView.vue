@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import type { UploadFile } from 'element-plus';
 import { DEFAULT_STATIC_SITE_PREFIX } from '@devflow/shared';
 import { t } from '../../i18n';
 import { useNginx, emptyRule, type NginxRule } from './useNginx';
@@ -50,28 +52,73 @@ function recordPath(r: StaticUploadRecord) {
 function recordUser(r: StaticUploadRecord) {
   return r.employeeId || r.name || r.username || '-';
 }
-const fileInput = ref<HTMLInputElement | null>(null);
+const uploadOpen = ref(false);
 const uploadFile = ref<File | null>(null);
+const uploadFileList = ref<UploadFile[]>([]);
 const uploadPath = ref('');
 const uploadSite = ref('');
 const uploading = ref(false);
-const uploadMsg = ref('');
 const uploadErr = ref('');
-function onPickZip(e: Event) {
-  const el = e.target as HTMLInputElement;
-  uploadFile.value = el.files && el.files[0] ? el.files[0] : null;
-  uploadMsg.value = '';
-  uploadErr.value = '';
-}
+const defaultStaticDir = computed(() => String(api.site.value?.defaultStaticDir || '').trim());
 function siteOptionLabel(r: NginxRule) {
   const name = String(r.name || r.id || '').trim();
   const prefix = String(r.sitePrefix || '').trim();
   return prefix ? `${name} · ${prefix}` : name;
 }
+const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir || !!r.defaultStatic));
+interface UploadRootOption { id: string; label: string; root: string; defaultStatic: boolean }
+const uploadRoots = computed<UploadRootOption[]>(() => {
+  const out: UploadRootOption[] = sites.value.map((r) => {
+    const root = String(r.staticDir || (r.defaultStatic ? defaultStaticDir.value : '') || '').trim();
+    const name = String(r.name || r.id || '').trim();
+    return {
+      id: String(r.id || ''),
+      label: root ? `${name} · ${root}` : name,
+      root,
+      defaultStatic: !!r.defaultStatic,
+    };
+  });
+  if (!out.length && defaultStaticDir.value) {
+    out.push({
+      id: '',
+      label: `${t('static_upload.site_auto')} · ${defaultStaticDir.value}`,
+      root: defaultStaticDir.value,
+      defaultStatic: true,
+    });
+  }
+  return out;
+});
+function openUploadDialog() {
+  uploadErr.value = '';
+  const cur = uploadRoots.value.find((x) => x.id === uploadSite.value);
+  if (!cur) {
+    const pick = uploadRoots.value.find((x) => x.defaultStatic) || uploadRoots.value[0];
+    uploadSite.value = pick ? pick.id : '';
+  }
+  uploadOpen.value = true;
+}
+function onUploadFileChange(file: UploadFile) {
+  uploadFile.value = file.raw || null;
+  uploadErr.value = '';
+}
+function onUploadFileRemove() {
+  uploadFile.value = null;
+  uploadFileList.value = [];
+}
+function onUploadExceed(files: File[]) {
+  const f = Array.isArray(files) ? files[0] : null;
+  if (!f) return;
+  uploadFile.value = f;
+  uploadFileList.value = [{ name: f.name, raw: f, uid: Date.now(), status: 'ready' } as UploadFile];
+  uploadErr.value = '';
+}
 async function uploadZip() {
   if (uploading.value) return;
-  uploadMsg.value = '';
   uploadErr.value = '';
+  if (!uploadRoots.value.some((x) => x.id === uploadSite.value)) {
+    uploadErr.value = t('static_upload.root_none');
+    return;
+  }
   if (!uploadFile.value) { uploadErr.value = t('static_upload.no_file'); return; }
   const fd = new FormData();
   fd.append('file', uploadFile.value, uploadFile.value.name);
@@ -84,10 +131,11 @@ async function uploadZip() {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(String(j?.error || `HTTP ${res.status}`));
     const rec = j.record || {};
-    uploadMsg.value = t('static_upload.upload_ok', { path: recordPath(rec), files: String(rec.files || 0) });
+    ElMessage.success(t('static_upload.upload_ok', { path: recordPath(rec), files: String(rec.files || 0) }));
     uploadFile.value = null;
+    uploadFileList.value = [];
     uploadPath.value = '';
-    if (fileInput.value) fileInput.value.value = '';
+    uploadOpen.value = false;
     await loadRecords();
   } catch (e: any) {
     uploadErr.value = t('static_upload.upload_failed', { msg: (e as Error)?.message || String(e) });
@@ -95,8 +143,6 @@ async function uploadZip() {
     uploading.value = false;
   }
 }
-
-const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir || !!r.defaultStatic));
 
 function nextPrefix(): string {
   const used = new Set(api.rules.value
@@ -159,19 +205,9 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
       <div class="urhead">
         <span class="urtitle">{{ $t('static_upload.records_title') }}</span>
         <span class="urhint">{{ $t('static_upload.hint') }}</span>
-      </div>
-      <div class="urform">
-        <input ref="fileInput" class="urfile" type="file" accept=".zip,application/zip" data-field="upload-zip" @change="onPickZip" />
-        <input v-model="uploadPath" class="urin urpath" data-field="upload-path" :placeholder="$t('static_upload.root_path_ph')" :title="$t('static_upload.root_path')" />
-        <select v-model="uploadSite" class="urin ursite" data-field="upload-site" :title="$t('static_upload.site')">
-          <option value="">{{ $t('static_upload.site_auto') }}</option>
-          <option v-for="s in sites" :key="s.id" :value="s.id">{{ siteOptionLabel(s) }}</option>
-        </select>
-        <button class="urbtn" :disabled="uploading" data-action="upload-zip" @click="uploadZip">
-          {{ uploading ? $t('static_upload.uploading') : $t('static_upload.upload_btn') }}
-        </button>
-        <span v-if="uploadMsg" class="urmsg">{{ uploadMsg }}</span>
-        <span v-if="uploadErr" class="urerr">{{ uploadErr }}</span>
+        <el-button type="primary" size="small" class="ur-open" data-action="open-upload-dialog" @click="openUploadDialog">
+          {{ $t('static_upload.upload_btn') }}
+        </el-button>
       </div>
       <div v-if="!records.length" class="urempty">{{ $t('static_upload.records_empty') }}</div>
       <el-table v-else :data="records" size="small" class="urtable" max-height="260">
@@ -195,6 +231,42 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
         </el-table-column>
       </el-table>
     </section>
+
+    <el-dialog v-model="uploadOpen" :title="$t('static_upload.dialog_title')" width="560px" append-to-body data-dialog="static-upload">
+      <el-form label-position="top" class="urdlg">
+        <el-form-item :label="$t('static_upload.root_dir')">
+          <el-select v-model="uploadSite" style="width: 100%" :placeholder="$t('static_upload.root_dir_ph')" data-field="upload-site">
+            <el-option v-for="o in uploadRoots" :key="o.id || '__default__'" :label="o.label" :value="o.id" />
+          </el-select>
+          <div v-if="!uploadRoots.length" class="urerr">{{ $t('static_upload.root_none') }}</div>
+        </el-form-item>
+        <el-form-item :label="$t('static_upload.sub_path')">
+          <el-input v-model="uploadPath" :placeholder="$t('static_upload.root_path_ph')" data-field="upload-path" />
+        </el-form-item>
+        <el-form-item :label="$t('static_upload.zip_file')">
+          <el-upload
+            v-model:file-list="uploadFileList"
+            class="urup"
+            drag
+            :auto-upload="false"
+            :limit="1"
+            accept=".zip,application/zip"
+            :on-change="onUploadFileChange"
+            :on-remove="onUploadFileRemove"
+            :on-exceed="onUploadExceed"
+          >
+            <div class="urup-text">{{ $t('static_upload.pick_zip') }}</div>
+          </el-upload>
+        </el-form-item>
+        <div v-if="uploadErr" class="urerr">{{ uploadErr }}</div>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="uploading" @click="uploadOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="uploading" data-action="upload-zip" @click="uploadZip">
+          {{ uploading ? $t('static_upload.uploading') : $t('static_upload.upload_btn') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -202,11 +274,16 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
 .ssbody { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 10px; overflow: auto; padding: 4px 2px; box-sizing: border-box; }
 .ssempty { padding: 12px; opacity: .6; }
 .uploadrec { border: 1px solid var(--bd); border-radius: 8px; background: var(--bg3); padding: 10px; flex: none; display: flex; flex-direction: column; gap: 8px; }
-.urhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.urhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .urtitle { font-weight: 700; color: var(--tx1); font-size: 13px; }
 .urhint { color: var(--tx4); font-size: 12px; }
+.ur-open { margin-left: auto; }
 .urempty { color: var(--tx4); font-size: 12px; padding: 6px 0; }
 .urform { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.urdlg { padding: 0 2px; }
+.urup { width: 100%; }
+.urup :deep(.el-upload-dragger) { padding: 18px 10px; }
+.urup-text { color: var(--tx3); font-size: 12px; }
 .urfile { font-size: 12px; color: var(--tx2); max-width: 260px; }
 .urin { background: var(--bg2); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 .urpath { min-width: 220px; }

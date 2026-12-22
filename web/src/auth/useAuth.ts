@@ -12,6 +12,8 @@ export interface AuthUser {
   uses: number;
   lastRunAt: number;
   hasToken: boolean;
+  online?: boolean;
+  lastSeenAt?: number;
 }
 
 export interface AuthToken {

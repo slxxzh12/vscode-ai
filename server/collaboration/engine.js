@@ -1019,11 +1019,13 @@ export class CollabEngine {
       online[mid] = !!at && (now - at) <= COLLAB_HEARTBEAT_TIMEOUT_MS;
     }
     const hub = g ? ((g.members || []).find((m) => m && m.machineId === hubId) || this.pub) : this.pub;
+    const hubUsage = members[hubId] || {};
     const server = {
       id: hubId,
       name: String((g && g.serverName) || (hub && (hub.username || hub.employeeId)) || (g && g.name) || '').trim(),
       host: String((hub && hub.host) || '').trim(),
       port: Number(hub && hub.port) || 0,
+      agent: String((local && local.agent) || hubUsage.agent || '').trim(),
     };
     let authUsers;
     try {

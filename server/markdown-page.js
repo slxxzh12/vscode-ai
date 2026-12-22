@@ -39,7 +39,7 @@ body { margin: 0; background: var(--bg0); color: var(--tx); }
 
 // 同源时沿用 Web 端主题开关（localStorage.devflow-theme）；否则交给 prefers-color-scheme。
 // 放在 <head> 里先于样式执行，避免先闪一下系统主题再切换；同时同步 Element Plus 暗色 class。
-export const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark'){d.dataset.theme=t;d.classList.toggle('dark',t==='dark');}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){d.classList.add('dark');}}catch(e){}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var ua=navigator.userAgent||'';var m=ua.match(/\\bEdg\\/(\\d+)/i);var legacy=/\\bEdge\\/\\d+/i.test(ua)||!!(m&&Number(m[1])<111);if(!legacy&&window.CSS&&typeof CSS.supports==='function'){try{legacy=!CSS.supports('color','color-mix(in srgb, red, blue)');}catch(e){}}if(legacy)d.classList.add('legacy-edge');var t=localStorage.getItem('devflow-theme');if(t==='light'||t==='dark'){d.dataset.theme=t;d.classList.toggle('dark',t==='dark');}else if(legacy){d.dataset.theme='light';d.classList.remove('dark');}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){d.classList.add('dark');}}catch(e){}})();`;
 
 // 页面壳只嵌入 Markdown 原文，正文由 /_mdv standalone 共享渲染管线在浏览器端渲染与增强。
 function scriptsHtml(text, filename, demoPptDir = '') {

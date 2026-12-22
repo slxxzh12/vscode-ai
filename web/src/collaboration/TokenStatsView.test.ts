@@ -133,17 +133,20 @@ describe('TokenStatsView 会话汇总', () => {
     await flushPromises();
 
     const opts = h.chart.setOption.mock.calls.map((c) => c[0] as any);
-    const opt = opts.find((o) => Array.isArray(o?.series) && o.series.some((s: any) => s.name === 'z00196335'));
+    const opt = opts.find((o) => Array.isArray(o?.series) && o.series.length === 2 && o.series.some((s: any) => s.name === 'z00196335'));
     expect(opt).toBeTruthy();
     expect(opt.xAxis.data).toEqual([d1, d0]);
     const series = opt.series as Array<{ name: string; data: number[] }>;
     expect(series.map((s) => s.name)).toEqual(['z00196335', 'z00196336']);
     expect(series[0].data).toEqual([2, 2]);
     expect(series[1].data).toEqual([0, 1]);
-    const msgOpt = opts.find((o) => Array.isArray(o?.series) && o.series.length === 1 && o.series[0]?.name === t('usage.messages') && Array.isArray(o.xAxis?.data) && o.xAxis.data.length === 2);
+    const msgOpt = opts.find((o) => Array.isArray(o?.series) && o.series.some((s: any) => s.name === t('usage.messages')) && Array.isArray(o.xAxis?.data) && o.xAxis.data.length === 2 && o.series.some((s: any) => s.name === 'z00196335'));
     expect(msgOpt).toBeTruthy();
     expect(msgOpt.xAxis.data).toEqual([d1, d0]);
-    expect(msgOpt.series[0].data).toEqual([9, 17]);
+    const msgSeries = msgOpt.series as Array<{ name: string; data: number[] }>;
+    expect(msgSeries.find((s) => s.name === t('usage.messages'))!.data).toEqual([9, 17]);
+    expect(msgSeries.find((s) => s.name === 'z00196335')!.data).toEqual([9, 9]);
+    expect(msgSeries.find((s) => s.name === 'z00196336')!.data).toEqual([0, 8]);
     expect(w.text()).toContain(t('master.sessions_daily_messages_title'));
     expect(w.text()).not.toContain('slxxzh11');
     w.unmount();
