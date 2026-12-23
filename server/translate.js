@@ -143,6 +143,99 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+function contentOfMessage(obj) {
+  const choices = Array.isArray(obj?.choices) ? obj.choices : [];
+  const first = choices[0] || {};
+  const raw = first.delta?.content ?? first.message?.content ?? first.text ?? '';
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    return raw.map((x) => {
+      if (typeof x === 'string') return x;
+      if (x && typeof x.text === 'string') return x.text;
+      return '';
+    }).join('');
+  }
+  return '';
+}
+
+function upstreamErrorFromJson(json, status) {
+  const detail = json && (json.error?.message || json.message || json.error) ? String(json.error?.message || json.message || json.error) : '';
+  return fail('upstream', `HTTP ${status || '?'}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
+}
+
+function feedSseLine(line, state) {
+  const s = String(line || '').trim();
+  if (!s || s.startsWith(':') || s.startsWith('event:') || s.startsWith('id:') || s.startsWith('retry:')) return;
+  const payload = s.startsWith('data:') ? s.slice(5).trim() : s;
+  if (!payload || payload === '[DONE]') return;
+  let json;
+  try { json = JSON.parse(payload); } catch { return; }
+  if (json && json.error) {
+    const msg = json.error.message || json.message || json.error;
+    state.error = fail('upstream', `HTTP 200: ${String(msg).slice(0, 300)}`);
+    return;
+  }
+  state.text += contentOfMessage(json);
+  state.parsed = true;
+}
+
+export async function readChatStream(res) {
+  const state = { text: '', parsed: false, error: null };
+  const feedBuffer = (buf) => {
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      feedSseLine(buf.slice(0, idx).replace(/\r$/, ''), state);
+      buf = buf.slice(idx + 1);
+      if (state.error) return { rest: buf, done: true };
+    }
+    return { rest: buf, done: false };
+  };
+  const body = res && res.body;
+  if (body && (typeof body.getReader === 'function' || typeof body[Symbol.asyncIterator] === 'function')) {
+    const decoder = new TextDecoder();
+    let buf = '';
+    if (typeof body.getReader === 'function') {
+      const reader = body.getReader();
+      let done = false;
+      while (!done) {
+        const chunk = await reader.read();
+        if (chunk.done) { done = true; break; }
+        buf += decoder.decode(chunk.value, { stream: true });
+        const r = feedBuffer(buf);
+        buf = r.rest;
+        if (state.error) { try { await reader.cancel(); } catch { /* noop */ } throw state.error; }
+      }
+    } else {
+      for await (const chunk of body) {
+        const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        buf += decoder.decode(bytes, { stream: true });
+        const r = feedBuffer(buf);
+        buf = r.rest;
+        if (state.error) throw state.error;
+      }
+    }
+    buf += decoder.decode();
+    if (buf.trim()) feedSseLine(buf, state);
+    if (state.error) throw state.error;
+    return state.text;
+  }
+  if (typeof res?.text === 'function') {
+    const text = await res.text();
+    let rest = text;
+    const r = feedBuffer(rest);
+    rest = r.rest;
+    if (rest.trim()) feedSseLine(rest, state);
+    if (state.error) throw state.error;
+    if (state.parsed) return state.text;
+  }
+  if (typeof res?.json === 'function') {
+    const json = await res.json();
+    if (json && json.error) throw upstreamErrorFromJson(json, 200);
+    return contentOfMessage(json);
+  }
+  return state.text;
+}
+
 export function createTranslator({
   provider = () => null,
   fetchImpl = fetch,
@@ -169,36 +262,66 @@ export function createTranslator({
     if (bare.length && !bare.includes(m)) throw fail('bad-model');
 
     const url = `${String(p.baseURL).replace(/\/+$/, '')}/chat/completions`;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    let res;
-    try {
-      res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.apiKey}` },
-        body: JSON.stringify({ model: m, messages: buildMessages(input || 'See the attached image.', imageUrls), stream: false }),
-        signal: ctl.signal,
-      });
-    } catch (e) {
-      clearTimeout(timer);
-      if (e && (e.name === 'AbortError' || e.code === 'ABORT_ERR')) throw fail('timeout');
-      throw fail('upstream', (e && e.message) || String(e));
-    }
-    clearTimeout(timer);
-    if (!res || !res.ok) {
-      let detail = '';
+    const messages = buildMessages(input || 'See the attached image.', imageUrls);
+    const isAbort = (e) => !!(e && (e.name === 'AbortError' || e.code === 'ABORT_ERR'));
+
+    async function requestJson(stream) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      let res;
       try {
-        const j = await res.json();
-        detail = (j && (j.error?.message || j.message || j.error)) || '';
-      } catch { /* keep empty */ }
-      throw fail('upstream', `HTTP ${res ? res.status : '?'}${detail ? `: ${String(detail).slice(0, 300)}` : ''}`);
+        res = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.apiKey}` },
+          body: JSON.stringify({ model: m, messages, stream }),
+          signal: ctl.signal,
+        });
+        if (!res || !res.ok) {
+          let detail = '';
+          try {
+            const j = await res.json();
+            detail = (j && (j.error?.message || j.message || j.error)) || '';
+          } catch { /* keep empty */ }
+          throw fail('upstream', `HTTP ${res ? res.status : '?'}${detail ? `: ${String(detail).slice(0, 300)}` : ''}`);
+        }
+        if (!stream) {
+          let json;
+          try { json = await res.json(); } catch { throw fail('upstream', 'invalid JSON response'); }
+          return contentOfMessage(json);
+        }
+        return await readChatStream(res);
+      } catch (e) {
+        if (isAbort(e)) throw fail('timeout');
+        if (e && e.code) throw e;
+        throw fail('upstream', (e && e.message) || String(e));
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    let json;
-    try { json = await res.json(); } catch { throw fail('upstream', 'invalid JSON response'); }
-    const content = json?.choices?.[0]?.message?.content;
-    const out = typeof content === 'string' ? content.trim() : '';
-    if (!out) throw fail('empty-result');
-    return { text: out, model: m };
+
+    let streamError = null;
+    try {
+      const streamed = String(await requestJson(true) || '').trim();
+      if (streamed) return { text: streamed, model: m };
+      streamError = fail('empty-result');
+    } catch (e) {
+      if (e && (e.code === 'timeout' || e.code === 'no-provider' || e.code === 'no-key')) throw e;
+      if (e && e.code === 'upstream' && /^HTTP \d{3}/.test(e.message || '')) {
+        const status = Number((e.message.match(/^HTTP (\d{3})/) || [])[1] || 0);
+        // 仅在上游可能不支持 stream 参数时回退到非流式；鉴权/限流/服务端错误直接返回
+        if (![400, 404, 405, 415, 422, 501].includes(status)) throw e;
+      }
+      streamError = e;
+    }
+
+    try {
+      const out = String(await requestJson(false) || '').trim();
+      if (!out) throw fail('empty-result');
+      return { text: out, model: m };
+    } catch (e) {
+      if (streamError && e && e.code === 'empty-result') throw streamError;
+      throw e;
+    }
   }
   return { translate };
 }

@@ -715,6 +715,16 @@ function createErrorText(e: unknown): string {
   }
   return t('term.create_failed', { msg: err?.message || String(e) });
 }
+function sameRootPath(a: string, b: string): boolean {
+  const n = (s: string) => String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return !!a && n(a) === n(b);
+}
+function runInWorkspace(cwd: string | undefined, run: () => Promise<void> | void) {
+  const path = String(cwd || '').trim();
+  if (!path || sameRootPath(path, props.projectRoot || '')) return run();
+  window.dispatchEvent(new CustomEvent('df-agent-workspace', { detail: { path, run } }));
+  return Promise.resolve();
+}
 async function createNew(id: string) {
   const c = newChoices.value.find((x) => x.id === id) || newChoices.value[0];
   // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（手动输入）
@@ -733,35 +743,37 @@ async function createNew(id: string) {
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
   if (newAgentOnly.value) {
     if (c && agents.value.some((a) => a.id === c.id)) { agentId.value = c.id; saveCfg(); }
-    await startAgent(true, finalName, cwd);
+    await runInWorkspace(cwd, () => startAgent(true, finalName, cwd));
     return;
   }
-  let s: SessionSummary;
-  try {
-    s = await props.terminal.createSession({
-      projectId: props.projectId, cwd, cols: 80, rows: 24,
-      kind: isAgent ? 'agent' : 'shell', agentId: isAgent ? c.id : null, agentCmd: isAgent ? (c.cmd || null) : null,
-    });
-  } catch (e) {
-    alert(createErrorText(e));
-    return;
-  }
-  if (isAgent) markAgent(s.id);
-  const label = isAgent ? `◈ ${c.label}` : c.label;
-  props.center.ensureSession(s.id, finalName || label, s.state || 'running', s.projectId ?? null);
-  if (finalName) {
-    const next = { ...tabNames.value };
-    next[s.id] = finalName;
-    tabNames.value = next;
-    persistTabNames();
-    msgHistory.renameTab(s.id, finalName);
-  }
-  props.terminal.switchTo(s.id);
-  if (c.cmd) setTimeout(() => {
-    // Claude 系服务端会在 summary 里给 launchCommand（带 --session-id）；其余回落原始 cmd
-    props.terminal.input(s.launchCommand || `${c.cmd}`);
-    setTimeout(() => props.terminal.input('\r'), 200);
-  }, 1200);
+  await runInWorkspace(isAgent ? cwd : undefined, async () => {
+    let s: SessionSummary;
+    try {
+      s = await props.terminal.createSession({
+        projectId: props.projectId, cwd, cols: 80, rows: 24,
+        kind: isAgent ? 'agent' : 'shell', agentId: isAgent ? c.id : null, agentCmd: isAgent ? (c.cmd || null) : null,
+      });
+    } catch (e) {
+      alert(createErrorText(e));
+      return;
+    }
+    if (isAgent) markAgent(s.id);
+    const label = isAgent ? `◈ ${c.label}` : c.label;
+    props.center.ensureSession(s.id, finalName || label, s.state || 'running', s.projectId ?? null);
+    if (finalName) {
+      const next = { ...tabNames.value };
+      next[s.id] = finalName;
+      tabNames.value = next;
+      persistTabNames();
+      msgHistory.renameTab(s.id, finalName);
+    }
+    props.terminal.switchTo(s.id);
+    if (c.cmd) setTimeout(() => {
+      // Claude 系服务端会在 summary 里给 launchCommand（带 --session-id）；其余回落原始 cmd
+      props.terminal.input(s.launchCommand || `${c.cmd}`);
+      setTimeout(() => props.terminal.input('\r'), 200);
+    }, 1200);
+  });
 }
 let cfgKey = 'devflow-agent-cfg-none';
 let cfgLoaded = false;

@@ -58,8 +58,62 @@ test('translate 成功：URL/鉴权头/body 正确，返回译文', async () => 
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer SECRET');
   const body = JSON.parse(calls[0].opts.body);
   assert.equal(body.model, 'gpt-4o');
-  assert.equal(body.stream, false);
+  assert.equal(body.stream, true);
   assert.deepEqual(body.messages, buildMessages('翻译这个'));
+});
+
+function streamResponse(parts) {
+  const enc = new TextEncoder();
+  const body = new ReadableStream({
+    start(c) {
+      for (const p of parts) c.enqueue(enc.encode(p));
+      c.close();
+    },
+  });
+  return { ok: true, status: 200, body };
+}
+
+test('translate 优先走流式接口并按 delta 累加译文', async () => {
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url, opts });
+    return streamResponse([
+      'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":" world"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+  };
+  const t = createTranslator({ provider: () => mkProvider(), fetchImpl });
+  const r = await call(t, { text: '你好' });
+  assert.equal(r.text, 'Hello world');
+  assert.equal(r.model, 'gpt-4o');
+  assert.equal(calls.length, 1);
+  assert.equal(JSON.parse(calls[0].opts.body).stream, true);
+});
+
+test('上游流式无内容或明确不支持 stream 时回退非流式', async () => {
+  const calls = [];
+  const emptyThenOk = async (url, opts) => {
+    calls.push(opts);
+    if (calls.length === 1) return streamResponse(['data: [DONE]\n\n']);
+    return okResponse('Fallback text');
+  };
+  const t1 = createTranslator({ provider: () => mkProvider(), fetchImpl: emptyThenOk });
+  assert.equal((await call(t1, { text: 'x' })).text, 'Fallback text');
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[0].body).stream, true);
+  assert.equal(JSON.parse(calls[1].body).stream, false);
+
+  const calls2 = [];
+  const badThenOk = async (url, opts) => {
+    calls2.push(opts);
+    if (calls2.length === 1) return errResponse(400, { error: { message: 'stream not supported' } });
+    return okResponse('ok');
+  };
+  const t2 = createTranslator({ provider: () => mkProvider(), fetchImpl: badThenOk });
+  assert.equal((await call(t2, { text: 'x' })).text, 'ok');
+  assert.equal(calls2.length, 2);
+  assert.equal(JSON.parse(calls2[1].body).stream, false);
 });
 
 test('translate 去尾斜杠并支持显式 model', async () => {
