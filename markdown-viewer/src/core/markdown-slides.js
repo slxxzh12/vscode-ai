@@ -91,6 +91,11 @@ const COVER_FIELD_MAP = {
   汇报日期: 'date',
   部门: 'company',
   小组: 'team',
+  简介: 'intro',
+  介绍: 'intro',
+  说明: 'intro',
+  描述: 'intro',
+  摘要: 'intro',
 };
 const COVER_LINE = /^\s*([^:：\s#][^:：]*?)\s*[:：]\s*(.*?)\s*$/;
 

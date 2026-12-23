@@ -255,8 +255,13 @@
 .df-ppt-body--content {
   position: relative;
   min-height: 100%;
-  padding: clamp(28px, 4.2vw, 64px) clamp(24px, 5vw, 84px) clamp(56px, 7vw, 104px);
+  padding: clamp(16px, 2vw, 28px) clamp(24px, 5vw, 84px) clamp(56px, 7vw, 104px);
   background: transparent;
+}
+/* 二级标题分页时，首页首元素就是标题，去掉它的上外边距，避免顶部出现大片空白 */
+.df-ppt .df-ppt-body--content > :first-child,
+.df-ppt .df-ppt-body--content > [data-md-css] > :first-child {
+  margin-top: 0;
 }
 .df-ppt-body--content::before,
 .df-ppt-body--content::after {
@@ -820,8 +825,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: clamp(10px, 1.4vh, 22px);
-  width: min(72%, 1120px);
-  max-width: 72%;
+  width: min(76%, 1180px);
+  max-width: 76%;
   text-align: left;
 }
 .df-ppt-cover-title {
@@ -829,9 +834,9 @@
   padding: 0;
   border: none;
   max-width: 100%;
-  font-size: clamp(68px, 9.2vw, 194px);
-  font-size: clamp(68px, 10.6cqw, 204px);
-  line-height: 1.06;
+  font-size: clamp(88px, 12vw, 248px);
+  font-size: clamp(88px, 13.5cqw, 260px);
+  line-height: 1.02;
   font-weight: 800;
   letter-spacing: 0.01em;
   color: #f7fbff;
@@ -841,12 +846,12 @@
   word-break: break-word;
 }
 .df-ppt-cover[data-title-size='lg'] .df-ppt-cover-title {
-  font-size: clamp(56px, 7.6vw, 148px);
-  font-size: clamp(56px, 8.4cqw, 154px);
+  font-size: clamp(72px, 9.6vw, 190px);
+  font-size: clamp(72px, 10.8cqw, 200px);
 }
 .df-ppt-cover[data-title-size='md'] .df-ppt-cover-title {
-  font-size: clamp(46px, 5.6vw, 110px);
-  font-size: clamp(46px, 6.2cqw, 114px);
+  font-size: clamp(56px, 7.2vw, 142px);
+  font-size: clamp(56px, 8.2cqw, 150px);
 }
 .df-ppt-cover-subtitle {
   margin: 0;
@@ -858,14 +863,25 @@
   color: #e4f0ff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
 }
-.df-ppt-cover-meta {
-  margin-top: 6px;
+.df-ppt-cover-corner {
+  position: absolute;
+  right: clamp(20px, 4vw, 64px);
+  bottom: clamp(20px, 4vh, 52px);
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: clamp(3px, 0.5vh, 8px);
-  font-size: clamp(13px, 1.3vw, 21px);
+  align-items: flex-end;
+  gap: clamp(8px, 1vh, 14px);
+  width: max-content;
+  max-width: min(460px, 42vw);
+  text-align: right;
+}
+.df-ppt-cover-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: clamp(2px, 0.4vh, 6px);
   font-size: clamp(13px, 1.25cqw, 21px);
   line-height: 1.35;
   font-weight: 500;
@@ -874,6 +890,14 @@
 }
 .df-ppt-cover-meta-item {
   display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.df-ppt-cover-meta-item:first-child {
+  font-size: 1.28em;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.01em;
 }
 .df-ppt-cover-logo {
   position: absolute;
@@ -884,45 +908,62 @@
   object-fit: contain;
   z-index: 2;
 }
-.df-ppt-cover-extra {
-  position: absolute;
-  right: clamp(16px, 4vw, 56px);
-  bottom: clamp(16px, 4vh, 48px);
-  z-index: 2;
+.df-ppt-cover-intro {
   margin: 0;
-  padding: clamp(10px, 1.2vw, 18px) clamp(12px, 1.4vw, 22px);
+  padding: clamp(8px, 0.9vw, 14px) clamp(12px, 1.2vw, 18px);
+  max-width: 100%;
+  border-left: 2px solid var(--df-cover-accent);
+  border-radius: 4px 10px 10px 4px;
+  background: linear-gradient(90deg, var(--df-cover-panel-bg), transparent);
+  color: #eaf4ff;
+  font-size: clamp(12px, 1.05cqw, 17px);
+  line-height: 1.6;
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.df-ppt-cover-extra {
+  margin: 0;
+  padding: clamp(8px, 0.9vw, 14px) clamp(10px, 1.2vw, 18px);
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-width: min(380px, 38vw);
-  max-height: 30vh;
-  overflow: auto;
-  border-radius: 12px;
+  gap: 4px;
+  width: 100%;
+  max-width: 100%;
+  border-radius: 10px;
   background: var(--df-cover-panel-bg);
   border: 1px solid var(--df-cover-panel-border);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
-  font-size: clamp(12px, 1.05vw, 17px);
   font-size: clamp(12px, 1.05cqw, 17px);
+  line-height: 1.45;
   font-weight: 500;
   color: #dbeafe;
+  box-sizing: border-box;
 }
 .df-ppt-cover-extra li {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: baseline;
   justify-content: space-between;
   margin: 0;
 }
 .df-ppt-cover-extra-key {
+  flex: none;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   opacity: 0.85;
 }
 .df-ppt-cover-extra-val {
+  min-width: 0;
   color: #eaf4ff;
   font-weight: 600;
+  text-align: right;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .df-ppt-cover-hint {
   position: absolute;
@@ -1007,5 +1048,7 @@
   .df-ppt-cover { padding-block: 24px; padding-inline: 20px; }
   .df-ppt-cover-inner { width: 100%; max-width: 100%; }
   .df-ppt-cover-logo { top: 16px; left: 20px; max-height: 40px; max-width: 120px; }
-  .df-ppt-cover-extra { right: 16px; bottom: 16px; max-width: 72%; max-height: 26vh; font-size: 11px; }
+  .df-ppt-cover-corner { right: 16px; bottom: 16px; max-width: 72%; gap: 6px; }
+  .df-ppt-cover-intro { font-size: 11px; }
+  .df-ppt-cover-extra { font-size: 11px; }
 }

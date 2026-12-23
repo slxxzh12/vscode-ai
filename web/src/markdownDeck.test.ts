@@ -160,6 +160,13 @@ describe('parseCoverChapter', () => {
       地点: '上海',
     });
   });
+
+  it('简介/介绍/说明/描述/摘要统一映射为 intro', () => {
+    for (const key of ['简介', '介绍', '说明', '描述', '摘要']) {
+      const meta = parseCoverChapter({ title: '标题', content: `# 标题\n${key}：一段较长的介绍文字\n汇报人：张三` });
+      expect(meta).toEqual({ title: '标题', author: '张三', intro: '一段较长的介绍文字' });
+    }
+  });
 });
 
 describe('buildMarkdownDeck', () => {

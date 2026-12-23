@@ -1179,8 +1179,28 @@ async function loadDiffOther(side: 'left' | 'right') {
 }
 
 // —— 保存 PDF（markdown 预览 → 打印窗口仅含文档内容）——
-function printPdf() {
-  const html = mdBodyRef.value?.innerHTML || mdHtml.value;
+async function printPdf() {
+  if (!isMd.value || status.value !== 'ok') return;
+  let html = viewMode.value === 'code' ? '' : (mdBodyRef.value?.innerHTML || mdHtml.value);
+  if (!html) {
+    try {
+      let assetMap: Map<string, string> | undefined;
+      if (props.source.resolveMarkdownAssets) {
+        const refs = collectAssetRefs(raw.value, fileDirOf(props.path), true);
+        if (refs.length) assetMap = await props.source.resolveMarkdownAssets(refs);
+      }
+      html = renderMarkdown(raw.value, {
+        projectId: props.source.markdownImageBase?.projectId || '',
+        fileDir: fileDirOf(props.path),
+        assetMap,
+        html: true,
+        sourcePos: isMd.value,
+      });
+    } catch (e: any) {
+      setToolMsg(String(e?.message || e), false);
+      return;
+    }
+  }
   if (!html) return;
   printMarkdown(html, props.name);
 }
@@ -1441,7 +1461,7 @@ onBeforeUnmount(() => {
             <button type="button" :class="{ on: viewMode === 'code' }" @click="viewMode = 'code'">{{ $t('fp.code') }}</button>
           </div>
           <button v-if="isMd && status === 'ok'" class="fmt-btn" :class="{ on: pptOpen }" :title="$t('fp.ppt')" @click="togglePpt">{{ pptOpen ? $t('fp.ppt.exit') : $t('fp.ppt') }}</button>
-          <button v-if="isMd && status === 'ok' && viewMode === 'preview'" class="fmt-btn" :title="$t('fp.pdf.tip')" @click="printPdf">{{ $t('fp.pdf') }}</button>
+          <button v-if="isMd && status === 'ok'" class="fmt-btn" :title="$t('fp.pdf.tip')" @click="printPdf">{{ $t('fp.pdf') }}</button>
           <span v-if="fmtMsg" class="save fmtmsg" :class="{ ok: fmtMsg.startsWith('✓') }">{{ fmtMsg }}</span>
           <span class="twrap">
             <button class="fmt-btn" :class="{ on: toolsOpen }" :title="$t('fp.tools')" @click.stop="toolsOpen = !toolsOpen">{{ $t('fp.tools') }}</button>

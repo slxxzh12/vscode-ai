@@ -49,7 +49,7 @@ const LEGACY_PRESETS = new Set([
   'tech-cyan',
 ]);
 
-const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'department', 'team', 'logo', 'background']);
+const RESERVED_KEYS = new Set(['title', 'subtitle', 'author', 'date', 'company', 'department', 'team', 'logo', 'background', 'intro', 'description', 'profile', 'bio']);
 
 function escapeHtml(value) {
   return String(value == null ? '' : value)
@@ -152,24 +152,32 @@ export function buildCoverHtml(meta, options) {
   out.push('<div class="df-ppt-cover-inner">');
   if (m.title) out.push(`<h1 class="df-ppt-cover-title">${escapeHtml(m.title)}</h1>`);
   if (m.subtitle) out.push(`<p class="df-ppt-cover-subtitle">${escapeHtml(m.subtitle)}</p>`);
-  const rawBits = [m.author, m.date, m.company, m.department, m.team]
-    .filter((v) => typeof v === 'string' && v.trim());
-  const metaBits = [...new Set(rawBits.map((v) => v.trim()))].map(escapeHtml);
-  if (metaBits.length) {
-    const items = metaBits.map((v) => `<span class="df-ppt-cover-meta-item">${escapeHtml(v)}</span>`).join('');
-    out.push(`<div class="df-ppt-cover-meta">${items}</div>`);
-  }
   const hint = options && typeof options.hint === 'string' ? options.hint.trim() : '';
   if (hint) out.push(`<div class="df-ppt-cover-hint">${escapeHtml(hint)}</div>`);
   out.push('</div>');
 
+  const rawBits = [m.author, m.date, m.company, m.department, m.team]
+    .filter((v) => typeof v === 'string' && v.trim());
+  const metaBits = [...new Set(rawBits.map((v) => v.trim()))];
+  const introRaw = [m.intro, m.description, m.profile, m.bio]
+    .find((v) => typeof v === 'string' && v.trim());
+  const intro = typeof introRaw === 'string' ? introRaw.trim() : '';
   const extras = Object.keys(m).filter((k) => !RESERVED_KEYS.has(k) && String(m[k] == null ? '' : m[k]).trim());
-  if (extras.length) {
-    out.push('<ul class="df-ppt-cover-extra">');
-    for (const key of extras) {
-      out.push(`<li><span class="df-ppt-cover-extra-key">${escapeHtml(key)}</span><span class="df-ppt-cover-extra-val">${escapeHtml(m[key])}</span></li>`);
+  if (metaBits.length || intro || extras.length) {
+    out.push('<div class="df-ppt-cover-corner">');
+    if (metaBits.length) {
+      const items = metaBits.map((v) => `<span class="df-ppt-cover-meta-item">${escapeHtml(v)}</span>`).join('');
+      out.push(`<div class="df-ppt-cover-meta">${items}</div>`);
     }
-    out.push('</ul>');
+    if (intro) out.push(`<p class="df-ppt-cover-intro">${escapeHtml(intro)}</p>`);
+    if (extras.length) {
+      out.push('<ul class="df-ppt-cover-extra">');
+      for (const key of extras) {
+        out.push(`<li><span class="df-ppt-cover-extra-key">${escapeHtml(key)}</span><span class="df-ppt-cover-extra-val">${escapeHtml(m[key])}</span></li>`);
+      }
+      out.push('</ul>');
+    }
+    out.push('</div>');
   }
   out.push('</div>');
   return out.join('');

@@ -148,6 +148,24 @@ describe('buildCoverHtml', () => {
     expect(html).toContain('v1');
   });
 
+  it('封面元信息与简介统一放在右下角信息区，长简介完整输出不截断', () => {
+    const intro = '这是一段较长的封面介绍文字，包含完整说明。'.repeat(8);
+    const html = buildCoverHtml({ title: '标题', author: '张三', department: '平台研发部', intro, version: 'v1' });
+    expect(html).toContain('df-ppt-cover-corner');
+    const cornerStart = html.indexOf('df-ppt-cover-corner');
+    expect(html.indexOf('df-ppt-cover-meta')).toBeGreaterThan(cornerStart);
+    expect(html.indexOf('df-ppt-cover-intro')).toBeGreaterThan(cornerStart);
+    expect(html.indexOf('df-ppt-cover-extra')).toBeGreaterThan(cornerStart);
+    expect(html).toContain(intro);
+  });
+
+  it('description/profile/bio 也作为简介渲染且不重复出现在 extra', () => {
+    const html = buildCoverHtml({ title: 't', description: '简介正文' });
+    expect(html).toContain('df-ppt-cover-intro');
+    expect(html).toContain('简介正文');
+    expect(html).not.toContain('df-ppt-cover-extra');
+  });
+
   it('六套预设各自输出 data-bg 与对应场景，且输出确定', () => {
     const expected: Record<string, string> = {
       'sci-fi-hud': 'hud',
