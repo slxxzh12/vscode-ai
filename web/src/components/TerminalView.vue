@@ -1379,6 +1379,48 @@ async function sendToAgent(text: string) {
   await startAgent();
   setTimeout(() => sendAgentText(t), 4400);
 }
+// 刷新后会话列表已到但尚未自动选中时，按刷新前使用的会话/恢复会话/已有 Agent 会话接管为当前活动会话；
+// 避免用户抢先输入时因为没有 activeSessionId 而误新开一个 Agent。
+function adoptSessionFromList(sessions: SessionSummary[], allowHistoryPick = true): SessionSummary | null {
+  if (!sessions.length) return null;
+  const lastSid = getLastComposerSid();
+  const last = lastSid ? sessions.find((s) => s.id === lastSid) : null;
+  if (last) {
+    if (agentSids.value.has(last.id) || isAgentSession(last)) {
+      agentSid.value = last.id;
+      agentProjectId.value = last.projectId ?? null;
+      markAgent(last.id);
+      if (last.restored) {
+        agentAtStart.value = last.agentId || agentId.value;
+        agentStarted.value = true;
+        agentCliReady.value = true;
+      }
+    }
+    props.terminal.switchTo(last.id);
+    return activeSession();
+  }
+  const adopted = allowHistoryPick
+    ? pickRestoredAgent(sessions, latestMessageBySession(msgHistory.messages.value))
+    : null;
+  if (adopted) {
+    for (const id of restoredAgentIds(sessions)) markAgent(id);
+    agentSid.value = adopted.id;
+    agentProjectId.value = adopted.projectId ?? null;
+    agentAtStart.value = adopted.agentId || agentId.value;
+    agentStarted.value = true;
+    agentCliReady.value = true;                 // 服务端已注入续会话命令，不再重复注入
+    props.terminal.switchTo(adopted.id);
+    return activeSession();
+  }
+  const existing = sessions.find((s) => agentSids.value.has(s.id));
+  if (existing) {
+    agentSid.value = existing.id;                       // 重新挂载后绑定回固定 Agent 会话
+    agentProjectId.value = existing.projectId ?? null;
+    props.terminal.switchTo(existing.id);               // 复用已存在的 Agent 会话（项目不同也不自动重建）
+    return activeSession();
+  }
+  return null;
+}
 // 把输入框内容直接打进「当前上面显示的会话」（opencode / claudecode / cmd 等一律适配）
 function sendToActive(text: string) {
   const t = text.trim();
@@ -1477,7 +1519,18 @@ async function revealActiveCwd() {
 async function submitComposer() {
   const text = composerText.value.trim() || 'ok';
   composerText.value = '';
-  const active = activeSession();
+  // 刷新后 activeSessionId 可能尚未恢复：先接管已有会话，再决定是否发送；
+  // 不能因为刷新瞬间没有活动会话就新开一个 Agent。
+  let active = activeSession();
+  if (!props.terminal.state.activeSessionId) {
+    active = adoptSessionFromList(props.terminal.state.sessions, true) || activeSession();
+    if (!active && !props.terminal.state.sessions.length && props.terminal.state.status === 'open') {
+      try {
+        const list = await props.terminal.listSessions();
+        active = adoptSessionFromList(list, true) || activeSession();
+      } catch { /* ignore */ }
+    }
+  }
   if (needsAgentStart(active, agentSid.value, agentId.value)) {
     await startAgent();
     const target = activeSession();
@@ -1585,48 +1638,13 @@ function init() {
   unsubList = props.terminal.on(S2C.SESSION_LIST, () => {
     if (autoTried || props.terminal.state.activeSessionId) return;
     autoTried = true;
-    // 先确保历史消息加载完，用「最后一条用户消息」判断用户刚在哪个窗口聊天，
+    // 优先立即回到刷新前正在使用的会话（不依赖历史消息加载，避免用户抢先输入时误新开 Agent）
+    if (adoptSessionFromList(props.terminal.state.sessions, false)) return;
+    // 其余情况先确保历史消息加载完，用「最后一条用户消息」判断用户刚在哪个窗口聊天，
     // 避免多个恢复会话时按创建时间/日志输出误选到另一个窗口。
     void msgHistory.load().then(() => {
       if (props.terminal.state.activeSessionId) return;
-      // 优先回到刷新前正在使用的会话，保证输入框里没发出去的草稿能对上号；
-      // 否则只会按「最近发过消息」挑，非 agent 会话 / 多个 agent 会话时会打开别的会话，草稿就像丢了。
-      const lastSid = getLastComposerSid();
-      const last = lastSid ? props.terminal.state.sessions.find((s) => s.id === lastSid) : null;
-      if (last) {
-        if (agentSids.value.has(last.id) || isAgentSession(last)) {
-          agentSid.value = last.id;
-          agentProjectId.value = last.projectId ?? null;
-          markAgent(last.id);
-          if (last.restored) {
-            agentAtStart.value = last.agentId || agentId.value;
-            agentStarted.value = true;
-            agentCliReady.value = true;
-          }
-        }
-        props.terminal.switchTo(last.id);
-        return;
-      }
-      const adopted = pickRestoredAgent(
-        props.terminal.state.sessions,
-        latestMessageBySession(msgHistory.messages.value),
-      );
-      if (adopted) {
-        for (const id of restoredAgentIds(props.terminal.state.sessions)) markAgent(id);
-        agentSid.value = adopted.id;
-        agentProjectId.value = adopted.projectId ?? null;
-        agentAtStart.value = adopted.agentId || agentId.value;
-        agentStarted.value = true;
-        agentCliReady.value = true;                 // 服务端已注入续会话命令，不再重复注入
-        props.terminal.switchTo(adopted.id);
-        return;
-      }
-      const existing = props.terminal.state.sessions.find((s) => agentSids.value.has(s.id));
-      if (existing) {
-        agentSid.value = existing.id;                       // 重新挂载后绑定回固定 Agent 会话
-        agentProjectId.value = existing.projectId ?? null;
-        props.terminal.switchTo(existing.id);               // 复用已存在的 Agent 会话（项目不同也不自动重建）
-      }
+      adoptSessionFromList(props.terminal.state.sessions, true);
     });
   });
   unsubCfg = props.terminal.on(S2C.CONFIG_CHANGED, async () => {
