@@ -1,5 +1,5 @@
-// Markdown → PPT 章节：默认只按一级标题切分（二级及以下留在同一页），代码块里的 # 不参与切分。
-export function splitMarkdownSlides(md, maxLevel = 1) {
+// Markdown → PPT 章节：默认按二级标题切分（一、二级标题均独立成页，三级及以下留在同一页），代码块里的 # 不参与切分。
+export function splitMarkdownSlides(md, maxLevel = 2) {
   const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
   const slides = [];
   let cur = [];
@@ -121,13 +121,13 @@ export function parseCoverChapter(slide) {
 }
 
 /**
- * 解析 frontmatter 并按一级标题切页；正文首个一级标题与 meta.title 相同时去重。
+ * 解析 frontmatter 并按标题切页（默认二级标题，一级标题也同样成页/作封面）；正文首个标题与 meta.title 相同时去重。
  * 无 frontmatter title 时，若首个章节符合封面元信息模板则解析为封面并从正文页移除。
  * @param {string} md
  * @param {number} [maxLevel]
  * @returns {{ meta: Record<string,string>, slides: { title: string, content: string }[] }}
  */
-export function splitMarkdownDeck(md, maxLevel = 1) {
+export function splitMarkdownDeck(md, maxLevel = 2) {
   const { meta, body, hasFrontmatter } = parseFrontmatter(md);
   const slides = hasFrontmatter && !body.trim() ? [] : splitMarkdownSlides(body, maxLevel);
   if (meta.title) {
@@ -171,7 +171,7 @@ function filenameStem(filename) {
  */
 export function buildMarkdownDeck(md, options) {
   const opts = options || {};
-  const { meta, slides } = splitMarkdownDeck(md, opts.maxLevel || 1);
+  const { meta, slides } = splitMarkdownDeck(md, opts.maxLevel || 2);
   if (meta.title) return { meta, slides, fallbackCover: false };
   const first = slides[0];
   const firstTitle = first && typeof first.title === 'string' ? first.title.trim() : '';
