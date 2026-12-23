@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { SessionManager } from '../session-manager.js';
 import { makeFakePtyFactory } from './helpers/fake-pty.js';
 import { restoreSessions, restoreRecord, restoreSession, restoreAgentSession } from '../session-restore.js';
@@ -54,17 +57,21 @@ test('恢复：maxRestore 可覆盖默认上限', async () => {
   assert.equal(res.deferred.length, 2);
 });
 
-test('恢复：workflow 会话跳过；cwd 缺失跳过且不抛', async () => {
+test('恢复：workflow 会话跳过；cwd 缺失时自动创建空目录再恢复', async (t) => {
+  const missing = path.join(os.tmpdir(), `df-restore-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  t.after(() => { try { fs.rmSync(missing, { recursive: true, force: true }); } catch { /* ignore */ } });
   const instances = [];
   const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
   const ledger = makeLedger([
     rec('s_wf', { kind: 'workflow' }),
-    rec('s_gone', { cwd: 'C:\\no-such-dir' }),
+    rec('s_gone', { cwd: missing }),
   ]);
-  const res = await restoreSessions({ ledger, sessionManager: sm, agents: [], resumeDelayMs: 0, exists: (p) => p !== 'C:\\no-such-dir' });
-  assert.equal(res.restored, 0);
-  assert.deepEqual(res.skipped.map((x) => x.reason), ['cwd-missing']);
-  assert.equal(sm.list().length, 0);
+  const res = await restoreSessions({ ledger, sessionManager: sm, agents: [], resumeDelayMs: 0 });
+  assert.equal(res.restored, 1);
+  assert.equal(fs.existsSync(missing), true);
+  assert.deepEqual(fs.readdirSync(missing), []);
+  assert.equal(sm.get('s_gone').cwd, missing);
+  assert.deepEqual(res.skipped, []);
 });
 
 test('恢复：单条失败不阻断其它', async () => {
@@ -297,6 +304,24 @@ test('restoreAgentSession：agent 不存在 / cwd 缺失返回明确 reason', as
     agentId: 'nga', agentSessionId: 'ses_1', resolveInfo: async () => null, exists: () => true,
   });
   assert.deepEqual(noCwd, { ok: false, reason: 'cwd-missing' });
+});
+
+test('restoreAgentSession：cwd 目录缺失时自动创建后再恢复', async (t) => {
+  const missing = path.join(os.tmpdir(), `df-restore-agent-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  t.after(() => { try { fs.rmSync(missing, { recursive: true, force: true }); } catch { /* ignore */ } });
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async (opts) => makeFakePtyFactory(instances)(opts) });
+  const ledger = { read: () => ({ sessions: [] }), readLog: () => null, upsert: () => {} };
+  const out = await restoreAgentSession({
+    ledger, sessionManager: sm, agents: [{ id: 'nga', cmd: 'nga', resume: 'opencode' }],
+    agentId: 'nga', agentSessionId: 'ses_missing_dir',
+    resolveInfo: async () => ({ cwd: missing, name: '缺失目录会话' }),
+    resumeDelayMs: 0,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.session.cwd, missing);
+  assert.equal(fs.existsSync(missing), true);
+  assert.deepEqual(fs.readdirSync(missing), []);
 });
 
 test('restoreAgentSession：账本已有同 agentSessionId 记录时复用其 devflow 会话', async () => {

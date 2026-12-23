@@ -110,6 +110,7 @@ export function createCollabMount({ engine, logger = console }) {
           group: engine.store.getGroup(),
           groups: engine.store.listGroups(),
           heartbeats: (engine.peers && engine.peers.list) ? engine.peers.list() : {},
+          authGroups: engine.listAuthGroups ? engine.listAuthGroups() : [],
           skillsInbox: inbox,
           outbox: engine.store.listOutbox().map(({ storedFile, ...rest }) => rest),
           groupSkills: engine.store.listGroupSkills(),
@@ -151,6 +152,9 @@ export function createCollabMount({ engine, logger = console }) {
         let zip = data;
         let fileName = url.searchParams.get('name') || 'workflow.zip';
         let content = url.searchParams.get('content') || '';
+        let toGroups = url.searchParams.get('toGroups') || '';
+        let toIds = url.searchParams.get('toIds') || '';
+        let expiresAt = url.searchParams.get('expiresAt') || '';
         const ct = String(req.headers['content-type'] || '');
         if (ct.toLowerCase().startsWith('multipart/form-data')) {
           try {
@@ -159,6 +163,12 @@ export function createCollabMount({ engine, logger = console }) {
             if (typeof namePart === 'string' && namePart) fileName = namePart;
             const contentPart = form.get('content');
             if (typeof contentPart === 'string') content = contentPart;
+            const gPart = form.get('toGroups');
+            if (typeof gPart === 'string') toGroups = gPart;
+            const idPart = form.get('toIds');
+            if (typeof idPart === 'string') toIds = idPart;
+            const expPart = form.get('expiresAt');
+            if (typeof expPart === 'string') expiresAt = expPart;
             const file = form.get('file');
             if (file && typeof file !== 'string') {
               zip = Buffer.from(await file.arrayBuffer());
@@ -170,7 +180,16 @@ export function createCollabMount({ engine, logger = console }) {
             return sendJson(res, 400, { error: 'invalid-form' });
           }
         }
-        const r = await engine.publishWorkflowZip({ zip, fileName, content });
+        const parseList = (raw) => {
+          const s = String(raw ?? '').trim();
+          if (!s) return [];
+          try { const v = JSON.parse(s); if (Array.isArray(v)) return v.map((x) => String(x)); } catch { /* comma-separated */ }
+          return s.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+        };
+        const r = await engine.publishWorkflowZip({
+          zip, fileName, content,
+          toGroups: parseList(toGroups), toIds: parseList(toIds), expiresAt,
+        });
         if (r.code !== 'ok') {
           const status = r.code === 'not-master' ? 403 : 400;
           return sendJson(res, status, { error: r.code, message: r.message || null });
@@ -365,7 +384,10 @@ export function createCollabMount({ engine, logger = console }) {
       }
       // ---- chat ----
       if (seg[0] === 'groups' && seg.length === 3 && seg[2] === 'chat' && m === 'POST') {
-        const r = await engine.sendChat({ groupId: seg[1], text: body.text, toId: body.toId ?? null });
+        const r = await engine.sendChat({
+          groupId: seg[1], text: body.text, toId: body.toId ?? null,
+          toIds: Array.isArray(body.toIds) ? body.toIds : [], toGroups: Array.isArray(body.toGroups) ? body.toGroups : [],
+        });
         return ok(res, r);
       }
       if (seg[0] === 'groups' && seg.length === 3 && seg[2] === 'chat' && m === 'GET') {

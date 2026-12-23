@@ -66,12 +66,20 @@ const rows = computed<MemberRow[]>(() => {
   }
   return out;
 });
+// 服务器身份变化后（换 IP/端口会重建 machineId 与群记录），客户端可能仍留着旧群；
+// 快照里的 server.id 才是当前 Server 的真实身份，在线判定与群主标记都以它为准。
+const serverId = computed(() => String(props.serverInfo?.id || '').trim());
+const effectiveHubId = computed(() => serverId.value || hubId.value);
 const hubMember = computed(() => {
   const g = activeGroup.value;
   if (!g) return null;
-  return (g.members || []).find((m) => m.machineId === g.hubId) || null;
+  const id = effectiveHubId.value || g.hubId;
+  return (g.members || []).find((m) => m.machineId === id) || null;
 });
-const hubRow = computed(() => rows.value.find((r) => r.machineId === hubId.value) || null);
+const hubRow = computed(() => {
+  const id = effectiveHubId.value;
+  return id ? (rows.value.find((r) => r.machineId === id) || null) : null;
+});
 function rowOnline(row: MemberRow): boolean {
   const mid = String(row?.machineId || '');
   if (mid && props.online && Object.prototype.hasOwnProperty.call(props.online, mid)) return !!props.online[mid];
@@ -86,11 +94,15 @@ function rowIp(row: MachineRow): string {
   return String(row.remoteIp || row.host || '').trim() || '-';
 }
 const serverOnline = computed(() => {
-  const id = hubId.value;
-  if (!id) return false;
-  if (props.online && Object.prototype.hasOwnProperty.call(props.online, id)) return !!props.online[id];
-  if (id === me.value) return true;
-  return isOnline(hubRow.value?.receivedAt);
+  const ids = [effectiveHubId.value, hubId.value].filter(Boolean);
+  if (!ids.length) return false;
+  if (props.online) {
+    for (const id of ids) {
+      if (Object.prototype.hasOwnProperty.call(props.online, id)) return !!props.online[id];
+    }
+  }
+  if (ids.includes(me.value)) return true;
+  return ids.some((id) => isOnline((rows.value.find((r) => r.machineId === id) || null)?.receivedAt));
 });
 const serverName = computed(() => {
   const info = props.serverInfo;
@@ -122,7 +134,7 @@ const serverAddress = computed(() => {
   return host && port ? `${host}:${port}` : '';
 });
 function displayName(row: MachineRow): string {
-  if (row.machineId === hubId.value && serverName.value) return serverName.value;
+  if (row.machineId === effectiveHubId.value && serverName.value) return serverName.value;
   return machineLabel(row);
 }
 function rowMeta(row: MachineRow): string {
@@ -135,7 +147,7 @@ function rowMeta(row: MachineRow): string {
   return parts.join(' / ');
 }
 const emit = defineEmits<{ (e: 'removed'): void }>();
-const isHub = computed(() => !!hubId.value && hubId.value === me.value);
+const isHub = computed(() => !!effectiveHubId.value && effectiveHubId.value === me.value);
 const cleanMode = ref(false);
 const selected = ref<string[]>([]);
 const cleaning = ref(false);
@@ -166,7 +178,7 @@ defineExpose({ onSelectionChange, confirmClean });
 
 function rowClassName({ row }: { row: MachineRow }): string {
   const cls = [];
-  if (row.machineId === hubId.value) cls.push('master-row');
+  if (row.machineId === effectiveHubId.value) cls.push('master-row');
   if (row.machineId === me.value) cls.push('probe-row');
   return cls.join(' ');
 }
@@ -239,7 +251,7 @@ async function exportCsv() {
       <span class="srvstate">{{ serverOnline ? $t('usage.online') : $t('usage.offline') }}</span>
       <span class="kl">{{ $t('master_mode.server_address') }}</span>
       <code class="srvaddr">{{ serverAddress || '-' }}</code>
-      <span v-if="hubId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
+      <span v-if="effectiveHubId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
     </div>
     <el-table
       :data="rows"
@@ -258,7 +270,7 @@ async function exportCsv() {
         <template #default="{ row }">
           <div class="mcell">
             <span class="dot" :class="{ on: rowOnline(row) }" :title="rowOnline(row) ? $t('usage.online') : $t('usage.offline')" />
-            <span v-if="row.machineId === hubId" class="crown">👑 {{ $t('collab.member.master') }}</span>
+            <span v-if="row.machineId === effectiveHubId" class="crown">👑 {{ $t('collab.member.master') }}</span>
             <span v-if="row.machineId === me" class="mebadge">{{ $t('collab.member.me') }}</span>
             <span class="mname" :class="{ probe: row.machineId === me }" :title="row.machineId === me ? $t('usage.probe.hint') : machineFullLabel(row)">{{ displayName(row) }}</span>
             <span v-if="rowMeta(row)" class="mid">{{ rowMeta(row) }}</span>

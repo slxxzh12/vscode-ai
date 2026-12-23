@@ -11,6 +11,7 @@ export interface AuthUser {
   lastLoginAt: number;
   uses: number;
   lastRunAt: number;
+  groups?: string[];
   hasToken: boolean;
   online?: boolean;
   lastSeenAt?: number;
@@ -34,6 +35,7 @@ export interface CreateAuthUserInput {
   name?: string;
   enabled?: boolean;
   expiresAt?: number;
+  groups?: string[];
 }
 
 export interface UpdateAuthUserInput {
@@ -41,6 +43,7 @@ export interface UpdateAuthUserInput {
   name?: string | null;
   enabled?: boolean;
   expiresAt?: number;
+  groups?: string[];
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {

@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { readWorkflowsDir } from './workflow-store.js';
+import { tLang } from './i18n.js';
+import { readAgentResult, agentResultError } from './agent-result.js';
 
 export const DEFAULT_IDLE_CONTINUE_MS = 5 * 60 * 1000;
 // 0 表示不限制自动续跑次数（由任务总超时兜底，避免任务因空闲重试耗尽而失败）
@@ -189,6 +191,7 @@ if (isMain) {
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
   let session = arg('session');
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
+  const agentResultPath = arg('agent-result') || process.env.DEVFLOW_AGENT_RESULT_PATH || '';
   const stateFile = arg('state');
   const start = Math.max(0, Number(arg('start')) || 0);
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
@@ -217,8 +220,13 @@ if (isMain) {
     updatedAt: Date.now(),
   };
 
+  const resultContract = agentResultPath
+    ? tLang(language, 'sched.prompt.result_contract', { agentResultPath })
+    : '';
+  const withResultContract = (text) => (resultContract ? `${text}\n\n---\n\n${resultContract}` : text);
+
   (async () => {
-    console.log(`[run-workflow] ${workflow} �� ${steps.length} �����ӵ� ${start + 1} ����ʼ��agent=${agent}`);
+    console.log(`[run-workflow] ${workflow} · ${steps.length} 个步骤，从第 ${start + 1} 步开始，agent=${agent}`);
     const baseArgs = argsTpl.split(/\s+/).filter(Boolean);
     let sessionBuf = '';
     for (let i = start; i < steps.length; i += 1) {
@@ -232,33 +240,34 @@ if (isMain) {
       state.sessionId = session || '';
       writeState(stateFile, state);
       console.log(`[run-workflow] (${i + 1}/${steps.length}) ${step.stage}`);
+      if (agentResultPath) { try { fs.rmSync(agentResultPath, { force: true }); } catch { /* ignore */ } }
       const makeArgs = (promptText) => withSession(
         baseArgs.map((a) => (a === '{prompt}' ? promptText : a.replace(/\{prompt\}/g, promptText))),
         session,
       );
-      const args = makeArgs(step.prompt);
-      const retryArgs = makeArgs(continuePrompt);
-      const r = await runAgentStep({
-        agent, args, retryArgs, cwd, label: `�� ${i + 1} ��`, idleMs, maxRestarts, sessionFile,
-        onData: (chunk) => {
-          if (session) return;
-          const fsid = readSessionFile();
-          if (fsid) {
-            session = fsid;
-            state.sessionId = fsid;
-            state.updatedAt = Date.now();
-            writeState(stateFile, state);
-            return;
-          }
-          sessionBuf = (sessionBuf + chunk).slice(-65536);
-          const sid = extractSessionId(sessionBuf);
-          if (!sid) return;
-          session = sid;
-          try { if (sessionFile) fs.writeFileSync(sessionFile, sid, 'utf8'); } catch { /* ignore */ }
-          state.sessionId = sid;
+      const onData = (chunk) => {
+        if (session) return;
+        const fsid = readSessionFile();
+        if (fsid) {
+          session = fsid;
+          state.sessionId = fsid;
           state.updatedAt = Date.now();
           writeState(stateFile, state);
-        },
+          return;
+        }
+        sessionBuf = (sessionBuf + chunk).slice(-65536);
+        const sid = extractSessionId(sessionBuf);
+        if (!sid) return;
+        session = sid;
+        try { if (sessionFile) fs.writeFileSync(sessionFile, sid, 'utf8'); } catch { /* ignore */ }
+        state.sessionId = sid;
+        state.updatedAt = Date.now();
+        writeState(stateFile, state);
+      };
+      const args = makeArgs(withResultContract(step.prompt));
+      const retryArgs = makeArgs(withResultContract(continuePrompt));
+      const r = await runAgentStep({
+        agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
       });
       if (r.error) {
         state.status = 'failed';
@@ -273,8 +282,30 @@ if (isMain) {
         state.failedIndex = i;
         state.updatedAt = Date.now();
         writeState(stateFile, state);
-        console.error(`[run-workflow] 第 ${i + 1} 步失败（exit ${r.status}），停止`);
+        console.error(`[run-workflow] 第 ${i + 1} 步失败（exit ${r.status}），停止后续步骤`);
         process.exit(r.status || 1);
+      }
+      if (agentResultPath) {
+        let ar = readAgentResult(agentResultPath);
+        if (!ar.present || !ar.valid) {
+          const inquiry = tLang(language, 'sched.prompt.result_inquiry', { agentResultPath });
+          const inquiryArgs = makeArgs(withResultContract(inquiry));
+          await runAgentStep({
+            agent, args: inquiryArgs, retryArgs: inquiryArgs, cwd,
+            label: `第 ${i + 1} 步结果采集`, idleMs, maxRestarts, sessionFile, onData,
+          });
+          ar = readAgentResult(agentResultPath);
+        }
+        if (!ar.present || !ar.valid || !ar.ok) {
+          state.status = 'failed';
+          state.failedIndex = i;
+          state.error = agentResultError(ar);
+          state.updatedAt = Date.now();
+          writeState(stateFile, state);
+          console.error(`[run-workflow] 第 ${i + 1} 步结果不符合约定：${state.error}`);
+          process.exit(1);
+        }
+        state.agentResult = ar.data;
       }
       state.completedThrough = i;
       state.updatedAt = Date.now();

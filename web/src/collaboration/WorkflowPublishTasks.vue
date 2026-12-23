@@ -14,7 +14,10 @@ interface ScheduledJob {
 }
 interface WorkflowTask {
   id: string; name: string; createdAt: number;
+  expiresAt?: number | null;
   content?: string;
+  zipName?: string;
+  downloadUrl?: string;
   workflows?: { id: string; label?: string }[];
   targets?: WorkflowTarget[];
   schedulerJobs?: ScheduledJob[];
@@ -37,9 +40,23 @@ function wfTaskLabel(task: WorkflowTask) {
   const names = (task.workflows || []).map((w) => w.label || w.id).filter(Boolean);
   return names.length ? names.join(', ') : (task.name || '');
 }
+function taskTitle(task: WorkflowTask) {
+  return String(task.content || '').trim() || wfTaskLabel(task) || task.name || '-';
+}
+function downloadUrlOf(task: WorkflowTask): string {
+  const raw = String(task.downloadUrl || '').trim()
+    || (task.zipName ? `/api/collab/downloads/file/${encodeURIComponent(task.zipName)}` : '');
+  if (!raw) return '';
+  try { return new URL(raw, location.origin).href; } catch { return raw; }
+}
 function fmtTime(ms: number): string {
   if (!ms) return '-';
   try { return new Date(ms).toLocaleString(); } catch { return '-'; }
+}
+function expiryText(task: WorkflowTask): string {
+  const exp = Number(task.expiresAt) || 0;
+  if (!exp) return t('wfpub.expires_never');
+  return t('wfpub.expires_until', { time: fmtTime(exp) });
 }
 function pickJob(task: WorkflowTask): ScheduledJob | null {
   const list = Array.isArray(task.schedulerJobs) ? task.schedulerJobs.filter((j) => j && j.schedulerTaskId) : [];
@@ -104,13 +121,17 @@ defineExpose({ load: loadWorkflowTasks });
     <div v-if="!workflowTasks.length" class="hint">{{ $t('wfpub.no_tasks') }}</div>
     <div v-else class="task-list">
       <div v-for="task in workflowTasks" :key="task.id" class="task-card">
-        <div class="task-head">
-          <button v-if="localJobOf(task)" class="wlink" :title="$t('workflow_autorun.open')" @click.stop="openTaskJob(task)">{{ wfTaskLabel(task) }}</button>
+        <div class="task-title" :title="taskTitle(task)">{{ taskTitle(task) }}</div>
+        <div class="task-meta">
+          <button v-if="localJobOf(task)" class="wlink" :title="$t('workflow_autorun.open')" @click.stop="openTaskJob(task)">▶ {{ wfTaskLabel(task) }}</button>
           <span v-else class="wfname">{{ wfTaskLabel(task) }}</span>
-          <span class="wftime">{{ fmtTime(task.createdAt) }}</span>
+          <span class="wftime">{{ fmtTime(task.createdAt) }} · {{ expiryText(task) }}</span>
           <button class="wdel" data-action="delete-workflow-task" @click.stop="deleteTask(task.id)">{{ $t('wfpub.action_delete') }}</button>
         </div>
-        <div v-if="task.content" class="wfc" :title="task.content">{{ task.content }}</div>
+        <div v-if="downloadUrlOf(task)" class="watt">
+          <span class="watt-label">{{ $t('wfpub.attachment') }}：</span>
+          <a class="watt-link" :href="downloadUrlOf(task)" target="_blank" rel="noopener" :title="downloadUrlOf(task)">{{ downloadUrlOf(task) }}</a>
+        </div>
         <div class="targets">
           <button
             v-for="tg in (task.targets || [])"
@@ -122,6 +143,8 @@ defineExpose({ load: loadWorkflowTasks });
           >
             <span class="status-dot" :class="tg.status" :title="wfStatusText(tg.status)"></span>
             <span class="tname">{{ targetLabel(tg) }}</span>
+            <span class="tstat">{{ wfStatusText(tg.status) }}</span>
+            <span v-if="tg.error" class="terr" :title="tg.error">!</span>
           </button>
         </div>
       </div>
@@ -136,15 +159,20 @@ defineExpose({ load: loadWorkflowTasks });
 .hint { color: var(--tx4); font-size: 12px; }
 .task-list { display: flex; flex-wrap: wrap; gap: 10px; max-height: 420px; overflow: auto; padding-bottom: 2px; }
 .task-card { flex: 1 1 300px; min-width: 280px; max-width: 100%; border: 1px solid var(--bd); border-radius: 8px; padding: 8px 10px; background: var(--bg1); display: flex; flex-direction: column; gap: 6px; }
-.task-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-title { font-size: 15px; font-weight: 700; line-height: 1.45; color: var(--tx1); white-space: pre-wrap; word-break: break-word; }
+.task-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .wfname { font-size: 12px; font-weight: 600; color: var(--tx1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wftime { margin-left: auto; color: var(--tx4); font-size: 11px; white-space: nowrap; }
-.wfc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--tx3); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.watt { display: flex; align-items: flex-start; gap: 4px; min-width: 0; font-size: 11px; line-height: 1.5; }
+.watt-label { flex: none; color: var(--tx4); }
+.watt-link { min-width: 0; color: var(--ac2); text-decoration: underline; word-break: break-all; }
 .targets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .target { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--bd); border-radius: 999px; padding: 2px 8px; background: var(--bg4); color: var(--tx2); font-size: 11px; font-family: inherit; cursor: default; max-width: 100%; }
 .target.clickable { cursor: pointer; }
 .target.clickable:hover { border-color: var(--ac2); }
 .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.tstat { flex: none; color: var(--tx4); font-size: 10px; }
+.terr { flex: none; color: var(--err); font-weight: 700; }
 .status-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--tx6); background: transparent; box-sizing: border-box; }
 .status-dot.done { border-color: #4caf50; background: #4caf50; }
 .status-dot.failed { border-color: var(--err); background: transparent; }

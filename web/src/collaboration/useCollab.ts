@@ -39,17 +39,22 @@ export function useCollab() {
     ensureChat(groupId).messages = r.messages;
     return r.messages;
   }
-  async function sendChat(groupId: string, text: string, toId: string | null) {
-    // 先在界面展示用户消息（乐观），再把消息发给群主/master；master 落库后 refetch 校正
+  async function sendChat(groupId: string, text: string, toId: string | null, opts: { toIds?: string[]; toGroups?: string[] } = {}) {
+    // 先本地展示用户消息，乐观发送；失败或延迟由群主/master 重拉取回滚/替换
     const meId = state.value?.identity?.machineId || '';
+    const toIds = Array.isArray(opts.toIds) ? opts.toIds : [];
+    const toGroups = Array.isArray(opts.toGroups) ? opts.toGroups : [];
+    const meta = (toIds.length > 1 || toGroups.length)
+      ? { ...(toIds.length > 1 ? { toIds } : {}), ...(toGroups.length ? { toGroups } : {}) }
+      : null;
     const temp: CollabChatMessage = {
       id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-      groupId, kind: 'text', fromId: meId, text, toId, meta: null, ts: Date.now(), seq: Number.MAX_SAFE_INTEGER,
+      groupId, kind: 'text', fromId: meId, text, toId, meta, ts: Date.now(), seq: Number.MAX_SAFE_INTEGER,
     };
     const g = ensureChat(groupId);
     g.messages.push(temp);
     try {
-      const r = await post(`/api/collab/groups/${groupId}/chat`, { text, toId });
+      const r = await post(`/api/collab/groups/${groupId}/chat`, { text, toId, ...(toIds.length ? { toIds } : {}), ...(toGroups.length ? { toGroups } : {}) });
       await chat(groupId);   // 拉回服务端记录（含本条），临时消息被替换
       return r;
     } catch (e) {

@@ -7,6 +7,7 @@ import { buildSpawnSpec } from '../runner.js';
 import { updateGitDirs } from '../../git-update.js';
 import { AGENT_ENV } from '../../agent-env.js';
 import { writeRunContext, ensureReport, writeRunResult, stripAnsi, archiveReport } from '../report.js';
+import { readAgentResult, agentResultError } from '../../agent-result.js';
 import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES } from '@devflow/shared/scheduler';
 import { tLang } from '../../i18n.js';
 
@@ -26,13 +27,15 @@ function writePromptFile(promptPath, text) {
 
 function promptWithOutput(text, ctx, language = '') {
   const base = String(text ?? '').trim();
+  const agentResultPath = ctx.agentResultPath || path.join(ctx.outputDir, 'agent-result.json');
   const hint = tLang(language, 'sched.prompt.output_hint', {
     outputDir: ctx.outputDir,
     reportPath: ctx.reportPath,
     resultPath: ctx.resultPath,
     contextPath: ctx.contextPath,
   });
-  return `${base}${base ? '\n\n---\n\n' : ''}${hint}`;
+  const contract = tLang(language, 'sched.prompt.result_contract', { agentResultPath });
+  return `${base}${base ? '\n\n---\n\n' : ''}${hint}\n\n${contract}`;
 }
 
 // 从 Nga --format json 事件流里提取最终文本，作为 Markdown 报告。
@@ -358,6 +361,7 @@ export function createConsumer({
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
+            ...(ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
             DEVFLOW_CODEGEN_AGENT: aiBin,
             DEVFLOW_CODEGEN_ARGS: `run${task.ai && task.ai.agent ? ` --agent ${String(task.ai.agent).trim()}` : ''} --format json {prompt}`,
           };
@@ -438,9 +442,52 @@ export function createConsumer({
       onEvent('run-end', { jobId: job.jobId, taskId: task.id, status: cur.status });
       return;
     }
+    const agentResultPath = ctx.agentResultPath || path.join(ctx.outputDir, 'agent-result.json');
+    let agentResult = readAgentResult(agentResultPath);
+    // 工作流由 run-workflow-steps 脚本自行做结果采集与追问，这里只处理普通 AI/命令转 AI 任务
+    const usesAgent = (task.type === 'ai' || (task.type === 'shell' && !task.noAi))
+      && !(task.ai && task.ai.workflowDir);
+    if (usesAgent && !agentResult.valid) {
+      const sid = String(ngaSessionId || (task.ai && task.ai.sessionId) || '');
+      if (sid) {
+        try {
+          const inquiryText = tLang(task.language, 'sched.prompt.result_inquiry', { agentResultPath });
+          const inquiryTask = {
+            ...task, type: 'ai',
+            ai: { ...(task.ai || {}), source: 'prompt', prompt: '', sessionId: sid, guide: false },
+          };
+          const spec = buildSpawnSpec(inquiryTask, {
+            cwd, aiPrompt: inquiryText, aiBin, opencodeDataDir,
+            runContextPath: ctx.contextPath, jobCallback: callback, jsonFormat: true,
+          });
+          await runner.run({
+            runId: job.jobId, spec, logPath,
+            timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
+            onData: captureSessionId,
+          });
+          agentResult = readAgentResult(agentResultPath);
+        } catch { /* best-effort：询问失败仍按原有状态判定 */ }
+      }
+    }
     const aiResult = readAiResult(ctx.resultPath);
     const aiStatus = aiStatusOf(aiResult);
     if (aiStatus !== null) status = aiStatus;
+    if (agentResult.present) {
+      const ok = !!(agentResult.valid && agentResult.ok);
+      if (!ok) {
+        status = S.FAILED;
+        if (!result.error) result.error = agentResultError(agentResult);
+      } else if (status !== S.SUCCESS) {
+        status = S.FAILED;
+      }
+      result = {
+        ...result,
+        agentResult: agentResult.data || null,
+        agentResultStatus: ok ? 'success' : 'failed',
+      };
+    } else {
+      result = { ...result, agentResultMissing: true };
+    }
     const statusText = status === S.SUCCESS ? 'success' : 'failed';
     try { writeAiReport(store, task, job.jobId, aiBuf); } catch { /* best-effort */ }
     let info = null;
@@ -497,6 +544,7 @@ export function createConsumer({
           reportArchivePath: final.reportArchivePath,
           reportArchiveFile: final.reportArchiveFile,
           ngaSessionId: final.ngaSessionId || null,
+          ...(final.agentResult !== undefined ? { agentResult: final.agentResult, agentResultStatus: final.agentResultStatus } : {}),
           logPath,
         },
       });

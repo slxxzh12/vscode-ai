@@ -301,6 +301,39 @@ describe('MemberUsageTable', () => {
     w.unmount();
   });
 
+  it('Server 身份变化后按快照 server.id 判定在线（旧群 hubId 不再误显示离线）', async () => {
+    const group = {
+      id: 'old-hub', name: 'srv', serverName: '研发服务器', hubId: 'old-hub', createdAt: 1,
+      members: [{ machineId: 'old-hub', host: '10.0.0.1', port: 22222 }, { machineId: 'client-1' }],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, group: group as never, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'client-1' } };
+    const collab = { state: ref(snap) } as unknown as CollabApi;
+    const w = mountC(MemberUsageTable, {
+      props: {
+        collab,
+        group: group as never,
+        peers: {
+          'new-hub': { agent: 'nga', days: 1, machineId: 'new-hub', username: 'owner', host: '10.0.0.1', port: 22222, messages: 1, receivedAt: 1000 },
+          'client-1': { agent: 'nga', days: 1, machineId: 'client-1', username: 'client', host: '10.0.0.2', port: 22222, messages: 1, receivedAt: 1000 },
+        },
+        online: { 'new-hub': true, 'client-1': true },
+        serverInfo: { id: 'new-hub', name: '研发服务器', host: '10.0.0.1', port: 22222, agent: 'nga' },
+      },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    const bar = w.find('.srvbar');
+    expect(bar.text()).toContain('研发服务器');
+    expect(bar.text()).toContain('nga');
+    expect(bar.text()).toContain(t('usage.online'));
+    expect(bar.find('.dot').classes()).toContain('on');
+    const hubRow = w.findAll('.el-table__row').find((r) => r.text().includes('研发服务器'));
+    expect(hubRow).toBeTruthy();
+    expect(hubRow!.text()).toContain(t('collab.member.master'));
+    expect(hubRow!.find('.dot').classes()).toContain('on');
+    w.unmount();
+  });
+
   it('已连接 Server 的机器列表以服务器返回为准，不展示本地群配置里多出的机器', async () => {
     const now = Date.now();
     const group = {

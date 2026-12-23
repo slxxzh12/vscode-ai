@@ -136,6 +136,13 @@ const invitePort = computed(() => {
 const inviteBase = computed(() => `http://${inviteHost.value}:${invitePort.value}`);
 const linkHint = computed(() => `${inviteBase.value}/?access=<JWT>`);
 const noUsers = computed(() => !!remote.value.enabled && !Number(remote.value.users || 0));
+const isHub = computed(() => {
+  const snap = collab.state.value;
+  const groups = Array.isArray(snap?.groups) ? snap.groups : [];
+  const me = String(snap?.identity?.machineId || '');
+  if (!groups.length) return true;
+  return groups.some((g) => g && g.hubId === me);
+});
 
 async function enableRemote() {
   busy.value = true; remoteErr.value = ''; remoteMsg.value = '';
@@ -204,9 +211,30 @@ const wfContent = ref('');
 const wfZipFile = ref<File | null>(null);
 const wfZipName = ref('');
 const wfFileInput = ref<HTMLInputElement | null>(null);
+const wfTargetGroups = ref<string[]>([]);
+const wfTargetIds = ref<string[]>([]);
+const wfExpiresAt = ref('');
+const wfAuthGroups = computed(() => {
+  const list = collab.state.value?.authGroups;
+  return Array.isArray(list) ? list : [];
+});
+const wfMembers = computed(() => {
+  const snap = collab.state.value;
+  const me = String(snap?.identity?.machineId || '');
+  const owned = (snap?.groups || []).find((g) => g && g.hubId === me) || null;
+  return (owned?.members || []).filter((m) => m && m.machineId !== me);
+});
+function wfMemberLabel(m: { username?: string; employeeId?: string; machineId: string }): string {
+  const name = String(m.username || '').trim();
+  const emp = String(m.employeeId || '').trim();
+  return emp && name ? `${emp} (${name})` : (emp || name || m.machineId);
+}
 function openWorkflowDialog() {
   wfUploadErr.value = '';
   wfUploadMsg.value = '';
+  wfTargetGroups.value = [];
+  wfTargetIds.value = [];
+  wfExpiresAt.value = '';
   wfDialogOpen.value = true;
 }
 function closeWorkflowDialog() {
@@ -252,6 +280,9 @@ async function publishWorkflow() {
     const form = new FormData();
     form.append('name', file.name);
     form.append('content', content);
+    if (wfTargetGroups.value.length) form.append('toGroups', JSON.stringify(wfTargetGroups.value));
+    if (wfTargetIds.value.length) form.append('toIds', JSON.stringify(wfTargetIds.value));
+    if (wfExpiresAt.value) form.append('expiresAt', wfExpiresAt.value);
     form.append('file', file, file.name);
     const res = await fetch('/api/collab/workflows/publish', { method: 'POST', body: form });
     let data: any = {};
@@ -262,6 +293,9 @@ async function publishWorkflow() {
     wfContent.value = '';
     wfZipFile.value = null;
     wfZipName.value = '';
+    wfTargetGroups.value = [];
+    wfTargetIds.value = [];
+    wfExpiresAt.value = '';
     wfDialogOpen.value = false;
     await wfTasksRef.value?.load?.();
   } catch (e2) {
@@ -365,16 +399,17 @@ onBeforeUnmount(() => {
         <div v-if="remoteErr" class="err">{{ remoteErr }}</div>
       </section>
 
-      <section class="card">
-        <div class="ch">{{ $t('wfpub.publish_title') }}</div>
-        <div class="hint">{{ $t('wfpub.publish_hint') }}</div>
+      <section v-if="isHub" class="card">
+        <div class="wfpub-title">{{ $t('wfpub.publish_title') }}</div>
+        <div class="wfpub-hint">{{ $t('wfpub.publish_hint') }}</div>
         <div class="row">
           <button class="mvbtn primary" @click="openWorkflowDialog">{{ $t('wfpub.upload') }}</button>
           <span v-if="wfUploadMsg" class="authmsg">{{ wfUploadMsg }}</span>
         </div>
       </section>
+      <div v-else class="wfpub-hint">{{ $t('wfpub.hub_only') }}</div>
 
-      <WorkflowPublishTasks ref="wfTasksRef" />
+      <WorkflowPublishTasks v-if="isHub" ref="wfTasksRef" />
     </fieldset>
     </div>
 
@@ -392,6 +427,23 @@ onBeforeUnmount(() => {
           <span class="wflabel">{{ $t('wfpub.content_label') }}</span>
           <el-input v-model="wfContent" type="textarea" :rows="4" :placeholder="$t('wfpub.content_ph')" />
         </div>
+        <div class="wffield">
+          <span class="wflabel">{{ $t('wfpub.target_groups') }}</span>
+          <el-select v-model="wfTargetGroups" multiple filterable clearable collapse-tags style="width: 100%" :placeholder="$t('wfpub.target_none')">
+            <el-option v-for="g in wfAuthGroups" :key="g" :label="g" :value="g" />
+          </el-select>
+        </div>
+        <div class="wffield">
+          <span class="wflabel">{{ $t('wfpub.target_people') }}</span>
+          <el-select v-model="wfTargetIds" multiple filterable clearable collapse-tags style="width: 100%" :placeholder="$t('wfpub.target_none')">
+            <el-option v-for="m in wfMembers" :key="m.machineId" :label="wfMemberLabel(m)" :value="m.machineId" />
+          </el-select>
+        </div>
+        <div class="wffield">
+          <span class="wflabel">{{ $t('wfpub.expires') }}</span>
+          <el-date-picker v-model="wfExpiresAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" clearable style="width: 100%" :placeholder="$t('wfpub.expires_ph')" />
+        </div>
+        <div class="hint">{{ $t('wfpub.target_hint') }}</div>
         <div class="row">
           <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
           <button class="mvbtn" :disabled="wfUploading" @click="pickWorkflowZip">{{ $t('wfpub.pick_zip') }}</button>
@@ -423,6 +475,8 @@ onBeforeUnmount(() => {
 .groupbox > .card { border: none; padding: 0; background: transparent; }
 .groupbox > .wpt { border: none; padding: 0; background: transparent; }
 .ch { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--tx1); }
+.wfpub-title { font-size: 16px; font-weight: 700; line-height: 1.4; color: var(--tx1); }
+.wfpub-hint { font-size: 13px; line-height: 1.6; color: var(--tx1); }
 .badge { font-size: 11px; font-weight: 400; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 8px; color: var(--tx4); }
 .badge.ok { color: var(--ac2); border-color: var(--ac2); }
 .hint { color: var(--tx4); font-size: 12px; line-height: 1.6; }

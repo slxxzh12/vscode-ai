@@ -44,6 +44,38 @@ describe('StaticSitesView', () => {
     w.unmount();
   });
 
+  it('静态网站卡片名称与访问地址可直接点击跳转', async () => {
+    const w = mountC(StaticSitesView);
+    await flushPromises();
+    const card = w.find('.sscard[data-rule-id]');
+    const nameLink = card.find('a.ssname');
+    expect(nameLink.exists()).toBe(true);
+    expect(nameLink.attributes('href')).toBe('http://127.0.0.1:22300/index/');
+    expect(nameLink.attributes('target')).toBe('_blank');
+    const urlLink = card.find('a.ssurllink');
+    expect(urlLink.exists()).toBe(true);
+    expect(urlLink.attributes('href')).toBe('http://127.0.0.1:22300/index/');
+    expect(urlLink.text()).toBe('http://127.0.0.1:22300/index/');
+    w.unmount();
+  });
+
+  it('上传记录路径为可点击链接并拼出站点地址', async () => {
+    fetchMock.mockImplementation((u: string) => {
+      const s = String(u);
+      if (s === '/api/nginx/rules') return okJson({ items: [STATIC, PROXY], status: {}, site: { listenHost: '127.0.0.1', listenPort: 22300, defaultStaticDir: 'D:/app/demo_ppt' } });
+      if (s.startsWith('/api/static-upload/records')) return okJson({ items: [{ id: 'r1', ts: 1000, fileName: 'web.zip', size: 10, path: 'sub/index.html', sitePrefix: '/index', files: 1 }] });
+      return okJson({});
+    });
+    const w = mountC(StaticSitesView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const link = w.find('a.urpathlink');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toBe('http://127.0.0.1:22300/index/sub/index.html');
+    expect(link.attributes('target')).toBe('_blank');
+    expect(link.text()).toBe('/index/sub/index.html');
+    w.unmount();
+  });
+
   it('默认展开新建静态网站表单', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();

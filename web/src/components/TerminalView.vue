@@ -344,7 +344,17 @@ async function loadAgents(preserveSelection = false) {
       ? r.default : defaultAgents.value[0].id;
     agents.value = defaultAgents.value.map((a) => ({ ...a }));
     agentId.value = resolveAgentSelection(agentId.value, agents.value.map((a) => a.id), defaultAgentId.value, preserveSelection);
-  } catch { /* 保留最小兜底 */ }
+    syncSelectedAgentFromActive();
+  } catch { /* 加载失败时保持默认 */ }
+}
+// 当前已接管/恢复的会话才是选中 Agent 的事实来源：避免 loadAgents/loadCfg 的默认值把它覆盖回默认 Agent，
+// 导致刷新/首次启动后第一次输入误判为“换了 Agent”而重新启动 CLI。
+function syncSelectedAgentFromActive() {
+  const sid = props.terminal.state.activeSessionId;
+  const s = sid ? props.terminal.state.sessions.find((x) => x.id === sid) : null;
+  if (!s || !(s.kind === 'agent' || s.agentId)) return;
+  const aid = String(s.agentId || '');
+  if (aid && agents.value.some((a) => a.id === aid)) agentId.value = aid;
 }
 const currentAgent = computed(() => agents.value.find((a) => a.id === agentId.value) || agents.value[0] || { id: '', name: '-', cmd: 'opencode' });
 const agentCmd = computed(() => currentAgent.value.cmd || 'opencode');
@@ -1391,6 +1401,18 @@ async function sendToAgent(text: string) {
   await startAgent();
   setTimeout(() => sendAgentText(t), 4400);
 }
+// 接管已有/已恢复的 Agent 会话：同步所选 Agent，并标记 CLI 已就绪，
+// 避免刷新后第一次输入因 agentId 不一致而重新 startAgent 注入启动命令。
+function bindAdoptedAgent(s: SessionSummary) {
+  agentSid.value = s.id;
+  agentProjectId.value = s.projectId ?? null;
+  const aid = s.agentId || agentId.value;
+  agentAtStart.value = aid;
+  if (aid && aid !== agentId.value) agentId.value = aid;
+  agentStarted.value = true;
+  agentCliReady.value = true;
+  markAgent(s.id);
+}
 // 刷新后会话列表已到但尚未自动选中时，按刷新前使用的会话/恢复会话/已有 Agent 会话接管为当前活动会话；
 // 避免用户抢先输入时因为没有 activeSessionId 而误新开一个 Agent。
 function adoptSessionFromList(sessions: SessionSummary[], allowHistoryPick = true): SessionSummary | null {
@@ -1398,16 +1420,7 @@ function adoptSessionFromList(sessions: SessionSummary[], allowHistoryPick = tru
   const lastSid = getLastComposerSid();
   const last = lastSid ? sessions.find((s) => s.id === lastSid) : null;
   if (last) {
-    if (agentSids.value.has(last.id) || isAgentSession(last)) {
-      agentSid.value = last.id;
-      agentProjectId.value = last.projectId ?? null;
-      markAgent(last.id);
-      if (last.restored) {
-        agentAtStart.value = last.agentId || agentId.value;
-        agentStarted.value = true;
-        agentCliReady.value = true;
-      }
-    }
+    if (agentSids.value.has(last.id) || isAgentSession(last)) bindAdoptedAgent(last);
     props.terminal.switchTo(last.id);
     return activeSession();
   }
@@ -1416,18 +1429,13 @@ function adoptSessionFromList(sessions: SessionSummary[], allowHistoryPick = tru
     : null;
   if (adopted) {
     for (const id of restoredAgentIds(sessions)) markAgent(id);
-    agentSid.value = adopted.id;
-    agentProjectId.value = adopted.projectId ?? null;
-    agentAtStart.value = adopted.agentId || agentId.value;
-    agentStarted.value = true;
-    agentCliReady.value = true;                 // 服务端已注入续会话命令，不再重复注入
+    bindAdoptedAgent(adopted);
     props.terminal.switchTo(adopted.id);
     return activeSession();
   }
   const existing = sessions.find((s) => agentSids.value.has(s.id));
   if (existing) {
-    agentSid.value = existing.id;                       // 重新挂载后绑定回固定 Agent 会话
-    agentProjectId.value = existing.projectId ?? null;
+    bindAdoptedAgent(existing);                         // 重新挂载后绑定回固定 Agent 会话
     props.terminal.switchTo(existing.id);               // 复用已存在的 Agent 会话（项目不同也不自动重建）
     return activeSession();
   }
@@ -1536,9 +1544,15 @@ async function submitComposer() {
   let active = activeSession();
   if (!props.terminal.state.activeSessionId) {
     active = adoptSessionFromList(props.terminal.state.sessions, true) || activeSession();
-    if (!active && !props.terminal.state.sessions.length && props.terminal.state.status === 'open') {
+    const remembered = getLastComposerSid();
+    if (!active && !props.terminal.state.sessions.length && remembered && props.terminal.state.status !== 'closed') {
       try {
-        const list = await props.terminal.listSessions();
+        // 刷新后 WS 可能还在连接/会话列表未到：等列表回来再接管刷新前的会话，
+        // 不能因为瞬间没有 activeSessionId 就新开 Agent（CLI 会重新进入）。
+        const list = await Promise.race([
+          props.terminal.listSessions(),
+          new Promise<SessionSummary[]>((resolve) => setTimeout(() => resolve(props.terminal.state.sessions), 3000)),
+        ]);
         active = adoptSessionFromList(list, true) || activeSession();
       } catch { /* ignore */ }
     }
@@ -2075,7 +2089,8 @@ onMounted(async () => {
   msgHistory.setNames(tabNames.value);   // 回灌会话自定义名，供左侧「全部会话」树展示
   loadTabDescs();
   await loadAgents();
-  loadCfg();           // 本地已保存配置优先覆盖 API 默认
+  loadCfg();           // 已保存的选择优先覆盖 API 默认
+  syncSelectedAgentFromActive();
   cfgLoaded = true;
   loadWorkflows();
   void loadPromptsRoot();

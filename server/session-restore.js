@@ -16,11 +16,15 @@ export function lastActiveAtOf(rec, ledger = null) {
 export async function restoreRecord({
   ledger, sessionManager, agents = [], logger = console,
   rec, resumeDelayMs = 1500, exists = fs.existsSync,
+  mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   isAgentSessionIdTaken = () => false, discover = null,
 } = {}) {
   if (!rec || !rec.id) throw new Error('bad-record');
   if (rec.kind === 'workflow') throw new Error('workflow-skip');
-  if (rec.cwd && !exists(rec.cwd)) throw new Error('cwd-missing');
+  if (rec.cwd && !exists(rec.cwd)) {
+    try { mkdir(rec.cwd); } catch { throw new Error('cwd-missing'); }
+    if (!exists(rec.cwd)) throw new Error('cwd-missing');
+  }
   const replay = ledger.readLog(rec.id);
   const session = await sessionManager.create({
     id: rec.id, name: rec.name, projectId: rec.projectId, cwd: rec.cwd,
@@ -55,6 +59,7 @@ export async function restoreRecord({
 // rec 可以是账本记录；draft 用于任务队列这类「账本里还没有对应会话」的场景。
 export async function restoreSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
+  mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   isAgentSessionIdTaken = () => false, findOwner = null, discover = null, resolveInfo = null,
   id, name = '', projectId = null, draft = null, rec: providedRec = null,
 } = {}) {
@@ -90,7 +95,7 @@ export async function restoreSession({
   }
   try {
     const { session, resumed } = await restoreRecord({
-      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, isAgentSessionIdTaken, discover,
+      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, mkdir, isAgentSessionIdTaken, discover,
     });
     return { ok: true, session, redirected: false, resumed };
   } catch (e) {
@@ -102,6 +107,7 @@ export async function restoreSession({
 // 优先复用账本里同一 agentSessionId 的记录；否则用 resolveInfo 补齐 cwd/标题后建 draft 走统一恢复。
 export async function restoreAgentSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
+  mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   isAgentSessionIdTaken = () => false, findOwner = null, discover = null,
   agentId, agentSessionId, name = '', cwd = '', projectId = null,
   resolveInfo = null, restoreById = null, newId = null, now = Date.now,
@@ -115,7 +121,7 @@ export async function restoreAgentSession({
   if (existing) {
     if (typeof restoreById === 'function') return restoreById(existing.id, { name: name || existing.name });
     return restoreSession({
-      ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+      ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
       isAgentSessionIdTaken, findOwner, discover, id: existing.id, name: name || existing.name, rec: existing,
     });
   }
@@ -128,7 +134,11 @@ export async function restoreAgentSession({
     try { info = (await resolveInfo({ agent, agentSessionId: sid })) || {}; } catch { info = {}; }
   }
   const finalCwd = String(cwd || info.cwd || '').trim();
-  if (!finalCwd || !exists(finalCwd)) return { ok: false, reason: 'cwd-missing' };
+  if (!finalCwd) return { ok: false, reason: 'cwd-missing' };
+  if (!exists(finalCwd)) {
+    try { mkdir(finalCwd); } catch { return { ok: false, reason: 'cwd-missing' }; }
+    if (!exists(finalCwd)) return { ok: false, reason: 'cwd-missing' };
+  }
   const finalName = String(name || info.name || '').trim() || sid;
   const finalProjectId = projectId ?? info.projectId ?? null;
   const id = typeof newId === 'function' ? newId() : `s_${crypto.randomBytes(4).toString('hex')}`;
@@ -140,7 +150,7 @@ export async function restoreAgentSession({
     ...(info.env ? { env: info.env } : {}),
   };
   const r = await restoreSession({
-    ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+    ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
     isAgentSessionIdTaken, findOwner, discover, id, name: finalName, draft, projectId: finalProjectId,
   });
   if (!r || !r.ok) {
@@ -159,6 +169,7 @@ export const MAX_AUTO_RESTORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // 启动时按账本重建会话：逐条 restoreRecord，单条失败不阻断其它。
 export async function restoreSessions({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
+  mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   discover = null, resolveInfo = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
   projectId = '', now = Date.now,
 } = {}) {
@@ -183,7 +194,10 @@ export async function restoreSessions({
   for (const rec of records) {
     if (!rec || !rec.id || rec.kind === 'workflow') continue;
     if (rec.state === 'exited') continue;   // 关闭的会话只留在账本供按需恢复，不随启动自动拉起
-    if (rec.cwd && !exists(rec.cwd)) { result.skipped.push({ id: rec.id, reason: 'cwd-missing' }); continue; }
+    if (rec.cwd && !exists(rec.cwd)) {
+      try { mkdir(rec.cwd); } catch { result.skipped.push({ id: rec.id, reason: 'cwd-missing' }); continue; }
+      if (!exists(rec.cwd)) { result.skipped.push({ id: rec.id, reason: 'cwd-missing' }); continue; }
+    }
     const last = activity.get(rec.id) || 0;
     if (ageLimit !== Infinity && last > 0 && now() - last > ageLimit) {
       // 久远历史不自动拉起；标记 exited，后续需要时由用户在历史面板按需恢复
@@ -199,7 +213,7 @@ export async function restoreSessions({
     }
     try {
       const r = await restoreSession({
-        ledger, sessionManager, agents, logger, resumeDelayMs, exists,
+        ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
         isAgentSessionIdTaken, discover, resolveInfo, id: rec.id, rec,
       });
       if (!r.ok) throw new Error(r.reason || 'restore-failed');

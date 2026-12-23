@@ -35,6 +35,17 @@ describe('AiSiteView', () => {
     w.unmount();
   });
 
+  it('访问地址为可点击链接，直接打开 AI 站点', async () => {
+    const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const link = w.find('a.urllink');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toBe(`http://${location.hostname}:22300/ai/`);
+    expect(link.attributes('target')).toBe('_blank');
+    expect(link.text()).toBe(`http://${location.hostname}:22300/ai/`);
+    w.unmount();
+  });
+
   it('页面提示前往独立的用户授权页签管理用户', async () => {
     const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
     await flushPromises();

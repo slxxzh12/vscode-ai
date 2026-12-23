@@ -20,6 +20,13 @@ const nameById = computed(() => {
 });
 
 const composer = ref('');
+const targetGroups = ref<string[]>([]);
+const targetIds = ref<string[]>([]);
+const authGroups = computed(() => {
+  const list = snap.value.authGroups;
+  return Array.isArray(list) ? list : [];
+});
+const targetMembers = computed(() => (group.value?.members ?? []).filter((m) => m.machineId !== me.value));
 const showMentions = ref(false);
 const mentionKeyword = ref('');
 const mentionMembers = computed(() => filterMentions(group.value?.members ?? [], mentionKeyword.value).filter((m) => m.machineId !== me.value));
@@ -47,7 +54,13 @@ async function submit() {
     const seg = splitAtCommand(raw, atMember!.username, atMember!.machineId);
     await props.collab.sendCmd(props.groupId, seg.text, seg.toId!);
   }
-  await props.collab.sendChat(props.groupId, raw, atMember?.machineId ?? null);
+  const selectedIds = [...new Set([...(targetIds.value || []), ...(atMember?.machineId ? [atMember.machineId] : [])])];
+  await props.collab.sendChat(props.groupId, raw, atMember?.machineId ?? null, {
+    toIds: selectedIds,
+    toGroups: targetGroups.value,
+  });
+  targetGroups.value = [];
+  targetIds.value = [];
   composer.value = '';
   await scrollBottom();
 }
@@ -124,6 +137,8 @@ watch(() => snap.value.heartbeats, () => { pullFromHub(); });
           <span v-if="isMine(m)" class="tag me">{{ $t('collab.chat.me') }}</span>
           <span class="time">{{ fmtTime(m.ts) }}</span>
           <span v-if="m.kind === 'system'" class="tag sys">{{ $t('collab.chat.system') }}</span>
+          <span v-if="m.meta?.toGroups?.length" class="tag tg">{{ $t('collab.chat.to_group') }}:{{ m.meta.toGroups.join(',') }}</span>
+          <span v-else-if="m.toId" class="tag tg">{{ $t('collab.chat.to_person') }}:{{ nameOf(m.toId) }}</span>
         </div>
         <template v-if="m.kind === 'cmd-result'">
           <div class="res-head">{{ $t('collab.chat.result') }}<template v-if="m.meta"> · {{ $t('collab.chat.exit_code', { code: m.meta.exitCode ?? '-' }) }}</template></div>
@@ -141,6 +156,14 @@ watch(() => snap.value.heartbeats, () => { pullFromHub(); });
     </div>
 
     <div class="compose">
+      <div class="targetbar">
+        <el-select v-model="targetGroups" multiple filterable clearable collapse-tags size="small" class="tsel" :placeholder="$t('collab.chat.target_groups')">
+          <el-option v-for="g in authGroups" :key="g" :label="g" :value="g" />
+        </el-select>
+        <el-select v-model="targetIds" multiple filterable clearable collapse-tags size="small" class="tsel" :placeholder="$t('collab.chat.target_people')">
+          <el-option v-for="m in targetMembers" :key="m.machineId" :label="m.employeeId ? `${m.employeeId} (${m.username})` : m.username" :value="m.machineId" />
+        </el-select>
+      </div>
       <div v-if="showMentions" class="mentions">
         <button v-for="mm in mentionMembers" :key="mm.machineId" @click="pickMention(mm)">@{{ mm.username }}</button>
         <div v-if="mentionMembers.length === 0" class="empty">{{ $t('collab.chat.no_match') }}</div>
@@ -186,6 +209,9 @@ watch(() => snap.value.heartbeats, () => { pullFromHub(); });
 .tag.sys { background: var(--bg5); color: var(--tx2); }
 .tag.master { background: var(--warn); color: #fff; font-weight: 700; }
 .tag.me { background: var(--ac); color: var(--onac); font-weight: 700; }
+.tag.tg { background: var(--bg5); color: var(--ac2); }
+.targetbar { display: flex; gap: 6px; margin-bottom: 6px; }
+.tsel { flex: 1; min-width: 0; }
 .bubble { background: var(--bg4); border: 1px solid var(--bd); border-radius: 8px; padding: 6px 10px; color: var(--tx); white-space: pre-wrap; word-break: break-word; align-self: flex-start; }
 .msg.mine .bubble { background: color-mix(in srgb, var(--ac) 22%, transparent); border-color: var(--ac); align-self: flex-end; }
 .msg.mine .meta { justify-content: flex-end; }

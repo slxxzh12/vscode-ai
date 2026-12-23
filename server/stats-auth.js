@@ -13,6 +13,7 @@ export function collectStatsAuthUsers(auth, onlineUsers = null) {
           employeeId: String(u.employeeId || ''),
           username: String(u.username || ''),
           name: String(u.name || ''),
+          groups: Array.isArray(u.groups) ? [...u.groups] : [],
           online: seen > 0,
           lastSeenAt: seen,
         };

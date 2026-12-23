@@ -553,7 +553,7 @@ export class CollabEngine {
       this.store.upsertGroup(group);
       try { this.store.setHubToken?.(group.id, token); } catch { /* ignore */ }
       this._emit('synced', {});
-      // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 5-10 分钟续发）
+      // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 1-2 分钟续发）
       void this.sendHeartbeatToGroup(group).catch(() => {});
       // 入群即知道 master 的地址与邀请令牌：交给上层作为「默认用量上报目标」
       try { this.onJoined?.({ host, port: reachablePort, token, group, user, serverName }); } catch { /* ignore */ }
@@ -632,6 +632,7 @@ export class CollabEngine {
     void this._broadcastMemberSync(g, { exclude: joinedId }).catch((e) => this.log?.warn?.('member sync broadcast failed', (e && e.message) || e));
     this._emit('synced', {});
     const joinedMember = (g.members || []).find((m) => m.machineId === member.machineId) || member;
+    this._ensureWorkflowTargetsForMember(g, joinedMember);
     const user = {
       username: String(authUsername || joinedMember.username || '').trim(),
       employeeId: String(authEmployeeId || joinedMember.employeeId || '').trim(),
@@ -958,7 +959,7 @@ export class CollabEngine {
       };
     });
   }
-  // 接入 Server 的客户端：向已加入的 Hub 发送心跳（定时器随机 5-10 分钟调用）
+  // 接入 Server 的客户端：向已加入的 Hub 发送心跳（定时器随机 1-2 分钟调用）
   async sendHeartbeatToGroup(g) {
     if (!g || !g.hubId || g.hubId === this.pub.machineId) return { ok: false, error: 'not-client' };
     const hub = (g.members || []).find((m) => m && m.machineId === g.hubId);
@@ -1597,14 +1598,13 @@ export class CollabEngine {
     return next;
   }
 
-  cleanupWorkflowTasks({ maxAgeMs = WORKFLOW_TASK_RETENTION_MS, now = Date.now() } = {}) {
+  cleanupWorkflowTasks({ now = Date.now() } = {}) {
     const tasks = this.store.listWorkflowTasks();
-    const cutoff = now - Math.max(0, Number(maxAgeMs) || 0);
     const keep = [];
     const removed = [];
     for (const t of tasks) {
-      const at = Number(t && t.createdAt) || 0;
-      if (at > 0 && at < cutoff) removed.push(t && t.id);
+      const at = Number(t && t.expiresAt) || 0;
+      if (at > 0 && at <= now) removed.push(t && t.id);
       else keep.push(t);
     }
     if (!removed.length) return 0;
@@ -1660,10 +1660,83 @@ export class CollabEngine {
     this._emit('synced', {});
     return task;
   }
+  _authUsersList() {
+    try { return Array.isArray(this.getAuthUsers?.()) ? this.getAuthUsers() : []; } catch { return []; }
+  }
+  listAuthGroups() {
+    const out = [];
+    const seen = new Set();
+    for (const u of this._authUsersList()) {
+      if (!u || u.enabled === false || u.revoked) continue;
+      for (const g of (u.groups || [])) {
+        const s = String(g || '').trim();
+        const key = s.toLowerCase();
+        if (!s || seen.has(key)) continue;
+        seen.add(key);
+        out.push(s);
+      }
+    }
+    return out;
+  }
+  _authUserForMember(member) {
+    if (!member) return null;
+    const users = this._authUsersList();
+    const emp = String(member.employeeId || member.authEmployeeId || '').toLowerCase();
+    const uname = String(member.username || member.authUsername || '').toLowerCase();
+    return users.find((u) => u && (
+      (emp && String(u.employeeId || '').toLowerCase() === emp)
+      || (uname && String(u.username || '').toLowerCase() === uname)
+    )) || null;
+  }
+  _workflowTaskMatchesMember(task, member) {
+    if (!task || !member) return false;
+    const ids = Array.isArray(task.targetIds) ? task.targetIds.map((x) => String(x || '')) : [];
+    const groups = Array.isArray(task.targetGroups) ? task.targetGroups.map((x) => String(x || '').trim()).filter(Boolean) : [];
+    if (!ids.length && !groups.length) return true;
+    const mid = String(member.machineId || '');
+    const emp = String(member.employeeId || member.authEmployeeId || '');
+    const uname = String(member.username || member.authUsername || '');
+    if (ids.some((x) => x && (x === mid || x === emp || x === uname))) return true;
+    if (groups.length) {
+      const u = this._authUserForMember(member);
+      const memberGroups = new Set([...(u?.groups || []), ...(member.groups || [])].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean));
+      if (groups.some((g) => memberGroups.has(g.toLowerCase()))) return true;
+    }
+    return false;
+  }
+  // 新成员入群时，把本群已发布、符合该成员分组/人员身份且未过期的任务补上目标。
+  _ensureWorkflowTargetsForMember(g, member) {
+    if (!g || !member || !member.machineId) return;
+    const mid = String(member.machineId);
+    const now = Date.now();
+    for (const t of this.store.listWorkflowTasks()) {
+      if (!t || t.groupId !== g.id) continue;
+      if ((Number(t.expiresAt) || 0) > 0 && now >= Number(t.expiresAt)) continue;
+      if (!this._workflowTaskMatchesMember(t, member)) continue;
+      if ((t.targets || []).some((x) => x && x.machineId === mid)) continue;
+      this._updateWorkflowTarget(t.id, mid, {
+        username: member.username || '',
+        employeeId: member.employeeId || '',
+        label: profileLabel(member) || member.employeeId || member.username || mid,
+        host: member.host || '',
+        port: Number(member.port) || 0,
+        online: true,
+        status: 'pending',
+        error: null,
+        startedAt: null,
+        finishedAt: null,
+      });
+    }
+  }
   _publicWorkflowTask(task) {
     if (!task) return null;
     const me = this.pub.machineId;
-    const out = { ...task, targets: (task.targets || []).map((x) => ({ ...x, local: x.machineId === me })) };
+    const zipName = String(task.zipName || '').trim();
+    const out = {
+      ...task,
+      ...(zipName ? { downloadUrl: `/api/collab/downloads/file/${encodeURIComponent(zipName)}` } : {}),
+      targets: (task.targets || []).map((x) => ({ ...x, local: x.machineId === me })),
+    };
     const run = this.store.getWorkflowRun(task.id);
     const jobs = run && run.jobs && typeof run.jobs === 'object' ? run.jobs : {};
     const schedulerJobs = Object.entries(jobs)
@@ -1698,7 +1771,7 @@ export class CollabEngine {
       return '';
     }
   }
-  async publishWorkflowZip({ zip, fileName = 'workflow.zip', content = '' } = {}) {
+  async publishWorkflowZip({ zip, fileName = 'workflow.zip', content = '', toGroups = [], toIds = [], expiresAt = null } = {}) {
     const g = this.store.ownedGroup(this.pub.machineId);
     if (!g || g.hubId !== this.pub.machineId) return { code: 'not-master' };
     const rawName = String(fileName || '').trim() || 'workflow.zip';
@@ -1718,8 +1791,21 @@ export class CollabEngine {
     catch (e) { return { code: 'download-write-failed', message: String((e && e.message) || e) }; }
     this._saveShareWorkflow(taskId, safeBase, zip, text);
     const now = Date.now();
+    const targetGroups = [...new Set((Array.isArray(toGroups) ? toGroups : [toGroups]).map((x) => String(x || '').trim()).filter(Boolean))];
+    const targetIds = [...new Set((Array.isArray(toIds) ? toIds : [toIds]).map((x) => String(x || '').trim()).filter(Boolean))];
+    let expiresAtMs = 0;
+    if (typeof expiresAt === 'number' && expiresAt > 0) expiresAtMs = Math.floor(expiresAt);
+    else if (typeof expiresAt === 'string' && expiresAt.trim()) {
+      const s = expiresAt.trim();
+      expiresAtMs = /^\d+$/.test(s) ? Number(s) : Date.parse(s);
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) expiresAtMs = 0;
+      else expiresAtMs = Math.floor(expiresAtMs);
+    }
+    const hasTargetSpec = !!(targetGroups.length || targetIds.length);
+    const draft = { targetGroups, targetIds };
     const targets = [];
     for (const m of g.members || []) {
+      if (hasTargetSpec && !this._workflowTaskMatchesMember(draft, m)) continue;
       const online = this._isPeerWorkflowOnline(m.machineId, now);
       targets.push({
         machineId: m.machineId,
@@ -1731,7 +1817,7 @@ export class CollabEngine {
         error: null, startedAt: null, finishedAt: null,
       });
     }
-    if (!targets.some((t) => t.machineId === this.pub.machineId)) {
+    if (!hasTargetSpec && !targets.some((t) => t.machineId === this.pub.machineId)) {
       targets.push({
         machineId: this.pub.machineId, username: this.pub.username || '', employeeId: this.pub.employeeId || '',
         label: profileLabel(this.pub) || this.pub.machineId,
@@ -1744,10 +1830,11 @@ export class CollabEngine {
       workflowIds: inst.workflows.map((w) => w.id),
       workflows: inst.workflows.map((w) => ({ id: w.id, label: w.label })),
       createdBy: this.pub.machineId, createdAt: now, targets,
+      targetGroups, targetIds, expiresAt: expiresAtMs || null,
     };
     this.store.addWorkflowTask(task);
     const selfTarget = task.targets.find((t) => t.machineId === this.pub.machineId);
-    await this._runWorkflowTaskLocally(task, { groupId: g.id, hubId: g.hubId, target: selfTarget });
+    if (selfTarget) await this._runWorkflowTaskLocally(task, { groupId: g.id, hubId: g.hubId, target: selfTarget });
     this._emit('synced', {});
     return { code: 'ok', task: this._publicWorkflowTask(this.store.findWorkflowTask(task.id) || task) };
   }
@@ -1881,6 +1968,8 @@ export class CollabEngine {
     const tasks = [];
     for (const t of this.store.listWorkflowTasks()) {
       if (!t || t.groupId !== g.id) continue;
+      if ((Number(t.expiresAt) || 0) > 0 && Date.now() >= Number(t.expiresAt)) continue;
+      if (!this._workflowTaskMatchesMember(t, member || { machineId: mid })) continue;
       let target = (t.targets || []).find((x) => x.machineId === mid);
       if (!target) {
         this._updateWorkflowTarget(t.id, mid, {
@@ -2073,11 +2162,31 @@ export function _extendChat(engine) {
     const res = await this._post(hub.host, hub.port, this._sign(CollabPeer.CHAT_SEND, { msg }));
     if (!res.ok) this.log?.warn?.(`chat to hub ${g.hubId} failed: ${res.error || ''}`);
   };
-  engine.sendChat = async function sendChat({ groupId, text, toId = null }) {
+  engine.sendChat = async function sendChat({ groupId, text, toId = null, toIds = [], toGroups = [] } = {}) {
     const r = this._requireMember(groupId);
     if (r.code !== 'ok') return { code: r.code };
-    if (toId && !r.group.members.find((m) => m.machineId === toId)) return { code: 'no-target' };
-    const msg = { id: crypto.randomUUID(), groupId, kind: 'text', fromId: this.pub.machineId, text, toId, ts: Date.now(), seq: this.store.nextChatSeq() };
+    const groups = [...new Set((Array.isArray(toGroups) ? toGroups : [toGroups]).map((x) => String(x || '').trim()).filter(Boolean))];
+    const ids = new Set();
+    const direct = [...new Set([toId, ...(Array.isArray(toIds) ? toIds : [toIds])].map((x) => String(x || '').trim()).filter(Boolean))];
+    for (const id of direct) {
+      if (!r.group.members.find((m) => m.machineId === id)) return { code: 'no-target' };
+      ids.add(id);
+    }
+    if (groups.length) {
+      const groupKeys = new Set(groups.map((g) => g.toLowerCase()));
+      const users = this._authUsersList ? this._authUsersList() : [];
+      for (const m of (r.group.members || [])) {
+        const u = this._authUserForMember ? this._authUserForMember(m) : null;
+        const memberGroups = new Set([...(u?.groups || []), ...(m.groups || [])].map((g) => String(g || '').trim().toLowerCase()).filter(Boolean));
+        if ([...memberGroups].some((g) => groupKeys.has(g))) ids.add(String(m.machineId));
+      }
+      if (!ids.size) return { code: 'no-target' };
+    }
+    const toIdFinal = ids.size === 1 ? [...ids][0] : null;
+    const meta = (groups.length || ids.size > 1)
+      ? { ...(ids.size > 1 ? { toIds: [...ids] } : {}), ...(groups.length ? { toGroups: groups } : {}) }
+      : null;
+    const msg = { id: crypto.randomUUID(), groupId, kind: 'text', fromId: this.pub.machineId, text, toId: toIdFinal, meta, ts: Date.now(), seq: this.store.nextChatSeq() };
     this.store.addChatMessage(msg);   // 本地先落地（成员侧作为缓存，群主侧即权威）
     if (this._isHub(groupId)) this._logMessage({ groupId, id: msg.id, src: msg.fromId, target: msg.toId, message: msg.text, ts: msg.ts });
     this._emit('chat', { groupId, msg });

@@ -49,6 +49,7 @@ export interface CollabSnapshot {
   group: CollabGroup | null;
   groups: CollabGroup[];
   heartbeats: Record<string, CollabUsage>;
+  authGroups?: string[];
   skillsInbox: CollabInboxItem[];
   outbox: CollabOutItem[];
   groupSkills: CollabGroupSkill[];
@@ -56,10 +57,10 @@ export interface CollabSnapshot {
 
 export const EMPTY_SNAPSHOT: CollabSnapshot = {
   identity: { machineId: '', username: '', employeeId: '', host: '', port: 0, publicKey: '' },
-  group: null, groups: [], heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
+  group: null, groups: [], heartbeats: {}, authGroups: [], skillsInbox: [], outbox: [], groupSkills: [],
 };
 
-export interface CollabChatMeta { reqId?: string | null; exitCode?: number | null; stderr?: string | null; durationMs?: number | null; name?: string; mime?: string; size?: number; b64?: string; }
+export interface CollabChatMeta { reqId?: string | null; exitCode?: number | null; stderr?: string | null; durationMs?: number | null; name?: string; mime?: string; size?: number; b64?: string; toIds?: string[]; toGroups?: string[]; }
 export type CollabChatKind = 'text' | 'cmd-result' | 'system' | 'image';
 export interface CollabChatMessage {
   id: string; groupId: string; kind: CollabChatKind;

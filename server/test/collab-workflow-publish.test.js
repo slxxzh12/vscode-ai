@@ -250,6 +250,41 @@ test('离线成员发布时标记离线；重新上线轮询后补领任务并�
   } finally { await h.stop(); }
 });
 
+test('发布后新入群的成员自动补目标并可领取执行', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    const dir = tmpDir('df-wfp-late-');
+    A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
+    B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    A.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'a-job-' + id })) }));
+    const runsB = [];
+    B.setWorkflowExecutor(async ({ taskId, workflowIds }) => {
+      runsB.push({ taskId, workflowIds });
+      return { ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-job-' + id })) };
+    });
+    B.setWorkflowAutoRun(true);
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_后入群/100_x.md', data: 'x' }]), fileName: 'late.zip', content: 'late content' });
+    assert.equal(pub.code, 'ok');
+    assert.equal(A.store.findWorkflowTask(pub.task.id).targets.some((t) => t.machineId === B.pub.machineId), false);
+
+    const joined = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(joined.code, 'joined');
+    const added = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
+    assert.ok(added, '新成员入群后应补上任务目标');
+    assert.equal(added.status, 'pending');
+
+    const poll = await B.pollWorkflowTasks();
+    assert.equal(poll.results.length, 1);
+    assert.equal(poll.results[0].code, 'ok');
+    assert.equal(runsB.length, 1);
+    const running = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
+    assert.equal(running.status, 'running');
+  } finally { await h.stop(); }
+});
+
 test('成员做完了（成功/失败）要回报给 Server；成功回报 done', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {

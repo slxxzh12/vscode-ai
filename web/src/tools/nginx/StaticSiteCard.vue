@@ -160,7 +160,8 @@ function statusText() {
   <section ref="root" class="sscard" :class="{ hl: highlight }" :data-rule-id="id || undefined">
     <div class="sshead">
       <span class="ssdot" :class="activeStatus?.status || 'stopped'" />
-      <span class="ssname">{{ displayName }}</span>
+      <a v-if="id" class="ssname sslink" :href="accessUrl" target="_blank" rel="noopener" :title="$t('static_site.open')">{{ displayName }}</a>
+      <span v-else class="ssname">{{ displayName }}</span>
       <span class="ssmode">{{ sitePrefixOf || '/' }}</span>
       <span v-if="activeStatus" class="ssstat" :class="activeStatus.status">{{ statusText() }}</span>
       <button v-if="id" class="ssbtn" :class="{ start: activeStatus?.status !== 'running' }" @click.stop="toggle">{{ activeStatus?.status === 'running' ? $t('nginx.stop') : $t('nginx.start') }}</button>
@@ -192,7 +193,7 @@ function statusText() {
       </div>
 
       <div v-if="id" class="ssurl">
-        <span>{{ $t('nginx.access_url') }}: <code>{{ accessUrl }}</code></span>
+        <span>{{ $t('nginx.access_url') }}: <a class="ssurllink" :href="accessUrl" target="_blank" rel="noopener" :title="$t('static_site.open')"><code>{{ accessUrl }}</code></a></span>
         <button class="ssbtn" @click="copyUrl">{{ $t('nginx.copy') }}</button>
         <button class="ssbtn" @click="openSite">{{ $t('static_site.open') }}</button>
         <button class="ssbtn" @click="copyLink">{{ $t('nginx.copy_link') }}</button>
@@ -211,6 +212,10 @@ function statusText() {
 .ssdot.running { background: #2ecc71; }
 .ssdot.error { background: #e74c3c; }
 .ssname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sslink { color: inherit; text-decoration: none; cursor: pointer; }
+.sslink:hover { color: var(--ac2); text-decoration: underline; }
+.ssurllink { color: inherit; text-decoration: none; }
+.ssurllink:hover code { color: var(--ac2); border-color: var(--ac2); }
 .ssmode { opacity: .6; font-size: 12px; }
 .ssrow { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .sscard-body label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--tx2); }

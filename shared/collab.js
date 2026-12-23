@@ -30,7 +30,7 @@ export const CollabPeer = Object.freeze({
   WORKFLOW_REPORT: 'workflow-report',
   MEMBER_HEARTBEAT: 'member-heartbeat',
 });
-// 成员心跳：随机 5-10 分钟上报一次；超过 15 分钟未收到视为离线
-export const COLLAB_HEARTBEAT_MIN_MS = 5 * 60 * 1000;
-export const COLLAB_HEARTBEAT_MAX_MS = 10 * 60 * 1000;
-export const COLLAB_HEARTBEAT_TIMEOUT_MS = 15 * 60 * 1000;
+// 成员心跳：随机 1-2 分钟上报一次（保持与 Server 的连接与在线状态）；超过 5 分钟未收到视为离线
+export const COLLAB_HEARTBEAT_MIN_MS = 60 * 1000;
+export const COLLAB_HEARTBEAT_MAX_MS = 120 * 1000;
+export const COLLAB_HEARTBEAT_TIMEOUT_MS = 5 * 60 * 1000;

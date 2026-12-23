@@ -82,6 +82,7 @@ export function writeRunContext({ store, task, run, callback = null }) {
     reportDir: p.reportDir,
     promptPath: path.join(p.runDir, 'prompt.md'),
     resultPath: path.join(p.runDir, 'result.json'),
+    agentResultPath: path.join(p.runDir, 'agent-result.json'),
     logPath: logFileOf(store, run),
     outputDir: p.runDir,
     ...(callback ? { callback } : {}),
@@ -94,6 +95,7 @@ export function writeRunContext({ store, task, run, callback = null }) {
     reportDir: p.reportDir,
     promptPath: context.promptPath,
     resultPath: context.resultPath,
+    agentResultPath: context.agentResultPath,
     outputDir: p.runDir,
   };
 }
@@ -131,6 +133,9 @@ export function fallbackMarkdown({ task, run, result = {}, logText = '' }) {
     `- ${t('sched.report.exit')}: ${exitCode == null ? '—' : exitCode}`,
     `- ${t('sched.report.error')}: ${error || '—'}`,
   ];
+  if (result.agentResult && typeof result.agentResult === 'object') {
+    lines.push('', `## ${t('sched.report.agent_result')}`, '', '```json', JSON.stringify(result.agentResult, null, 2), '```');
+  }
   if (logText) lines.push('', `## ${t('sched.report.log_tail')}`, '', '```text', logText, '```');
   return lines.join('\n') + '\n';
 }

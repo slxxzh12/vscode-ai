@@ -202,6 +202,30 @@ async function loadPeers() {
     const upAuth = up ? (up as { authUsers?: StatAuthUser[] }).authUsers : undefined;
     usageAuthUsers.value = Array.isArray(upAuth) ? upAuth : null;
     const srv = usageServer.value;
+    // Server 换 IP/端口后身份（machineId）会变，客户端若还留着旧群会按旧 hubId 展示导致误判离线；
+    // 快照带回来的 server.id 是当前 Server 身份，存在对应新群时自动切到它。
+    const stateNow = props.collab.state.value;
+    const meNow = String(stateNow?.identity?.machineId || '');
+    if (srv?.id && sid && String(srv.id) !== String(sid)) {
+      const target = ((stateNow?.groups || []) as CollabGroup[]).find((g) => g && g.hubId === srv.id
+        && (g.hubId === meNow || (g.members || []).some((m) => m && m.machineId === meNow)));
+      if (target) {
+        selectedServerId.value = String(srv.id);
+        return;
+      }
+    }
+    // 快照缺在线信息（旧版 Server 或拉取失败回退）时，用与 Client 设置相同的探测接口补服务器状态
+    const groupId = selectedServerGroup.value?.id || '';
+    const hubKey = String(srv?.id || selectedServerGroup.value?.hubId || sid || '');
+    const hasHubOnline = !!hubKey && Object.prototype.hasOwnProperty.call(usageOnline.value, hubKey);
+    if (!hasHubOnline && groupId && hubKey && hubKey !== meNow) {
+      try {
+        const hs = await fetch(`/api/collab/hub-status?groupId=${encodeURIComponent(groupId)}`)
+          .then((x) => (x.ok ? x.json() : null))
+          .catch(() => null) as { online?: boolean } | null;
+        if (hs && hs.online === true) usageOnline.value = { ...usageOnline.value, [hubKey]: true };
+      } catch { /* ignore */ }
+    }
     const key = srv?.id || sid;
     const name = String(srv?.name || '').trim();
     if (key && name && serverNames.value[key] !== name) {

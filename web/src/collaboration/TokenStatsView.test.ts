@@ -215,6 +215,81 @@ describe('TokenStatsView 多服务器', () => {
     expect(calls.some((u) => u.includes('masterId=srvB'))).toBe(true);
     w.unmount();
   });
+
+  it('快照缺在线信息时用 hub-status 探测补服务器在线状态', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
+      if (u.startsWith('/api/usage/peers')) return ok({
+        peers: { hub: { agent: 'nga', days: 1, machineId: 'hub', username: 'owner', host: '3.3.3.3', port: 22222, receivedAt: 1000 } },
+      });
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const me = { machineId: 'me', username: 'me', host: '10.0.0.1', port: 22222, publicKey: 'k' };
+    const group = {
+      id: 'srvA', name: 'srvA', serverName: '研发服务器', hubId: 'hub', createdAt: 1,
+      members: [{ machineId: 'hub', username: 'owner', host: '3.3.3.3', port: 22222, publicKey: 'kh' }, me],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'me' }, groups: [group] as never };
+    const collab = { state: ref(snap), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.srvbar').text()).toContain(t('usage.online'));
+    expect(w.find('.srvbar .dot').classes()).toContain('on');
+    w.unmount();
+  });
+
+  it('快照 server.id 与旧群不一致时自动切到当前 Server 的新群', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/remote/state')) return ok({ enabled: false, expiresAt: null });
+      if (u.startsWith('/api/master/stats')) return ok({ stats: STATS });
+      if (u.startsWith('/api/usage/peers')) {
+        calls.push(u);
+        return ok({
+          peers: { 'new-hub': { agent: 'nga', days: 1, machineId: 'new-hub', username: 'owner', host: '3.3.3.3', port: 22222, receivedAt: NOW } },
+          online: { 'new-hub': true, me: true },
+          server: { id: 'new-hub', name: '当前服务器', host: '3.3.3.3', port: 22222, agent: 'nga' },
+        });
+      }
+      if (u.startsWith('/api/usage/daily')) return ok({ daily: {} });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [] });
+      return ok({});
+    }));
+    const me = { machineId: 'me', username: 'me', host: '10.0.0.1', port: 22222, publicKey: 'k' };
+    const oldGroup = {
+      id: 'old-hub', name: 'old-hub', serverName: '旧服务器', hubId: 'old-hub', createdAt: 1,
+      members: [{ machineId: 'old-hub', username: 'old', host: '3.3.3.3', port: 22222, publicKey: 'ko' }, me],
+    };
+    const newGroup = {
+      id: 'new-hub', name: 'new-hub', serverName: '当前服务器', hubId: 'new-hub', createdAt: 2,
+      members: [{ machineId: 'new-hub', username: 'owner', host: '3.3.3.3', port: 22222, publicKey: 'kn' }, me],
+    };
+    const snap = { ...EMPTY_SNAPSHOT, identity: { ...EMPTY_SNAPSHOT.identity, machineId: 'me' }, groups: [oldGroup, newGroup] as never };
+    const collab = { state: ref(snap), refresh: vi.fn(), removeMembers: vi.fn(), removeUsagePeers: vi.fn() } as any;
+    const w = mountC(TokenStatsView, {
+      props: { collab },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    });
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    expect(calls.some((u) => u.includes('masterId=old-hub'))).toBe(true);
+    expect(calls.some((u) => u.includes('masterId=new-hub'))).toBe(true);
+    expect(w.find('.srvbar').text()).toContain('当前服务器');
+    expect(w.find('.srvbar').text()).toContain(t('usage.online'));
+    expect(w.find('.srvbar .dot').classes()).toContain('on');
+    w.unmount();
+  });
 });
 
 describe('TokenStatsView 消息统计（按天合并）', () => {

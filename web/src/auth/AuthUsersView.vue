@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
@@ -22,6 +22,7 @@ const form = ref({
   name: '',
   enabled: true,
   expiresAt: defaultDateStr(),
+  groups: [] as string[],
 });
 
 const tokenOpen = ref(false);
@@ -89,11 +90,19 @@ async function reload() {
     ElMessage.error(errText(e));
   }
 }
-onMounted(reload);
+let onlineTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  void reload();
+  onlineTimer = setInterval(() => { void load().catch(() => { /* ignore */ }); }, 30000);
+});
+onBeforeUnmount(() => {
+  if (onlineTimer) clearInterval(onlineTimer);
+  onlineTimer = null;
+});
 
 function openAdd() {
   editingId.value = '';
-  form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr() };
+  form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr(), groups: [] };
   formOpen.value = true;
 }
 function openEdit(row: AuthUser) {
@@ -103,6 +112,7 @@ function openEdit(row: AuthUser) {
     name: row.name || row.username || '',
     enabled: row.enabled,
     expiresAt: expToDateStr(row.exp) || defaultDateStr(),
+    groups: Array.isArray(row.groups) ? [...row.groups] : [],
   };
   formOpen.value = true;
 }
@@ -143,6 +153,7 @@ async function submitForm() {
         name: displayName,
         enabled: f.enabled,
         expiresAt,
+        groups: f.groups,
       });
       ElMessage.success(t('auth.updated'));
       formOpen.value = false;
@@ -154,6 +165,7 @@ async function submitForm() {
         name: displayName || undefined,
         enabled: f.enabled,
         expiresAt,
+        groups: f.groups,
       });
       formOpen.value = false;
       ElMessage.success(t('auth.created'));
@@ -329,6 +341,14 @@ async function submitSecret() {
             <span>{{ row.name || row.username || '-' }}</span>
           </template>
         </el-table-column>
+        <el-table-column :label="$t('auth.col.groups')" min-width="160">
+          <template #default="{ row }">
+            <template v-if="(row.groups || []).length">
+              <el-tag v-for="g in row.groups" :key="g" size="small" class="grptag">{{ g }}</el-tag>
+            </template>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('auth.col.status')" width="100">
           <template #default="{ row }">
             <el-tag v-if="row.revoked" type="danger" size="small">{{ $t('auth.status.revoked') }}</el-tag>
@@ -422,6 +442,20 @@ async function submitSecret() {
         <el-form-item :label="$t('auth.form.name_plain')">
           <el-input v-model="form.name" data-field="name" />
         </el-form-item>
+        <el-form-item :label="$t('auth.form.groups')">
+          <el-select
+            v-model="form.groups"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            style="width: 100%"
+            :placeholder="$t('auth.form.groups_ph')"
+            data-field="groups"
+          >
+            <el-option v-for="g in form.groups" :key="g" :label="g" :value="g" />
+          </el-select>
+        </el-form-item>
         <template v-if="editingId">
           <el-form-item :label="$t('auth.form.enabled')">
             <el-switch v-model="form.enabled" data-field="enabled" />
@@ -497,6 +531,7 @@ async function submitSecret() {
 .search { width: 220px; }
 .tablewrap { flex: 1; min-height: 0; }
 .muted { color: var(--tx4); font-size: 12px; }
+.grptag { margin: 1px 4px 1px 0; }
 .online-cell { display: inline-flex; align-items: center; gap: 6px; }
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }
 .online-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }

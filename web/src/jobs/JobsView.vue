@@ -177,7 +177,7 @@ function openSessionTab(sid: string, agent?: string) {
 function devflowSessionIdOf(job: Job): string {
   const r = resultOf(job);
   const p = paramOf(job);
-  const s = String(r.sessionId || p.sessionId || '');
+  const s = String(r.sessionId || r.workflowState?.sessionId || p.sessionId || p.task?.ai?.sessionId || '');
   return /^s_/.test(s) ? s : '';
 }
 // 用会话 id（可带 agent 类型）拼可直接恢复会话的深链。
@@ -192,7 +192,7 @@ function directSessionInfo(job: Job): { sid: string; agent?: string } | null {
   if (s) return { sid: s };
   const r = resultOf(job);
   const agent = String(r.agentId || '').trim();
-  const agentSid = String(r.agentSessionId || r.ngaSessionId || '').trim();
+  const agentSid = String(r.agentSessionId || r.ngaSessionId || r.workflowState?.sessionId || '').trim();
   if (agent && agentSid) return { sid: agentSid, agent };
   return null;
 }
@@ -297,7 +297,7 @@ function executorOf(job: Job): string {
 function sessionIdOf(job: Job): string {
   const r = resultOf(job);
   const p = paramOf(job);
-  return String(r.sessionId || r.agentSessionId || r.ngaSessionId || p.sessionId || '');
+  return String(r.sessionId || r.agentSessionId || r.ngaSessionId || r.workflowState?.sessionId || p.sessionId || p.task?.ai?.sessionId || '');
 }
 function userOf(job: Job): string {
   return executorOf(job);

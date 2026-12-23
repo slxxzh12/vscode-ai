@@ -23,6 +23,7 @@ describe('MasterModeView 工作流发布', () => {
       if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
       if (u.startsWith('/api/collab/workflows/tasks')) return ok({ tasks: [{
         id: 'wt1', name: 'flow.zip', content: '已有工作流内容', createdAt: NOW, workflows: [{ id: '100_流程', label: '流程' }],
+        zipName: 'workflows/wt1-flow.zip',
         targets: [
           { machineId: 'm1', label: 'alice@1.1.1.1:22222', username: 'alice', status: 'done', finishedAt: NOW },
           { machineId: 'm2', label: 'bob@2.2.2.2:22222', username: 'bob', status: 'offline', error: null },
@@ -40,10 +41,14 @@ describe('MasterModeView 工作流发布', () => {
 
     const uploadBtn = w.findAll('button').find((b) => b.text().trim() === t('wfpub.upload'));
     expect(uploadBtn).toBeTruthy();
-    const rows = w.findAll('tr');
-    expect(rows.some((r) => r.text().includes('流程') && r.text().includes(t('wfpub.status_done')))).toBe(true);
-    expect(rows.some((r) => r.text().includes('bob') && r.text().includes(t('wfpub.status_offline')))).toBe(true);
-    expect(rows.some((r) => r.text().includes('已有工作流内容'))).toBe(true);
+    expect(w.find('.task-title').text()).toContain('已有工作流内容');
+    expect(w.text()).toContain('流程');
+    expect(w.text()).toContain(t('wfpub.status_done'));
+    expect(w.text()).toContain('bob');
+    expect(w.text()).toContain(t('wfpub.status_offline'));
+    const link = w.find('.watt-link');
+    expect(link.exists()).toBe(true);
+    expect(String(link.attributes('href'))).toContain('/api/collab/downloads/file/');
 
     await uploadBtn!.trigger('click');
     await flushPromises();

@@ -91,6 +91,7 @@ import { seedPlugins } from './relay-plugins.js';
 import { publicFingerprint } from './collaboration/identity.js';
 import { createVault } from './llm-vault.js';
 import { createUsageStore, normalizeUsage } from './usage-store.js';
+import { collectMemberOnlineUsers } from './auth/online.js';
 import { createLlmMount } from './llm-mount.js';
 import { createLlmRelayServer, DEFAULT_LLM_RELAY_PORT } from './llm-relay-server.js';
 import { detectEmployeeId, resolveRelayModel } from './llm-config.js';
@@ -224,6 +225,8 @@ function remoteSessionOf(req) {
   return s;
 }
 const REMOTE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
+let memberOnlineProvider = null;
+function setMemberOnlineProvider(fn) { memberOnlineProvider = typeof fn === 'function' ? fn : null; }
 function onlineUsersMap(now = Date.now()) {
   const out = {};
   for (const [sid, s] of remoteSessions) {
@@ -233,6 +236,13 @@ function onlineUsersMap(now = Date.now()) {
     if (now - Number(s.lastSeen || 0) > REMOTE_ONLINE_WINDOW_MS) continue;
     out[s.userId] = Math.max(Number(out[s.userId]) || 0, Number(s.lastSeen) || 0);
   }
+  try {
+    const extra = memberOnlineProvider ? (memberOnlineProvider(now) || {}) : {};
+    for (const [key, at] of Object.entries(extra)) {
+      const ts = Number(at) || 0;
+      if (ts > 0) out[key] = Math.max(Number(out[key]) || 0, ts);
+    }
+  } catch { /* best-effort */ }
   return out;
 }
 function verifyJwtUser(token) {
@@ -976,6 +986,7 @@ function buildWorkspace({ paths, port }) {
     mergeWorkflows: (incoming) => workflowStore.writeAll(mergeWorkflowList(workflowStore.readAll(), incoming)),
   });
   engine.peer = makePeerClient();
+  setMemberOnlineProvider((now) => collectMemberOnlineUsers({ engine, now }));
   engine.cleanupStagedImports();
   const collabMount = createCollabMount({ engine, logger: log });
   const usagePeers = engine.peers;
@@ -1070,7 +1081,7 @@ function buildWorkspace({ paths, port }) {
   engine.fallbackJoinToken = () => {
     try { return String(usageReporter.config().token || ''); } catch { return ''; }
   };
-  // 成员接入 Server 后定期（随机 5-10 分钟）发送心跳
+  // 成员接入 Server 后定期（随机 1-2 分钟）发送心跳
   const memberHeartbeat = createMemberHeartbeat({ engine, logger: log });
   eventBus.on('friend-request', (payload) => broadcastCollab(CollabS2C.COLLAB_FRIEND_REQ, payload));
   eventBus.on('group-invite', (payload) => broadcastCollab(CollabS2C.COLLAB_GROUP_INVITE, payload));
@@ -1206,10 +1217,19 @@ function buildWorkspace({ paths, port }) {
     let snap = {}; try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
     let result = {}; try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
     const regHit = agentSessionRegistry.findByJob?.(jobId) || null;
-    const agentSessionId = String(result.sessionId || result.agentSessionId || result.ngaSessionId || snap.sessionId || (regHit && regHit.agentSessionId) || '');
+    const agentSessionId = String(
+      result.sessionId
+      || result.agentSessionId
+      || result.ngaSessionId
+      || (result.workflowState && result.workflowState.sessionId)
+      || snap.sessionId
+      || (snap.task && snap.task.ai && snap.task.ai.sessionId)
+      || (regHit && regHit.agentSessionId)
+      || '',
+    );
     if (!agentSessionId) return { ok: false, error: 'no-session' };
     const existing = (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId);
-    if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId && (!existing.cwd || fs.existsSync(existing.cwd))) {
+    if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId) {
       const r = await restoreSessionById(existing.id, { name: existing.name });
       if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
     }
@@ -1226,7 +1246,11 @@ function buildWorkspace({ paths, port }) {
       try { info = (await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId })) || null; } catch { info = null; }
       if (info && info.cwd && (!cwd || !fs.existsSync(cwd))) cwd = String(info.cwd);
     }
-    if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
+    if (!cwd) return { ok: false, error: 'cwd-missing' };
+    if (!fs.existsSync(cwd)) {
+      try { fs.mkdirSync(cwd, { recursive: true }); } catch { return { ok: false, error: 'cwd-missing' }; }
+      if (!fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
+    }
     let sessionEnv = (regHit && regHit.env) || (info && info.env) || null;
     if (!sessionEnv && agentObj) {
       if (!info) {

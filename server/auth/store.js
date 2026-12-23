@@ -74,6 +74,24 @@ function normalizeOptionalUsername(value) {
   try { return normalizeUsername(s); } catch { throw err('bad-request', 'invalid username'); }
 }
 
+function normalizeGroups(value) {
+  const list = Array.isArray(value)
+    ? value
+    : (typeof value === 'string' ? value.split(/[,，、\n]+/) : []);
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const s = String(raw ?? '').trim();
+    if (!s || s.length > 32 || /[\u0000-\u001f]/.test(s)) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
 function normalizeOptionalName(value) {
   if (value === undefined) return undefined;
   if (value === null) return null;
@@ -112,6 +130,7 @@ function normalizeUser(raw) {
     lastLoginAt: Number(raw.lastLoginAt) || 0,
     uses: Number(raw.uses) || 0,
     lastRunAt: Number(raw.lastRunAt) || 0,
+    groups: normalizeGroups(raw.groups),
     ...(Array.isArray(raw.sources) && raw.sources.length ? { sources: raw.sources.map(String) } : {}),
   };
 }
@@ -290,6 +309,7 @@ export function createAuth({
       lastLoginAt: u.lastLoginAt,
       uses: u.uses,
       lastRunAt: u.lastRunAt,
+      groups: Array.isArray(u.groups) ? [...u.groups] : [],
       hasToken,
     };
   }
@@ -337,6 +357,7 @@ export function createAuth({
       lastLoginAt: 0,
       uses: 0,
       lastRunAt: 0,
+      groups: normalizeGroups(input.groups),
     };
     users.push(u);
     return u;
@@ -392,7 +413,7 @@ export function createAuth({
     return users
       .filter((u) => {
         if (!query) return true;
-        return [u.employeeId, u.username, u.name]
+        return [u.employeeId, u.username, u.name, ...(u.groups || [])]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(query));
       })
@@ -440,6 +461,7 @@ export function createAuth({
       u.name = name || null;
     }
     if (patch.enabled !== undefined) u.enabled = !!patch.enabled;
+    if (patch.groups !== undefined) u.groups = normalizeGroups(patch.groups);
     if (patch.expiresAt !== undefined) {
       const exp = parseExpiresAt(patch.expiresAt, { defaultMs: 0 });
       u.exp = exp === undefined ? 0 : exp;
@@ -671,6 +693,7 @@ export function createAuth({
             lastLoginAt: patch.lastLoginAt || 0,
             uses: patch.uses || 0,
             lastRunAt: patch.lastRunAt || 0,
+            groups: normalizeGroups(patch.groups),
             sources: patch.source ? [patch.source] : [],
           };
           if (findUserById(u.id)) u.id = crypto.randomUUID();

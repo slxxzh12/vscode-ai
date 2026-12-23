@@ -13,6 +13,7 @@ interface ScheduledJob {
 }
 interface WorkTask {
   id: string; name: string; createdAt: number;
+  groupId?: string; createdBy?: string; expiresAt?: number | null;
   workflows?: { id: string; label?: string }[];
   targets?: WorkTarget[];
   schedulerJobs?: ScheduledJob[];
@@ -20,15 +21,27 @@ interface WorkTask {
 interface WorkRow {
   key: string; workflow: string; machineId: string; machine: string; user: string;
   status: string; updatedAt: number; error: string; local: boolean;
+  serverId: string; serverName: string;
   schedulerJobs?: ScheduledJob[];
 }
 
 const tasks = ref<WorkTask[]>([]);
+const serverNames = ref<Record<string, string>>({});
 
 async function load() {
   try {
-    const r = await fetch('/api/collab/workflows/tasks').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] }));
+    const [r, snap] = await Promise.all([
+      fetch('/api/collab/workflows/tasks').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] })),
+      fetch('/api/collab/snapshot').then((x) => (x.ok ? x.json() : {})).catch(() => ({})),
+    ]);
     tasks.value = Array.isArray(r && r.tasks) ? r.tasks : [];
+    const snapGroups = (snap && Array.isArray((snap as { groups?: unknown }).groups)) ? (snap as { groups: Array<Record<string, unknown>> }).groups : [];
+    const names: Record<string, string> = {};
+    for (const g of snapGroups) {
+      if (!g || !g.id) continue;
+      names[String(g.id)] = String(g.serverName || g.name || g.hubId || g.id).trim();
+    }
+    serverNames.value = names;
   } catch { tasks.value = []; }
 }
 
@@ -50,6 +63,8 @@ const rows = computed<WorkRow[]>(() => {
   const out: WorkRow[] = [];
   for (const task of tasks.value) {
     const workflow = taskLabel(task);
+    const serverId = String(task.groupId || task.createdBy || '');
+    const serverName = (serverId && serverNames.value[serverId]) || serverId || t('work_status.default_server');
     for (const tg of (task.targets || [])) {
       out.push({
         key: `${task.id}|${tg.machineId}`,
@@ -61,11 +76,23 @@ const rows = computed<WorkRow[]>(() => {
         updatedAt: Number(tg.finishedAt || tg.startedAt || 0),
         error: tg.error || '',
         local: tg.local === true,
+        serverId,
+        serverName,
         schedulerJobs: task.schedulerJobs || [],
       });
     }
   }
   return out;
+});
+// 加入多个 Server 时，按 Server/群 分开展示各自下发的任务列表。
+const serverGroups = computed(() => {
+  const map = new Map<string, { id: string; name: string; rows: WorkRow[] }>();
+  for (const row of rows.value) {
+    const key = row.serverId || '';
+    if (!map.has(key)) map.set(key, { id: key, name: row.serverName || t('work_status.default_server'), rows: [] });
+    map.get(key)!.rows.push(row);
+  }
+  return [...map.values()];
 });
 function pickJob(row: WorkRow): ScheduledJob | null {
   const list = Array.isArray(row.schedulerJobs) ? row.schedulerJobs.filter((j) => j && j.schedulerTaskId) : [];
@@ -95,37 +122,41 @@ defineExpose({ load });
   <section class="box wsl">
     <h4>{{ $t('work_status.title') }}</h4>
     <div class="hint">{{ $t('work_status.hint') }}</div>
-    <el-table :data="rows" size="small" class="wtable" :empty-text="t('work_status.empty')" max-height="320" :row-class-name="rowClass" @row-click="openRow">
-      <el-table-column :label="$t('wfpub.col_workflow')" min-width="160">
-        <template #default="{ row }">
-          <span class="wcell" :title="row.workflow">{{ row.workflow || '-' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="$t('wfpub.col_machine')" min-width="150">
-        <template #default="{ row }">
-          <span :title="row.machineId">{{ row.machine }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="$t('wfpub.col_user')" min-width="100">
-        <template #default="{ row }">{{ row.user }}</template>
-      </el-table-column>
-      <el-table-column :label="$t('wfpub.col_status')" min-width="110">
-        <template #default="{ row }">
-          <span class="wfst" :class="row.status">
-            <span v-if="row.status === 'done'" class="tick">✓</span>
-            {{ statusText(row.status) }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="$t('wfpub.col_updated')" min-width="150">
-        <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
-      </el-table-column>
-      <el-table-column :label="$t('wfpub.col_error')" min-width="140">
-        <template #default="{ row }">
-          <span class="werr" :title="row.error">{{ row.error || '-' }}</span>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div v-if="!rows.length" class="hint">{{ $t('work_status.empty') }}</div>
+    <div v-for="sg in serverGroups" :key="sg.id || 'default'" class="srv-group">
+      <div class="srv-title">{{ $t('work_status.server') }}：{{ sg.name }}</div>
+      <el-table :data="sg.rows" size="small" class="wtable" :empty-text="t('work_status.empty')" max-height="320" :row-class-name="rowClass" @row-click="openRow">
+        <el-table-column :label="$t('wfpub.col_workflow')" min-width="160">
+          <template #default="{ row }">
+            <span class="wcell" :title="row.workflow">{{ row.workflow || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('wfpub.col_machine')" min-width="150">
+          <template #default="{ row }">
+            <span :title="row.machineId">{{ row.machine }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('wfpub.col_user')" min-width="100">
+          <template #default="{ row }">{{ row.user }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('wfpub.col_status')" min-width="110">
+          <template #default="{ row }">
+            <span class="wfst" :class="row.status">
+              <span v-if="row.status === 'done'" class="tick">✓</span>
+              {{ statusText(row.status) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('wfpub.col_updated')" min-width="150">
+          <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('wfpub.col_error')" min-width="140">
+          <template #default="{ row }">
+            <span class="werr" :title="row.error">{{ row.error || '-' }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
   </section>
 </template>
 
@@ -133,6 +164,8 @@ defineExpose({ load });
 .wsl { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 6px; }
 .wsl h4 { margin: 0; font-size: 13px; color: var(--tx1); }
 .hint { color: var(--tx4); font-size: 12px; }
+.srv-group { display: flex; flex-direction: column; gap: 4px; }
+.srv-title { font-size: 12px; font-weight: 700; color: var(--tx1); }
 .wtable { width: 100%; }
 .wtable :deep(tr.clickable-row) { cursor: pointer; }
 .wtable :deep(.cell) { white-space: nowrap; word-break: normal; }

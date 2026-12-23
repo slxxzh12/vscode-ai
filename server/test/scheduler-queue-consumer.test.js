@@ -32,6 +32,9 @@ test('普通命令：输出作为 prompt 再执行 AI，并写回成功与报告
       if (specs.length === 2) {
         onData?.('{"type":"error","sessionID":"ses_test_1"}\n');
         onData?.('{"type":"text","sessionID":"ses_test_1","part":{"text":"# 结果"}}\n');
+        const fi = spec.args.indexOf('--file');
+        const runDir = fi > 0 ? path.dirname(spec.args[fi + 1]) : '';
+        if (runDir) fs.writeFileSync(path.join(runDir, 'agent-result.json'), JSON.stringify({ status: 'success', summary: 'ok' }), 'utf8');
       }
       return specs.length === 1
         ? { exitCode: 0, timedOut: false, durationMs: 3, stdout: 'collected output' }
@@ -58,6 +61,8 @@ test('普通命令：输出作为 prompt 再执行 AI，并写回成功与报告
   const resultJson = JSON.parse(fs.readFileSync(store.reportPath(path.join(task.id, 'j1', 'result.json')), 'utf8'));
   assert.equal(resultJson.status, 'success');
   assert.equal(resultJson.statusCode, 1);
+  assert.equal(resultJson.agentResult.status, 'success');
+  assert.equal(resultJson.agentResultStatus, 'success');
   assert.equal(resultJson.reportId, 'j1');
   assert.equal(resultJson.ngaSessionId, 'ses_test_1');
 });
@@ -211,6 +216,54 @@ test('一次性任务把最近一次 session 绑定回衍生它的定时任务',
   });
   await c.runOnce(0);
   assert.equal(store.getTask(timer.id).lastSessionId, 'ses_bound');
+});
+
+test('AI 任务缺少固定格式结果时后台追问；返回 failed 时即使 exit 0 也判失败', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'result-check', type: 'ai', ai: { source: 'prompt', prompt: 'run this' },
+    once: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  let completed = null;
+  const queue = {
+    claim: async () => ({ jobId: 'jr', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed = { id, ...r }; },
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jr', status: 3, result: null }),
+  };
+  const prompts = [];
+  const runner = {
+    run: async ({ spec, onData }) => {
+      const fi = spec.args.indexOf('--file');
+      const jf = spec.args.indexOf('--format');
+      const promptText = fi > 0 ? fs.readFileSync(spec.args[fi + 1], 'utf8') : String((jf > 0 ? spec.args[jf - 1] : spec.args.at(-1)) || '');
+      prompts.push(promptText);
+      if (prompts.length === 1) {
+        onData?.('{"type":"text","sessionID":"ses_res"}\n');
+        return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+      }
+      const ctxFile = spec.env && spec.env.DEVFLOW_RUN_CONTEXT;
+      const ctx = ctxFile ? JSON.parse(fs.readFileSync(ctxFile, 'utf8')) : {};
+      if (ctx.agentResultPath) fs.writeFileSync(ctx.agentResultPath, JSON.stringify({ status: 'failed', summary: 'bad', error: 'verify failed' }), 'utf8');
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+    },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(prompts.length, 2, '第一次执行未写结果后应自动追问一次');
+  assert.match(prompts[0], /result_contract|结果输出要求|Result output requirement/i);
+  assert.match(prompts[1], /agent-result\.json/);
+  assert.equal(completed.status, 2);
+  assert.equal(completed.result.status, 'failed');
+  assert.equal(completed.result.error, 'verify failed');
+  assert.equal(completed.result.agentResultStatus, 'failed');
 });
 
 test('定时任务一次性副本：先跑引导词，再按编号从前到后、用 sessionId 续跑提示词', async () => {

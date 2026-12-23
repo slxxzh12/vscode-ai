@@ -52,6 +52,15 @@ function recordPath(r: StaticUploadRecord) {
 function recordUser(r: StaticUploadRecord) {
   return r.employeeId || r.name || r.username || '-';
 }
+function siteOrigin(): string {
+  const site = api.site.value;
+  const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
+  const port = Number(site?.listenPort) || 22300;
+  return `http://${host}:${port}`;
+}
+function recordUrl(r: StaticUploadRecord): string {
+  return `${siteOrigin()}${recordPath(r)}`;
+}
 const uploadOpen = ref(false);
 const uploadFile = ref<File | null>(null);
 const uploadFileList = ref<UploadFile[]>([]);
@@ -218,7 +227,9 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
           <template #default="{ row }">{{ row.fileName }}</template>
         </el-table-column>
         <el-table-column :label="$t('static_upload.col_path')" min-width="180">
-          <template #default="{ row }">{{ recordPath(row) }}</template>
+          <template #default="{ row }">
+            <a class="urpathlink" :href="recordUrl(row)" target="_blank" rel="noopener" :title="$t('static_site.open')">{{ recordPath(row) }}</a>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('static_upload.col_files')" width="80">
           <template #default="{ row }">{{ row.files || 0 }}</template>
@@ -292,4 +303,6 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
 .urmsg { color: var(--ac2); font-size: 12px; }
 .urerr { color: var(--err); font-size: 12px; }
 .urtable { width: 100%; }
+.urpathlink { color: var(--ac2); text-decoration: none; }
+.urpathlink:hover { text-decoration: underline; }
 </style>
