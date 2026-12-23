@@ -829,8 +829,8 @@
   padding: 0;
   border: none;
   max-width: 100%;
-  font-size: clamp(56px, 7.4vw, 156px);
-  font-size: clamp(56px, 8.6cqw, 164px);
+  font-size: clamp(68px, 9.2vw, 194px);
+  font-size: clamp(68px, 10.6cqw, 204px);
   line-height: 1.06;
   font-weight: 800;
   letter-spacing: 0.01em;
@@ -841,12 +841,12 @@
   word-break: break-word;
 }
 .df-ppt-cover[data-title-size='lg'] .df-ppt-cover-title {
-  font-size: clamp(46px, 6vw, 118px);
-  font-size: clamp(46px, 6.6cqw, 124px);
+  font-size: clamp(56px, 7.6vw, 148px);
+  font-size: clamp(56px, 8.4cqw, 154px);
 }
 .df-ppt-cover[data-title-size='md'] .df-ppt-cover-title {
-  font-size: clamp(38px, 4.5vw, 88px);
-  font-size: clamp(38px, 4.9cqw, 92px);
+  font-size: clamp(46px, 5.6vw, 110px);
+  font-size: clamp(46px, 6.2cqw, 114px);
 }
 .df-ppt-cover-subtitle {
   margin: 0;
