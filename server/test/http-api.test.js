@@ -547,17 +547,21 @@ test('/api/open-file 项目内文件返回 projectId/rel', async (t) => {
   assert.equal(j.rel, 'a.md');
 });
 
-test('/api/open-file 项目外建临时项目', async (t) => {
+test('/api/open-file 项目外建临时项目并落盘', async (t) => {
   const dir = tmpDir();
   const other = tmpDir();
   fs.writeFileSync(path.join(other, 'b.yaml'), 'x: 1');
-  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));
+  let saves = 0;
+  const projects = new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] });
+  const server = await start(projects, { saveProjects: () => { saves += 1; } });
   t.after(() => server.close());
   const r = await post(server, '/api/open-file', { path: path.join(other, 'b.yaml') });
   assert.equal(r.status, 200);
   const j = JSON.parse(r.body);
   assert.equal(j.project.temp, true);
   assert.equal(j.rel, 'b.yaml');
+  assert.equal(saves, 1);
+  assert.equal(projects.rawProjects().some((x) => x.id === j.project.id && x.temp === true), true);
 });
 
 test('/api/open-file 不存在返回 404', async (t) => {

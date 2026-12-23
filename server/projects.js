@@ -29,7 +29,10 @@ export class Projects {
     });
   }
   rawProjects() {
-    return this.projects.map((p) => ({ id: p.id, name: p.name, root: p.root }));
+    return this.projects.map((p) => ({
+      id: p.id, name: p.name, root: p.root,
+      ...(p.temp ? { temp: true } : {}),
+    }));
   }
   addProject({ id, name, root }, front = false) {
     const proj = { id, name, root };

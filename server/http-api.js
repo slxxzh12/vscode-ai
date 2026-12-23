@@ -231,6 +231,8 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
       if (url.pathname === '/api/open-file' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const r = projects.resolveAbsolute(String(body.path || ''));
+        // 临时项目也要落盘：重启后工作目录与已打开的文件页签才能恢复
+        if (r.project?.temp) { try { saveProjects?.(); } catch { /* ignore */ } }
         sendJson(res, 200, { ok: true, project: r.project, rel: r.rel });
         return;
       }

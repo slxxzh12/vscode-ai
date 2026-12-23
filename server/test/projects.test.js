@@ -143,5 +143,8 @@ test('addTempProject 不写 XML（projects 数组含 temp 标记）', () => {
   const p = makeProjects([dir]);
   const proj = p.addTempProject({ root: dir, name: 'D' });
   assert.equal(proj.temp, true);
-  assert.equal(p.rawProjects().some((x) => x.id === proj.id), true);
+  const saved = p.rawProjects().find((x) => x.id === proj.id);
+  assert.equal(saved.temp, true);
+  const reloaded = new Projects({ projects: p.rawProjects() });
+  assert.equal(reloaded.listProjects().find((x) => x.id === proj.id).temp, true);
 });
