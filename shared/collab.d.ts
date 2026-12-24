@@ -27,6 +27,7 @@ export declare const CollabPeer: Readonly<{
   WORKFLOW_PULL: 'workflow-pull';
   WORKFLOW_REPORT: 'workflow-report';
   MEMBER_HEARTBEAT: 'member-heartbeat';
+  GROUP_LEAVE: 'group-leave';
 }>;
 export declare const COLLAB_HEARTBEAT_MIN_MS: number;
 export declare const COLLAB_HEARTBEAT_MAX_MS: number;

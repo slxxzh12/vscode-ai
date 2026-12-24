@@ -318,6 +318,12 @@ export function createCollabMount({ engine, logger = console }) {
       if (seg[0] === 'downloads' && seg.length === 2 && seg[1] === 'pull' && m === 'POST') {
         return ok(res, await engine.pullDownloads(body.names || null, body.masterId || null));
       }
+      if (seg[0] === 'groups' && seg.length === 3 && seg[2] === 'leave' && m === 'POST') {
+        const r = await engine.leaveGroup(seg[1]);
+        if (r.code === 'not-found') return sendJson(res, 404, { error: r.code });
+        if (r.code === 'own-group' || r.code === 'not-member') return sendJson(res, 400, { error: r.code });
+        return ok(res, r);
+      }
       if (seg[0] === 'groups' && seg.length === 3 && seg[2] === 'distribute' && m === 'POST') { const r = await engine.distributeToGroup(seg[1], body.skillNames || []); return ok(res, r); }
       if (seg[0] === 'groups' && seg.length === 3 && seg[2] === 'rename' && m === 'POST') {
         const r = await engine.renameGroup(body.name);

@@ -501,6 +501,7 @@ export class CollabEngine {
       case CollabPeer.QUEUE_CONFIG: return this._inQueueConfig(env);
       case CollabPeer.WORKFLOW_PULL: return this._inWorkflowPull(env);
       case CollabPeer.WORKFLOW_REPORT: return this._inWorkflowReport(env);
+      case CollabPeer.GROUP_LEAVE: return this._inGroupLeave(env);
       default: return { ok: false, error: 'unknown-type' };
     }
   }
@@ -2216,6 +2217,40 @@ export class CollabEngine {
     try { this.collabDb?.removeMembers?.({ groupId, machineIds: ids }); } catch (e) { this.log?.warn?.('collab member delete failed', (e && e.message) || e); }
     try { this.store.removeMemberHeartbeats?.(ids); this.store.save?.(); } catch { /* ignore */ }
     return { code: 'ok', removed: ids };
+  }
+  // 成员主动退出已加入的 Server 群：通知 Server 移除成员，并在本地删除该群记录（不再收消息/任务/心跳）
+  async leaveGroup(groupId) {
+    const id = String(groupId || '');
+    const g = this.store.findGroup(id);
+    if (!g) return { code: 'not-found' };
+    if (g.hubId === this.pub.machineId) return { code: 'own-group' };
+    if (!(g.members || []).some((m) => m && m.machineId === this.pub.machineId)) return { code: 'not-member' };
+    const hub = (g.members || []).find((m) => m && m.machineId === g.hubId) || this._knownProfile(g.hubId);
+    if (hub) {
+      try { await this._post(hub.host, hub.port, this._sign(CollabPeer.GROUP_LEAVE, { groupId: g.id })); }
+      catch (e) { this.log?.warn?.('leave group notify failed', (e && e.message) || e); }
+    }
+    this.store.removeGroup(g.id);
+    this._pendingWorkflowTasks = [];
+    this._emit('synced', {});
+    this._emit('heartbeat', {});
+    return { code: 'ok', id: g.id };
+  }
+  _inGroupLeave(env) {
+    const groupId = env && env.payload && env.payload.groupId;
+    const g = this.store.findGroup(groupId);
+    if (!g || g.hubId !== this.pub.machineId) return { ok: false, error: 'not-hub' };
+    const mid = env && env.from && env.from.machineId;
+    if (!mid) return { ok: false, error: 'no-machine' };
+    const r = this.removeMembers({ groupId: g.id, machineIds: [mid] });
+    if (r.code === 'ok') {
+      const cur = this.store.findGroup(g.id);
+      if (cur) void this._broadcastMemberSync(cur).catch((e) => this.log?.warn?.('member sync broadcast failed', (e && e.message) || e));
+      this._emit('synced', {});
+      return { ok: true, data: r };
+    }
+    if (r.code === 'no-target') return { ok: true, data: { code: 'ok', removed: [] } };
+    return { ok: false, error: r.code || 'leave-failed' };
   }
 }
 

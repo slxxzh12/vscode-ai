@@ -6,6 +6,7 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { t } from '../i18n';
 import { useTheme } from '../theme';
+import { ElMessageBox } from 'element-plus';
 import ReportExportDialog from '../report/ReportExportDialog.vue';
 import { buildTokenReport, TOKEN_REPORT_NAME } from '../report/tokenReport';
 import MemberUsageTable from './MemberUsageTable.vue';
@@ -74,7 +75,7 @@ const usageAuthUsers = ref<StatAuthUser[] | null>(null);
 const serverModeState = ref<{ enabled: boolean; name?: string; host?: string; port?: number; address?: string }>({ enabled: false });
 
 // 已登录/加入的服务器列表：加入了多台服务器时可分别切换查看各自的 token 统计
-interface TokenServer { id: string; name: string; host: string; port: number; own: boolean }
+interface TokenServer { id: string; groupId: string; name: string; host: string; port: number; own: boolean }
 const serverNames = ref<Record<string, string>>({});
 const servers = computed<TokenServer[]>(() => {
   const s = props.collab.state.value;
@@ -90,6 +91,7 @@ const servers = computed<TokenServer[]>(() => {
     seen.add(id);
     out.push({
       id, own,
+      groupId: String(g.id || id),
       name: String(serverNames.value[id] || g.serverName || hub?.username || hub?.employeeId || g.name || id),
       host: String(hub?.host || ''),
       port: Number(hub?.port) || 0,
@@ -108,7 +110,7 @@ const servers = computed<TokenServer[]>(() => {
       || (typeof location !== 'undefined' ? location.hostname : '');
     const port = Number(sm.port) || 0;
     const id = me || (host && port ? `${host}:${port}` : '');
-    if (id) out.push({ id, own: true, name: String(sm.name || id), host, port });
+    if (id) out.push({ id, own: true, groupId: id, name: String(sm.name || id), host, port });
   }
   return out;
 });
@@ -727,6 +729,23 @@ async function onClientChanged() {
   try { await props.collab.refresh(); } catch { /* ignore */ }
   await load();
 }
+async function leaveServer(s: TokenServer) {
+  if (!s || s.own || !s.groupId) return;
+  try {
+    await ElMessageBox.confirm(
+      t('master_mode.leave_server_confirm', { name: s.name }),
+      t('master_mode.leave_server'),
+      { type: 'warning', confirmButtonText: t('common.ok'), cancelButtonText: t('common.cancel') },
+    );
+  } catch { return; }
+  try {
+    await props.collab.leaveGroup(s.groupId);
+    if (selectedServerId.value === s.id) selectedServerId.value = '';
+    await onClientChanged();
+  } catch (e) {
+    alert(t('master_mode.leave_server_failed', { msg: (e as Error)?.message || String(e) }));
+  }
+}
 
 function buildReport(): string {
   return buildTokenReport({
@@ -760,18 +779,29 @@ function buildReport(): string {
     <ClientSettings @changed="onClientChanged" />
 
     <div v-if="servers.length" class="srv-tabs">
-      <button
+      <div
         v-for="s in servers"
         :key="s.id"
         class="srv-tab"
+        role="button"
+        tabindex="0"
         :class="{ on: s.id === selectedServerId }"
         :title="s.name + (s.host && s.port ? ` · ${s.host}:${s.port}` : '')"
         @click="selectedServerId = s.id"
+        @keydown.enter="selectedServerId = s.id"
       >
         <span class="srv-tab-name">{{ s.name }}</span>
         <span v-if="s.host && s.port" class="srv-tab-addr">{{ s.host }}:{{ s.port }}</span>
         <span v-if="s.own" class="srv-tab-own">{{ $t('collab.member.me') }}</span>
-      </button>
+        <button
+          v-if="!s.own"
+          class="srv-tab-x"
+          type="button"
+          data-action="leave-server"
+          :title="$t('master_mode.leave_server')"
+          @click.stop="leaveServer(s)"
+        >×</button>
+      </div>
     </div>
 
     <div v-if="selectedServerAddress" class="srv-head">
@@ -843,6 +873,8 @@ function buildReport(): string {
       <div class="hint">{{ $t('master.member_usage_hint') }}</div>
       <MemberUsageTable :collab="collab" :peers="usagePeers" :online="usageOnline" :server-info="usageServer" :group="selectedServerGroup" :auth-users="memberAuthUsers" />
     </section>
+
+    <WorkStatusList ref="workStatusRef" />
 
     <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>
@@ -956,8 +988,6 @@ function buildReport(): string {
         </table>
       </div>
     </section>
-
-    <WorkStatusList ref="workStatusRef" />
     </div>
 
     <ReportExportDialog
@@ -977,6 +1007,8 @@ function buildReport(): string {
 .srv-tab { display: inline-flex; align-items: center; gap: 6px; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px; font-family: inherit; }
 .srv-tab:hover { border-color: var(--ac2); color: var(--ac2); }
 .srv-tab.on { background: var(--ac); border-color: var(--ac); color: var(--onac); }
+.srv-tab-x { margin-left: 2px; border: none; background: transparent; color: inherit; opacity: .65; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.srv-tab-x:hover { opacity: 1; color: var(--err); }
 .srv-tab-name { font-weight: 600; }
 .srv-tab-addr { font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: .75; }
 .srv-tab-own { font-size: 10px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 18%, transparent); }

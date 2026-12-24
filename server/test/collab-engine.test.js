@@ -543,3 +543,24 @@ test('Server 名称随群资料下发给成员，修改后广播同步', async (
     assert.equal(B.store.getGroup().serverName, '测试服务器');
   } finally { await h.stop(); }
 });
+
+test('leaveGroup: client leaves joined server group and hub removes member', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    const joined = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(joined.code, 'joined');
+    const gid = joined.group.id;
+    assert.ok(B.store.listGroups().some((g) => g.id === gid));
+    assert.ok(A.store.getGroup().members.some((m) => m.machineId === B.pub.machineId));
+
+    const own = await A.leaveGroup(gid);
+    assert.equal(own.code, 'own-group');
+    const r = await B.leaveGroup(gid);
+    assert.equal(r.code, 'ok');
+    assert.equal(B.store.findGroup(gid), null);
+    assert.equal(A.store.getGroup().members.some((m) => m.machineId === B.pub.machineId), false);
+  } finally { await h.stop(); }
+});

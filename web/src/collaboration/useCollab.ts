@@ -106,6 +106,11 @@ export function useCollab() {
       await refresh();
       return r;
     },
+    async leaveGroup(groupId: string) {
+      const r = await post<{ code: string }>(`/api/collab/groups/${encodeURIComponent(groupId)}/leave`, {});
+      await refresh();
+      return r;
+    },
     async updateHubAddress(groupId: string, host: string, port: number) {
       const r = await post<{
         code: string; group?: CollabGroup; serverName?: string;
