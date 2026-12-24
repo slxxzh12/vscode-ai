@@ -52,6 +52,7 @@ import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRet
 import { copyText } from '../clipboard';
 import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
 import { oscColorReply, termTheme } from '../terminalTheme';
+import { isSlashCommandInput, nextTerminalLine } from '../terminalInput';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
@@ -82,6 +83,8 @@ const { theme, isDark } = useTheme();
 const hostRef = ref<HTMLDivElement | null>(null);
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
+let typedLine = '';
+let typedLineSid = '';
 let webgl: WebglAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let repaintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -977,13 +980,19 @@ watch(pendingAgentPrompt, async (v) => {
   await startAgent(true);
 });
 watch(agentCliReady, (ready) => { if (ready) flushQueuedAgentPrompt(); });
+function sendTerminalLine(text: string, sid: string | null = null) {
+  typedLine = '';
+  const send = (data: string) => (sid ? props.terminal.input(data, sid) : props.terminal.input(data));
+  const stillActive = () => !!sid || !!props.terminal.state.activeSessionId;
+  send(text);
+  setTimeout(() => { if (stillActive()) send('\r'); }, 150);
+  if (isSlashCommandInput(text)) {
+    setTimeout(() => { if (stillActive()) send('\r'); }, 420);
+  }
+}
 function sendAgentText(text: string) {
   if (!agentSid.value || !agentActive()) return;
-  props.terminal.input(text);
-  setTimeout(() => {
-    if (!agentSid.value || !agentActive()) return;
-    props.terminal.input('\r');
-  }, 150);
+  sendTerminalLine(text, props.terminal.state.activeSessionId || null);
 }
 // 工作流定义来自 config/workflow.xml（GET /api/workflows-xml）；下面为兜底
 interface StageDef { id: string; label: string; prompts: string[]; group?: string; }
@@ -1447,17 +1456,12 @@ function sendToActive(text: string) {
   if (!t) return;
   const sid = props.terminal.state.activeSessionId;
   if (!sid) { sendToAgent(t); return; }   // 没有选中会话：启动 Agent 会话再发送
-  props.terminal.input(t);
-  setTimeout(() => {
-    if (props.terminal.state.activeSessionId !== sid) return;
-    props.terminal.input('\r');
-  }, 150);
+  sendTerminalLine(t, sid);
 }
 // 定向发送：sid 明确时直接写入该会话，不受当前活动标签影响；无 sid 时沿用 sendToActive
 function sendPromptTo(text: string, sid: string | null) {
   if (!sid) { sendToActive(text); return; }
-  props.terminal.input(text, sid);
-  setTimeout(() => { props.terminal.input('\r', sid); }, 150);
+  sendTerminalLine(text, sid);
 }
 function compactContext() {
   resetAutoCompact();
@@ -1644,7 +1648,23 @@ function init() {
     requestAnimationFrame(() => onResize());
   });
   resizeObserver.observe(hostRef.value!);
-  dataSub = term.onData((d: string) => { props.terminal.input(d); });
+  dataSub = term.onData((d: string) => {
+    const sid = props.terminal.state.activeSessionId || '';
+    if (sid !== typedLineSid) { typedLine = ''; typedLineSid = sid; }
+    // 终端里手动输入 /xxx 命令时，Agent TUI 的斜杠命令联想会吃掉第一次回车（只补全不执行）；
+    // 首次回车后补发一次回车确认执行（若首次已执行，TUI 会忽略空回车）。
+    if ((d === '\r' || d === '\n') && isSlashCommandInput(typedLine) && activeSession()?.kind === 'agent') {
+      typedLine = '';
+      props.terminal.input(d);
+      setTimeout(() => {
+        if (sid && props.terminal.state.activeSessionId !== sid) return;
+        props.terminal.input('\r');
+      }, 240);
+      return;
+    }
+    typedLine = nextTerminalLine(typedLine, d);
+    props.terminal.input(d);
+  });
   selSub = term.onSelectionChange(onTermSelectionChange);
   selOverlaySubs.push(term.onScroll(() => updateSelectionOverlay()));
   selOverlaySubs.push(term.onResize(() => updateSelectionOverlay()));
