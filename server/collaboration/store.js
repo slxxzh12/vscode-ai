@@ -22,6 +22,7 @@ export function defaultData() {
     workflowRejected: [],  // 成员侧拒绝执行的工作流任务 ID（不再提醒/领取）
     workflowPrompted: [],  // 成员侧已弹过提示的工作流任务 ID（避免重复提醒）
     hubTokens: {},      // 入群时保存的访问令牌 { [groupId]: token }，Server 换 IP/端口后可直接重连
+    joinIdentities: {}, // 入群时记住邀请码里的身份 { [groupId]: { employeeId, username, name, masterUrl, updatedAt } }
     memberHeartbeats: {}, // Server 侧记录的成员最近心跳时间 { [machineId]: ts }
   };
 }
@@ -101,6 +102,7 @@ export class CollabStore {
     if (i < 0) return false;
     this.data.groups.splice(i, 1);
     if (this.data.hubTokens && typeof this.data.hubTokens === 'object') delete this.data.hubTokens[key];
+    if (this.data.joinIdentities && typeof this.data.joinIdentities === 'object') delete this.data.joinIdentities[key];
     this.save();
     return true;
   }
@@ -116,6 +118,39 @@ export class CollabStore {
     if (!key) return '';
     const map = this.data.hubTokens && typeof this.data.hubTokens === 'object' ? this.data.hubTokens : {};
     return String(map[key] || '');
+  }
+  setJoinIdentity(groupId, info = {}) {
+    const key = String(groupId || '');
+    if (!key) return null;
+    if (!this.data.joinIdentities || typeof this.data.joinIdentities !== 'object') this.data.joinIdentities = {};
+    const prev = this.data.joinIdentities[key] && typeof this.data.joinIdentities[key] === 'object' ? this.data.joinIdentities[key] : {};
+    const next = {
+      ...prev,
+      ...(info.employeeId !== undefined ? { employeeId: String(info.employeeId || '').trim() } : {}),
+      ...(info.username !== undefined ? { username: String(info.username || '').trim() } : {}),
+      ...(info.name !== undefined ? { name: String(info.name || '').trim() } : {}),
+      ...(info.masterUrl !== undefined ? { masterUrl: String(info.masterUrl || '').trim() } : {}),
+      updatedAt: Date.now(),
+    };
+    this.data.joinIdentities[key] = next;
+    this.save();
+    return { ...next };
+  }
+  getJoinIdentity(groupId) {
+    const key = String(groupId || '');
+    if (!key) return null;
+    const map = this.data.joinIdentities && typeof this.data.joinIdentities === 'object' ? this.data.joinIdentities : {};
+    const v = map[key];
+    return v && typeof v === 'object' ? { ...v } : null;
+  }
+  latestJoinIdentity() {
+    const map = this.data.joinIdentities && typeof this.data.joinIdentities === 'object' ? this.data.joinIdentities : {};
+    let best = null;
+    for (const v of Object.values(map)) {
+      if (!v || typeof v !== 'object') continue;
+      if (!best || Number(v.updatedAt) > Number(best.updatedAt)) best = v;
+    }
+    return best ? { ...best } : null;
   }
   removeGroupMembers(groupId, machineIds) {
     const g = this.findGroup(groupId);

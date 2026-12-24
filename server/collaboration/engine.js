@@ -558,6 +558,16 @@ export class CollabEngine {
       const serverName = String((res.data && res.data.serverName) || group.serverName || '').trim();
       this.store.upsertGroup(group);
       try { this.store.setHubToken?.(group.id, token); } catch { /* ignore */ }
+      // 记住邀请码里的身份（工号/用户名），后续启动与持续心跳沿用该身份
+      if (user.employeeId) this.identity.employeeId = user.employeeId;
+      try {
+        this.store.setJoinIdentity?.(group.id, {
+          employeeId: user.employeeId || '',
+          username: user.username || '',
+          name: user.name || '',
+          masterUrl: `http://${host}:${reachablePort}`,
+        });
+      } catch { /* ignore */ }
       this._emit('synced', {});
       // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 1-2 分钟续发）
       void this.sendHeartbeatToGroup(group).catch(() => {});
@@ -587,6 +597,27 @@ export class CollabEngine {
       this._emit('synced', {});
     }
     return r;
+  }
+  // 启动恢复：用入群时保存的邀请令牌自动重连已加入的 Server，刷新成员/JWT 身份并立即补一次心跳
+  async resumeJoinedGroups() {
+    const results = [];
+    for (const g of [...this.store.listGroups()]) {
+      if (!g || !g.hubId || g.hubId === this.pub.machineId) continue;
+      const hub = (g.members || []).find((m) => m && m.machineId === g.hubId);
+      const host = String((hub && hub.host) || '').trim();
+      const port = Number(hub && hub.port) || 0;
+      const saved = this.store.getHubToken?.(g.id) || '';
+      const fallback = typeof this.fallbackJoinToken === 'function' ? (this.fallbackJoinToken() || '') : '';
+      const token = String(saved || fallback || '').trim();
+      if (!host || !port || !token) { results.push({ groupId: g.id, code: !token ? 'no-token' : 'bad-address' }); continue; }
+      try {
+        const r = await this.reconnectHub({ groupId: g.id, host, port, token });
+        results.push({ groupId: g.id, code: (r && r.code) || 'unreachable' });
+      } catch (e) {
+        results.push({ groupId: g.id, code: 'error', error: String((e && e.message) || e) });
+      }
+    }
+    return results;
   }
   async _inJoin(env) {
     let verified = null;

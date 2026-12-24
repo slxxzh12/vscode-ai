@@ -89,6 +89,22 @@ export function loadIdentity({ file, username = detectUsername(), employeeId = '
   return { ...cur };
 }
 
+// 记住邀请码（JWT）里的工号并落盘：非 opencode 环境本地探测不到工号时，后续启动仍沿用邀请身份
+export function rememberAuthEmployeeId({ file, identity, user } = {}) {
+  const emp = String((user && user.employeeId) || '').trim();
+  if (!emp) return identity || null;
+  const cur = identity && typeof identity === 'object' ? identity : {};
+  const next = loadIdentity({
+    file,
+    username: cur.username || detectUsername(),
+    employeeId: emp,
+    host: cur.host || detectHost(),
+    port: Number(cur.port) || 0,
+  });
+  Object.assign(cur, next);
+  return cur;
+}
+
 export function toPublicProfile(id) {
   return {
     machineId: id.machineId, username: id.username, employeeId: id.employeeId || '',
