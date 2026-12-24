@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSlashCommandInput, nextTerminalLine } from './terminalInput';
+import { isOpencodeLikeAgent, isSlashCommandInput, nextTerminalLine } from './terminalInput';
 
 describe('terminalInput slash command tracking', () => {
   it('累积可打印字符并处理退格', () => {
@@ -24,5 +24,21 @@ describe('terminalInput slash command tracking', () => {
     expect(isSlashCommandInput('  /undo')).toBe(true);
     expect(isSlashCommandInput('/')).toBe(false);
     expect(isSlashCommandInput('echo /compact')).toBe(false);
+  });
+});
+
+describe('terminalInput agent detection', () => {
+  it('识别 opencode 系 agent（含改名后 resume=opencode 与路径形式 cmd）', () => {
+    expect(isOpencodeLikeAgent({ id: 'opencode', cmd: 'opencode' })).toBe(true);
+    expect(isOpencodeLikeAgent({ id: 'nga', cmd: 'nga', resume: 'opencode' })).toBe(true);
+    expect(isOpencodeLikeAgent({ id: 'agent-1', cmd: 'C:\\tools\\opencode.exe' })).toBe(true);
+    expect(isOpencodeLikeAgent({ id: 'agent-2', cmd: 'opencode.cmd' })).toBe(true);
+  });
+
+  it('非 opencode 系 agent 不补发回车', () => {
+    expect(isOpencodeLikeAgent({ id: 'claudecode', cmd: 'claudecode', resume: 'claude' })).toBe(false);
+    expect(isOpencodeLikeAgent({ id: 'codeagentcli', cmd: 'codeagentcli' })).toBe(false);
+    expect(isOpencodeLikeAgent({ id: 'pi', cmd: 'pi' })).toBe(false);
+    expect(isOpencodeLikeAgent(null)).toBe(false);
   });
 });
