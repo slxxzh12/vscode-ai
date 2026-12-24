@@ -41,6 +41,7 @@ function readPromptDetail({ job, store }) {
       language: task.language || '',
       agent: task.ai?.agent || task.codegen?.agent || '',
       workflowDir: task.ai?.workflowDir || task.workflowDir || '',
+      workflowPath: task.workflowPath || task.ai?.workflowDir || task.workflowDir || task.codegen?.subtaskDir || '',
       subtaskDir: task.codegen?.subtaskDir || '',
       us: task.codegen?.us || '',
       docsDir: task.codegen?.docsDir || '',
@@ -78,7 +79,7 @@ function readPromptDetail({ job, store }) {
     }
   } catch { /* fallback below */ }
   if (!out.steps.length) {
-    const wfDir = out.details.subtaskDir || out.details.workflowDir;
+    const wfDir = out.details.subtaskDir || out.details.workflowDir || out.details.workflowPath;
     if (wfDir && fs.existsSync(wfDir)) {
       try {
         const until = type === 'codegen' && out.details.provider !== 'workflow' ? String(out.details.deliveryFrom || '') : '';
@@ -90,7 +91,7 @@ function readPromptDetail({ job, store }) {
   return out;
 }
 
-export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null }) {
+export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null, agentProfiles = () => [], projectResolver = null }) {
   const isMaster = () => role === 'master';
   const PAGE_SIZES = [50, 100, 200, 1000];
   const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
@@ -274,7 +275,12 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           return sendJson(res, 200, { ok: true });
         }
         if (action === 'retry') {
-          const r = await queue.retry(id, { createMachineId: machineId, createIP: hostport });
+          const body = await readBody(req).catch(() => ({}));
+          const hasAgent = body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'agent');
+          const r = await queue.retry(id, {
+            createMachineId: machineId, createIP: hostport,
+            ...(hasAgent ? { agent: body.agent } : {}),
+          });
           if (r.error) return sendJson(res, 409, { error: r.error });
           return sendJson(res, 200, r);
         }
@@ -330,6 +336,11 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
       if (p === '/api/scheduler/workers' && req.method === 'GET') {
         const reg = registry();
         return sendJson(res, 200, { workers: reg ? await reg.list() : [] });
+      }
+      if (p === '/api/scheduler/agents' && req.method === 'GET') {
+        let agents = [];
+        try { agents = typeof agentProfiles === 'function' ? (agentProfiles() || []) : []; } catch { agents = []; }
+        return sendJson(res, 200, { agents: Array.isArray(agents) ? agents.map(String) : [] });
       }
       if (p === '/api/scheduler/queue/config' && req.method === 'GET') {
         return sendJson(res, 200, {

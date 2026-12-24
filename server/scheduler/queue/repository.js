@@ -139,6 +139,20 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return r.changes;
   }
 
+  async function listExpiredRows({ topic, before, limit = 5000 }) {
+    return driver.query(
+      'SELECT jobId, taskId, paramStr FROM t_sched_job WHERE topic=? AND status IN (1,2) AND lastUpdateTime<? LIMIT ?',
+      [topic, Number(before), Math.max(1, Math.min(5000, Number(limit) || 5000))],
+    );
+  }
+
+  async function listExpiredByCleanTimeRows({ topic, now, limit = 5000 }) {
+    return driver.query(
+      'SELECT jobId, taskId, paramStr FROM t_sched_job WHERE topic=? AND status IN (1,2) AND cleanTime IS NOT NULL AND cleanTime>0 AND cleanTime<? LIMIT ?',
+      [topic, Number(now), Math.max(1, Math.min(5000, Number(limit) || 5000))],
+    );
+  }
+
   async function deleteExpired({ topic, before }) {
     const r = await driver.run(
       'DELETE FROM t_sched_job WHERE topic=? AND status IN (1,2) AND lastUpdateTime<?',
@@ -365,7 +379,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
   return {
     insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
     periodStats, jobStats, reclassify, backfillCategories,
-    deleteFinished, deleteExpired, deleteExpiredByCleanTime, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
+    deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
     markStaleWorkers, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,

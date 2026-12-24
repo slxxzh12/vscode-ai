@@ -71,8 +71,8 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
       runsB.push({ taskId, workflowIds, workflowDir });
       return { ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-job-' + id })) };
     });
-    A.setWorkflowCwdResolver(() => dir);
-    B.setWorkflowCwdResolver(() => dir);
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
 
     const zip = wfZip([{ name: '100_发布流程/100_执行步骤.md', data: '# step' }]);
     const pub = await A.publishWorkflowZip({ zip, fileName: 'flow.zip', content: '# 发布说明\n执行流程' });
@@ -80,8 +80,8 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(pub.task.content, '# 发布说明\n执行流程');
     const taskId = pub.task.id;
 
-    // Master 本机已安装并开始执行，上传包与文本落到端口数据目录 share_workflow/<taskId>/
-    assert.ok(fs.existsSync(path.join(A.workflowsTimerDir, '100_发布流程', '100_执行步骤.md')));
+    // Master 本机解压到当前工作目录 temp/<任务Id>/ 下并开始执行，上传包与文本落到端口数据目录 share_workflow/<taskId>/
+    assert.ok(fs.existsSync(path.join(dir, 'a', 'temp', pub.task.id, '100_发布流程', '100_执行步骤.md')));
     const shareDir = path.join(dir, 'a', 'share_workflow', taskId);
     assert.ok(fs.existsSync(path.join(shareDir, 'flow.zip')), 'share_workflow 保存上传 zip');
     assert.equal(fs.readFileSync(path.join(shareDir, 'workflow-content.md'), 'utf8'), '# 发布说明\n执行流程');
@@ -112,7 +112,7 @@ test('publishWorkflowZip → 在线成员拉取任务 → 本机安装执行并�
     assert.equal(poll.code, 'ok');
     assert.equal(poll.results.length, 1);
     assert.equal(poll.results[0].code, 'ok');
-    assert.ok(fs.existsSync(path.join(B.workflowsTimerDir, '100_发布流程', '100_执行步骤.md')));
+    assert.ok(fs.existsSync(path.join(dir, 'b', 'temp', taskId, '100_发布流程', '100_执行步骤.md')));
     assert.ok(fs.existsSync(path.join(dir, 'b', 'share_workflow', taskId, 'flow.zip')), '成员侧 share_workflow 保存收到的 zip');
     assert.equal(fs.readFileSync(path.join(dir, 'b', 'share_workflow', taskId, 'workflow-content.md'), 'utf8'), '# 发布说明\n执行流程');
     assert.equal(runsB.length, 1);
@@ -168,7 +168,9 @@ test('deleteWorkflowTask：删除发布任务并清理运行记录、触发清�
   const h = await createPairHarness({ skipSkills: true });
   try {
     const [A] = h.nodes;
-    A.workflowsTimerDir = path.join(tmpDir('df-wfp-del-'), 'workflows_timer');
+    const dir = tmpDir('df-wfp-del-');
+    A.workflowsTimerDir = path.join(dir, 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
     A.ensureGroup();
     A.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'del-job-' + id })) }));
     const cleaned = [];
@@ -189,7 +191,9 @@ test('publishWorkflowZip：必填内容、只允许 zip 文件', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
     const [A] = h.nodes;
-    A.workflowsTimerDir = path.join(tmpDir('df-wfp-check-'), 'workflows_timer');
+    const dir = tmpDir('df-wfp-check-');
+    A.workflowsTimerDir = path.join(dir, 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
     A.ensureGroup();
     const zip = wfZip([{ name: '100_校验/100_x.md', data: 'x' }]);
     const noContent = await A.publishWorkflowZip({ zip, fileName: 'ok.zip', content: '   ' });
@@ -209,6 +213,8 @@ test('离线成员发布时标记离线；重新上线轮询后补领任务并�
     const dir = tmpDir('df-wfp-off-');
     A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
     B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
     A.verifyAccessToken = (tk) => tk === 'good';
     A.ensureGroup();
     await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
@@ -234,7 +240,7 @@ test('离线成员发布时标记离线；重新上线轮询后补领任务并�
     assert.equal(poll.results[0].code, 'ok');
     assert.equal(runsB.length, 1);
     assert.deepEqual(runsB[0].workflowIds, ['100_离线']);
-    assert.ok(fs.existsSync(path.join(B.workflowsTimerDir, '100_离线')));
+    assert.ok(fs.existsSync(path.join(dir, 'b', 'temp', pub.task.id, '100_离线')));
     const target1 = A.store.findWorkflowTask(pub.task.id).targets.find((t) => t.machineId === B.pub.machineId);
     assert.equal(target1.online, true);
     assert.equal(target1.status, 'running');
@@ -257,6 +263,8 @@ test('发布后新入群的成员自动补目标并可领取执行', async () =>
     const dir = tmpDir('df-wfp-late-');
     A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
     B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
     A.verifyAccessToken = (tk) => tk === 'good';
     A.ensureGroup();
     A.setWorkflowExecutor(async ({ workflowIds }) => ({ ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'a-job-' + id })) }));
@@ -292,6 +300,8 @@ test('成员做完了（成功/失败）要回报给 Server；成功回报 done'
     const dir = tmpDir('df-wfp-done-');
     A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
     B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
     A.verifyAccessToken = (tk) => tk === 'good';
     A.ensureGroup();
     await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
@@ -317,6 +327,8 @@ test('未开启自动执行：查询待执行列表并提示新任务，拒绝�
     const dir = tmpDir('df-wfp-prompt-');
     A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
     B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
     A.verifyAccessToken = (tk) => tk === 'good';
     A.ensureGroup();
     const joined = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });

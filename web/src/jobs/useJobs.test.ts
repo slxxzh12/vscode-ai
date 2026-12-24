@@ -58,6 +58,19 @@ describe('useJobs', () => {
     expect(j.state.periodStats.offPeak).toBe(2);
     expect(j.state.periodStats.byType[0].type).toBe('ai');
   });
+  it('重试可携带 agent，并可获取 agent 列表', async () => {
+    const bodies: Array<{ url: string; body?: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      bodies.push({ url: String(url), body: typeof init.body === 'string' ? init.body : undefined });
+      if (url === '/api/scheduler/agents') return { ok: true, text: async () => JSON.stringify({ agents: ['developer', 'document'] }) } as any;
+      return { ok: true, text: async () => JSON.stringify({ ok: true }) } as any;
+    }));
+    const j = useJobs();
+    await j.retry('j1', 'developer');
+    const r = await j.listAgents() as { agents?: string[] };
+    expect(r.agents).toEqual(['developer', 'document']);
+    expect(bodies.find((b) => b.url === '/api/scheduler/jobs/j1/retry')?.body).toBe(JSON.stringify({ agent: 'developer' }));
+  });
   it('保留天数 / 优先级 / 会话接口', async () => {
     const j = useJobs();
     await j.saveRetention(30);

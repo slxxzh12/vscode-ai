@@ -12,6 +12,7 @@ import { createWorkerRegistry } from './queue/workers.js';
 import { createConsumer } from './queue/consumer.js';
 import { createHolidayProvider } from './holidays.js';
 import { cleanupRecords } from './cleanup.js';
+import { removeTaskTempInRoot, tempRootForSchedulerDir } from './temp-dir.js';
 import { loadSavedTaskDirs } from './dir-tasks.js';
 import { getLocale } from '../i18n.js';
 
@@ -22,7 +23,7 @@ export function createScheduler({
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
   operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
-  isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null,
+  isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null, agentProfiles = () => [],
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
   const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
@@ -96,6 +97,7 @@ export function createScheduler({
           try {
             await queue.deleteTaskJobs(task.id);
             store.deleteTask(task.id);
+            try { removeTaskTempInRoot({ tempRoot: tempRootForSchedulerDir(store.dir), taskId: task.id }); } catch { /* ignore */ }
             changed = true;
           } catch (e) {
             logger?.warn?.('cleanup once task failed', (e && e.message) || e);
@@ -186,6 +188,7 @@ export function createScheduler({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
         aiBin: agentCmd, agentId, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
+        tempRoot: tempRootForSchedulerDir(dir),
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });
       registry.start({
@@ -209,7 +212,7 @@ export function createScheduler({
     return c;
   }
 
-  const mount = createSchedulerMount({ engine, store, queue, logger, operatorOf });
+  const mount = createSchedulerMount({ engine, store, queue, logger, operatorOf, projectResolver });
   const agentMount = createAgentTasksMount({
     store, engine, queue, logger, operatorOf, isLocal, verifyChannelToken, onChannelTaskCreated,
     verifyJobToken: (jobId, token) => (consumer ? consumer.verifyJobToken(jobId, token) : false),
@@ -219,6 +222,8 @@ export function createScheduler({
     stopJob: (jobId) => consumer?.stopJob(jobId),
     onCallback: (jobId, token, body) => (consumer ? consumer.handleCallback(jobId, token, body) : Promise.resolve({ error: 'not-running' })),
     continueJob: (jobId) => continueWorkflowJob(jobId),
+    agentProfiles,
+    projectResolver,
   });
   return {
     store, engine, queue, mount, agentMount, jobsMount, start, stop, syncQueueConfig,

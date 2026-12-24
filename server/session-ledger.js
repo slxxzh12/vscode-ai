@@ -47,6 +47,8 @@ export function normalizeLedger(input) {
       createdAt: Number.isFinite(it.createdAt) ? it.createdAt : 0,
       updatedAt: Number.isFinite(it.updatedAt) ? it.updatedAt : 0,
       state: it.state === 'exited' ? 'exited' : 'running',
+      ...(str(it.workflowDir) ? { workflowDir: str(it.workflowDir) } : {}),
+      ...(str(it.workflowId) ? { workflowId: str(it.workflowId) } : {}),
       ...(normalizeEnv(it.env) ? { env: normalizeEnv(it.env) } : {}),
     });
   }

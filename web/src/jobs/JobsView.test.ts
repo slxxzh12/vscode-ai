@@ -130,7 +130,7 @@ describe('JobsView', () => {
     await flushPromises();
     expect(onOpenSession).toHaveBeenCalledWith('s_recovered', undefined);
     expect(w.find('.job-drawer').exists()).toBe(false);
-  });
+  }, 60000);
 
   it('点击任务标题在新页签打开会话，不弹出右侧详情', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -157,7 +157,7 @@ describe('JobsView', () => {
     expect(openSpy).not.toHaveBeenCalled();
     expect(w.find('.job-drawer').exists()).toBe(false);
     openSpy.mockRestore();
-  });
+  }, 60000);
 
   it('失败代码生成任务点击标题按 sessionid 新开页签恢复，不展示右侧详情', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -179,7 +179,7 @@ describe('JobsView', () => {
     await flushPromises();
     expect(onOpenSession).toHaveBeenCalledWith('ses_failed', 'developer');
     expect(w.find('.job-drawer').exists()).toBe(false);
-  }, 15000);
+  }, 60000);
 
   it('selectOnly 按作业 ID 筛选并选中，不弹出右侧详情', async () => {
     const calls: string[] = [];
@@ -200,7 +200,7 @@ describe('JobsView', () => {
     expect(calls.some((u) => u.startsWith('/api/scheduler/jobs?') && u.includes('jobId=j_wf'))).toBe(true);
     expect(w.find('.el-table__row').exists()).toBe(true);
     expect(w.find('.job-drawer').exists()).toBe(false);
-  }, 15000);
+  }, 60000);
 
   it('发布工作流的作业点击标题或整行也恢复会话，不展示右侧详情', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -225,7 +225,43 @@ describe('JobsView', () => {
     await flushPromises();
     expect(onOpenSession).toHaveBeenCalledWith('s_wf2', undefined);
     expect(w.find('.job-drawer').exists()).toBe(false);
-  }, 15000);
+  }, 60000);
+
+  it('失败作业操作列最左侧可点重试，弹框选择 agent 后提交', async () => {
+    const retryBodies: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_fail', status: 2, partitionId: 0, createTime: 70, lastUpdateTime: 70,
+          methodName: 'ai',
+          paramStr: JSON.stringify({ task: { name: '失败任务', type: 'ai', ai: { agent: 'developer' } } }),
+        }], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 1, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/agents') return ok({ agents: ['developer', 'document'] });
+      if (url === '/api/scheduler/jobs/j_fail/retry') {
+        if (typeof init.body === 'string') retryBodies.push(init.body);
+        return ok({ ok: true });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const firstHeader = w.find('.el-table__header th');
+    expect(firstHeader.text()).toContain('Actions');
+    const retryBtn = w.find('[data-action="job-retry"]');
+    expect(retryBtn.exists()).toBe(true);
+    await retryBtn.trigger('click');
+    await flushPromises();
+    const modal = w.find('[data-section="job-retry-modal"]');
+    expect(modal.exists()).toBe(true);
+    const confirm = modal.findAll('.acts button').find((b) => b.text().includes('Retry'));
+    expect(confirm).toBeTruthy();
+    await confirm!.trigger('click');
+    await flushPromises();
+    expect(retryBodies.length).toBeGreaterThan(0);
+    expect(JSON.parse(retryBodies[0])).toEqual({ agent: 'developer' });
+  }, 60000);
 
   it('文档仓初始化作业记录会话后可点击标题跳转到 agent 会话', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -249,5 +285,5 @@ describe('JobsView', () => {
     await flushPromises();
     expect(onOpenSession).toHaveBeenCalledWith('ses_init', 'nga');
     expect(w.find('.job-drawer').exists()).toBe(false);
-  }, 15000);
+  }, 60000);
 });

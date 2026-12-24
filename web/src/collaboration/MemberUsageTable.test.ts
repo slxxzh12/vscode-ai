@@ -402,6 +402,19 @@ describe('MemberUsageTable', () => {
     w.unmount();
   });
 
+  it('同一工号多条机器记录只展示一行，后面的覆盖前面的', async () => {
+    const w = mount({
+      m2: { agent: '*', days: 1, machineId: 'm2', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.2', port: 22222, messages: 9, receivedAt: 2000 },
+      m1: { agent: '*', days: 1, machineId: 'm1', username: 'jwt-user', employeeId: 'E778', host: '10.0.0.1', port: 22222, messages: 5, receivedAt: 1000 },
+    });
+    await flushPromises();
+    const rows = w.findAll('.el-table__row');
+    expect(rows.length).toBe(1);
+    expect(rows[0].text()).toContain('10.0.0.2');
+    expect(rows[0].text()).toContain('9');
+    w.unmount();
+  });
+
   it('展示成员的用户名与工号（含 JWT 写入的身份）', async () => {
     const now = Date.now();
     const group = {

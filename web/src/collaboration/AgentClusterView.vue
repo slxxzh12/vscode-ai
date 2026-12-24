@@ -23,11 +23,11 @@ onMounted(() => {
 <template>
   <div class="ac">
     <el-tabs v-model="tab" class="actabs">
-      <el-tab-pane :label="$t('master_mode.title')" name="server">
-        <MasterModeView />
-      </el-tab-pane>
       <el-tab-pane :label="$t('codestat.tab.token')" name="token">
         <TokenStatsView :collab="collab" />
+      </el-tab-pane>
+      <el-tab-pane :label="$t('master_mode.title')" name="server">
+        <MasterModeView />
       </el-tab-pane>
     </el-tabs>
   </div>

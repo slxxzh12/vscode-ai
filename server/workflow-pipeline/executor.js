@@ -6,7 +6,7 @@ import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
-import { withAgentEnv } from '../agent-env.js';
+import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { readWorkflowMeta } from '../workflow-store.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
 import { findCodegenWorkflow } from './subtask.js';
@@ -124,7 +124,7 @@ export function createCodegenExecutor({
           : [script, `--dir=${workflowsDir}`, '--workflow=300_代码生成工作流', ...untilArgs, ...resumeArgs]);
     const wfFolder = useSubtask ? subtaskDir : (codegenWf ? codegenWf.dir : '');
     const folderAgent = wfFolder ? String(readWorkflowMeta(wfFolder).agent || '').trim().replace(/[【】\s]/g, '') : '';
-    const effectiveAgent = folderAgent || String(c.agent || '').trim();
+    const effectiveAgent = String(c.agent || '').trim() || folderAgent;
     const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent() : null) || null; } catch { return null; } })();
     const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
     const launchAt = now();
@@ -204,6 +204,7 @@ export function createCodegenExecutor({
       // 让 run-workflow-steps 用「已解析的 agent 可执行文件」而不是写死的 opencode，
       // 避免本机默认 agent 为 nga/自定义时 spawn opencode ENOENT。
       env: {
+        ...AGENT_ENV,
         ...(aiBin ? { DEVFLOW_CODEGEN_AGENT: String(aiBin) } : {}),
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),

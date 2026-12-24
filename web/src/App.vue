@@ -54,6 +54,7 @@ interface PendingWorkflowItem { id?: string; name?: string; content?: string; wo
 interface PendingWorkflowNotice { tasks: PendingWorkflowItem[]; total?: number; daily?: boolean }
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
+import { startClientHeartbeat } from './remoteHeartbeat';
 
 const appRef = ref<HTMLDivElement | null>(null);
 const termViewRef = ref<InstanceType<typeof TerminalView> | null>(null);
@@ -176,6 +177,7 @@ async function installSkillsNow() {
 const UPGRADE_POPUP_KEY = 'devflow-upgrade-popup-at';
 const UPGRADE_SKIP_KEY = 'devflow-upgrade-skip';
 let upgradeTimer: ReturnType<typeof setInterval> | null = null;
+let clientHeartbeat: ReturnType<typeof startClientHeartbeat> | null = null;
 function openUpgrade() {
   void refreshUpgrade();                              // 打开时重新拉最新版本
   const u = upgradeOpenTarget(upgradeInfo.value);     // releases 页面，始终最新，不固定版本
@@ -571,7 +573,22 @@ const historySessionExtras = computed(() => filterSessionsByProject(
   liveProjectBySession.value,
   sessionProjectMap.value,
 ));
-async function openHistorySession(sid: string, name?: string, agent?: string): Promise<{ id: string } | null> {
+function setWorkflowUrlParams(workflowPath?: string, sid?: string) {
+  try {
+    const u = new URL(window.location.href);
+    if (workflowPath) {
+      u.searchParams.set('workflowPath', workflowPath);
+      if (sid) u.searchParams.set('workflowSession', sid); else u.searchParams.delete('workflowSession');
+    } else {
+      u.searchParams.delete('workflowPath');
+      u.searchParams.delete('workflowSession');
+    }
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    window.dispatchEvent(new CustomEvent('df-workflow-context'));
+  } catch { /* ignore */ }
+}
+async function openHistorySession(sid: string, name?: string, agent?: string, workflowPath?: string): Promise<{ id: string } | null> {
+  setWorkflowUrlParams(workflowPath, sid);
   // 会话已作为中心页签打开：只选中该页签，不再向服务端 RESTORE（避免重复重建/回放终端）。
   if (center.hasSession(sid)) {
     center.activateSession(sid);
@@ -596,16 +613,17 @@ async function editHistorySession(sid: string) {
 }
 // 定时任务「打开运行会话」：把运行中的 agent 会话作为主区内容打开；
 // 历史会话（如失败作业记录的 agent 会话 id）则按 sessionid 在新页签中恢复。
-function openLiveSession(sid: string, agent?: string) {
+function openLiveSession(sid: string, agent?: string, workflowPath?: string) {
   rail.value = 'explorer';
   const s = terminal.state.sessions.find((x) => x.id === sid);
   if (s) {
+    setWorkflowUrlParams(workflowPath, sid);
     center.ensureSession(s.id, s.name || s.id, s.state || 'running', s.projectId ?? null);
     center.activateSession(sid);
     terminal.switchTo(sid);
     return;
   }
-  void openHistorySession(sid, undefined, agent);
+  void openHistorySession(sid, undefined, agent, workflowPath);
 }
 // 欢迎页「最近会话」点击：运行中直接切过去，已关闭按账本恢复打开。
 function openRecentSession(s: RecentSession) {
@@ -757,7 +775,7 @@ function onOpenSession(e: Event) {
   const sid = String(d.sessionId || '');
   if (!sid) return;
   rail.value = 'explorer';
-  void openHistorySession(sid, d.name ? String(d.name) : undefined, d.agent ? String(d.agent) : undefined);
+  void openHistorySession(sid, d.name ? String(d.name) : undefined, d.agent ? String(d.agent) : undefined, d.workflowPath ? String(d.workflowPath) : undefined);
 }
 async function onOpenFolder(e: Event) {
   const d = (e as CustomEvent).detail || {};
@@ -1365,10 +1383,13 @@ onMounted(async () => {
   setTimeout(() => { void maybeShowWorkflowDailyReminder(); scheduleWorkflowDailyReminder(); }, 3000);
   terminal.connect();
   void processSessionParam();
+  clientHeartbeat = startClientHeartbeat();
+  clientHeartbeat.start();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
 });
 onBeforeUnmount(() => {
   if (upgradeTimer) { clearInterval(upgradeTimer); upgradeTimer = null; }
+  if (clientHeartbeat) { clientHeartbeat.stop(); clientHeartbeat = null; }
   stopOpencodePoll();
   window.removeEventListener('hashchange', applyHash);
   window.removeEventListener('df-open-history', onOpenHistory);

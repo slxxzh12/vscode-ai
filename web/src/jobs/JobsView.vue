@@ -13,9 +13,10 @@ import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
 import JobPromptView from './JobPromptView.vue';
 import { fetchJobPrompt, type JobPromptDetail } from './jobPrompt';
 import { copyText } from '../clipboard';
+import { requestWorkflowRun } from '../uiIntents';
 
 const jobs = useJobs();
-const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string) => void; initialTaskId?: string; initialJobId?: string; selectOnly?: boolean }>();
+const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void; initialTaskId?: string; initialJobId?: string; selectOnly?: boolean }>();
 const resuming = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
 const jobsTableRef = ref<any>(null);
@@ -60,6 +61,7 @@ onMounted(async () => {
   void jobs.loadPeriodStats();
   void loadWorkers();
   void loadConfig();
+  void loadAgentProfiles();
   if (props.initialJobId) {
     if (props.selectOnly) await selectJobById(props.initialJobId);
     else openJobById(props.initialJobId);
@@ -132,6 +134,50 @@ function openDetail(row: Job) {
   priorityInput.value = Number(row.weight) || 0;
   void loadDetailPrompt(row);
 }
+const retryOpen = ref(false);
+const retryTarget = ref<Job | null>(null);
+const retryAgent = ref('');
+const retryBusy = ref(false);
+const retryErr = ref('');
+const agentProfiles = ref<string[]>([]);
+function jobAgentOf(job: Job | null): string {
+  if (!job) return '';
+  const p = paramOf(job);
+  return String(p.task?.ai?.agent || p.task?.codegen?.agent || '').trim();
+}
+const retryAgentOptions = computed(() => {
+  const list = [...agentProfiles.value];
+  const cur = retryAgent.value.trim();
+  if (cur && !list.some((a) => a.toLowerCase() === cur.toLowerCase())) list.push(cur);
+  return list;
+});
+async function loadAgentProfiles() {
+  try {
+    const r = await jobs.listAgents() as { agents?: string[] };
+    agentProfiles.value = Array.isArray(r?.agents) ? r.agents.map(String) : [];
+  } catch { agentProfiles.value = []; }
+}
+function openRetry(row: Job) {
+  retryTarget.value = row;
+  retryAgent.value = jobAgentOf(row);
+  retryErr.value = '';
+  retryBusy.value = false;
+  retryOpen.value = true;
+  void loadAgentProfiles();
+}
+async function confirmRetry() {
+  if (!retryTarget.value || retryBusy.value) return;
+  retryBusy.value = true;
+  retryErr.value = '';
+  try {
+    await jobs.retry(retryTarget.value.jobId, retryAgent.value.trim());
+    retryOpen.value = false;
+    await jobs.refresh();
+    syncDetail();
+  } catch (e: any) {
+    retryErr.value = String(e?.message || e);
+  } finally { retryBusy.value = false; }
+}
 watch(() => {
   const d = detail.value;
   return d ? `${d.jobId}:${d.status}` : '';
@@ -178,9 +224,23 @@ async function saveRetention() {
     alert(msg === 'invalid-days' ? t('jobs.config.retention_invalid') : msg);
   }
 }
+function setUrlWorkflowPath(workflowPath?: string, sessionId?: string) {
+  try {
+    const u = new URL(window.location.href);
+    if (workflowPath) {
+      u.searchParams.set('workflowPath', workflowPath);
+      if (sessionId) u.searchParams.set('workflowSession', sessionId); else u.searchParams.delete('workflowSession');
+    } else {
+      u.searchParams.delete('workflowPath');
+      u.searchParams.delete('workflowSession');
+    }
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+  } catch { /* ignore */ }
+}
 async function openExecution(job: Job) {
+  const workflowPath = jobWorkflowPathOf(job);
   const direct = directSessionInfo(job);
-  if (direct) { openSessionTab(direct.sid, direct.agent); return; }
+  if (direct) { openSessionTab(direct.sid, direct.agent, workflowPath); return; }
   resuming.value = true;
   try {
     const r = await jobs.resume(job.jobId);
@@ -188,14 +248,30 @@ async function openExecution(job: Job) {
       alert(r && r.error === 'no-session' ? t('jobs.session.preparing') : t('jobs.resume.failed'));
       return;
     }
+    const sid = String(r.sessionId);
+    const path = String(r.workflowPath || workflowPath || '').trim();
     try { await props.terminal?.listSessions?.(); } catch { /* ignore */ }
-    openSessionTab(String(r.sessionId), String(r.agent || '') || undefined);
+    openSessionTab(sid, String(r.agent || '') || undefined, path);
+    if (r.created) {
+      requestWorkflowRun({
+        sessionId: sid,
+        workflowId: String(r.workflowId || ''),
+        workflowPath: path,
+      });
+    }
   } catch { alert(t('jobs.resume.failed')); }
   finally { resuming.value = false; }
 }
-function openSessionTab(sid: string, agent?: string) {
-  if (props.onOpenSession) { props.onOpenSession(sid, agent); return; }
-  window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid, agent } }));
+function openSessionTab(sid: string, agent?: string, workflowPath?: string) {
+  setUrlWorkflowPath(workflowPath, sid);
+  if (props.onOpenSession) {
+    if (workflowPath) props.onOpenSession(sid, agent, workflowPath);
+    else props.onOpenSession(sid, agent);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent('df-open-session', {
+    detail: { sessionId: sid, agent, ...(workflowPath ? { workflowPath } : {}) },
+  }));
 }
 
 // 作业记录里的 devflow 会话 id（s_ 开头）；nga 的 ses_ 需要先 resume 才能得到 s_。
@@ -206,9 +282,10 @@ function devflowSessionIdOf(job: Job): string {
   return /^s_/.test(s) ? s : '';
 }
 // 用会话 id（可带 agent 类型）拼可直接恢复会话的深链。
-function sessionDeepLink(sid: string, agent?: string): string {
+function sessionDeepLink(sid: string, agent?: string, workflowPath?: string): string {
   const q = new URLSearchParams({ sessionid: sid });
   if (agent) q.set('agent', agent);
+  if (workflowPath) { q.set('workflowPath', workflowPath); q.set('workflowSession', sid); }
   return `${location.origin}${location.pathname}?${q.toString()}`;
 }
 // 能直接打开页签的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
@@ -224,7 +301,7 @@ function directSessionInfo(job: Job): { sid: string; agent?: string } | null {
 // 能直接拼出深链的情况：devflow 会话 id，或作业结果里已记录 agent + agent 会话 id。
 function directSessionUrl(job: Job): string {
   const info = directSessionInfo(job);
-  return info ? sessionDeepLink(info.sid, info.agent) : '';
+  return info ? sessionDeepLink(info.sid, info.agent, jobWorkflowPathOf(job)) : '';
 }
 function sessionUrlOf(job: Job): string {
   return directSessionUrl(job);
@@ -234,7 +311,16 @@ async function resolveSessionId(job: Job): Promise<string> {
   const direct = devflowSessionIdOf(job);
   if (direct) return direct;
   const r = await jobs.resume(job.jobId);
-  return r && r.ok && r.sessionId ? String(r.sessionId) : '';
+  const sid = r && r.ok && r.sessionId ? String(r.sessionId) : '';
+  if (sid && r && r.workflowPath) {
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('workflowPath', String(r.workflowPath));
+      u.searchParams.set('workflowSession', sid);
+      window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    } catch { /* ignore */ }
+  }
+  return sid;
 }
 // 复制会话链接（有直接可拼的 URL 时不再 resume）。
 async function copySessionLink(job: Job) {
@@ -310,6 +396,21 @@ function reportOf(job: Job): string {
 }
 function paramOf(job: Job): any {
   try { return JSON.parse(job.paramStr || '{}'); } catch { return {}; }
+}
+// 任务对应的工作流目录（工作目录 + 工作流目录；优先任务/结果里的 workflowPath）。
+function jobWorkflowPathOf(job: Job | null): string {
+  if (!job) return '';
+  const p = paramOf(job);
+  const r = resultOf(job);
+  const t = p.task || {};
+  return String(
+    r.workflowPath
+    || t.workflowPath
+    || t.ai?.workflowDir
+    || t.workflowDir
+    || t.codegen?.subtaskDir
+    || '',
+  ).trim();
 }
 function resultOf(job: Job): any {
   try { return JSON.parse(job.result || '{}'); } catch { return {}; }
@@ -468,6 +569,14 @@ onMounted(() => { void loadPipelineAutoDev(); });
     <section v-if="userJobs.length" class="user-jobs">
       <div class="uj-title">{{ $t('jobs.user.title') }}</div>
       <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openRow">
+        <el-table-column :label="$t('jobs.col.actions')" width="118">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
+              <button v-if="row.status === 2" class="detail-btn retry-btn" data-action="job-retry" @click.stop="openRetry(row)">{{ $t('jobs.action.retry') }}</button>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('sched.col.status')" width="96">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
@@ -513,11 +622,6 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.job')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.actions')" width="64">
-          <template #default="{ row }">
-            <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
-          </template>
-        </el-table-column>
       </el-table>
     </section>
     <div class="job-list">
@@ -533,6 +637,14 @@ onMounted(() => { void loadPipelineAutoDev(); });
         :empty-text="$t('sched.jobs.empty')"
         @row-click="openRow"
       >
+        <el-table-column :label="$t('jobs.col.actions')" width="118">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
+              <button v-if="row.status === 2" class="detail-btn retry-btn" data-action="job-retry" @click.stop="openRetry(row)">{{ $t('jobs.action.retry') }}</button>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('sched.col.status')" width="96">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
@@ -587,11 +699,6 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.job')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.actions')" width="64">
-          <template #default="{ row }">
-            <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
-          </template>
-        </el-table-column>
       </el-table>
     </div>
     <Pager
@@ -618,6 +725,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
               </span>
             </div>
             <div v-if="sessionUrlOf(detail)" class="jm-row jm-span"><span class="jm-label">URL</span><span class="jm-value session-url"><a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a></span></div>
+            <div v-if="jobWorkflowPathOf(detail)" class="jm-row jm-span"><span class="jm-label">{{ $t('jobs.prompt.field.workflow') }}</span><span class="jm-value" :title="jobWorkflowPathOf(detail)">{{ jobWorkflowPathOf(detail) }}</span></div>
             <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.ip') }}</span><span class="jm-value">{{ detail.workIP || detail.createIP || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">parentJobId</span><span class="jm-value">{{ detail.parentJobId || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">traceId</span><span class="jm-value">{{ detail.traceId || '—' }}</span></div>
@@ -669,8 +777,32 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <button v-if="detail.status === 4" @click="jobs.approve(detail.jobId)">{{ $t('jobs.action.approve') }}</button>
           <button v-if="detail.status === 4" @click="jobs.reject(detail.jobId)">{{ $t('jobs.action.reject') }}</button>
           <button v-if="detail.status === 0 || detail.status === 3" @click="jobs.cancel(detail.jobId)">{{ $t('jobs.action.cancel') }}</button>
-          <button v-if="detail.status === 2" @click="jobs.retry(detail.jobId)">{{ $t('jobs.action.retry') }}</button>
+          <button v-if="detail.status === 2" @click="openRetry(detail)">{{ $t('jobs.action.retry') }}</button>
           <button class="jm-footer-close" @click="detail = null">{{ $t('common.close') }}</button>
+        </footer>
+      </section>
+    </div>
+    <div v-if="retryOpen" class="job-modal-mask retry-mask" data-section="job-retry-modal" @click.self="retryOpen = false">
+      <section class="job-modal retry-modal" role="dialog" aria-modal="true">
+        <header class="jm-head">
+          <h3>{{ $t('jobs.retry.title') }}</h3>
+          <button class="jm-close" @click="retryOpen = false">×</button>
+        </header>
+        <div class="jm-body">
+          <div class="jm-row"><span class="jm-label">jobId</span><span class="jm-value jid">{{ retryTarget?.jobId }}</span></div>
+          <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.name') }}</span><span class="jm-value">{{ retryTarget ? taskNameOf(retryTarget) : '' }}</span></div>
+          <div class="retry-agent-row">
+            <label class="jm-label">{{ $t('jobs.retry.agent') }}</label>
+            <el-select v-model="retryAgent" size="small" clearable filterable allow-create default-first-option :placeholder="$t('jobs.retry.agent_default')" class="retry-agent-select">
+              <el-option value="" :label="$t('jobs.retry.agent_default')" />
+              <el-option v-for="a in retryAgentOptions" :key="a" :value="a" :label="a" />
+            </el-select>
+          </div>
+          <div v-if="retryErr" class="retry-err">{{ retryErr }}</div>
+        </div>
+        <footer class="acts">
+          <button :disabled="retryBusy" @click="confirmRetry">{{ $t('jobs.retry.confirm') }}</button>
+          <button class="jm-footer-close" @click="retryOpen = false">{{ $t('common.cancel') }}</button>
         </footer>
       </section>
     </div>
@@ -767,6 +899,13 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .jm-report-title { font-size: 12px; font-weight: 700; color: var(--tx2, var(--tx)); margin-top: 2px; }
 .detail-btn { background: var(--bg5, var(--bg4)); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
 .detail-btn:hover { border-color: var(--ac2); color: var(--ac2); }
+.row-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.retry-btn { border-color: var(--ac2); color: var(--ac2); }
+.retry-mask { z-index: 70; }
+.retry-modal { width: min(440px, calc(100vw - 32px)); }
+.retry-agent-row { display: flex; align-items: center; gap: 8px; }
+.retry-agent-select { width: 220px; }
+.retry-err { color: var(--errtx, #f56c6c); font-size: 12px; }
 .usdev { margin: 4px 0 0; padding: 8px 0; border-top: 1px solid var(--bd, var(--border-color, #333)); }
 .usdev h4 { margin: 0 0 8px; font-size: 13px; color: var(--tx1, var(--tx)); }
 .usrow { padding: 6px 0; font-size: 12px; border-bottom: 1px dashed var(--bd, var(--border-color, #333)); color: var(--tx2, var(--tx)); }

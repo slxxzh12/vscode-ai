@@ -19,6 +19,26 @@ test('buildSteps：按 until 截止并注入 context', () => {
   assert.equal(steps[0].stage, 'A');
 });
 
+test('buildSteps：工作流内文件夹的 SKILL.md 也按顺序纳入执行', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-skillfolder-'));
+  const wfDir = path.join(root, '000_常用工作流');
+  const skillDir = path.join(wfDir, 'void_verify_client');
+  fs.mkdirSync(path.join(skillDir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_准备.md'), 'PREP');
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), 'SKILL_BODY');
+  fs.writeFileSync(path.join(skillDir, 'scripts', 'run.mjs'), 'console.log(1)');
+  try {
+    const steps = buildSteps(root, '000_常用工作流');
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].stage, '准备');
+    assert.equal(steps[0].prompt, 'PREP');
+    assert.equal(steps[1].stage, 'SKILL');
+    assert.equal(steps[1].prompt, 'SKILL_BODY');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('extractSessionId：只认 JSON 事件行，忽略正文/测试源码片段', () => {
   assert.equal(extractSessionId('{"type":"text","sessionID":"ses_a"}\n'), 'ses_a');
   assert.equal(extractSessionId('{"sessionId":"ses_b"}'), 'ses_b');
@@ -119,6 +139,77 @@ test('runAgentStep：空闲超时后用 retryArgs 要求 Agent 继续执行', as
     assert.ok(text.includes('要求 Agent 继续执行'));
     assert.ok(text.includes('continued'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('runAgentStep：心跳定时检查输出，未检测到成功结果时要求 Agent 继续执行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-heartbeat-'));
+  const first = path.join(dir, 'first.js');
+  const retry = path.join(dir, 'retry.js');
+  const resultFile = path.join(dir, 'agent-result.json');
+  fs.writeFileSync(first, 'setInterval(() => console.log("still-working"), 80);\n', 'utf8');
+  fs.writeFileSync(retry, `const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ status: "success", summary: "ok" })); console.log("done-after-heartbeat"); process.exit(0);\n`, 'utf8');
+  const chunks = [];
+  const out = { write: (c) => { chunks.push(String(c)); return true; } };
+  const err = { write: () => true };
+  try {
+    const r = await runAgentStep({
+      agent: process.execPath, args: [first], retryArgs: [retry], cwd: dir, label: '第 1 步',
+      idleMs: 0, heartbeatMs: 800, maxRestarts: 2, out, err, resultPath: resultFile,
+    });
+    assert.equal(r.status, 0);
+    assert.equal(r.restarts, 1);
+    const text = chunks.join('');
+    assert.ok(text.includes('心跳检查'));
+    assert.ok(text.includes('要求 Agent 继续执行'));
+    assert.ok(text.includes('done-after-heartbeat'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('run-workflow-steps：结果失败时要求 Agent 继续执行直到成功', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-result-continue-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'STEP_A');
+  const callsFile = path.join(root, 'calls.jsonl');
+  const resultFile = path.join(root, 'agent-result.json');
+  const agentScript = path.join(root, 'fake-agent.cjs');
+  fs.writeFileSync(agentScript, `
+    const fs = require('node:fs');
+    const calls = ${JSON.stringify(callsFile)};
+    const resultPath = process.env.DEVFLOW_AGENT_RESULT_PATH;
+    const prompt = process.argv[process.argv.length - 1];
+    let n = 0; try { n = fs.readFileSync(calls, 'utf8').trim().split(/\\r?\\n/).length; } catch {}
+    fs.appendFileSync(calls, JSON.stringify({ prompt }) + '\\n');
+    if (n === 0) fs.writeFileSync(resultPath, JSON.stringify({ status: 'failed', summary: 'bad', error: 'not yet' }));
+    else fs.writeFileSync(resultPath, JSON.stringify({ status: 'success', summary: 'ok' }));
+    console.log(JSON.stringify({ type: 'text', text: 'done' }));
+  `);
+  const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
+  delete childEnv.DEVFLOW_CODEGEN_HEARTBEAT_MS;
+  const r = spawnSync(process.execPath, [
+    script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...childEnv,
+      DEVFLOW_CODEGEN_AGENT: process.execPath,
+      DEVFLOW_CODEGEN_ARGS: `${agentScript} {prompt}`,
+      DEVFLOW_AGENT_RESULT_PATH: resultFile,
+      DEVFLOW_CODEGEN_IDLE_MS: '60000',
+    },
+  });
+  try {
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const calls = fs.readFileSync(callsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].prompt, /STEP_A/);
+    assert.match(calls[1].prompt, /未成功|continue executing/i);
+    assert.equal(JSON.parse(fs.readFileSync(resultFile, 'utf8')).status, 'success');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('runAgentStep：空闲超时自动重启同一步直到完成', async () => {

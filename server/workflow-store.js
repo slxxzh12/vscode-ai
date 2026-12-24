@@ -230,6 +230,24 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
     for (const groupName of listDirs(wfDir)) {
       if (isLangDirName(groupName)) continue;
       const groupDir = path.join(wfDir, groupName);
+      // 文件夹内直接放 .md（如 skill 文件夹下的 SKILL.md）：按文件名顺序作为步骤展示并执行
+      if (hasDirectMd(groupDir)) {
+        for (const fileName of listMd(groupDir)) {
+          try {
+            const text = fs.readFileSync(path.join(groupDir, fileName), 'utf8').replace(/\s+$/, '');
+            if (!text.trim()) continue;
+            const base = fileName.replace(/\.md$/i, '');
+            stages.push({
+              id: `${groupName}/${fileName}`,
+              label: stripAllPrefixes(base),
+              group: stripPrefix(groupName),
+              prompts: [text],
+            });
+          } catch (e) {
+            logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
+          }
+        }
+      }
       for (const stageName of listDirs(groupDir)) {
         const stageDir = path.join(groupDir, stageName);
         const prompts = [];
@@ -253,6 +271,7 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
       id: wfName,
       label: stripPrefix(wfName),
       priority: -prefixOf(wfName),
+      dir: wfDir,
       ...(configuredLang ? { language: configuredLang } : {}),
       stages,
     };

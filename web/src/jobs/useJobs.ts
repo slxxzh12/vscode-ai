@@ -81,7 +81,9 @@ export function useJobs() {
   const action = (name: string) => (id: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/${name}`);
   return {
     state, refresh, goPage, setPageSize, loadPeriodStats,
-    approve: action('approve'), reject: action('reject'), cancel: action('cancel'), retry: action('retry'),
+    approve: action('approve'), reject: action('reject'), cancel: action('cancel'),
+    retry: (id: string, agent?: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/retry`, agent !== undefined ? { agent } : undefined),
+    listAgents: () => api('GET', '/api/scheduler/agents'),
     reclassify: () => api('POST', '/api/scheduler/jobs/reclassify'),
     cleanup: (opts?: { days?: number; all?: boolean; partitionId?: number }) => api('POST', '/api/scheduler/jobs/cleanup', opts || {}),
     cleanupPreview: (days?: number) => api('GET', `/api/scheduler/jobs/cleanup/preview${typeof days === 'number' ? `?days=${days}` : ''}`),

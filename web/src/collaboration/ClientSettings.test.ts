@@ -97,6 +97,10 @@ describe('ClientSettings', () => {
     await flushPromises();
     expect(calls).toContain('POST /api/collab/join');
     expect(w.text()).toContain(t('collab.join_link.success'));
+    const jwtId = w.find('[data-section="client-jwt-identity"]');
+    expect(jwtId.exists()).toBe(true);
+    expect(jwtId.text()).toContain('E778');
+    expect(jwtId.text()).toContain('jwt-user');
     expect(w.text()).toContain('jwt-user');
     expect(w.text()).toContain('E778');
     expect(w.text()).toContain('研发服务器');

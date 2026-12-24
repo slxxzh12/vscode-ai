@@ -94,7 +94,9 @@ import { createUsageStore, normalizeUsage } from './usage-store.js';
 import { collectMemberOnlineUsers } from './auth/online.js';
 import { createLlmMount } from './llm-mount.js';
 import { createLlmRelayServer, DEFAULT_LLM_RELAY_PORT } from './llm-relay-server.js';
-import { detectEmployeeId, resolveRelayModel } from './llm-config.js';
+import { detectEmployeeId, resolveRelayModel, opencodeConfigDir } from './llm-config.js';
+import { listAgentProfiles, agentProfileDirs } from './agent-profiles.js';
+import { createWorkflowExtraDirs } from './workflow-extra-dirs.js';
 import { portPaths, ensurePortDirs } from './port-paths.js';
 import { restartGuard, spawnRestart } from './port-restart.js';
 import { quitAfterKill, killAllAgents } from './quit.js';
@@ -337,6 +339,15 @@ function remoteLoginPage(showError, next = '/') {
     `<p>${t('remote.login_hint')}</p><form method="POST" action="/__access"><input type="hidden" name="next" value="${escapeAttr(next)}" /><input type="password" name="token" autocomplete="off" placeholder="${t('remote.jwt_token')}" /><button type="submit">${t('remote.login_submit')}</button></form>${note}`);
 }
 
+function readJsonBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; if (raw.length > limit) req.destroy(); });
+    req.on('end', () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); } });
+    req.on('error', () => resolve({}));
+  });
+}
+
 // requireAuth 占位钩子（spec §11）：HTTP 用 requireAuthHttp；WS 走 upgrade 处，远程需登录会话
 const requireAuthWs = (req) => {
   if (isLocalReq(req)) return true;
@@ -379,7 +390,23 @@ function workflowBaseRoots(ws, sessionId, projectId = '') {
   return dirs;
 }
 
-function workflowsForSession(ws, sessionId, logger = console, language = '', projectId = '') {
+// 会话关联的临时工作流根目录（任务队列解压到 <cwd>/temp/<任务目录>，仅随对应 session 展示，不永久显示）
+function sessionWorkflowDirs(ws, sessionId) {
+  if (!sessionId) return [];
+  let dir = '';
+  try { dir = String(ws?.sessionManager?.get?.(sessionId)?.workflowDir || '').trim(); } catch { dir = ''; }
+  if (!dir) {
+    try {
+      const rec = (ws?.sessionLedger?.read?.().sessions || []).find((s) => s && s.id === sessionId);
+      dir = String(rec?.workflowDir || '').trim();
+    } catch { dir = ''; }
+  }
+  if (!dir) return [];
+  try { if (!fs.statSync(dir).isDirectory()) return []; } catch { return []; }
+  return [dir];
+}
+
+function workflowsForSession(ws, sessionId, logger = console, language = '', projectId = '', workflowPath = '') {
   const opts = language ? { language } : {};
   const base = ws?.workflowStore?.readAll(opts) || [];
   const dirs = [];
@@ -390,7 +417,36 @@ function workflowsForSession(ws, sessionId, logger = console, language = '', pro
     const labels = readLocalWorkflows(localDirs, logger, opts).map(workflowLabelKey).filter(Boolean);
     rootEntries.push({ key: root, labels });
   }
+  // 用户手动添加的工作流目录（持久化，对全部会话展示）
+  let extraList = [];
+  try {
+    const extra = ws?.workflowExtraDirs?.list?.() || [];
+    if (Array.isArray(extra) && extra.length) {
+      dirs.push(...extra);
+      extraList = readLocalWorkflows(extra, logger, opts);
+    }
+  } catch { /* ignore */ }
+  // 仅当前会话关联的临时工作流目录（或 URL 传入的 workflowPath 所属临时目录）
+  const rawTemp = sessionWorkflowDirs(ws, sessionId);
+  const wfPathParam = String(workflowPath || '').trim();
+  if (wfPathParam) {
+    try {
+      if (fs.statSync(wfPathParam).isDirectory()) rawTemp.push(path.dirname(wfPathParam));
+    } catch { /* ignore */ }
+  }
+  const tempDirs = [...new Set(rawTemp.filter(Boolean).map((d) => path.resolve(d)))];
+  if (tempDirs.length) dirs.push(...tempDirs);
   const merged = mergeLocalWorkflows(base, dirs, logger, opts);
+  const mark = (list, field) => {
+    if (!Array.isArray(list) || !list.length) return;
+    const ids = new Set(list.map((w) => String(w.id)));
+    const labels = new Set(list.map(workflowLabelKey));
+    for (const w of merged) {
+      if (ids.has(String(w.id)) || labels.has(workflowLabelKey(w))) w[field] = true;
+    }
+  };
+  mark(extraList, 'extra');
+  if (tempDirs.length) mark(readLocalWorkflows(tempDirs, logger, opts), 'temp');
   const stateFile = ws?.paths?.dir ? path.join(ws.paths.dir, 'workflows-local-state.json') : '';
   const deleted = syncLocalWorkflowState({ file: stateFile, roots: rootEntries, logger });
   return merged.filter((w) => (w.stages || []).length > 0 && !deleted.has(workflowLabelKey(w)));
@@ -407,6 +463,8 @@ function localWorkflowRoot(ws, sessionId, projectId = '') {
 }
 
 function workflowDisplayRoot(ws, sessionId, projectId = '') {
+  const temp = sessionWorkflowDirs(ws, sessionId);
+  if (temp.length) return temp[0];
   return localWorkflowRoot(ws, sessionId, projectId) || ws?.workflowStore?.dir || '';
 }
 
@@ -529,6 +587,10 @@ function buildWorkspace({ paths, port }) {
   // 额外的「定时工作流」目录：<数据目录>/workflows_timer，与 workflows 并列、同样 2 级结构；
   // 启动时从包内 .opencode/workflows_timer 补齐（不存在则仅创建空目录，供用户自行放入工作流）。
   const workflowTimerStore = createWorkflowStore({ dir: paths.workflowsTimerDir, seedDir: WORKFLOW_TIMER_SEED_DIR, logger: log });
+  const workflowExtraDirs = createWorkflowExtraDirs({
+    file: paths.workflowExtraDirsFile || path.join(paths.dir, 'workflow-extra-dirs.json'),
+    logger: log,
+  });
   const projectsFile = process.env.DEVFLOW_PROJECTS || paths.projectsFile;
   ensureDefaults(projectsFile);
   const projects = new Projects({ projects: loadProjects(projectsFile), logger: log });
@@ -1122,6 +1184,11 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     verifyChannelToken: (token) => (channels ? channels.verifyToken(token) : null),
     onChannelTaskCreated: (task, origin, opts) => channels?.recordTaskOrigin(task, origin, opts),
+    agentProfiles: () => listAgentProfiles(agentProfileDirs({
+      appDir: APP_DIR,
+      cwd: process.cwd(),
+      configRoot: opencodeConfigDir(),
+    })),
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
     runCodegen,
     runInit,
@@ -1238,6 +1305,18 @@ function buildWorkspace({ paths, port }) {
     if (!job) return { ok: false, error: 'not-found' };
     let snap = {}; try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
     let result = {}; try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
+    let workflowPath = '';
+    let workflowRoot = '';
+    let workflowId = '';
+    try {
+      const task = snap.task || {};
+      const wfRaw = String(result.workflowPath || task.workflowPath || task.ai?.workflowDir || task.workflowDir || task.codegen?.subtaskDir || '').trim();
+      if (wfRaw && fs.existsSync(wfRaw)) {
+        workflowPath = wfRaw;
+        workflowRoot = path.dirname(wfRaw);
+        workflowId = path.basename(wfRaw);
+      }
+    } catch { /* ignore */ }
     const regHit = agentSessionRegistry.findByJob?.(jobId) || null;
     const agentSessionId = String(
       result.sessionId
@@ -1249,22 +1328,31 @@ function buildWorkspace({ paths, port }) {
       || (regHit && regHit.agentSessionId)
       || '',
     );
-    if (!agentSessionId) return { ok: false, error: 'no-session' };
-    const existing = (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId);
+    const hadSession = !!agentSessionId;
+    const existing = hadSession ? (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId) : null;
     if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId) {
       const r = await restoreSessionById(existing.id, { name: existing.name });
-      if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
+      if (r && r.ok) {
+        if (workflowRoot) {
+          try { sessionLedger.upsert({ id: existing.id, workflowDir: workflowRoot, workflowId: workflowId || undefined }); } catch { /* ignore */ }
+          try { if (r.session) { r.session.workflowDir = workflowRoot; r.session.workflowId = workflowId; } } catch { /* ignore */ }
+        }
+        return {
+          ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed, created: false,
+          agent: existing.agentId || undefined, workflowPath: workflowPath || undefined, workflowId: workflowId || undefined,
+        };
+      }
     }
     const projectRoot = snap.task?.projectId ? (projects.listProjects().find((p) => p.id === snap.task.projectId)?.root || '') : '';
     const agents = agentList();
-    const explicitAgentId = String(result.agentId || (regHit && regHit.agentId) || snap.task?.codegen?.agent || '').trim();
+    const explicitAgentId = String(result.agentId || (regHit && regHit.agentId) || (snap.task?.codegen?.agent || '')).trim();
     const agentObj = (explicitAgentId ? agents.find((a) => a.id === explicitAgentId) : null)
       || (regHit && regHit.agentCmd ? agents.find((a) => a.cmd === regHit.agentCmd) : null)
       || defaultAgent();
     const explicitCwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.runCwd || snap.task?.cwd || projectRoot || '').trim();
     let cwd = explicitCwd;
     let info = null;
-    if ((!cwd || !fs.existsSync(cwd) || !agentObj || !agentObj.id) && agentObj) {
+    if (hadSession && (!cwd || !fs.existsSync(cwd) || !agentObj || !agentObj.id) && agentObj) {
       try { info = (await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId })) || null; } catch { info = null; }
       if (info && info.cwd && (!cwd || !fs.existsSync(cwd))) cwd = String(info.cwd);
     }
@@ -1274,7 +1362,7 @@ function buildWorkspace({ paths, port }) {
       if (!fs.existsSync(cwd)) return { ok: false, error: 'cwd-missing' };
     }
     let sessionEnv = (regHit && regHit.env) || (info && info.env) || null;
-    if (!sessionEnv && agentObj) {
+    if (hadSession && !sessionEnv && agentObj) {
       if (!info) {
         try { info = (await resolveAgentSessionInfoForUrl({ agent: agentObj, agentSessionId })) || null; } catch { info = null; }
       }
@@ -1296,10 +1384,19 @@ function buildWorkspace({ paths, port }) {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       state: 'running',
-      agentSessionId,
+      ...(hadSession ? { agentSessionId } : {}),
+      ...(workflowRoot ? { workflowDir: workflowRoot, workflowId } : {}),
     };
     const r = await restoreSessionById(id, { draft });
-    if (r && r.ok) return { ok: true, sessionId: r.session.id, agentSessionId, resumed: !!r.resumed };
+    if (r && r.ok) {
+      if (workflowRoot) {
+        try { if (r.session) { r.session.workflowDir = workflowRoot; r.session.workflowId = workflowId; } } catch { /* ignore */ }
+      }
+      return {
+        ok: true, sessionId: r.session.id, agentSessionId: agentSessionId || undefined, resumed: !!r.resumed, created: !hadSession,
+        agent: agentObj?.id || undefined, workflowPath: workflowPath || undefined, workflowId: workflowId || undefined,
+      };
+    }
     // 恢复失败不要把 draft 留在「running」，否则下次启动又会尝试拉起。
     sessionLedger.upsert({ id, state: 'exited', updatedAt: Date.now() });
     return { ok: false, error: r?.reason || 'restore-failed' };
@@ -1503,7 +1600,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1670,16 +1767,40 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // 客户端心跳：远程请求已在上面门禁里刷新 remoteSessions.lastSeen；本地请求直接返回 ok。
+  if (url.pathname === '/api/remote/heartbeat' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, ts: Date.now() }));
+    return;
+  }
+  if (url.pathname === '/api/workflows-extra-dirs' && req.method === 'GET') {
+    let dirs = [];
+    try { dirs = ws?.workflowExtraDirs?.list?.() || []; } catch { dirs = []; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ dirs }));
+    return;
+  }
+  if (url.pathname === '/api/workflows-extra-dirs' && (req.method === 'POST' || req.method === 'DELETE')) {
+    if (!ws) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
+    const body = await readJsonBody(req);
+    const dir = typeof body?.dir === 'string' ? body.dir : '';
+    const r = req.method === 'POST' ? ws.workflowExtraDirs.add(dir) : ws.workflowExtraDirs.remove(dir);
+    const status = r?.error ? (r.error === 'not-found' ? 404 : 400) : 200;
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(r?.error ? { error: r.error } : { ok: true, dirs: r?.dirs || [] }));
+    return;
+  }
   // 配置类接口永远可用（不依赖档案）
   if (url.pathname === '/api/workflows-xml' && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId') || '';
     const projectId = url.searchParams.get('projectId') || '';
     const local = url.searchParams.get('local') === '1';
     const language = url.searchParams.get('lang') || '';
+    const workflowPath = url.searchParams.get('workflowPath') || '';
     const localDir = local ? localWorkflowRoot(ws, sessionId, projectId) : '';
     const workflows = local
       ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}).filter((w) => (w.stages || []).length > 0) : [])
-      : (ws ? workflowsForSession(ws, sessionId, log, language, projectId) : []);
+      : (ws ? workflowsForSession(ws, sessionId, log, language, projectId, workflowPath) : []);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ workflows }));
     return;
@@ -1728,7 +1849,11 @@ const server = http.createServer(async (req, res) => {
     const local = url.searchParams.get('local') === '1';
     const store = editorWorkflowStore(ws, sessionId, local, projectId);
     const tree = store?.tree(url.searchParams.get('workflowId') || '') || [];
-    const root = local ? (store?.dir || '') : workflowDisplayRoot(ws, sessionId, projectId);
+    let root = local ? (store?.dir || '') : workflowDisplayRoot(ws, sessionId, projectId);
+    const wfPathParam = String(url.searchParams.get('workflowPath') || '').trim();
+    if (wfPathParam) {
+      try { if (fs.statSync(wfPathParam).isDirectory()) root = path.dirname(wfPathParam); } catch { /* ignore */ }
+    }
     let seedDir = '';
     try { if (fs.statSync(WORKFLOW_SEED_DIR).isDirectory()) seedDir = WORKFLOW_SEED_DIR; } catch { seedDir = ''; }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1828,6 +1953,22 @@ const server = http.createServer(async (req, res) => {
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
       const projectId = typeof body.projectId === 'string' ? body.projectId : '';
       const local = body.local === true;
+      const wfId = typeof body.workflowId === 'string' ? body.workflowId.trim() : '';
+      const wfLabel = typeof body.workflowLabel === 'string' ? body.workflowLabel.trim() : '';
+      if (wfId || wfLabel) {
+        // 打开指定工作流所在目录：目录由服务端按当前会话/项目的工作流来源解析，不接受前端传入绝对路径
+        const list = ws ? workflowsForSession(ws, sessionId, log, '', projectId) : [];
+        const wf = (wfId ? list.find((w) => String(w.id) === wfId) : null)
+          || (wfLabel ? list.find((w) => String(w.label || '').trim() === wfLabel) : null);
+        const abs = String(wf?.dir || '').trim();
+        if (!abs) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-found' })); return; }
+        let st = null;
+        try { st = fs.statSync(abs); } catch { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-found' })); return; }
+        if (!revealInOs(abs, st.isDirectory())) { res.writeHead(501, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'unsupported' })); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, abs }));
+        return;
+      }
       const store = editorWorkflowStore(ws, sessionId, local, projectId);
       if (!store) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
       let abs = '';

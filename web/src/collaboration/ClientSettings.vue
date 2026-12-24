@@ -33,6 +33,22 @@ const joinedServerName = computed(() => {
   const hub = (g.members || []).find((m) => m.machineId === g.hubId);
   return String(g.serverName || hub?.username || hub?.employeeId || g.name || '').trim();
 });
+const myJoinedMember = computed(() => {
+  const g = joinedGroup.value;
+  if (!g) return null;
+  const me = collab.state.value?.identity?.machineId || '';
+  return (g.members || []).find((m) => m && m.machineId === me) || null;
+});
+const myJwtEmployeeId = computed(() => {
+  const m = myJoinedMember.value;
+  const id = collab.state.value?.identity;
+  return String(m?.authEmployeeId || m?.employeeId || id?.employeeId || '').trim();
+});
+const myJwtName = computed(() => {
+  const m = myJoinedMember.value;
+  const id = collab.state.value?.identity;
+  return String(m?.authName || m?.name || m?.authUsername || m?.username || id?.name || id?.username || '').trim();
+});
 const hubHostInput = ref('');
 const hubPortInput = ref('');
 const hubAddrSaving = ref(false);
@@ -226,6 +242,12 @@ defineExpose({ openAddClient });
 
 <template>
   <section class="cs">
+    <div v-if="joinedGroup" class="cs-jwt-id" data-section="client-jwt-identity">
+      <span class="cs-jwt-label">{{ $t('auth.col.employee_id') }}</span>
+      <span class="cs-jwt-val">{{ myJwtEmployeeId || '-' }}</span>
+      <span class="cs-jwt-label">{{ $t('auth.col.user') }}</span>
+      <span class="cs-jwt-val">{{ myJwtName || '-' }}</span>
+    </div>
     <div class="cs-head">
       <div class="cs-title">
         <h4>{{ $t('master_mode.client_settings_title') }}</h4>
@@ -390,6 +412,9 @@ defineExpose({ openAddClient });
 
 <style scoped>
 .cs { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 10px; }
+.cs-jwt-id { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--ac2) 45%, var(--bd)); border-radius: 6px; background: color-mix(in srgb, var(--ac2) 8%, transparent); }
+.cs-jwt-label { font-size: 13px; color: var(--tx4); }
+.cs-jwt-val { font-size: 16px; font-weight: 700; color: var(--tx1); }
 .cs-head { display: flex; align-items: center; gap: 8px; }
 .cs-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .cs-title h4 { margin: 0; font-size: 13px; color: var(--tx1); }

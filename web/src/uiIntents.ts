@@ -51,3 +51,10 @@ export function clearPendingAgentRun() { pendingAgentRun.value = null; }
 export const pendingAgentPrompt = ref('');
 export function requestAgentPrompt(text: string) { pendingAgentPrompt.value = text; }
 export function clearPendingAgentPrompt() { pendingAgentPrompt.value = ''; }
+
+// 从任务队列点击会话：工作流加载好后自动开始跑（按 session 绑定）
+export const pendingWorkflowRun = ref<{ sessionId: string; workflowId: string; workflowPath: string } | null>(null);
+export function requestWorkflowRun(v: { sessionId: string; workflowId?: string; workflowPath?: string }) {
+  pendingWorkflowRun.value = { sessionId: String(v.sessionId || ''), workflowId: String(v.workflowId || ''), workflowPath: String(v.workflowPath || '') };
+}
+export function clearPendingWorkflowRun() { pendingWorkflowRun.value = null; }

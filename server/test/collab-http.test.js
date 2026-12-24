@@ -235,7 +235,7 @@ test('update 端点：publish → check → remote → pull → apply', async ()
   } finally { A.server.close(); B.server.close(); }
 });
 
-test('HTTP 工作流发布：multipart 提交内容与 zip，落盘端口数据目录；非 zip 拒绝', async () => {
+test('HTTP 工作流发布：multipart 提交内容与 zip，解压到端口数据目录临时工作流目录；非 zip 拒绝', async () => {
   const dir = tmp();
   const workflowsTimerDir = path.join(dir, 'workflows_timer');
   const shareWorkflowDir = path.join(dir, 'share_workflow');
@@ -264,10 +264,12 @@ test('HTTP 工作流发布：multipart 提交内容与 zip，落盘端口数据�
     const shareDir = path.join(shareWorkflowDir, body.task.id);
     assert.ok(fs.existsSync(path.join(shareDir, 'flow.zip')));
     assert.equal(fs.readFileSync(path.join(shareDir, 'workflow-content.md'), 'utf8'), '工作流内容文本');
-    assert.ok(fs.existsSync(path.join(workflowsTimerDir, '100_发布', '100_步骤.md')));
+    const tempDir = path.join(dir, 'temp', body.task.id);
+    assert.ok(fs.existsSync(path.join(tempDir, '100_发布', '100_步骤.md')));
 
     const delRes = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks/${encodeURIComponent(body.task.id)}`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
+    assert.equal(fs.existsSync(tempDir), false);
     const after = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks`).then((r) => r.json());
     assert.equal(after.tasks.some((t) => t.id === body.task.id), false);
     const missRes = await fetch(`http://127.0.0.1:${port}/api/collab/workflows/tasks/missing`, { method: 'DELETE' });

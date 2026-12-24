@@ -27,7 +27,7 @@ const props = defineProps<{
   tab?: StatTab;
   terminal?: ReturnType<typeof useTerminal>;
   projectId?: string | null;
-  onOpenSession?: (sessionId: string, agent?: string) => void;
+  onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void;
 }>();
 const emit = defineEmits<{ (e: 'update:tab', v: StatTab): void }>();
 const projectsApi = useProjects();

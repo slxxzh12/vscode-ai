@@ -27,6 +27,7 @@ import { createSyncStore } from '../sync-store.js';
 import { t } from '../i18n.js';
 import { agentSkillsDir, listAgentOptions, resolveSkillRoot } from './agent-skills.js';
 import { extractWorkflowZip } from './workflow-zip.js';
+import { removeTaskTempInRoot, safeTaskFolder, tempRootForWorkflowsTimerDir } from '../scheduler/temp-dir.js';
 
 const WORKFLOW_ONLINE_WINDOW_MS = 3 * 60 * 60 * 1000;
 // 发布任务保留期：超过 180 天的发布任务自动清理
@@ -100,6 +101,7 @@ export class CollabEngine {
     this.mergeWorkflows = typeof mergeWorkflows === 'function' ? mergeWorkflows : null;
     this.getAgents = typeof getAgents === 'function' ? getAgents : null;   // 返回 { default, list }
     this.workflowsTimerDir = workflowsTimerDir || null;
+    this.tempRoot = tempRootForWorkflowsTimerDir(this.workflowsTimerDir) || path.join(os.tmpdir(), 'devflow-temp');
     this.shareWorkflowDir = shareWorkflowDir || (workflowsTimerDir ? path.join(path.dirname(workflowsTimerDir), 'share_workflow') : null);
     this.executeWorkflowJobs = typeof executeWorkflowJobs === 'function' ? executeWorkflowJobs : null;
     this.resolveWorkflowCwd = typeof resolveWorkflowCwd === 'function' ? resolveWorkflowCwd : null;
@@ -547,9 +549,11 @@ export class CollabEngine {
         if (hub) { hub.host = host; hub.port = reachablePort; }
       }
       const joinedUser = (res.data && res.data.user && typeof res.data.user === 'object') ? res.data.user : {};
+      const joinedName = String(joinedUser.name || '').trim();
       const user = {
         username: String(joinedUser.username || '').trim(),
         employeeId: String(joinedUser.employeeId || '').trim(),
+        ...(joinedName ? { name: joinedName } : {}),
       };
       const serverName = String((res.data && res.data.serverName) || group.serverName || '').trim();
       this.store.upsertGroup(group);
@@ -591,9 +595,11 @@ export class CollabEngine {
     // 统一授权 JWT 的 sub 即工号 employeeId、userView.username 即用户名：入群时写进成员资料，供 Server 端展示
     const authEmployeeId = (verified && typeof verified === 'object' && verified.employeeId) ? String(verified.employeeId).trim() : '';
     const authUsername = (verified && typeof verified === 'object' && verified.username) ? String(verified.username).trim() : '';
+    const authName = (verified && typeof verified === 'object' && verified.name) ? String(verified.name).trim() : '';
     const member = { ...(env.from || {}) };
     if (authEmployeeId) { member.employeeId = authEmployeeId; member.authEmployeeId = authEmployeeId; }
     if (authUsername) { member.username = authUsername; member.authUsername = authUsername; }
+    if (authName) { member.name = authName; member.authName = authName; }
     const g = this.ensureGroup();
     g.hubId = this.pub.machineId;
     const isSelf = member.machineId === this.pub.machineId;
@@ -623,6 +629,7 @@ export class CollabEngine {
           employeeId: authEmployeeId || existing.employeeId || '',
           ...(authEmployeeId || member.authEmployeeId ? { authEmployeeId: authEmployeeId || member.authEmployeeId } : {}),
           ...(authUsername || member.authUsername ? { authUsername: authUsername || member.authUsername } : {}),
+          ...(authName || member.authName ? { name: authName || member.authName, authName: authName || member.authName } : {}),
         });
       }
       this.store.upsertGroup(g);
@@ -635,9 +642,11 @@ export class CollabEngine {
     this._emit('synced', {});
     const joinedMember = (g.members || []).find((m) => m.machineId === member.machineId) || member;
     this._ensureWorkflowTargetsForMember(g, joinedMember);
+    const resolvedName = String(authName || joinedMember.name || joinedMember.authName || '').trim();
     const user = {
       username: String(authUsername || joinedMember.username || '').trim(),
       employeeId: String(authEmployeeId || joinedMember.employeeId || '').trim(),
+      ...(resolvedName ? { name: resolvedName } : {}),
     };
     return { ok: true, data: { group: g, user, serverName: String(g.serverName || this.serverName || '').trim() } };
   }
@@ -1628,6 +1637,7 @@ export class CollabEngine {
     this.store.deleteWorkflowTask(id);
     this.store.deleteWorkflowRun(id);
     try { this.deleteWorkflowJobs?.(id); } catch (e) { this.log?.warn?.('delete workflow jobs failed', (e && e.message) || e); }
+    try { removeTaskTempInRoot({ tempRoot: this._tempRoot(), taskId: id }); } catch { /* ignore */ }
     this._emit('synced', {});
     return { code: 'ok', id };
   }
@@ -1756,6 +1766,16 @@ export class CollabEngine {
     if (schedulerJobs.length) out.schedulerJobs = schedulerJobs;
     return out;
   }
+  _workflowCwd() {
+    try { const r = this.resolveWorkflowCwd ? this.resolveWorkflowCwd() : ''; if (r) return String(r); } catch { /* fallback */ }
+    return process.cwd();
+  }
+  _tempRoot() {
+    return tempRootForWorkflowsTimerDir(this.workflowsTimerDir) || this.tempRoot;
+  }
+  _workflowTempDir(cwd, taskId, name) {
+    return path.join(this._tempRoot(), safeTaskFolder(taskId || name, 'workflow'));
+  }
   _saveShareWorkflow(taskId, fileName, zip, content = '') {
     const shareRoot = this.shareWorkflowDir || (this.workflowsTimerDir ? path.join(path.dirname(this.workflowsTimerDir), 'share_workflow') : '');
     if (!shareRoot || !Buffer.isBuffer(zip) || !zip.length) return '';
@@ -1782,13 +1802,15 @@ export class CollabEngine {
     const text = String(content ?? '').trim();
     if (!text) return { code: 'empty-content' };
     if (!Buffer.isBuffer(zip) || !zip.length) return { code: 'empty-zip' };
-    if (!this.workflowsTimerDir) return { code: 'no-workflow-dir' };
+    const taskId = crypto.randomUUID();
+    const tempDir = this._workflowTempDir(this._workflowCwd(), taskId, rawName);
     let inst;
-    try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log, workflowName: rawName }); }
-    catch (e) { return { code: (e && e.code) || 'invalid-zip', message: String((e && e.message) || e) }; }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: rawName });
+    } catch (e) { return { code: (e && e.code) || 'invalid-zip', message: String((e && e.message) || e) }; }
     const hash = crypto.createHash('sha256').update(zip).digest('hex');
     const safeBase = path.basename(rawName).replace(/[^\w.\-]+/g, '_') || 'workflow.zip';
-    const taskId = crypto.randomUUID();
     const zipName = `workflows/${taskId}-${safeBase}`;
     try { this.writeDownload(zipName, zip, 'workflow'); }
     catch (e) { return { code: 'download-write-failed', message: String((e && e.message) || e) }; }
@@ -1837,7 +1859,7 @@ export class CollabEngine {
     };
     this.store.addWorkflowTask(task);
     const selfTarget = task.targets.find((t) => t.machineId === this.pub.machineId);
-    if (selfTarget) await this._runWorkflowTaskLocally(task, { groupId: g.id, hubId: g.hubId, target: selfTarget });
+    if (selfTarget) await this._runWorkflowTaskLocally(task, { groupId: g.id, hubId: g.hubId, target: selfTarget, workflowDir: tempDir });
     this._emit('synced', {});
     return { code: 'ok', task: this._publicWorkflowTask(this.store.findWorkflowTask(task.id) || task) };
   }
@@ -1899,11 +1921,10 @@ export class CollabEngine {
     }
     return run;
   }
-  async _runWorkflowTaskLocally(task, { groupId, hubId, target = null } = {}) {
+  async _runWorkflowTaskLocally(task, { groupId, hubId, target = null, workflowDir = '' } = {}) {
     const startedAt = Date.now();
     const workflowIds = Array.isArray(task && task.workflowIds) ? task.workflowIds : [];
-    let cwd = process.cwd();
-    try { const r = this.resolveWorkflowCwd ? this.resolveWorkflowCwd() : ''; if (r) cwd = String(r); } catch { /* fallback */ }
+    const cwd = this._workflowCwd();
     const base = { taskId: task.id, groupId: groupId || task.groupId || '', hubId: hubId || this.pub.machineId, startedAt };
     if (!workflowIds.length) {
       await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'no-workflow', finishedAt: Date.now() });
@@ -1916,7 +1937,7 @@ export class CollabEngine {
     let res;
     try {
       res = await this.executeWorkflowJobs({
-        taskId: task.id, workflowIds, workflowDir: this.workflowsTimerDir,
+        taskId: task.id, workflowIds, workflowDir: workflowDir || this.workflowsTimerDir,
         cwd, taskName: task.name || '',
       });
     } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
@@ -2176,21 +2197,20 @@ export class CollabEngine {
         await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'hash-mismatch', finishedAt: Date.now() });
         return { code: 'hash-mismatch' };
       }
-      if (!this.workflowsTimerDir) {
-        await this._reportWorkflowStatus({ ...base, status: 'failed', error: 'no-workflow-dir', finishedAt: Date.now() });
-        return { code: 'no-workflow-dir' };
-      }
+      const tempDir = this._workflowTempDir(this._workflowCwd(), task.id, task.name || path.basename(String(task.zipName || 'workflow.zip')));
       this._saveShareWorkflow(task.id, task.name || path.basename(String(task.zipName || 'workflow.zip')), zip, task.content || '');
       let inst;
-      try { inst = extractWorkflowZip(zip, { destDir: this.workflowsTimerDir, logger: this.log, workflowName: task.name || path.basename(String(task.zipName || 'workflow.zip')) }); }
-      catch (e) {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: task.name || path.basename(String(task.zipName || 'workflow.zip')) });
+      } catch (e) {
         const code = (e && e.code) || 'invalid-zip';
         await this._reportWorkflowStatus({ ...base, status: 'failed', error: code, finishedAt: Date.now() });
         return { code };
       }
       const workflowIds = inst.workflows.map((w) => w.id);
       const runTask = { ...task, workflowIds: workflowIds.length ? workflowIds : (task.workflowIds || []) };
-      const r = await this._runWorkflowTaskLocally(runTask, { groupId: g.id, hubId: g.hubId });
+      const r = await this._runWorkflowTaskLocally(runTask, { groupId: g.id, hubId: g.hubId, workflowDir: tempDir });
       if (r && r.code === 'ok') {
         this._emit('workflow-autorun', {
           taskId: task.id, groupId: g.id, name: task.name || '',

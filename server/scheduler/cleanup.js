@@ -1,5 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { removeTaskTempInRoot, tempRootForSchedulerDir } from './temp-dir.js';
 
 const BATCH = 50;
 
@@ -56,6 +57,7 @@ export async function cleanupRecords({ dir, before } = {}) {
   for (const taskEnt of await readdirSafe(tasksRoot)) {
     if (!taskEnt.isDirectory() || taskEnt.isSymbolicLink()) continue;
     const taskDir = path.join(tasksRoot, taskEnt.name);
+    let removedRuns = 0;
     for (const runEnt of await readdirSafe(taskDir)) {
       if (!runEnt.isDirectory() || runEnt.isSymbolicLink()) continue;
       const runDir = path.join(taskDir, runEnt.name);
@@ -68,6 +70,7 @@ export async function cleanupRecords({ dir, before } = {}) {
         try {
           await fsp.rm(runDir, { recursive: true, force: true });
           out.tasks += 1;
+          removedRuns += 1;
         } catch {
           out.failed += 1;
         }
@@ -75,6 +78,9 @@ export async function cleanupRecords({ dir, before } = {}) {
       await tick();
     }
     await removeEmptyDir(taskDir);
+    if (removedRuns > 0) {
+      try { removeTaskTempInRoot({ tempRoot: tempRootForSchedulerDir(base), taskId: taskEnt.name }); } catch { /* ignore */ }
+    }
   }
 
   // logs/<taskId>/<runId>.log

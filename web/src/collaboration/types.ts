@@ -1,4 +1,4 @@
-export interface CollabProfile { machineId: string; username: string; employeeId?: string; host: string; port: number; publicKey: string; }
+export interface CollabProfile { machineId: string; username: string; employeeId?: string; name?: string; authUsername?: string; authEmployeeId?: string; authName?: string; host: string; port: number; publicKey: string; }
 export interface CollabMember extends CollabProfile {}
 export interface CollabGroup { id: string; name: string; serverName?: string; hubId: string; createdAt: number; members: CollabMember[]; announcement?: string; }
 export interface CollabInboxItem { id: string; fromId: string; groupId: string | null; kind?: 'skill' | 'file'; skillName: string | null; fileName?: string | null; hash: string; size: number; status: 'received' | 'installed' | 'ignored' | 'invalid'; receivedAt: number; }

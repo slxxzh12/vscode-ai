@@ -5,6 +5,7 @@ import { createSqliteDriver } from './driver-sqlite.js';
 import { createMysqlDriver } from './driver-mysql.js';
 import { createRepository } from './repository.js';
 import { createQueueService } from './service.js';
+import { tempRootForSchedulerDir } from '../temp-dir.js';
 
 export function createQueue({ dir, dbFile = null, logger = console, now = () => Date.now(), classify = (ts) => classifyPeriod(ts) }) {
   const config = createQueueConfig({ dir, logger });
@@ -23,7 +24,7 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
       driver = await createSqliteDriver({ file: dbFile || path.join(dir, '..', 'void.db') });
     }
     const repo = createRepository(driver, { classify });
-    service = createQueueService({ repo, now, logger, classify });
+    service = createQueueService({ repo, now, logger, classify, tempRoot: tempRootForSchedulerDir(dir) });
     return service;
   }
 

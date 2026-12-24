@@ -58,7 +58,7 @@ import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
-import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt } from '../uiIntents';
+import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
 const props = defineProps<{
@@ -996,7 +996,7 @@ function sendAgentText(text: string) {
 }
 // 工作流定义来自 config/workflow.xml（GET /api/workflows-xml）；下面为兜底
 interface StageDef { id: string; label: string; prompts: string[]; group?: string; }
-interface WfDef { id: string; label: string; stages: StageDef[]; }
+interface WfDef { id: string; label: string; stages: StageDef[]; temp?: boolean; extra?: boolean; dir?: string; }
 function buildFallbackWf(): WfDef[] {
   return [
     {
@@ -1266,6 +1266,67 @@ function stopWorkflowRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
   wfClearSession(props.terminal.state.activeSessionId);
 }
+// 从任务队列点击会话（新建 agent 或无会话）后：等工作流目录加载好与 agent 启动完成，再自动开始跑工作流。
+let pendingWfRunTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingWfRunKey = '';
+function pendingWorkflowTarget(req: { sessionId: string; workflowId: string; workflowPath: string } | null): WfDef | null {
+  if (!req) return null;
+  const wantId = String(req.workflowId || '').trim();
+  const pathBase = workflowBaseName(req.workflowPath || '');
+  if (wantId) {
+    const hit = wfDefs.value.find((w) => w.id === wantId);
+    if (hit) return hit;
+  }
+  if (pathBase) {
+    const hit = wfDefs.value.find((w) => w.id === pathBase || w.label === pathBase.replace(/^\d+_/, ''));
+    if (hit) return hit;
+  }
+  return wfDefs.value.find((w) => w.temp) || null;
+}
+function maybeStartPendingWorkflowRun() {
+  const req = pendingWorkflowRun.value;
+  if (!req) return;
+  const activeSid = props.terminal.state.activeSessionId || '';
+  if (!activeSid || !activeIsAgent.value) return;
+  if (req.sessionId && activeSid !== req.sessionId) return;
+  const sess = props.terminal.state.sessions.find((s) => s.id === activeSid);
+  if (!sess || sess.state !== 'running') return;
+  const target = pendingWorkflowTarget(req);
+  if (!target) return;   // 等工作流定义加载
+  if (wfKind.value !== target.id) wfKind.value = target.id;
+  if (wfRun.value && wfRun.value.status === 'running') return;
+  if (agentSid.value === activeSid && agentCliReady.value) {
+    clearPendingWorkflowRun();
+    startWorkflowRun();
+    return;
+  }
+  // 服务端恢复/新建的会话会在约 1.5s 后注入 agent 启动命令：等一会再发送工作流首个提示词
+  const key = `${activeSid}|${target.id}`;
+  if (pendingWfRunKey === key) return;
+  pendingWfRunKey = key;
+  if (pendingWfRunTimer) clearTimeout(pendingWfRunTimer);
+  pendingWfRunTimer = setTimeout(() => {
+    pendingWfRunTimer = null;
+    pendingWfRunKey = '';
+    const cur = pendingWorkflowRun.value;
+    if (!cur) return;
+    const sid = props.terminal.state.activeSessionId || '';
+    if (!sid || !activeIsAgent.value) return;
+    if (cur.sessionId && sid !== cur.sessionId) return;
+    const tgt = pendingWorkflowTarget(cur);
+    if (!tgt) return;
+    if (wfKind.value !== tgt.id) wfKind.value = tgt.id;
+    const next = props.terminal.state.sessions.find((s) => s.id === sid);
+    if (!next || next.state !== 'running') return;
+    clearPendingWorkflowRun();
+    startWorkflowRun();
+  }, 2800);
+}
+watch(
+  [pendingWorkflowRun, () => props.terminal.state.activeSessionId, agentCliReady, () => wfDefs.value.length, () => wfRun.value?.status || ''],
+  () => { void nextTick(maybeStartPendingWorkflowRun); },
+  { immediate: true },
+);
 // 清理状态：清空当前会话的工作流执行进度并恢复到原始状态（若仍在运行，先中止）
 function clearWorkflowRun() {
   const sid = props.terminal.state.activeSessionId;
@@ -1324,7 +1385,7 @@ function stageStatus(s: StageDef): string {
 }
 function stageIcon(st: string): string { return st === 'running' ? '▶' : st === 'done' ? '✓' : st === 'error' ? '✕' : ''; }
 watch(() => props.terminal.state.activeSessionId, () => {
-  void loadWorkflows();   // 切会话后按新会话 cwd 重新加载（含 .opencode/workflows）
+  void loadWorkflows();   // 切会话后按新会话 cwd 重新加载（含 .opencode/workflows 与当前会话临时工作流）
 });
 
 // 替换型 chip 整段填入输入框；追加型 chip（编号）点击即直接发送
@@ -1350,23 +1411,19 @@ function clearPrompt() {
   clear();
   activeStage.value = '';
 }
-const promptsRoot = ref('');
-async function loadPromptsRoot() {
-  try {
-    const sid = props.terminal.state.activeSessionId || '';
-    const pid = props.projectId || '';
-    const q = [`workflowId=`, `sessionId=${encodeURIComponent(sid)}`];
-    if (pid) q.push(`projectId=${encodeURIComponent(pid)}`);
-    const r = await fetch(`/api/workflows-tree?${q.join('&')}`).then((x) => x.json());
-    if (typeof r?.root === 'string') promptsRoot.value = r.root;
-  } catch { /* ignore */ }
-}
+const promptsRoot = computed(() => String(curWf.value.dir || '').trim());
 async function openPromptsRoot() {
+  if (!curWf.value.id) return;
   try {
     await fetch('/api/workflows-reveal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '', sessionId: props.terminal.state.activeSessionId || '', ...(props.projectId ? { projectId: props.projectId } : {}) }),
+      body: JSON.stringify({
+        workflowId: curWf.value.id,
+        workflowLabel: curWf.value.label,
+        sessionId: props.terminal.state.activeSessionId || '',
+        ...(props.projectId ? { projectId: props.projectId } : {}),
+      }),
     });
   } catch { /* ignore */ }
 }
@@ -1376,17 +1433,41 @@ async function reloadWorkflowsFromFiles() {
   wfRefreshing.value = true;
   try { await loadWorkflows(); } finally { wfRefreshing.value = false; }
 }
+function workflowPathFromUrl(): string {
+  try {
+    const u = new URL(window.location.href);
+    const p = String(u.searchParams.get('workflowPath') || '').trim();
+    if (!p) return '';
+    const ws = String(u.searchParams.get('workflowSession') || '').trim();
+    const active = props.terminal.state.activeSessionId || '';
+    if (ws && active && ws !== active && agentSid.value !== ws) return '';
+    return p;
+  } catch { return ''; }
+}
+function workflowBaseName(p: string): string {
+  return String(p || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+}
 async function loadWorkflows() {
   try {
     const sid = props.terminal.state.activeSessionId;
     const q = [`lang=${encodeURIComponent(locale.value)}`];
     if (sid) q.unshift(`sessionId=${encodeURIComponent(sid)}`);
     if (props.projectId) q.push(`projectId=${encodeURIComponent(props.projectId)}`);
+    const wfPath = workflowPathFromUrl();
+    if (wfPath) q.push(`workflowPath=${encodeURIComponent(wfPath)}`);
     const url = `/api/workflows-xml?${q.join('&')}`;
     const r = await fetch(url).then((x) => x.json());
     if (Array.isArray(r?.workflows)) {
       wfDefs.value = r.workflows;
-      if (r.workflows.length && !r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
+      const pathBase = workflowBaseName(wfPath);
+      const byPath = pathBase
+        ? r.workflows.find((w: WfDef) => w.id === pathBase || w.label === pathBase.replace(/^\d+_/, ''))
+        : null;
+      const temps = r.workflows.filter((w: WfDef) => w.temp);
+      const curIsTemp = temps.some((w: WfDef) => w.id === wfKind.value);
+      if (byPath) wfKind.value = byPath.id;
+      else if (temps.length && !curIsTemp) wfKind.value = temps[0].id;
+      else if (r.workflows.length && !r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
     } else {
       wfDefs.value = buildFallbackWf();
     }
@@ -1394,9 +1475,30 @@ async function loadWorkflows() {
   // 默认选中当前工作流首阶段，展示其常用语
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
+  void nextTick(maybeStartPendingWorkflowRun);
 }
 watch(locale, () => { void loadWorkflows(); });
 watch(() => props.projectId, () => { void loadWorkflows(); });
+function onWorkflowContext() { void loadWorkflows(); }
+const wfAdding = ref(false);
+async function addWorkflowDir() {
+  if (wfAdding.value) return;
+  wfAdding.value = true;
+  try {
+    const pick = await fetch('/api/projects/pick', { method: 'POST' }).then((x) => x.json()).catch(() => ({})) as { path?: string; cancelled?: boolean; error?: string; message?: string };
+    if (pick?.error) { alert(t('wfe.add_failed', { msg: String(pick.message || pick.error) })); return; }
+    if (pick?.cancelled || !pick?.path) return;
+    const r = await fetch('/api/workflows-extra-dirs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: String(pick.path) }),
+    }).then((x) => x.json()).catch(() => ({ error: 'failed' })) as { ok?: boolean; error?: string; dirs?: string[] };
+    if (r?.error) { alert(t('wfe.add_failed', { msg: String(r.error) })); return; }
+    await loadWorkflows();
+    const added = wfDefs.value.find((w) => w.extra);
+    if (added) wfKind.value = added.id;
+  } finally { wfAdding.value = false; }
+}
 async function sendToAgent(text: string) {
   const t = text.trim();
   if (!t) return;
@@ -2125,6 +2227,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onRefreshKey);
   window.addEventListener('df-open-agent-settings', onOpenSettings);
   window.addEventListener('df-fill-composer', onFillComposer);
+  window.addEventListener('df-workflow-context', onWorkflowContext);
   const fp = await nodeFp();
   cfgKey = `devflow-agent-cfg-${fp}`;
   agentSidsKey = `devflow-agent-sids-${fp}`;
@@ -2141,7 +2244,6 @@ onMounted(async () => {
   syncSelectedAgentFromActive();
   cfgLoaded = true;
   loadWorkflows();
-  void loadPromptsRoot();
   loadComposerH();
 });
 onBeforeUnmount(() => {
@@ -2153,6 +2255,7 @@ onBeforeUnmount(() => {
   resizeObserver = null;
   window.removeEventListener('df-open-agent-settings', onOpenSettings);
   window.removeEventListener('df-fill-composer', onFillComposer);
+  window.removeEventListener('df-workflow-context', onWorkflowContext);
   if (autoCompactTimer) { clearTimeout(autoCompactTimer); autoCompactTimer = null; }
   stopMemoryPolling();
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
@@ -2512,7 +2615,7 @@ onBeforeUnmount(() => {
         <div v-if="activeIsAgent" class="wfbtns" @mousedown.stop>
           <button v-for="w in wfDefs" :key="w.id" class="wfbtn" :class="{ on: wfKind === w.id }" @click="selectWf(w.id)">{{ w.label }}</button>
         </div>
-        <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit" :title="$t('wfe.title')" @mousedown.stop @click="editorOpen = true"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>{{ $t('wfe.open') }}</button>
+        <button v-if="activeIsAgent" class="wfbtn edit" :title="$t('wfe.add_title')" :disabled="wfAdding" @mousedown.stop @click="addWorkflowDir"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>{{ $t('wfe.add') }}</button>
         <button v-if="activeIsAgent && wfDefs.length" class="wfbtn edit wfreload" :class="{ busy: wfRefreshing }" :disabled="wfRefreshing" :title="$t('wfe.refresh_from_files_hint')" @mousedown.stop @click="reloadWorkflowsFromFiles"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>{{ $t('wfe.refresh_from_files') }}</button>
         <button v-if="activeIsAgent && wfDefs.length && promptsRoot" class="wfbtn wfpath" :title="promptsRoot + ' — ' + $t('wfe.open_prompts_hint')" @mousedown.stop @click="openPromptsRoot"><svg class="ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg><span class="wfp">{{ promptsRoot }}</span></button>
         <button class="cmin" :title="composerCollapsed ? $t('term.composer_expand') : $t('term.composer_min')" @mousedown.stop @click="composerMin = !composerMin">{{ composerCollapsed ? '❐' : '—' }}</button>

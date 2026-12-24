@@ -10,7 +10,7 @@ import { toCsv, downloadZip, zipStamp } from '../csv';
 import UsageProbeDialog from './UsageProbeDialog.vue';
 
 interface MemberAuthUser { id?: string; employeeId?: string; username?: string; name?: string; online?: boolean; lastSeenAt?: number }
-type MemberRow = MachineRow & { authUsername?: string };
+type MemberRow = MachineRow & { authUsername?: string; mergedIds?: string[]; mergedOnline?: boolean };
 const props = defineProps<{
   collab: CollabApi;
   peers: Record<string, CollabUsage>;
@@ -50,21 +50,46 @@ function matchAuthUser(row: MachineRow, list: MemberAuthUser[]): MemberAuthUser 
   }
   return null;
 }
+function memberUserKey(r: MemberRow, au: MemberAuthUser | null): string {
+  if (au) {
+    const k = norm(au.id || au.employeeId || au.username || au.name);
+    if (k) return `auth:${k}`;
+  }
+  const eid = norm(r.employeeId);
+  if (eid) return `emp:${eid}`;
+  const uname = norm(r.username);
+  if (uname) return `name:${uname}`;
+  return `mid:${String(r.machineId || '')}`;
+}
 // 机器列表与 token 用量统一以 Server 返回的快照（peers）为准，Server 与各 Client 展示一致；
 // 传入用户授权清单时仅展示授权用户，并以授权里的用户名/工号对齐显示。
+// 同一个工号/用户可能有多条机器记录（多台机器或重连换了 machineId）：
+// 只展示一行，后面的（上报时间更晚的）覆盖前面的。
 const rows = computed<MemberRow[]>(() => {
   const base = mergeMachines(props.peers, []).map((r) => ({ ...r, inGroup: true }));
   const authList = Array.isArray(props.authUsers) ? props.authUsers : null;
-  if (!authList) return base;
-  const out: MemberRow[] = [];
+  const out = new Map<string, MemberRow>();
   for (const r of base) {
-    const au = matchAuthUser(r, authList);
-    if (!au) continue;
-    const username = String(au.username || r.username || '').trim();
-    const employeeId = String(au.employeeId || r.employeeId || '').trim();
-    out.push({ ...r, username, employeeId, authUsername: username });
+    const au = authList ? matchAuthUser(r, authList) : null;
+    if (authList && !au) continue;
+    let row: MemberRow = { ...r };
+    if (au) {
+      const username = String(au.username || r.username || '').trim();
+      const employeeId = String(au.employeeId || r.employeeId || '').trim();
+      row = { ...row, username, employeeId, authUsername: username };
+    }
+    const key = memberUserKey(row, au);
+    const prev = out.get(key);
+    if (!prev) {
+      out.set(key, { ...row, mergedIds: [row.machineId], mergedOnline: rowOnline(row) });
+      continue;
+    }
+    const ids = [...(prev.mergedIds || [prev.machineId]), row.machineId];
+    const online = !!prev.mergedOnline || rowOnline(row);
+    const newer = (Number(row.receivedAt) || 0) >= (Number(prev.receivedAt) || 0) ? row : prev;
+    out.set(key, { ...newer, mergedIds: ids, mergedOnline: online });
   }
-  return out;
+  return [...out.values()];
 });
 // 服务器身份变化后（换 IP/端口会重建 machineId 与群记录），客户端可能仍留着旧群；
 // 快照里的 server.id 才是当前 Server 的真实身份，在线判定与群主标记都以它为准。
@@ -81,6 +106,7 @@ const hubRow = computed(() => {
   return id ? (rows.value.find((r) => r.machineId === id) || null) : null;
 });
 function rowOnline(row: MemberRow): boolean {
+  if (typeof row?.mergedOnline === 'boolean') return row.mergedOnline;
   const mid = String(row?.machineId || '');
   if (mid && props.online && Object.prototype.hasOwnProperty.call(props.online, mid)) return !!props.online[mid];
   const authList = Array.isArray(props.authUsers) ? props.authUsers : null;
@@ -160,8 +186,11 @@ const cleanMode = ref(false);
 const selected = ref<string[]>([]);
 const cleaning = ref(false);
 function toggleClean() { cleanMode.value = !cleanMode.value; selected.value = []; }
-function onSelectionChange(sel: MachineRow[]) { selected.value = sel.map((r) => r.machineId); }
-function selectable(row: MachineRow) { return row.machineId !== me.value; }
+function rowMachineIds(row: MemberRow): string[] {
+  return row.mergedIds && row.mergedIds.length ? row.mergedIds : [row.machineId];
+}
+function onSelectionChange(sel: MemberRow[]) { selected.value = sel.flatMap((r) => rowMachineIds(r)); }
+function selectable(row: MemberRow) { return rowMachineIds(row).some((id) => id !== me.value); }
 async function confirmClean() {
   const g = activeGroup.value;
   const ids = selected.value.slice();

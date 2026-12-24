@@ -43,6 +43,18 @@ test('normalizeLedger 保留 env 并过滤非法项', () => {
   assert.equal('env' in none.sessions[0], false);
 });
 
+test('normalizeLedger 保留会话关联的临时工作流路径', () => {
+  const out = normalizeLedger({ sessions: [
+    entry('s1', { workflowDir: 'C:/proj/temp/flow', workflowId: '100_流程' }),
+    entry('s2'),
+  ] });
+  const s1 = out.sessions.find((s) => s.id === 's1');
+  assert.equal(s1.workflowDir, 'C:/proj/temp/flow');
+  assert.equal(s1.workflowId, '100_流程');
+  const s2 = out.sessions.find((s) => s.id === 's2');
+  assert.equal('workflowDir' in s2, false);
+});
+
 test('normalizeLedger 上限 MAX_SESSIONS', () => {
   const many = Array.from({ length: MAX_SESSIONS + 5 }, (_, i) => entry(`s${i}`, { updatedAt: i }));
   assert.equal(normalizeLedger({ sessions: many }).sessions.length, MAX_SESSIONS);

@@ -25,6 +25,26 @@ function writePromptFile(promptPath, text) {
   return promptPath;
 }
 
+function safeTaskFolder(v, fallback = 'task') {
+  const s = String(v || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+|\.+$/g, '').trim();
+  return s || fallback;
+}
+
+// 每个任务都是工作流：在共享临时目录 <data>/temp/<taskId>/<任务名>/100_prompt.md 落一份工作流文件，供界面按 session 展示与执行。
+function writeTaskWorkflowFile({ tempRoot, cwd, task, prompt }) {
+  try {
+    const baseRoot = String(tempRoot || path.join(os.tmpdir(), 'devflow-temp'));
+    const root = path.join(baseRoot, safeTaskFolder(task && task.id, 'task'));
+    const wfName = safeTaskFolder((task && task.name) || 'task', 'task');
+    const dir = path.join(root, wfName);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const text = String(prompt || '').trim();
+    if (text) fs.writeFileSync(path.join(dir, '100_prompt.md'), `${text}\n`, 'utf8');
+    return dir;
+  } catch { return ''; }
+}
+
 function promptWithOutput(text, ctx, language = '') {
   const base = String(text ?? '').trim();
   const agentResultPath = ctx.agentResultPath || path.join(ctx.outputDir, 'agent-result.json');
@@ -119,7 +139,7 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
-  aiBin = 'opencode', agentId = '', agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
+  aiBin = 'opencode', agentId = '', agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, tempRoot = '',
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
   const loops = new Map();
@@ -269,6 +289,7 @@ export function createConsumer({
             status = S.FAILED;
             result = { exitCode: 0, shellExitCode: 0, error: 'empty-output', durationMs: now() - startedAt, reason: 'empty-output' };
           } else {
+            const taskWorkflowPath = writeTaskWorkflowFile({ tempRoot, cwd, task, prompt });
             const promptFile = writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language));
             const aiRes = await runner.run({
               runId: job.jobId,
@@ -288,6 +309,7 @@ export function createConsumer({
               error: aiRes.error || (aiRes.timedOut ? 'timeout' : null),
               durationMs: now() - startedAt,
               reason: aiRes.timedOut ? 'timeout' : (aiRes.exitCode === 0 ? 'success' : 'failed'),
+              ...(taskWorkflowPath ? { workflowPath: taskWorkflowPath } : {}),
             };
           }
         }
@@ -411,6 +433,7 @@ export function createConsumer({
         else if (task.ai?.promptFile) {
           try { prompt = fs.readFileSync(String(task.ai.promptFile), 'utf8'); } catch { prompt = task.ai?.prompt || ''; }
         } else prompt = task.ai?.prompt || '';
+        const taskWorkflowPath = !(task.ai && task.ai.workflowDir) ? writeTaskWorkflowFile({ tempRoot, cwd, task, prompt }) : '';
         const promptFile = task.ai?.source === 'prompt' ? writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language)) : null;
         const aiRes = await runner.run({
           runId: job.jobId,
@@ -429,12 +452,17 @@ export function createConsumer({
           error: aiRes.error || (aiRes.timedOut ? 'timeout' : null),
           durationMs: aiRes.durationMs ?? (now() - startedAt),
           reason: aiRes.timedOut ? 'timeout' : (aiRes.exitCode === 0 ? 'success' : 'failed'),
+          ...(taskWorkflowPath ? { workflowPath: taskWorkflowPath } : {}),
         };
       }
     } catch (e) {
       result = { exitCode: null, error: String(e?.message || e), durationMs: now() - startedAt, reason: 'failed' };
     } finally {
       if (cwd) result.cwd = cwd;
+      if (!result.workflowPath) {
+        const wf = String((task.ai && task.ai.workflowDir) || task.workflowDir || (task.codegen && task.codegen.subtaskDir) || '').trim();
+        if (wf) result.workflowPath = wf;
+      }
       if (ngaSessionId) result.ngaSessionId = ngaSessionId;
       running.delete(job.jobId);
       callbacks.delete(job.jobId);

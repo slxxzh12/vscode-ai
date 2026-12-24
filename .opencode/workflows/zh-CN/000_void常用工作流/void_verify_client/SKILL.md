@@ -15,7 +15,7 @@ description: Use when asked to verify/验证 or update the void-ai-server / void
 直接运行脚本（在仓库根目录执行）：
 
 ```powershell
-node .opencode\skills\void_verify_client\scripts\update-client.mjs
+node .opencode\workflows\zh-CN\000_void常用工作流\void_verify_client\scripts\update-client.mjs
 ```
 
 脚本 `scripts/update-client.mjs` 已实现完整流程：
@@ -37,7 +37,7 @@ node .opencode\skills\void_verify_client\scripts\update-client.mjs
 
 ## 检查清单
 
-- [ ] 已运行 `node .opencode\skills\void_verify_client\scripts\update-client.mjs`。
+- [ ] 已运行 `node .opencode\workflows\zh-CN\000_void常用工作流\void_verify_client\scripts\update-client.mjs`。
 - [ ] 所有 `void-ai*` 旧目录的 `stop.bat` 已调用。
 - [ ] 所有 `void-ai*` 旧文件/文件夹已删除。
 - [ ] 最新 zip 已复制、解压并重命名为 `void-ai-windows-x64`（Client/Server 版本一致）。

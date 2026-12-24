@@ -3,13 +3,14 @@ import path from 'node:path';
 import { listAiCommands } from './ai-commands.js';
 import { createTaskFromInput } from './task-create.js';
 import { pickFile, pickFolder as defaultPickFolder } from '../native-dialog.js';
+import { removeTaskTempInRoot, tempRootForSchedulerDir } from './temp-dir.js';
 import { scanProjectSkills, scanProjectWorkflows, inferProjectRoot, scanTaskDirs, dirTaskIdentity, createDirTask, addTaskDir, readTaskDirs } from './dir-tasks.js';
 import { getLocale } from '../i18n.js';
 import { jobTaskIdsOf } from './task-job-ids.js';
 
 const isDirPath = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}) }) {
+export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}), projectResolver = null }) {
   const sendJson = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(obj));
@@ -128,7 +129,10 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
             try { await engine.stop(t.id); } catch { /* ignore */ }
             await queue.deleteTaskJobs(t.id);
             const r = store.deleteTask(t.id);
-            if (!r || !r.error) deleted += 1;
+            if (!r || !r.error) {
+              try { removeTaskTempInRoot({ tempRoot: tempRootForSchedulerDir(store.dir), taskId: t.id }); } catch { /* ignore */ }
+              deleted += 1;
+            }
           } catch {
             /* ignore single failure */
           }
@@ -171,11 +175,13 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
           return sendJson(res, 200, { task: await withNext(r.task) });
         }
         if (!action && req.method === 'DELETE') {
-          if (!store.getTask(id)) return sendJson(res, 404, { error: 'not-found' });
+          const task = store.getTask(id);
+          if (!task) return sendJson(res, 404, { error: 'not-found' });
           await engine.stop(id);
           await queue.deleteTaskJobs(id);
           const r = store.deleteTask(id);
           if (r.error) return sendJson(res, 404, { error: 'not-found' });
+          try { removeTaskTempInRoot({ tempRoot: tempRootForSchedulerDir(store.dir), taskId: task.id }); } catch { /* ignore */ }
           engine.notifyTasksChanged();
           return sendJson(res, 200, { ok: true });
         }

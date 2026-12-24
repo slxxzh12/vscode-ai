@@ -3,12 +3,20 @@ import { hashPartition } from './partition.js';
 import { traceIdFromTitle } from '../trace-id.js';
 import { clampMaxRun } from '../limits.js';
 import { classifyPeriod } from '@devflow/shared/peak-window';
+import { removeTaskTempFromJob } from '../temp-dir.js';
 import {
   SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SchedulerJobStatus as S,
 } from '@devflow/shared/scheduler';
 
 function maxRunFor(task) {
   return clampMaxRun(task.maxRunMilliSecond);
+}
+
+// 任务的工作流目录：AI/工作流任务取自 ai.workflowDir / workflowDir，代码生成取自 codegen.subtaskDir。
+function workflowPathOf(task) {
+  const raw = task && (task.ai?.workflowDir || task.workflowDir || task.codegen?.subtaskDir);
+  const s = String(raw || '').trim();
+  return s || null;
 }
 
 // 任务清理窗口（按调度粒度）：秒级(S级) +1 小时；分钟级 +1 天；天级及以上(每天/每周/每月、Every:Nd) +90 天；其它 +30 天。
@@ -36,6 +44,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       projectId: task.projectId || null, cwd: task.cwd || null, runCwd: task.runCwd || null, filePath: task.filePath || null,
       command: task.command, ai: task.ai,
       workflowDir: task.workflowDir || null,
+      workflowPath: workflowPathOf(task),
       entryFile: task.entryFile || null,
       entryArgs: Array.isArray(task.entryArgs) ? task.entryArgs : null,
       timerTaskId: task.timerTaskId || null,
@@ -62,7 +71,7 @@ function failedResult(reason, error = null) {
   return JSON.stringify({ exitCode: null, error: error || reason, durationMs: null, reportFile: null, reportMarkdown: null, logPath: null, sessionId: null, reason });
 }
 
-export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () => Date.now(), logger = console, classify = (ts) => classifyPeriod(ts) } = {}) {
+export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () => Date.now(), logger = console, classify = (ts) => classifyPeriod(ts), tempRoot = '' } = {}) {
   async function partitionCount() {
     const n = Number(await repo.getConfig('partitionCount'));
     return n > 0 ? n : SCHED_PARTITION_COUNT_DEFAULT;
@@ -222,12 +231,23 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return r.error ? r : { ok: true };
   }
 
-  async function retry(jobId, { createIP = null, createMachineId = null } = {}) {
+  async function retry(jobId, { createIP = null, createMachineId = null, agent } = {}) {
     const job = await repo.getJob(jobId);
     if (!job || job.status !== S.FAILED) return { error: 'not-failed' };
     let snap;
     try { snap = JSON.parse(job.paramStr); } catch { return { error: 'bad-snapshot' }; }
-    return enqueueTask(snap.task, {
+    let task = snap.task;
+    if (agent !== undefined && agent !== null) {
+      const nextAgent = String(agent).trim();
+      task = { ...task };
+      const ai = { ...(task.ai && typeof task.ai === 'object' ? task.ai : {}) };
+      if (nextAgent) ai.agent = nextAgent; else delete ai.agent;
+      if (Object.keys(ai).length) task.ai = ai; else delete task.ai;
+      if (task.codegen && typeof task.codegen === 'object') {
+        task.codegen = { ...task.codegen, agent: nextAgent };
+      }
+    }
+    return enqueueTask(task, {
       trigger: 'retry', createIP, createMachineId,
       parentJobId: job.jobId, traceId: job.traceId, useUniqueKey: false,
     });
@@ -277,13 +297,23 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return setDaysConfig('onceRetentionDays', days);
   }
 
+  async function removeTempForRows(rows) {
+    if (!tempRoot) return;
+    for (const r of Array.isArray(rows) ? rows : []) {
+      try { removeTaskTempFromJob({ job: r, tempRoot }); } catch { /* ignore */ }
+    }
+  }
+
   async function cleanupExpired({ before }) {
+    try { await removeTempForRows(await repo.listExpiredRows({ topic, before })); } catch { /* ignore */ }
     return repo.deleteExpired({ topic, before });
   }
 
   // 按每条作业自带的 cleanTime 清理：到点且状态为已结束（成功/失败）的作业删除。
   async function cleanupByCleanTime({ at } = {}) {
-    return repo.deleteExpiredByCleanTime({ topic, now: at == null ? now() : at });
+    const atMs = at == null ? now() : at;
+    try { await removeTempForRows(await repo.listExpiredByCleanTimeRows({ topic, now: atMs })); } catch { /* ignore */ }
+    return repo.deleteExpiredByCleanTime({ topic, now: atMs });
   }
 
   async function setJobPriority(jobId, weight) {

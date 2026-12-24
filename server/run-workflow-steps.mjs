@@ -13,6 +13,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readWorkflowsDir } from './workflow-store.js';
 import { tLang } from './i18n.js';
 import { readAgentResult, agentResultError } from './agent-result.js';
+import { wrapCmdBin } from './win-spawn.js';
+import { resolveAgentBin } from './collaboration/agent-stats.js';
+import { withAgentEnv } from './agent-env.js';
 
 export const DEFAULT_IDLE_CONTINUE_MS = 5 * 60 * 1000;
 // 0 表示不限制自动续跑次数（由任务总超时兜底，避免任务因空闲重试耗尽而失败）
@@ -96,17 +99,18 @@ function killTree(child) {
 }
 
 // 运行一步 Agent；若长时间无输出则杀掉并从同一命令重试，避免卡死。
-const DEFAULT_CONTINUE_PROMPT = '继续执行当前步骤，不要停下来等待用户输入，直到完成当前步骤。';
+const DEFAULT_CONTINUE_PROMPT = '请先汇报当前进展与已完成的结果；如果遇到异常或卡住请说明原因；然后继续执行当前步骤，不要停下来等待用户输入，直到完成当前步骤。';
 
 export function runAgentStep({
   agent, args, cwd, label = '',
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
   out = process.stdout, err = process.stderr, now = Date.now, onData = null,
-  sessionFile = '', retryArgs = null,
+  sessionFile = '', retryArgs = null, resultPath = '', heartbeatMs = 0,
 } = {}) {
   return new Promise((resolve) => {
     let restarts = 0;
     let finished = false;
+    const hbMs = Number(heartbeatMs) > 0 ? Number(heartbeatMs) : Number(idleMs) || 0;
 
     function start() {
       let spawnArgs = restarts > 0 && Array.isArray(retryArgs) && retryArgs.length ? retryArgs : args;
@@ -118,7 +122,10 @@ export function runAgentStep({
       }
       let child;
       try {
-        child = spawn(agent, spawnArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        let bin = agent;
+        try { bin = resolveAgentBin(agent) || agent; } catch { bin = agent; }
+        const wrapped = wrapCmdBin(bin, spawnArgs);
+        child = spawn(wrapped.bin, wrapped.args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: withAgentEnv() });
       } catch (e) {
         finished = true;
         resolve({ error: e, status: 1, restarts });
@@ -126,38 +133,83 @@ export function runAgentStep({
       }
       let lastOutput = now();
       let idleTimer = null;
+      let heartbeatTimer = null;
       let killedForRetry = false;
-      const stopIdle = () => { if (idleTimer) { clearInterval(idleTimer); idleTimer = null; } };
+      let successSeen = false;
+      let outputTail = '';
+      const stopIdle = () => {
+        if (idleTimer) { clearInterval(idleTimer); idleTimer = null; }
+        if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      };
+      const tailText = (limit = 300) => {
+        const clean = outputTail.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ').trim();
+        return clean.length > limit ? clean.slice(-limit) : clean;
+      };
+      const resultOk = () => {
+        if (!resultPath) return false;
+        try {
+          const ar = readAgentResult(resultPath);
+          return !!(ar && ar.present && ar.valid && ar.ok);
+        } catch { return false; }
+      };
+      const askContinue = (reason) => {
+        if (finished || killedForRetry || successSeen) return;
+        if (maxRestarts > 0 && restarts >= maxRestarts) {
+          try { err.write(`[run-workflow] ${label} ${reason}且已达重试上限（${maxRestarts} 次），停止\n`); } catch { /* ignore */ }
+          stopIdle();
+          finished = true;
+          killTree(child);
+          resolve({ status: 1, restarts });
+          return;
+        }
+        restarts += 1;
+        const cap = maxRestarts > 0 ? maxRestarts : '∞';
+        const tail = tailText();
+        try { out.write(`[run-workflow] ${label} ${reason}，要求 Agent 继续执行（第 ${restarts}/${cap} 次）\n`); } catch { /* ignore */ }
+        try { out.write(`[run-workflow] ${label} 输出检查：${tail || '(无输出)'}\n`); } catch { /* ignore */ }
+        killedForRetry = true;
+        stopIdle();
+        killTree(child);
+        start();
+      };
 
       if (idleMs > 0) {
         const tick = Math.max(50, Math.min(1000, Math.floor(idleMs / 4) || 50));
         idleTimer = setInterval(() => {
           if (finished) return;
           if (now() - lastOutput < idleMs) return;
-          stopIdle();
-          if (maxRestarts > 0 && restarts >= maxRestarts) {
-            try { err.write(`[run-workflow] ${label} 空闲超时且已达重试上限（${maxRestarts} 次），停止\n`); } catch { /* ignore */ }
-            finished = true;
-            killTree(child);
-            resolve({ status: 1, restarts });
+          if (resultOk()) { successSeen = true; stopIdle(); return; }
+          askContinue('空闲超时');
+        }, tick);
+      }
+      // 后台定时检查：读取最近输出与结果约定；未看到成功结果就要求 Agent 继续往下跑。
+      if (hbMs > 0) {
+        heartbeatTimer = setInterval(() => {
+          if (finished || killedForRetry) return;
+          if (resultOk()) {
+            if (!successSeen) {
+              successSeen = true;
+              try { out.write(`[run-workflow] ${label} 检测到成功结果，停止心跳续跑检查\n`); } catch { /* ignore */ }
+            }
+            stopIdle();
             return;
           }
-          restarts += 1;
-          const cap = maxRestarts > 0 ? maxRestarts : '∞';
-          try { out.write(`[run-workflow] ${label} 空闲超时，要求 Agent 继续执行（第 ${restarts}/${cap} 次）\n`); } catch { /* ignore */ }
-          killedForRetry = true;
-          killTree(child);
-          start();
-        }, tick);
+          if (resultPath) askContinue('心跳检查未检测到成功结果');
+          else {
+            try { out.write(`[run-workflow] ${label} 心跳检查输出：${tailText() || '(无输出)'}\n`); } catch { /* ignore */ }
+          }
+        }, Math.max(50, hbMs));
       }
 
       child.stdout?.on('data', (c) => {
         lastOutput = now();
+        outputTail = (outputTail + String(c)).slice(-8192);
         try { out.write(c); } catch { /* ignore */ }
         try { onData?.(String(c)); } catch { /* ignore */ }
       });
       child.stderr?.on('data', (c) => {
         lastOutput = now();
+        outputTail = (outputTail + String(c)).slice(-8192);
         try { err.write(c); } catch { /* ignore */ }
         try { onData?.(String(c)); } catch { /* ignore */ }
       });
@@ -196,6 +248,7 @@ if (isMain) {
   const stateFile = arg('state');
   const start = Math.max(0, Number(arg('start')) || 0);
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
+  const heartbeatMs = Number(arg('heartbeat-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || idleMs || 0);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
   const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
@@ -283,6 +336,7 @@ if (isMain) {
       const retryArgs = makeArgs(withResultContract(continuePrompt));
       const r = await runAgentStep({
         agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
+        resultPath: agentResultPath, heartbeatMs,
       });
       if (r.error) {
         state.status = 'failed';
@@ -302,13 +356,37 @@ if (isMain) {
       }
       if (agentResultPath) {
         let ar = readAgentResult(agentResultPath);
-        if (!ar.present || !ar.valid) {
-          const inquiry = tLang(language, 'sched.prompt.result_inquiry', { agentResultPath });
-          const inquiryArgs = makeArgs(withResultContract(inquiry));
-          await runAgentStep({
-            agent, args: inquiryArgs, retryArgs: inquiryArgs, cwd,
-            label: `第 ${i + 1} 步结果采集`, idleMs, maxRestarts, sessionFile, onData,
+        let resultAsks = 0;
+        while (!(ar.present && ar.valid && ar.ok)) {
+          if (maxRestarts > 0 && resultAsks >= maxRestarts) break;
+          resultAsks += 1;
+          const failedResult = !!(ar.present && ar.valid && ar.ok === false);
+          const askPrompt = failedResult
+            ? tLang(language, 'sched.prompt.result_continue', { agentResultPath, error: agentResultError(ar) })
+            : tLang(language, 'sched.prompt.result_inquiry', { agentResultPath });
+          const askArgs = makeArgs(withResultContract(askPrompt));
+          console.log(`[run-workflow] 第 ${i + 1} 步${failedResult ? '结果未成功' : '结果缺失/无效'}，要求 Agent 继续执行（第 ${resultAsks} 次）`);
+          const askRes = await runAgentStep({
+            agent, args: askArgs, retryArgs: askArgs, cwd,
+            label: `第 ${i + 1} 步结果续跑`, idleMs, maxRestarts, sessionFile, onData,
+            resultPath: agentResultPath, heartbeatMs,
           });
+          if (askRes.error) {
+            state.status = 'failed';
+            state.error = askRes.error.message || String(askRes.error);
+            state.updatedAt = Date.now();
+            writeState(stateFile, state);
+            console.error('[run-workflow] 启动 Agent 失败：', askRes.error.message);
+            process.exit(3);
+          }
+          if (askRes.status !== 0) {
+            state.status = 'failed';
+            state.failedIndex = i;
+            state.updatedAt = Date.now();
+            writeState(stateFile, state);
+            console.error(`[run-workflow] 第 ${i + 1} 步续跑失败（exit ${askRes.status}）`);
+            process.exit(askRes.status || 1);
+          }
           ar = readAgentResult(agentResultPath);
         }
         if (!ar.present || !ar.valid || !ar.ok) {

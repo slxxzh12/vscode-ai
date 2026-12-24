@@ -40,8 +40,13 @@ async function runWith(folderMeta, codegenAgent) {
   return captured.args.find((a) => a.startsWith('--agent-args=')) || '';
 }
 
-test('codegen 工作流文件夹 .workflow.json 的 agent 覆盖流水线配置', async () => {
+test('codegen 流水线配置的 agent 覆盖工作流文件夹 .workflow.json 的 agent', async () => {
   const arg = await runWith({ agent: 'gitee_developer' }, 'developer');
+  assert.equal(arg, '--agent-args=run --agent developer {prompt}');
+});
+
+test('codegen 流水线未配置 agent 时使用工作流文件夹 .workflow.json 的 agent', async () => {
+  const arg = await runWith({ agent: 'gitee_developer' }, '');
   assert.equal(arg, '--agent-args=run --agent gitee_developer {prompt}');
 });
 
