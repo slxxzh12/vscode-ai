@@ -1284,6 +1284,7 @@ async function processSessionParam() {
   const sid = parseSessionParam(window.location.search);
   if (!sid) return;
   const agent = parseAgentParam(window.location.search) || undefined;
+  const workflowPath = String(new URLSearchParams(window.location.search).get('workflowPath') || '').trim();
   const u = new URL(window.location.href);
   u.searchParams.delete('sessionid');
   u.searchParams.delete('sessionId');
@@ -1291,7 +1292,7 @@ async function processSessionParam() {
   u.searchParams.delete('agentId');
   window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   rail.value = 'explorer';
-  await openHistorySession(sid, undefined, agent);
+  await openHistorySession(sid, undefined, agent, workflowPath || undefined);
 }
 function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanup' | 'about' | null = null, startup = false) {
   // 设置弹窗在 TerminalView 内，仅在「目录/历史」视图挂载；其他页（通讯录/统计/定时任务）需先切回目录

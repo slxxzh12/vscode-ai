@@ -38,7 +38,7 @@ import { discoverAgentSessionId, isClaudeAgent, isOpencodeAgent, newAgentSession
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
 import { CollabStore } from './collaboration/store.js';
-import { loadIdentity, detectHost } from './collaboration/identity.js';
+import { loadIdentity, detectHost, rememberAuthEmployeeId } from './collaboration/identity.js';
 import { CollabEngine } from './collaboration/engine.js';
 import { createCollabMount } from './collaboration/http-mount.js';
 import { makePeerClient } from './collaboration/peer-client.js';
@@ -918,7 +918,7 @@ function buildWorkspace({ paths, port }) {
       let agentSessionId = null;
       if (s.kind === 'agent') {
         const agent = agentList().find((a) => a.id === s.agentId) || null;
-        if (agent && isClaudeAgent(agent)) {
+        if (agent && isClaudeAgent(agent) && !s.agentSessionId) {
           agentSessionId = newAgentSessionId();
           s.agentSessionId = agentSessionId;
           s.launchCommand = buildLaunchCommand({ agent, agentSessionId });
@@ -1135,10 +1135,13 @@ function buildWorkspace({ paths, port }) {
   });
   // 默认上报目标：入群时记住 master 的地址与邀请令牌（无需手填链接）；
   // 不在入群时立即采集，交给 13:00-14:00 / 18:00-19:00 / 22:00 后的定时窗口（或用户手动「立即上报」）。
-  engine.onJoined = ({ host, port, token }) => {
+  engine.onJoined = ({ host, port, token, user }) => {
     if (!host || !port || !token) return;
     const cfg = usageReporter.setConfig({ masterUrl: `http://${host}:${port}`, token });
     log.info(`usage report target set: ${cfg.masterUrl}`);
+    // 记住邀请码里的工号并落盘：非 opencode 环境也能在重启后沿用同一身份
+    try { rememberAuthEmployeeId({ file: paths.identityFile, identity: engine.identity, user }); }
+    catch (e) { log.warn?.('persist joined employeeId failed', (e && e.message) || e); }
     void engine.pollDistTasks?.().catch((e) => log.warn?.('poll after join failed', (e && e.message) || e));
   };
   // 兼容旧数据：没在 collab.json 存 token 时，用用量上报配置里的 token 重连
@@ -1401,6 +1404,52 @@ function buildWorkspace({ paths, port }) {
     sessionLedger.upsert({ id, state: 'exited', updatedAt: Date.now() });
     return { ok: false, error: r?.reason || 'restore-failed' };
   }
+  // 会话关联任务的工作流执行状态（步骤完成到哪一步/失败步骤），供底部工作流步骤显示结果。
+  async function workflowRunStateFor({ sessionId = '', workflowPath = '' } = {}) {
+    const sid = String(sessionId || '').trim();
+    const wantPath = String(workflowPath || '').trim();
+    let agentSid = '';
+    if (sid) {
+      try { agentSid = String(sessionManager.get(sid)?.agentSessionId || '').trim(); } catch { agentSid = ''; }
+      if (!agentSid) {
+        try {
+          const rec = (sessionLedger.read().sessions || []).find((s) => s && s.id === sid);
+          agentSid = String(rec?.agentSessionId || '').trim();
+        } catch { agentSid = ''; }
+      }
+    }
+    if (!agentSid) return null;
+    let jobId = '';
+    try { jobId = String(agentSessionRegistry.find(agentSid)?.jobId || '').trim(); } catch { jobId = ''; }
+    if (!jobId) return null;
+    let job = null;
+    try { job = await scheduler.queue.getJob(jobId); } catch { job = null; }
+    if (!job) return null;
+    let result = {};
+    try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
+    let snap = {};
+    try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
+    const state = result.workflowState;
+    if (!state || typeof state !== 'object') return null;
+    const task = snap.task || {};
+    const jobWf = String(result.workflowPath || task.ai?.workflowDir || task.workflowDir || task.codegen?.subtaskDir || '').trim();
+    const jobWfName = jobWf ? path.basename(jobWf) : '';
+    const stateWfName = String(state.workflow || '').trim();
+    const wantName = wantPath ? path.basename(wantPath) : '';
+    if (wantName && jobWfName && jobWfName !== wantName && stateWfName !== wantName) return null;
+    if (wantName && stateWfName && stateWfName !== wantName && jobWfName !== wantName) return null;
+    return {
+      workflowId: stateWfName || jobWfName || wantName,
+      workflowPath: jobWf || wantPath,
+      status: String(state.status || ''),
+      total: Number(state.total) || 0,
+      startIndex: Number.isInteger(state.startIndex) ? state.startIndex : 0,
+      currentIndex: Number.isInteger(state.currentIndex) ? state.currentIndex : 0,
+      completedThrough: Number.isInteger(state.completedThrough) ? state.completedThrough : -1,
+      failedIndex: Number.isInteger(state.failedIndex) ? state.failedIndex : null,
+      error: state.error ? String(state.error) : null,
+    };
+  }
   // 内置「自动更新文档」任务：启动时确保存在，默认每分钟按「代码统计 → 更新文档」勾选的目录拉取最新提交。
   try {
     const r = scheduler.store.ensureTask('auto_docs_update', {
@@ -1600,7 +1649,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1634,7 +1683,18 @@ function initWorkspace(paths, port) {
   }).then((r) => {
     if (r.restored || r.skipped.length) log.info(`session restore: restored=${r.restored} skipped=${r.skipped.length}`);
   }).catch((e) => log.warn('session restore failed', (e && e.message) || e));
+  // 启动恢复：入群时保存的邀请身份（工号）优先沿用，非 opencode 环境无需本地探测
+  try {
+    const savedEmp = String(ws.engine.store?.latestJoinIdentity?.()?.employeeId || '').trim();
+    if (savedEmp && ws.engine.identity.employeeId !== savedEmp) {
+      rememberAuthEmployeeId({ file: paths.identityFile, identity: ws.engine.identity, user: { employeeId: savedEmp } });
+    }
+  } catch (e) { log.warn?.('restore joined employeeId failed', (e && e.message) || e); }
   ws.engine.setAdvertised({ host: HOST, port });
+  // 启动后用入群时保存的邀请码自动重连已加入的 Server，刷新身份并补心跳（失败不阻断启动）
+  void ws.engine.resumeJoinedGroups?.().then((r) => {
+    if (Array.isArray(r) && r.some((x) => x && x.code === 'joined')) log.info?.('joined servers resumed');
+  }).catch((e) => log.warn?.('resume joined servers failed', (e && e.message) || e));
   // 群主换了地址后重新上线：自动签名广播一次，成员据此把群主指到新地址
   Promise.resolve(ws.engine.announceIfMoved?.()).catch((e) => log.warn('announce group move failed', (e && e.message) || e));
   // 启动即把本机的 command 等资产注册到群里（hub 落 collab.db 的成员/命令表）
@@ -1801,8 +1861,12 @@ const server = http.createServer(async (req, res) => {
     const workflows = local
       ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}).filter((w) => (w.stages || []).length > 0) : [])
       : (ws ? workflowsForSession(ws, sessionId, log, language, projectId, workflowPath) : []);
+    let runState = null;
+    if (!local && ws && typeof ws.workflowRunStateFor === 'function' && (sessionId || workflowPath)) {
+      try { runState = await ws.workflowRunStateFor({ sessionId, workflowPath }); } catch { runState = null; }
+    }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ workflows }));
+    res.end(JSON.stringify({ workflows, ...(runState ? { runState } : {}) }));
     return;
   }
   if (url.pathname === '/api/skills/status' && req.method === 'GET') {
@@ -1955,9 +2019,10 @@ const server = http.createServer(async (req, res) => {
       const local = body.local === true;
       const wfId = typeof body.workflowId === 'string' ? body.workflowId.trim() : '';
       const wfLabel = typeof body.workflowLabel === 'string' ? body.workflowLabel.trim() : '';
+      const workflowPath = typeof body.workflowPath === 'string' ? body.workflowPath.trim() : '';
       if (wfId || wfLabel) {
         // 打开指定工作流所在目录：目录由服务端按当前会话/项目的工作流来源解析，不接受前端传入绝对路径
-        const list = ws ? workflowsForSession(ws, sessionId, log, '', projectId) : [];
+        const list = ws ? workflowsForSession(ws, sessionId, log, '', projectId, workflowPath) : [];
         const wf = (wfId ? list.find((w) => String(w.id) === wfId) : null)
           || (wfLabel ? list.find((w) => String(w.label || '').trim() === wfLabel) : null);
         const abs = String(wf?.dir || '').trim();

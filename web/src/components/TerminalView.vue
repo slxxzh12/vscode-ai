@@ -6,6 +6,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { C2S, S2C } from '@devflow/shared';
 import { promptStepId } from '@devflow/shared/workflow-group';
+import { stepStatusMapFromJobState, workflowPathParamMatches, type WorkflowJobRunState } from './workflowJobState';
 import type { useTerminal, SessionSummary } from '../useTerminal';
 import type { useCenter } from '../useCenter';
 import FilePreview from './FilePreview.vue';
@@ -52,7 +53,7 @@ import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRet
 import { copyText } from '../clipboard';
 import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
 import { oscColorReply, termTheme } from '../terminalTheme';
-import { isSlashCommandInput, nextTerminalLine } from '../terminalInput';
+import { isSlashCommandInput, isOpencodeLikeAgent, nextTerminalLine } from '../terminalInput';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
@@ -319,7 +320,7 @@ function viewportLines(): string[] {
   return out;
 }
 // —— 固定 Agent 首标签：交互式 Agent（列表可配置）+ 工作流（跑 opencode 自定义命令）——
-interface AgentDef { id: string; name: string; cmd: string; }
+interface AgentDef { id: string; name: string; cmd: string; resume?: string; }
 // Agent 设置列表按名称字母序（同 id 兜底），加载/新增后排序一次，编辑时不跳动
 function sortAgents(list: AgentDef[]): AgentDef[] {
   return list.slice().sort((a, b) => {
@@ -342,7 +343,7 @@ async function loadAgents(preserveSelection = false) {
       ? r.agents.filter((a: any) => a && typeof a.id === 'string' && typeof a.cmd === 'string' && !isRetiredAgent(a.id))
       : [];
     if (!list.length) return;
-    defaultAgents.value = sortAgents(list.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd })));
+    defaultAgents.value = sortAgents(list.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd, ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}) })));
     defaultAgentId.value = (typeof r.default === 'string' && defaultAgents.value.some((a) => a.id === r.default))
       ? r.default : defaultAgents.value[0].id;
     agents.value = defaultAgents.value.map((a) => ({ ...a }));
@@ -360,6 +361,11 @@ function syncSelectedAgentFromActive() {
   if (aid && agents.value.some((a) => a.id === aid)) agentId.value = aid;
 }
 const currentAgent = computed(() => agents.value.find((a) => a.id === agentId.value) || agents.value[0] || { id: '', name: '-', cmd: 'opencode' });
+function agentDefForSession(session: { agentId?: string | null } | null | undefined): AgentDef | null {
+  const aid = String(session?.agentId || '');
+  if (!aid) return null;
+  return agents.value.find((a) => a.id === aid) || null;
+}
 const agentCmd = computed(() => currentAgent.value.cmd || 'opencode');
 const wfKind = ref<string>('dev');
 const promptCollect = usePromptCollect();
@@ -798,9 +804,15 @@ function loadCfg() {
     if (Array.isArray(c.agents) && c.agents.length) {
       const ok = c.agents.filter((a: any) => a && typeof a.id === 'string' && typeof a.cmd === 'string' && !isRetiredAgent(a.id));
       if (ok.length) {
-        const merged: AgentDef[] = ok.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd }));
+        const merged: AgentDef[] = ok.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd, ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}) }));
         const ids = new Set(merged.map((a) => a.id));
         for (const d of defaultAgents.value) if (!ids.has(d.id)) merged.push({ ...d });   // 配置里新增的 Agent 始终保留
+        for (const m of merged) {
+          if (!m.resume) {
+            const d = defaultAgents.value.find((x) => x.id === m.id);
+            if (d?.resume) m.resume = d.resume;
+          }
+        }
         agents.value = sortAgents(merged);
       }
     }
@@ -986,7 +998,9 @@ function sendTerminalLine(text: string, sid: string | null = null) {
   const stillActive = () => !!sid || !!props.terminal.state.activeSessionId;
   send(text);
   setTimeout(() => { if (stillActive()) send('\r'); }, 150);
-  if (isSlashCommandInput(text)) {
+  const targetSid = sid || props.terminal.state.activeSessionId || '';
+  const targetSession = targetSid ? props.terminal.state.sessions.find((s) => s.id === targetSid) : activeSession();
+  if (isSlashCommandInput(text) && isOpencodeLikeAgent(agentDefForSession(targetSession))) {
     setTimeout(() => { if (stillActive()) send('\r'); }, 420);
   }
 }
@@ -1183,7 +1197,7 @@ function onFlatChipClick(c: FlatChip) {
 }
 function flatChipStepId(c: FlatChip): string { return promptStepId(c.stageId, c.promptIndex); }
 function flatChipStatus(c: FlatChip): string { const id = flatChipStepId(c); return id ? (wfStepStatus.value.get(id) || '') : ''; }
-function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); return s === 'error' || s === 'done'; }
+function flatChipRetryable(c: FlatChip): boolean { const s = flatChipStatus(c); return !!wfRun.value && (s === 'error' || s === 'done'); }
 // 箭头「推进到下一步」：仅当前运行步骤右侧、下一步未打勾的那个箭头可点（R6）。
 // 按下标前先按 stepId 解析到 run.steps，避免空提示词导致 chips/steps 下标错位。
 function flatChipStepIndex(c: FlatChip): number {
@@ -1228,9 +1242,15 @@ function wfClearByRunId(runId: string) {
   }
 }
 const pipelineEl = ref<HTMLElement | null>(null);
+const wfJobStates = ref<Record<string, WorkflowJobRunState>>({});
 const wfStepStatus = computed(() => {
   const m = new Map<string, string>();
-  for (const s of wfRun.value?.steps || []) m.set(s.id, s.status);
+  const runSteps = wfRun.value?.steps || [];
+  for (const s of runSteps) m.set(s.id, s.status);
+  if (!runSteps.length) {
+    const st = wfJobStates.value[curWf.value.id] || null;
+    if (st) for (const [id, status] of stepStatusMapFromJobState(curWf.value, st)) m.set(id, status);
+  }
   return m;
 });
 const wfUnsubs: Array<() => void> = [
@@ -1374,7 +1394,7 @@ function chipStepId(c: Chip): string {
   return idx >= 0 ? promptStepId(st.id, idx) : '';
 }
 function chipStatus(c: Chip): string { const id = chipStepId(c); return id ? (wfStepStatus.value.get(id) || '') : ''; }
-function chipRetryable(c: Chip): boolean { const s = chipStatus(c); return s === 'error' || s === 'done'; }
+function chipRetryable(c: Chip): boolean { const s = chipStatus(c); return !!wfRun.value && (s === 'error' || s === 'done'); }
 function stageStatus(s: StageDef): string {
   const list = (s.prompts || []).map((_, i) => wfStepStatus.value.get(promptStepId(s.id, i)) || '');
   if (!list.length) return '';
@@ -1423,6 +1443,7 @@ async function openPromptsRoot() {
         workflowLabel: curWf.value.label,
         sessionId: props.terminal.state.activeSessionId || '',
         ...(props.projectId ? { projectId: props.projectId } : {}),
+        ...(workflowPathFromUrl() ? { workflowPath: workflowPathFromUrl() } : {}),
       }),
     });
   } catch { /* ignore */ }
@@ -1440,7 +1461,8 @@ function workflowPathFromUrl(): string {
     if (!p) return '';
     const ws = String(u.searchParams.get('workflowSession') || '').trim();
     const active = props.terminal.state.activeSessionId || '';
-    if (ws && active && ws !== active && agentSid.value !== ws) return '';
+    const activeSess = active ? props.terminal.state.sessions.find((s) => s.id === active) : null;
+    if (!workflowPathParamMatches(ws, active, [activeSess?.agentSessionId, agentSid.value])) return '';
     return p;
   } catch { return ''; }
 }
@@ -1460,6 +1482,13 @@ async function loadWorkflows() {
     if (Array.isArray(r?.workflows)) {
       wfDefs.value = r.workflows;
       const pathBase = workflowBaseName(wfPath);
+      const runState = r.runState && typeof r.runState === 'object' ? (r.runState as WorkflowJobRunState) : null;
+      const states: Record<string, WorkflowJobRunState> = {};
+      if (runState) {
+        if (runState.workflowId) states[runState.workflowId] = runState;
+        if (pathBase) states[pathBase] = runState;
+      }
+      wfJobStates.value = states;
       const byPath = pathBase
         ? r.workflows.find((w: WfDef) => w.id === pathBase || w.label === pathBase.replace(/^\d+_/, ''))
         : null;
@@ -1470,6 +1499,7 @@ async function loadWorkflows() {
       else if (r.workflows.length && !r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
     } else {
       wfDefs.value = buildFallbackWf();
+      wfJobStates.value = {};
     }
   } catch { wfDefs.value = buildFallbackWf(); }
   // 默认选中当前工作流首阶段，展示其常用语
@@ -1755,7 +1785,8 @@ function init() {
     if (sid !== typedLineSid) { typedLine = ''; typedLineSid = sid; }
     // 终端里手动输入 /xxx 命令时，Agent TUI 的斜杠命令联想会吃掉第一次回车（只补全不执行）；
     // 首次回车后补发一次回车确认执行（若首次已执行，TUI 会忽略空回车）。
-    if ((d === '\r' || d === '\n') && isSlashCommandInput(typedLine) && activeSession()?.kind === 'agent') {
+    if ((d === '\r' || d === '\n') && isSlashCommandInput(typedLine) && activeSession()?.kind === 'agent'
+      && isOpencodeLikeAgent(agentDefForSession(activeSession()))) {
       typedLine = '';
       props.terminal.input(d);
       setTimeout(() => {

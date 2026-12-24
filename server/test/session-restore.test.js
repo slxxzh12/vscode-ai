@@ -28,6 +28,7 @@ test('恢复：复用 id/cwd/name、预填回滚、agent 注入续会话命令',
   assert.equal(sm.get('s_a').name, 'name-s_a');
   assert.equal(sm.get('s_a').ring.content, 'history-a\n');
   assert.equal(sm.summary(sm.get('s_a')).restored, true);
+  assert.equal(sm.summary(sm.get('s_a')).agentSessionId, 'ses_1');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(instances[0].pty.writes.includes('opencode --session ses_1\r'), true);   // s_a 续接
   assert.equal(instances[1].pty.writes.includes('opencode\r'), true);                   // s_b 无 id：退化重开 agent

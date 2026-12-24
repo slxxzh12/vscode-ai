@@ -29,6 +29,7 @@ export async function restoreRecord({
   const session = await sessionManager.create({
     id: rec.id, name: rec.name, projectId: rec.projectId, cwd: rec.cwd,
     kind: rec.kind, agentId: rec.agentId, agentCmd: rec.agentCmd,
+    agentSessionId: rec.agentSessionId || null,
     cols: rec.cols, rows: rec.rows, createdAt: rec.createdAt,
     lastActiveAt: lastActiveAtOf(rec, ledger),
     replay: replay || null, env: rec.env || null,
@@ -39,7 +40,10 @@ export async function restoreRecord({
   let agentSessionId = typeof rec.agentSessionId === 'string' ? rec.agentSessionId : '';
   if (rec.kind === 'agent' && !agentSessionId && typeof discover === 'function') {
     try { agentSessionId = (await discover(rec)) || ''; } catch { agentSessionId = ''; }
-    if (agentSessionId) ledger.upsert?.({ ...rec, agentSessionId, updatedAt: Date.now() });
+    if (agentSessionId) {
+      session.agentSessionId = agentSessionId;
+      ledger.upsert?.({ ...rec, agentSessionId, updatedAt: Date.now() });
+    }
   }
   let resumeCmd = rec.kind === 'agent' ? buildResumeCommand({ agent, agentSessionId }) : null;
   // 目标对话已被别的活跃会话占用：不抢，退化为原命令重开

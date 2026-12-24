@@ -21,6 +21,7 @@ export class SessionManager extends EventEmitter {
   }
   async create({ projectId = null, cwd = null, name = null, cols = 80, rows = 24,
                  id = null, kind = 'shell', agentId = null, agentCmd = null,
+                 agentSessionId = null,
                  createdAt = null, lastActiveAt = null, replay = null, env = null } = {}) {
     const projRoot = projectId && this.projectResolver ? (this.projectResolver(projectId) || null) : null;
     const workdir = cwd || projRoot || process.cwd();
@@ -40,6 +41,7 @@ export class SessionManager extends EventEmitter {
       createdAt: createdAt || Date.now(), seq: ++this._seq, ptyExited: false,
       lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : (createdAt || Date.now()),
       kind, agentId, agentCmd, restored: false,
+      agentSessionId: agentSessionId || null,
     };
     if (typeof replay === 'string' && replay) session.ring.push(replay);
     pty.onData((chunk) => this._onData(session, chunk));
