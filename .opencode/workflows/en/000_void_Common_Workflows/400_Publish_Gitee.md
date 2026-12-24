@@ -10,6 +10,11 @@ The Release body must describe this version's main changes; do not just write "s
 - All Gitee descriptions must be in **Chinese** (including the Release notes); README.zh-CN.md in Chinese.
 - Both creating and updating a Release must update the description.
 
+Chinese encoding requirements (to avoid garbled Chinese on Gitee; mandatory):
+- All Chinese content such as the Release body must be read/written as UTF-8 (no BOM): prefer a Node script using `fs.writeFileSync(path, text, 'utf8')` to write a text file, then `fs.readFileSync(path, 'utf8')` and `JSON.stringify` to send it. Do not pass Chinese via PowerShell 5.1 `Out-File` / `Set-Content` (defaults to ANSI/UTF-16), redirection, or inline `-d "中文..."` arguments.
+- Gitee API JSON request bodies must explicitly set `Content-Type: application/json; charset=utf-8`; if writing files from PowerShell, use `[System.IO.File]::WriteAllText(path, text, [System.Text.UTF8Encoding]::new($false))`.
+- After publishing, re-read the Gitee Release details to confirm the Chinese description renders correctly; if it is still garbled, fix the encoding and update the Release body again.
+
 Reuse the tag if it exists; update the asset if the Release exists. Read credentials only from env/; never echo or commit them.
 
 When done, echo the Release link, asset name, and size.

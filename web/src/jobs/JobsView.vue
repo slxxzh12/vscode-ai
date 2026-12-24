@@ -468,28 +468,28 @@ onMounted(() => { void loadPipelineAutoDev(); });
     <section v-if="userJobs.length" class="user-jobs">
       <div class="uj-title">{{ $t('jobs.user.title') }}</div>
       <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openRow">
-        <el-table-column :label="$t('sched.col.status')" width="120">
+        <el-table-column :label="$t('sched.col.status')" width="96">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
             <JobQueueIcon :status="row.status" class="st-icon" />
           </template>
         </el-table-column>
-        <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
+        <el-table-column :label="$t('sched.col.name')" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
             <span v-else>{{ taskNameOf(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.executor')" width="96" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.period')" width="90">
+        <el-table-column :label="$t('jobs.col.period')" width="76">
           <template #default="{ row }">
             <el-tag v-if="row.category" size="small" :type="periodTagType(row.category)">{{ periodLabel(row.category) }}</el-tag>
             <span v-else class="dim">—</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.session')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="sessionIdOf(row)">
               <button class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
@@ -498,22 +498,22 @@ onMounted(() => { void loadPipelineAutoDev(); });
             <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.unique_key')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.unique_key')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ row.uniqueKey || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.weight')" width="90">
+        <el-table-column :label="$t('jobs.col.weight')" width="68">
           <template #default="{ row }">{{ row.weight ?? 0 }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.trace_id')" min-width="140" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.trace_id')" min-width="100" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.traceId || '—' }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.time')" width="180">
+        <el-table-column :label="$t('jobs.col.time')" width="150">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.job')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.job')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.actions')" width="80">
+        <el-table-column :label="$t('jobs.col.actions')" width="64">
           <template #default="{ row }">
             <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
           </template>
@@ -533,28 +533,28 @@ onMounted(() => { void loadPipelineAutoDev(); });
         :empty-text="$t('sched.jobs.empty')"
         @row-click="openRow"
       >
-        <el-table-column :label="$t('sched.col.status')" width="120">
+        <el-table-column :label="$t('sched.col.status')" width="96">
           <template #default="{ row }">
             <el-tag size="small" :type="jobTagType(row.status)">{{ jobStatusLabel(row.status) }}</el-tag>
             <JobQueueIcon :status="row.status" class="st-icon" />
           </template>
         </el-table-column>
-        <el-table-column :label="$t('sched.col.name')" min-width="180" show-overflow-tooltip>
+        <el-table-column :label="$t('sched.col.name')" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
             <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
             <span v-else>{{ taskNameOf(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.executor')" width="120" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.executor')" width="96" show-overflow-tooltip>
           <template #default="{ row }">{{ executorOf(row) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.period')" width="90">
+        <el-table-column :label="$t('jobs.col.period')" width="76">
           <template #default="{ row }">
             <el-tag v-if="row.category" size="small" :type="periodTagType(row.category)">{{ periodLabel(row.category) }}</el-tag>
             <span v-else class="dim">—</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.session')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.session')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="sessionIdOf(row)">
               <button class="sess-open" :title="sessionIdOf(row)" @click.stop="openExecution(row)">{{ sessionIdOf(row) }}</button>
@@ -563,31 +563,31 @@ onMounted(() => { void loadPipelineAutoDev(); });
             <span v-else class="dim">{{ row.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.unique_key')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.unique_key')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ row.uniqueKey || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.weight')" width="90">
+        <el-table-column :label="$t('jobs.col.weight')" width="68">
           <template #default="{ row }">{{ row.weight ?? 0 }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.trace_id')" min-width="140" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.trace_id')" min-width="100" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.traceId || '—' }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.partition')" width="80">
+        <el-table-column :label="$t('jobs.col.partition')" width="64">
           <template #default="{ row }">P{{ row.partitionId }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.ip')" min-width="130" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.ip')" min-width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ row.workIP || row.createIP || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.time')" width="180">
+        <el-table-column :label="$t('jobs.col.time')" width="150">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.runtime')" width="100" align="right">
+        <el-table-column :label="$t('jobs.col.runtime')" width="84" align="right">
           <template #default="{ row }">{{ row.runtime != null ? `${row.runtime} ms` : '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.job')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('jobs.col.job')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('jobs.col.actions')" width="80">
+        <el-table-column :label="$t('jobs.col.actions')" width="64">
           <template #default="{ row }">
             <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
           </template>
@@ -696,7 +696,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 </template>
 
 <style scoped>
-.jobs-view { flex: 1; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; padding: 12px; box-sizing: border-box; background: var(--bg1, transparent); }
+.jobs-view { flex: 1; min-height: 0; width: 100%; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px; box-sizing: border-box; background: var(--bg1, transparent); }
 .panel-card { border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; background: var(--bg2, transparent); }
 .jobs-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; }
 .head-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
@@ -754,6 +754,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .jm-close { background: transparent; border: none; color: var(--tx3, var(--tx2)); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
 .jm-close:hover { color: var(--ac2); }
 .jm-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.jm-body > * { flex-shrink: 0; }
 .jm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
 .jm-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.65; min-width: 0; }
 .jm-span { grid-column: 1 / -1; }

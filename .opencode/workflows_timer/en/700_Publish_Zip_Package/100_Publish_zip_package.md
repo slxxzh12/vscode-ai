@@ -7,6 +7,8 @@ Read the latest `version.txt` under `dist-portable/` as the version, then publis
 - Reuse the tag if it exists; update the release body and replace the same-named asset if the release exists; create the release otherwise.
 - The release body must describe the main changes of this version in Chinese.
 
+Chinese encoding requirement: the notes file must be written as UTF-8 (no BOM) (Node `fs.writeFileSync(path, text, 'utf8')` or PowerShell `[System.IO.File]::WriteAllText(path, text, [System.Text.UTF8Encoding]::new($false))`); do not write Chinese with PowerShell 5.1 `Out-File` / `Set-Content` defaults, or it will be garbled on Gitee.
+
 Usage: write the Chinese release notes to a temporary file first, then run the bundled script in the same folder:
 
 ```powershell

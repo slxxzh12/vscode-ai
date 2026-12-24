@@ -1188,7 +1188,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.sched { display: flex; flex-direction: column; height: 100%; background: var(--bg0, var(--bg1)); }
+.sched { display: flex; flex-direction: column; height: 100%; flex: 1; width: 100%; min-width: 0; background: var(--bg0, var(--bg1)); }
 .bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
 .bar .spacer { flex: 1; }
 .bar .err { color: var(--warn, #e5534b); font-size: 12px; }
