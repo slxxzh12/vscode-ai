@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { locale, t } from '../i18n';
-import { useChannels, type ChannelBindingItem, type ChannelWhitelistItem } from './useChannels';
+import { useChannels } from './useChannels';
 
 const api = useChannels();
 const form = ref<any>(null);
@@ -11,17 +11,11 @@ const busy = ref(false);
 const msg = ref('');
 
 const status = computed(() => api.config.value?.status);
-const projects = computed(() => api.projects.value || []);
-const channelIds = computed<string[]>(() => (form.value?.channels || []).map((c: any) => String(c.id || '')).filter(Boolean));
-function defaultChannelId() { return channelIds.value[0] || ''; }
 
 function syncForm() {
   const c = api.config.value;
   if (!c) return;
   form.value = {
-    accessMode: c.accessMode,
-    whitelist: (c.whitelist || []).map((x) => ({ ...x })),
-    bindings: (c.bindings || []).map((x) => ({ ...x })),
     channels: (c.channels || []).map((ch) => ({
       ...ch,
       fields: Array.isArray(ch.fields) ? ch.fields.map((f) => ({ ...f })) : [],
@@ -42,21 +36,11 @@ onMounted(async () => {
   try { await api.load(); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
 });
 
-function addWhitelist() {
-  form.value?.whitelist?.push({ channel: defaultChannelId(), userId: '', conversationId: '' });
-}
-function removeWhitelist(i: number) { form.value?.whitelist?.splice(i, 1); }
-function addBinding() {
-  form.value?.bindings?.push({ channel: defaultChannelId(), userId: '', projectId: '' });
-}
-function removeBinding(i: number) { form.value?.bindings?.splice(i, 1); }
-
 async function saveAll() {
   if (!form.value) return;
   busy.value = true; msg.value = '';
   try {
     const f = form.value;
-    const fallbackCh = defaultChannelId();
     const channels = (f.channels || []).map((ch: any) => {
       let cfgObj: Record<string, any> = {};
       if (ch.configJson) {
@@ -74,24 +58,10 @@ async function saveAll() {
       return {
         id: String(ch.id || '').trim(),
         enabled: !!ch.enabled,
-        pluginPath: String(ch.pluginPath || '').trim(),
         config: cfgObj,
       };
     }).filter((ch: any) => ch.id);
-    await api.save({
-      accessMode: f.accessMode,
-      whitelist: (f.whitelist || []).map((x: ChannelWhitelistItem) => ({
-        channel: String(x.channel || fallbackCh).trim() || fallbackCh,
-        userId: String(x.userId || '').trim(),
-        conversationId: String(x.conversationId || '').trim(),
-      })).filter((x: ChannelWhitelistItem) => x.userId || x.conversationId),
-      bindings: (f.bindings || []).map((x: ChannelBindingItem) => ({
-        channel: String(x.channel || fallbackCh).trim() || fallbackCh,
-        userId: String(x.userId || '').trim(),
-        projectId: String(x.projectId || '').trim(),
-      })).filter((x: ChannelBindingItem) => x.userId && x.projectId),
-      channels,
-    });
+    await api.save({ accessMode: 'all', whitelist: [], channels });
     syncForm();
     ElMessage.success(t('channels.saved'));
   } catch (e: any) {
@@ -165,9 +135,6 @@ function fieldPlaceholder(ch: any, field: any): string {
                 :placeholder="fieldPlaceholder(ch, field)"
               />
             </el-form-item>
-            <el-form-item :label="$t('channels.plugin_path')">
-              <el-input v-model="ch.pluginPath" :data-field="`${ch.id}-plugin-path`" />
-            </el-form-item>
             <el-form-item v-if="ch.configJson" :label="pickText(ch.configJsonLabel, ch.configJsonLabelKey)">
               <el-input v-model="configJsonTexts[ch.id]" type="textarea" :rows="3" :data-field="`${ch.id}-config`" />
             </el-form-item>
@@ -175,65 +142,6 @@ function fieldPlaceholder(ch: any, field: any): string {
           <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
           <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
         </template>
-      </section>
-
-      <section class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.access.title') }}</div>
-        <el-radio-group v-model="form.accessMode" v-if="form" data-field="access-mode">
-          <el-radio value="whitelist">{{ $t('channels.access.whitelist') }}</el-radio>
-          <el-radio value="all">{{ $t('channels.access.all') }}</el-radio>
-        </el-radio-group>
-        <div class="cv-hint">{{ $t('channels.access.hint') }}</div>
-      </section>
-
-      <section class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.whitelist.title') }}</div>
-        <el-table :data="form?.whitelist || []" size="small" border>
-          <el-table-column :label="$t('channels.whitelist.channel')" width="130">
-            <template #default="{ row }">
-              <el-select v-model="row.channel" size="small">
-                <el-option v-for="cid in channelIds" :key="cid" :label="cid" :value="cid" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.whitelist.user_id')">
-            <template #default="{ row }"><el-input v-model="row.userId" size="small" /></template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.whitelist.conversation_id')">
-            <template #default="{ row }"><el-input v-model="row.conversationId" size="small" /></template>
-          </el-table-column>
-          <el-table-column width="80">
-            <template #default="{ $index }"><el-button link type="danger" size="small" @click="removeWhitelist($index)">{{ $t('common.delete') }}</el-button></template>
-          </el-table-column>
-        </el-table>
-        <el-button size="small" class="cv-add" @click="addWhitelist">{{ $t('channels.whitelist.add') }}</el-button>
-      </section>
-
-      <section class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.bindings.title') }}</div>
-        <el-table :data="form?.bindings || []" size="small" border>
-          <el-table-column :label="$t('channels.whitelist.channel')" width="130">
-            <template #default="{ row }">
-              <el-select v-model="row.channel" size="small">
-                <el-option v-for="cid in channelIds" :key="cid" :label="cid" :value="cid" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.whitelist.user_id')">
-            <template #default="{ row }"><el-input v-model="row.userId" size="small" /></template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.bindings.project')">
-            <template #default="{ row }">
-              <el-select v-model="row.projectId" size="small" filterable allow-create>
-                <el-option v-for="p in projects" :key="p.id" :label="`${p.name || p.id} (${p.id})`" :value="p.id" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column width="80">
-            <template #default="{ $index }"><el-button link type="danger" size="small" @click="removeBinding($index)">{{ $t('common.delete') }}</el-button></template>
-          </el-table-column>
-        </el-table>
-        <el-button size="small" class="cv-add" @click="addBinding">{{ $t('channels.bindings.add') }}</el-button>
       </section>
 
       <section class="cv-card">

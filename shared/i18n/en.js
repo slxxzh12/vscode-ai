@@ -2577,7 +2577,7 @@ export const messages = {
   'channels.bot.project_list': 'Current project: {project}\nAvailable projects:\n{list}',
   'channels.bot.project_not_found': 'Project not found: {name}',
   'channels.bot.project_bound': 'Bound project: {id} ({root})',
-  'channels.bot.need_bind': 'This user has no bound project. Bind one in Proxy → Message Channels, or send /project <projectId>.',
+  'channels.bot.need_bind': 'This user has no bound project. Send /project <projectId> to bind one.',
   'channels.bot.new_session': 'New session started.',
   'channels.bot.stop_req': 'Stop requested for current answer.',
   'channels.bot.status_block': 'Project: {project}\nAgent: {agent}\nSession: {session} ({online})\nChannel: {channel} {state}\nQueue: {queue}\nWorkflow: {workflow}',

@@ -157,7 +157,7 @@ function normalizeConfig(raw, defs, defaultChannelId) {
     projectId: clean(x && x.projectId, 200),
   })).filter((x) => x.userId && x.projectId).slice(0, 1000);
   return {
-    accessMode: ACCESS_MODES.has(r.accessMode) ? r.accessMode : 'whitelist',
+    accessMode: ACCESS_MODES.has(r.accessMode) ? r.accessMode : 'all',
     whitelist,
     bindings,
     channels,
@@ -295,6 +295,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
 
   function isAllowed(channel, msg = {}) {
     if (cfg.accessMode === 'all') return true;
+    if (!cfg.whitelist.length) return true;
     const userId = clean(msg.userId);
     const convId = clean(msg.conversationId);
     return cfg.whitelist.some((w) => {

@@ -2577,7 +2577,7 @@ export const messages = {
   'channels.bot.project_list': '当前绑定项目：{project}\n可用项目：\n{list}',
   'channels.bot.project_not_found': '未找到项目：{name}',
   'channels.bot.project_bound': '已绑定项目：{id}（{root}）',
-  'channels.bot.need_bind': '当前用户尚未绑定项目，请先在黑洞软件「代理 → 消息接入」中绑定，或发送 /project <项目ID> 切换。',
+  'channels.bot.need_bind': '当前用户尚未绑定项目，请发送 /project <项目ID> 绑定项目。',
   'channels.bot.new_session': '已开启新会话。',
   'channels.bot.stop_req': '已请求停止当前回答。',
   'channels.bot.status_block': '项目：{project}\nAgent：{agent}\n会话：{session}（{online}）\n通道：{channel} {state}\n队列：{queue}\n工作流：{workflow}',
