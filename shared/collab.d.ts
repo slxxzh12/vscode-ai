@@ -6,6 +6,7 @@ export declare const CollabS2C: Readonly<{
   COLLAB_TASKS: 'collab-tasks';
   COLLAB_HEARTBEAT: 'collab-heartbeat';
   COLLAB_WORKFLOW_AUTORUN: 'collab-workflow-autorun';
+  COLLAB_WORKFLOW_PROMPT: 'collab-workflow-prompt';
 }>;
 export declare const CollabPeer: Readonly<{
   GROUP_JOIN: 'group-join';

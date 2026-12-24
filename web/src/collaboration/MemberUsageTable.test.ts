@@ -45,6 +45,15 @@ describe('MemberUsageTable', () => {
     expect(row.find('.ipval').text()).toBe('172.16.0.9');
   });
 
+  it('成员表格 IP 列跳过 loopback，回退使用机器标识里的非回环地址', async () => {
+    const now = Date.now();
+    const w = mount({
+      m1: { agent: '*', days: 1, machineId: '192.168.2.8:22222', username: 'alice', host: '127.0.0.1', remoteIp: '127.0.0.1', port: 22222, messages: 5, receivedAt: now },
+    });
+    await flushPromises();
+    expect(w.find('.el-table__row .ipval').text()).toBe('192.168.2.8');
+  });
+
   it('服务器端与成员行展示当前 Agent', async () => {
     const now = Date.now();
     const group = { id: 'g', name: 'srv', serverName: '服务器', hubId: 'm1', createdAt: 1, members: [{ machineId: 'm1', username: 'owner', host: '1.1.1.1', port: 22222 }] };

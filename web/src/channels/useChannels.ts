@@ -1,0 +1,79 @@
+import { ref, type Ref } from 'vue';
+
+export interface ChannelWhitelistItem { channel: string; userId: string; conversationId: string }
+export interface ChannelBindingItem { channel: string; userId: string; projectId: string }
+export interface ChannelLogItem { ts: number; channel: string; level: string; text: string }
+export interface ChannelPluginInfo { path: string; file: string; exists: boolean; error: string | null }
+export interface ChannelStatusItem {
+  running: boolean; error: string | null; implemented: boolean | null; pluginPath: string;
+  enabled?: boolean; plugin?: ChannelPluginInfo;
+}
+export interface ChannelsConfig {
+  accessMode: 'whitelist' | 'all';
+  whitelist: ChannelWhitelistItem[];
+  bindings: ChannelBindingItem[];
+  dingtalk: {
+    enabled: boolean; appKey: string; appSecret: string; appSecretSet: boolean;
+    envAppKey: boolean; envAppSecret: boolean; pluginPath: string;
+  };
+  custom: { enabled: boolean; pluginPath: string; config: Record<string, any> };
+  status: { started: boolean; channels: { dingtalk: ChannelStatusItem; custom: ChannelStatusItem } };
+  logs: ChannelLogItem[];
+}
+export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
+  const res = await fetch(url, opt);
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(String(j?.error || `HTTP ${res.status}`));
+  return j;
+}
+
+export interface ChannelsApi {
+  config: Ref<ChannelsConfig | null>;
+  projects: Ref<ChannelProject[]>;
+  load: () => Promise<void>;
+  save: (patch: Partial<ChannelsConfig> | Record<string, any>) => Promise<ChannelsConfig>;
+  start: () => Promise<ChannelsConfig>;
+  stop: () => Promise<ChannelsConfig>;
+  reload: () => Promise<ChannelsConfig>;
+  loadProjects: () => Promise<void>;
+}
+
+export function useChannels(): ChannelsApi {
+  const config = ref<ChannelsConfig | null>(null);
+  const projects = ref<ChannelProject[]>([]);
+
+  async function loadProjects() {
+    const j = await jfetch('/api/channels/projects').catch(() => ({ projects: [] }));
+    projects.value = Array.isArray(j.projects) ? j.projects : [];
+  }
+  async function load() {
+    const j = await jfetch('/api/channels/config');
+    config.value = j as ChannelsConfig;
+    await loadProjects();
+  }
+  async function save(patch: Partial<ChannelsConfig> | Record<string, any>) {
+    const j = await jfetch('/api/channels/config', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(patch) });
+    config.value = j as ChannelsConfig;
+    return config.value;
+  }
+  async function start() {
+    const j = await jfetch('/api/channels/start', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+    config.value = j as ChannelsConfig;
+    return config.value;
+  }
+  async function stop() {
+    const j = await jfetch('/api/channels/stop', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+    config.value = j as ChannelsConfig;
+    return config.value;
+  }
+  async function reload() {
+    const j = await jfetch('/api/channels/reload', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+    config.value = j as ChannelsConfig;
+    return config.value;
+  }
+  return { config, projects, load, save, start, stop, reload, loadProjects };
+}

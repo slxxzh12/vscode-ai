@@ -115,6 +115,7 @@ export function createCodegenExecutor({
     const resumeArgs = [
       ...(workflowStart > 0 ? [`--start=${workflowStart}`] : []),
       ...(stateFile ? [`--state=${stateFile}`] : []),
+      ...(stateFile ? [`--prompt-log=${path.join(path.dirname(stateFile), 'prompts.json')}`] : []),
     ];
     const baseArgs = useSubtask
       ? [script, `--dir=${path.dirname(subtaskDir)}`, `--workflow=${path.basename(subtaskDir)}`, ...untilArgs, ...resumeArgs]

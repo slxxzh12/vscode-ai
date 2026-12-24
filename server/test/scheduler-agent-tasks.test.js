@@ -50,12 +50,12 @@ function call(mount, method, urlStr, body, headers = {}) {
   return Promise.resolve(callP).then(() => p);
 }
 
-function setup({ isLocal = () => true, verifyJobToken = () => true } = {}) {
+function setup({ isLocal = () => true, verifyJobToken = () => true, verifyChannelToken = null, onChannelTaskCreated = null } = {}) {
   const store = new SchedulerStore({ dir: tmpDir() });
   const queue = fakeQueue();
   const engine = createEngine({ store, queue, now: () => 1000 });
   const mount = createAgentTasksMount({
-    store, engine, queue, isLocal, verifyJobToken,
+    store, engine, queue, isLocal, verifyJobToken, verifyChannelToken, onChannelTaskCreated,
     logger: { error() {}, warn() {}, info() {} },
   });
   return { store, engine, queue, mount };
@@ -133,6 +133,30 @@ test('agent 任务接口：非法任务返回 400', async () => {
   const r = await call(mount, 'POST', '/api/scheduler/agent/tasks', { name: 'bad' }, AUTH);
   assert.equal(r.status, 400);
   assert.ok(JSON.parse(r.body).error);
+});
+
+test('agent 任务接口：通道令牌可加任务并回调来源（供消息通道对话使用）', async () => {
+  const origin = { channel: 'custom', userId: 'u1', conversationId: 'c1' };
+  let gotOrigin = null;
+  let gotTask = null;
+  const { mount, store } = setup({
+    verifyChannelToken: (tk) => (tk === 'ch_tok' ? origin : null),
+    onChannelTaskCreated: (task, o) => { gotTask = task; gotOrigin = o; },
+  });
+  const r = await call(mount, 'POST', '/api/scheduler/agent/tasks', {
+    name: 'from-chat', once: true, type: 'ai', ai: { source: 'prompt', prompt: '写周报' }, run: true,
+  }, { 'x-df-channel-token': 'ch_tok' });
+  assert.equal(r.status, 200);
+  assert.ok(JSON.parse(r.body).task.id);
+  assert.equal(store.listTasks().length, 1);
+  assert.equal(gotTask.name, 'from-chat');
+  assert.deepEqual(gotOrigin, origin);
+
+  const bad = await call(mount, 'POST', '/api/scheduler/agent/tasks', {
+    name: 'bad', once: true, type: 'ai', ai: { source: 'prompt', prompt: 'x' },
+  }, { 'x-df-channel-token': 'wrong' });
+  assert.equal(bad.status, 403);
+  assert.equal(JSON.parse(bad.body).error, 'bad-job-token');
 });
 
 test('consumer.verifyJobToken 只认当前运行中作业的 token', async () => {

@@ -27,3 +27,12 @@ fs-stats/workflow/
 ```
 
 入口 `workflow.md` 里写明「读取并执行 01-count-js.md、再执行 02-total-size.md」，AI 会按顺序读取这些子文件完成任务。
+
+## 消息通道 JS（代理 → 消息接入）
+
+- `demo_plugins/dingtalk.js`：钉钉 Stream 通道默认实现（AppKey/AppSecret 从「代理 → 消息接入」配置或环境变量读取），用户可覆盖本文件替换实现。
+- `demo_plugins/channel.js`：自定义消息通道模板，用户可覆盖实现：
+  - `start({ onMessage, config, logger })`：获取消息后调用 `await onMessage({ userId, conversationId, text, extra })`；
+  - `send({ conversationId, userId, text, extra })`：发送回复/任务结果；
+  - `implemented: true` 表示已实现（模板为 `false` 时不会启动）。
+- 设置页可修改插件路径（默认 `demo_plugins/dingtalk.js` / `demo_plugins/channel.js`）。

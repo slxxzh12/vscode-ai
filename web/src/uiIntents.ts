@@ -4,12 +4,16 @@ import type { ToolId } from './tools/catalog';
 // 跨组件/跨挂载的「待处理意图」：组件可能因 rail 切换被卸载，一次性事件会丢，故用模块级标记。
 export const pendingTool = ref<ToolId | null>(null);
 export const pendingToolTab = ref<ToolId | null>(null);
-export type ProxyTab = 'ai' | 'nginx' | 'static' | 'llm' | 'master' | 'auth';
+export type ProxyTab = 'ai' | 'nginx' | 'static' | 'llm' | 'master' | 'auth' | 'channels';
 export const pendingProxyTab = ref<ProxyTab | null>(null);
 // 当前选中的代理子页签与 Agent 集群（master）子页签：与 URL hash 双向同步，刷新/深链可直达
 export const activeProxyTab = ref<ProxyTab>('master');
 export type ClusterTab = 'server' | 'token';
 export const activeClusterTab = ref<ClusterTab>('server');
+// 定位到 ClientSettings 的「Server 下发的工作流任务」区域（提醒弹窗点「查看」时）
+export const pendingWorkflowList = ref<number | null>(null);
+export function requestWorkflowList() { pendingWorkflowList.value = Date.now(); }
+export function clearWorkflowList() { pendingWorkflowList.value = null; }
 export const pendingStartAgent = ref(false);
 export const pendingStartAgentName = ref<string | null>(null);
 

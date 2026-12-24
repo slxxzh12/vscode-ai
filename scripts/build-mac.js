@@ -21,6 +21,7 @@ const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
 const { removeSourceMaps } = require("./remove-source-maps");
 const { startTimer } = require("./build-timer");
+const { isSkipPackEntry } = require("./pack-filter");
 
 const timer = startTimer();
 console.log("[build-mac] start time: " + timer.startText);
@@ -288,7 +289,7 @@ function buildArch(arch, nodeBin) {
   // 项目级技能与工作流随包发布（.opencode/skills、.opencode/workflows）；skills-checked.json 是本机运行态，不打包
   for (const sub of ["skills", "workflows", "workflows_timer"]) {
     const from = path.join(ROOT, ".opencode", sub);
-    if (fs.existsSync(from)) cpDir(from, path.join(APP, ".opencode", sub), (r) => r !== "skills-checked.json");
+    if (fs.existsSync(from)) cpDir(from, path.join(APP, ".opencode", sub), (r, e) => !isSkipPackEntry(sub, e));
   }
   // .opencode/agent 随包发布（document / developer 等自定义 agent）
   if (fs.existsSync(path.join(ROOT, ".opencode", "agents"))) {

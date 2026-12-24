@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = path.join(ROOT, '.opencode', 'skills', 'df_queue_task', 'scripts', 'queue-add.mjs');
+const SCRIPT = path.join(ROOT, '.opencode', 'skills', 'void_queue_task', 'scripts', 'queue-add.mjs');
 
 function freePortServer() {
   return new Promise((resolve) => {

@@ -30,14 +30,18 @@ export interface CopyRowText {
   isWrapped?: boolean;
 }
 
-// 复制文本按行输出：默认不按 isWrapped 合并，避免 TUI 满宽绘制导致多行被拼成一行
+// 复制文本按行输出：默认不按 isWrapped 合并，避免 TUI 满宽绘制导致多行被拼成一行；
+// 空白行（含仅空格/nbsp 的行）一律丢弃，避免 TUI 布局填充行混入复制内容。
 export function joinCopyRows(rows: CopyRowText[], eol = '\n', mergeWrapped = false): string {
   const lines: string[] = [];
   for (const r of rows) {
     if (mergeWrapped && lines.length > 0 && r.isWrapped) lines[lines.length - 1] += r.text;
     else lines.push(r.text);
   }
-  return lines.map((l) => l.replace(/\u00a0/g, ' ')).join(eol).replace(/(?:\r?\n)+$/, '');
+  return lines
+    .map((l) => l.replace(/\u00a0/g, ' '))
+    .filter((l) => l.trim() !== '')
+    .join(eol);
 }
 
 const SIDEBAR_WIDTH = 42;

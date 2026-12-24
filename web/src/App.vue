@@ -43,12 +43,15 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, activeClusterTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, activeClusterTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
+import WorkflowPendingNotice from './collaboration/WorkflowPendingNotice.vue';
 interface AutoRunJob { workflowId?: string; schedulerTaskId?: string; jobId?: string }
 interface AutoRunNotice { taskId?: string; name?: string; workflows?: { id: string; label?: string }[]; jobs?: AutoRunJob[] }
+interface PendingWorkflowItem { id?: string; name?: string; content?: string; workflows?: { id: string; label?: string }[] }
+interface PendingWorkflowNotice { tasks: PendingWorkflowItem[]; total?: number; daily?: boolean }
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
 
@@ -456,6 +459,59 @@ function openWorkflowAutoRunJob(job: AutoRunJob) {
 function closeWorkflowAutoRun() {
   workflowAutoRunNotices.value.shift();
 }
+const WF_REMIND_DATE_KEY = 'devflow-wf-reminded-date';
+const workflowPendingNotice = ref<PendingWorkflowNotice | null>(null);
+let workflowDailyTimer: ReturnType<typeof setTimeout> | null = null;
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function showWorkflowPendingNotice(tasks: PendingWorkflowItem[], total: number, daily: boolean) {
+  if (!tasks.length) return;
+  workflowPendingNotice.value = { tasks, total: total || tasks.length, daily };
+}
+function onWorkflowPrompt(payload: any) {
+  const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
+  if (!tasks.length) return;
+  showWorkflowPendingNotice(tasks, Number(payload?.total) || tasks.length, false);
+}
+async function maybeShowWorkflowDailyReminder() {
+  try {
+    const [auto, pending] = await Promise.all([
+      fetch('/api/collab/workflow-auto-run').then((x) => (x.ok ? x.json() : {})).catch(() => ({})),
+      fetch('/api/collab/workflows/pending').then((x) => (x.ok ? x.json() : {})).catch(() => ({})),
+    ]) as [{ enabled?: boolean }, { tasks?: PendingWorkflowItem[] }];
+    if (auto && auto.enabled) return;
+    const tasks = Array.isArray(pending?.tasks) ? pending.tasks : [];
+    if (!tasks.length) return;
+    const today = todayKey();
+    let last = '';
+    try { last = localStorage.getItem(WF_REMIND_DATE_KEY) || ''; } catch { /* ignore */ }
+    if (last === today) return;
+    try { localStorage.setItem(WF_REMIND_DATE_KEY, today); } catch { /* ignore */ }
+    showWorkflowPendingNotice(tasks, tasks.length, true);
+  } catch { /* ignore */ }
+}
+function scheduleWorkflowDailyReminder() {
+  if (workflowDailyTimer) clearTimeout(workflowDailyTimer);
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+  const delay = Math.max(1000, next.getTime() - now.getTime());
+  workflowDailyTimer = setTimeout(() => {
+    void maybeShowWorkflowDailyReminder();
+    scheduleWorkflowDailyReminder();
+  }, delay);
+}
+function openWorkflowPendingList() {
+  workflowPendingNotice.value = null;
+  rail.value = 'proxy';
+  requestProxyTab('master');
+  activeClusterTab.value = 'token';
+  requestWorkflowList();
+}
+function closeWorkflowPendingNotice() {
+  workflowPendingNotice.value = null;
+}
 const msgHistory = useMessageHistory();
 
 // —— 窗口状态：上次页签/激活页签/左侧栏位/消息筛选 ——
@@ -485,6 +541,7 @@ let sessionListLoaded = false;
 let tabOrderApplied = false;
 let unsubSessionList: (() => void) | null = null;
 let unsubWorkflowAutoRun: (() => void) | null = null;
+let unsubWorkflowPrompt: (() => void) | null = null;
 function maybeApplyTabOrder() {
   if (tabOrderApplied || !windowRestored || !sessionListLoaded) return;
   tabOrderApplied = true;
@@ -1304,6 +1361,8 @@ onMounted(async () => {
     maybeApplyTabOrder();
   });
   unsubWorkflowAutoRun = terminal.on(CollabS2C.COLLAB_WORKFLOW_AUTORUN, onWorkflowAutoRun);
+  unsubWorkflowPrompt = terminal.on(CollabS2C.COLLAB_WORKFLOW_PROMPT, onWorkflowPrompt);
+  setTimeout(() => { void maybeShowWorkflowDailyReminder(); scheduleWorkflowDailyReminder(); }, 3000);
   terminal.connect();
   void processSessionParam();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
@@ -1325,6 +1384,9 @@ onBeforeUnmount(() => {
   unsubSessionList = null;
   unsubWorkflowAutoRun?.();
   unsubWorkflowAutoRun = null;
+  unsubWorkflowPrompt?.();
+  unsubWorkflowPrompt = null;
+  if (workflowDailyTimer) { clearTimeout(workflowDailyTimer); workflowDailyTimer = null; }
 });
 </script>
 
@@ -1465,6 +1527,7 @@ onBeforeUnmount(() => {
     <SkillsInstallDialog :open="showSkillsInstall" :targets="skillsDialogTargets" :installing="skillsInstalling" @install="installSkillsNow" @close="showSkillsInstall = false" />
     <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" :need-api-key="opencodeNeedApiKey" @install="installOpencodeNow" @open-llm="openLlmFromOpencode" @close="closeOpencodeInstall" />
     <WorkflowAutoRunDialog v-if="workflowAutoRunNotice" :notice="workflowAutoRunNotice" @open="openWorkflowAutoRunJob" @close="closeWorkflowAutoRun" />
+    <WorkflowPendingNotice v-if="workflowPendingNotice" :notice="workflowPendingNotice" @view="openWorkflowPendingList" @close="closeWorkflowPendingNotice" />
   </div>
   </ElConfigProvider>
 </template>

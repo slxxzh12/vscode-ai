@@ -8,6 +8,8 @@ import { t } from '../i18n';
 import { renderRemoteMarkdown } from '../markdown';
 import { useMarkdownEnhance } from '../markdown-enhance/useEnhance';
 import VerifyReportPanel from './VerifyReportPanel.vue';
+import JobPromptView from '../jobs/JobPromptView.vue';
+import { fetchJobPrompt, type JobPromptDetail } from '../jobs/jobPrompt';
 
 const props = defineProps<{
   task: TaskView;
@@ -25,9 +27,13 @@ const prompts = ref<TaskPrompt[]>([]);
 const activePromptId = ref<number | null>(null);
 const logText = ref('');
 const logLoading = ref(false);
+const jobPrompt = ref<JobPromptDetail | null>(null);
+const jobPromptLoading = ref(false);
+const jobPromptKey = ref('');
 const continuing = ref(false);
 const actionMsg = ref('');
 let logSeq = 0;
+let promptSeq = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const activeJob = computed(() => jobs.value.find((j) => j.jobId === activeId.value) || null);
@@ -94,18 +100,45 @@ async function loadLog(jobId: string) {
     if (seq === logSeq) logLoading.value = false;
   }
 }
+async function loadJobPrompt(jobId: string, force = false) {
+  const job = jobs.value.find((j) => j.jobId === jobId) || null;
+  const key = `${jobId}:${job ? job.status : ''}`;
+  if (!jobId) { jobPromptSeqClear(); return; }
+  if (!force && jobPromptKey.value === key) return;
+  jobPromptKey.value = key;
+  const seq = ++promptSeq;
+  jobPromptLoading.value = true;
+  try {
+    const d = await fetchJobPrompt(jobId);
+    if (seq === promptSeq) jobPrompt.value = d;
+  } finally {
+    if (seq === promptSeq) jobPromptLoading.value = false;
+  }
+}
+function jobPromptSeqClear() {
+  promptSeq += 1;
+  jobPromptLoading.value = false;
+  jobPromptKey.value = '';
+  jobPrompt.value = null;
+}
 function selectJob(id: string) {
   activeId.value = id;
   actionMsg.value = '';
   void loadLog(id);
+  void loadJobPrompt(id);
 }
 async function refreshJobs() {
   jobs.value = await props.loadJobs(props.task.id);
   if (jobs.value.length && !jobs.value.some((j) => j.jobId === activeId.value)) {
     activeId.value = jobs.value[0].jobId;
   }
-  if (activeId.value) void loadLog(activeId.value);
-  else logText.value = '';
+  if (activeId.value) {
+    void loadLog(activeId.value);
+    void loadJobPrompt(activeId.value);
+  } else {
+    logText.value = '';
+    jobPromptSeqClear();
+  }
 }
 async function continueWorkflow() {
   const job = activeJob.value;
@@ -203,6 +236,9 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
           <pre class="prompt-text">{{ promptText }}</pre>
           <div v-if="activePrompt?.hash" class="prompt-hash" :title="activePrompt.hash">#{{ activePrompt.id }} · sha256: {{ activePrompt.hash }}</div>
         </div>
+        <div v-if="activeJob" class="rv-exec-prompt">
+          <JobPromptView :detail="jobPrompt" :loading="jobPromptLoading" />
+        </div>
         <div v-if="hasWorkflow || activeJob" class="rv-process">
           <div class="rv-process-head">
             <span class="prompt-title">{{ $t('sched.detail.process') }}</span>
@@ -261,6 +297,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .ri-dur { color: var(--tx5); }
 .rv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .prompt-box { flex: none; max-height: 30vh; overflow: auto; padding: 8px 12px; border-bottom: 1px solid var(--bd); background: var(--bg1); }
+.rv-exec-prompt { flex: none; max-height: 42vh; overflow: auto; padding: 0 12px; border-bottom: 1px solid var(--bd); background: var(--bg1); }
 .prompt-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .prompt-title { color: var(--tx5); font-size: 11px; }
 .prompt-ver { font-size: 11px; max-width: 180px; }

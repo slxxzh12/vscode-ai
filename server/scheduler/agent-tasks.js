@@ -12,7 +12,7 @@ const readBody = (req, limit = 1024 * 1024) => new Promise((resolve, reject) => 
 });
 
 // 供运行中的 AI 作业（skill）往任务队列添加任务：仅本机 + 当前运行中作业的 job token。
-export function createAgentTasksMount({ store, engine, queue, verifyJobToken = null, isLocal = () => true, operatorOf = () => ({}), logger = console }) {
+export function createAgentTasksMount({ store, engine, queue, verifyJobToken = null, verifyChannelToken = null, onChannelTaskCreated = null, isLocal = () => true, operatorOf = () => ({}), logger = console }) {
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -21,10 +21,17 @@ export function createAgentTasksMount({ store, engine, queue, verifyJobToken = n
         if (!isLocal(req)) return sendJson(res, 403, { error: 'local-only' });
         const jobId = String(req.headers?.['x-df-job-id'] || '').trim();
         const token = String(req.headers?.['x-df-job-token'] || '').trim();
-        if (!jobId || !token) return sendJson(res, 403, { error: 'job-token-required' });
-        let verified = false;
-        try { verified = !!(verifyJobToken && verifyJobToken(jobId, token)); } catch { verified = false; }
-        if (!verified) return sendJson(res, 403, { error: 'bad-job-token' });
+        const channelToken = String(req.headers?.['x-df-channel-token'] || '').trim();
+        let channelOrigin = null;
+        if (channelToken && !jobId && !token) {
+          try { channelOrigin = verifyChannelToken ? verifyChannelToken(channelToken) : null; } catch { channelOrigin = null; }
+          if (!channelOrigin) return sendJson(res, 403, { error: 'bad-job-token' });
+        } else {
+          if (!jobId || !token) return sendJson(res, 403, { error: 'job-token-required' });
+          let verified = false;
+          try { verified = !!(verifyJobToken && verifyJobToken(jobId, token)); } catch { verified = false; }
+          if (!verified) return sendJson(res, 403, { error: 'bad-job-token' });
+        }
         const body = await readBody(req);
         if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: 'bad-body' });
         const { run, ...input } = body;
@@ -38,6 +45,9 @@ export function createAgentTasksMount({ store, engine, queue, verifyJobToken = n
           promptHash: store.promptHashOf ? store.promptHashOf(created.task) : '',
           nextRunAt: engine.nextRunAtOf ? engine.nextRunAtOf(created.task.id) : null,
         };
+        if (channelOrigin && typeof onChannelTaskCreated === 'function') {
+          try { onChannelTaskCreated(task, channelOrigin, { run: run === true }); } catch { /* ignore */ }
+        }
         const out = { task };
         if (run === true) {
           const r = await engine.manualRun(created.task.id);

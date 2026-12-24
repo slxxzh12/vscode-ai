@@ -17,11 +17,12 @@ import { getLocale } from '../i18n.js';
 
 export function createScheduler({
   dir, projectResolver = () => null, logger = console, runner = null, agentCmd = 'opencode',
+  agentId = '', agentRegistry = null,
   opencodeDataDir = null, manifestRoot = null,
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
   operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
-  isLocal = () => true,
+  isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null,
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
   const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
@@ -184,7 +185,7 @@ export function createScheduler({
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
-        aiBin: agentCmd, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
+        aiBin: agentCmd, agentId, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });
       registry.start({
@@ -210,7 +211,7 @@ export function createScheduler({
 
   const mount = createSchedulerMount({ engine, store, queue, logger, operatorOf });
   const agentMount = createAgentTasksMount({
-    store, engine, queue, logger, operatorOf, isLocal,
+    store, engine, queue, logger, operatorOf, isLocal, verifyChannelToken, onChannelTaskCreated,
     verifyJobToken: (jobId, token) => (consumer ? consumer.verifyJobToken(jobId, token) : false),
   });
   const jobsMount = createJobsMount({

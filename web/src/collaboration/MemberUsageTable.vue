@@ -90,8 +90,16 @@ function rowOnline(row: MemberRow): boolean {
   }
   return isOnline(row?.receivedAt);
 }
+function isLoopbackIp(ip: unknown): boolean {
+  const s = String(ip || '').trim().replace(/^::ffff:/i, '');
+  return !s || s === '::1' || s === '::' || s === '0.0.0.0' || s === 'localhost' || /^127\./.test(s);
+}
 function rowIp(row: MachineRow): string {
-  return String(row.remoteIp || row.host || '').trim() || '-';
+  const mid = String(row.machineId || '').trim()
+    .replace(/^\[([^\]]+)\]:\d+$/, '$1')
+    .replace(/^([^:]+):\d+$/, '$1');
+  const list = [row.remoteIp, row.host, mid].map((x) => String(x || '').trim()).filter(Boolean);
+  return list.find((ip) => !isLoopbackIp(ip)) || list[0] || '-';
 }
 const serverOnline = computed(() => {
   const ids = [effectiveHubId.value, hubId.value].filter(Boolean);

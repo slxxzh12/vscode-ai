@@ -45,11 +45,12 @@ export function publicFingerprint(publicKeyPem) {
   return crypto.createHash('sha256').update(publicKeyPem).digest('hex').slice(0, 16);
 }
 
-function identityHost(host) {
+export function normalizeHost(host) {
   const h = String(host || '').trim();
-  if (!h || h === '0.0.0.0' || h === '::' || h === '::0' || h === '127.0.0.1' || h === 'localhost') return detectHost();
+  if (!h || h === '0.0.0.0' || h === '::' || h === '::0' || h === 'localhost' || /^127\./.test(h) || h === '::1') return detectHost();
   return h;
 }
+function identityHost(host) { return normalizeHost(host); }
 
 // 应用身份：启动时的对外 IP+端口（IPv6 加方括号）。端口未知（0/非法，测试等场景）退回随机 UUID。
 export function addressMachineId(host, port) {
@@ -82,7 +83,7 @@ export function loadIdentity({ file, username = detectUsername(), employeeId = '
   }
   cur.username = username;
   cur.employeeId = employeeId || cur.employeeId || '';
-  cur.host = host;
+  cur.host = normalizeHost(host);
   cur.port = port;
   writeAtomic(file, cur);
   return { ...cur };

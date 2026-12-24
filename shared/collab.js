@@ -7,6 +7,7 @@ export const CollabS2C = Object.freeze({
   COLLAB_TASKS: 'collab-tasks',
   COLLAB_HEARTBEAT: 'collab-heartbeat',
   COLLAB_WORKFLOW_AUTORUN: 'collab-workflow-autorun',
+  COLLAB_WORKFLOW_PROMPT: 'collab-workflow-prompt',
 });
 export const CollabPeer = Object.freeze({
   GROUP_JOIN: 'group-join',

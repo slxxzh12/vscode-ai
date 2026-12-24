@@ -196,6 +196,17 @@ export function createCollabMount({ engine, logger = console }) {
         }
         return ok(res, { code: 'ok', task: r.task });
       }
+      if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'pending' && m === 'GET') {
+        const tasks = engine.refreshPendingWorkflowTasks
+          ? await engine.refreshPendingWorkflowTasks()
+          : (engine.listPendingWorkflowTasks ? engine.listPendingWorkflowTasks() : []);
+        return ok(res, { tasks });
+      }
+      if (seg[0] === 'workflows' && seg.length === 4 && seg[1] === 'pending' && seg[3] === 'reject' && m === 'POST') {
+        const r = await engine.rejectWorkflowTask(seg[2]);
+        if (r.code !== 'ok') return sendJson(res, r.code === 'not-found' ? 404 : 400, { error: r.code });
+        return ok(res, r);
+      }
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'tasks' && m === 'GET') {
         return ok(res, { tasks: engine.listWorkflowTasks() });
       }

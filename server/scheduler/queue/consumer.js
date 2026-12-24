@@ -119,7 +119,7 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
-  aiBin = 'opencode', opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
+  aiBin = 'opencode', agentId = '', agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
   const loops = new Map();
@@ -356,17 +356,19 @@ export function createConsumer({
           }
         }
         if (gateOk) {
+          const strictResult = !(task.ai && task.ai.workflowPublishTaskId);
           const wfEnv = {
             ...AGENT_ENV,
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
-            ...(ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
+            ...(strictResult && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
             DEVFLOW_CODEGEN_AGENT: aiBin,
             DEVFLOW_CODEGEN_ARGS: `run${task.ai && task.ai.agent ? ` --agent ${String(task.ai.agent).trim()}` : ''} --format json {prompt}`,
           };
           const wfStatePath = path.join(ctx.outputDir, 'workflow-state.json');
-          const wfArgs = [RUN_WORKFLOW_STEPS, `--dir=${path.dirname(wfDir)}`, `--workflow=${path.basename(wfDir)}`, `--cwd=${cwd}`, `--state=${wfStatePath}`];
+          const wfPromptLog = path.join(ctx.outputDir, 'prompts.json');
+          const wfArgs = [RUN_WORKFLOW_STEPS, `--dir=${path.dirname(wfDir)}`, `--workflow=${path.basename(wfDir)}`, `--cwd=${cwd}`, `--state=${wfStatePath}`, `--prompt-log=${wfPromptLog}`];
           if (task.language) wfArgs.push(`--language=${task.language}`);
           if (ngaSessionId) wfArgs.push(`--session=${ngaSessionId}`);
           if (Number.isInteger(task.ai && task.ai.workflowStart)) wfArgs.push(`--start=${task.ai.workflowStart}`);
@@ -383,6 +385,15 @@ export function createConsumer({
             if (st && typeof st === 'object') wfState = st;
           } catch { wfState = null; }
           if (wfState && wfState.sessionId && !ngaSessionId) ngaSessionId = String(wfState.sessionId);
+          if (ngaSessionId && typeof agentRegistry?.recordSession === 'function') {
+            try {
+              agentRegistry.recordSession(ngaSessionId, {
+                source: 'workflow', agentId: agentId || '', agentCmd: aiBin,
+                jobId: job.jobId, cwd, name: task.name || '',
+                ...(opencodeDataDir ? { env: { XDG_DATA_HOME: opencodeDataDir } } : {}),
+              });
+            } catch { /* best-effort */ }
+          }
           status = wfRes.spawnError || wfRes.timedOut || wfRes.exitCode !== 0 ? S.FAILED : S.SUCCESS;
           result = {
             exitCode: wfRes.exitCode ?? null,
@@ -390,6 +401,7 @@ export function createConsumer({
             error: wfRes.error || (wfRes.timedOut ? 'timeout' : null),
             durationMs: wfRes.durationMs ?? (now() - startedAt),
             reason: wfRes.timedOut ? 'timeout' : (wfRes.exitCode === 0 ? 'success' : 'failed'),
+            ...(agentId ? { agentId } : {}),
             ...(wfState ? { workflowState: wfState } : {}),
           };
         }

@@ -277,3 +277,31 @@ test('POST /records/cleanup 按记录保留天数清理本机', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('GET /api/scheduler/jobs/:id/prompt 返回落盘提示词明细与任务上下文', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-prompt-'));
+  const runDir = path.join(dir, 'tasks', 't_pub', 'j_pub');
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'prompts.json'), JSON.stringify({
+    context: 'ctx body',
+    steps: [{ index: 0, stage: '第一步', prompt: 'execute step 1' }],
+  }), 'utf8');
+  const store = { runDirFor: (taskId, runId) => path.join(dir, 'tasks', taskId, runId) };
+  const job = {
+    jobId: 'j_pub', taskId: 't_pub', status: 1,
+    paramStr: JSON.stringify({ task: { id: 't_pub', name: 'scan task', type: 'codegen', codegen: { us: 'US1', docsDir: 'D:/docs', codeDir: 'D:/code', subtaskDir: 'D:/wf' } } }),
+  };
+  const q = { ...setup().q, getJob: async () => job };
+  const mount = createJobsMount({ queue: q, role: 'master', logger: console, store });
+  const r = await call(mount, 'GET', '/api/scheduler/jobs/j_pub/prompt');
+  assert.equal(r.status, 200);
+  const body = JSON.parse(r.body);
+  assert.equal(body.jobId, 'j_pub');
+  assert.equal(body.context, 'ctx body');
+  assert.equal(body.steps[0].prompt, 'execute step 1');
+  assert.equal(body.details.us, 'US1');
+  assert.equal(body.details.subtaskDir, 'D:/wf');
+});

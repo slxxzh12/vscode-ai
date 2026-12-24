@@ -309,3 +309,59 @@ test('成员做完了（成功/失败）要回报给 Server；成功回报 done'
     assert.ok(t.finishedAt > 0);
   } finally { await h.stop(); }
 });
+
+test('未开启自动执行：查询待执行列表并提示新任务，拒绝后不再返回且 Mark 为 rejected', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    const dir = tmpDir('df-wfp-prompt-');
+    A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
+    B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    const joined = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(joined.code, 'joined');
+    A.peers = { get: (id) => (id === B.pub.machineId ? { receivedAt: Date.now() } : null), list: () => ({}) };
+    const events = [];
+    B.events = { emit: (type, payload) => events.push({ type, payload }) };
+    const runsB = [];
+    B.setWorkflowExecutor(async ({ taskId, workflowIds }) => {
+      runsB.push({ taskId, workflowIds });
+      return { ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-job-' + id })) };
+    });
+
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_提醒/100_x.md', data: 'x' }]), fileName: 'prompt.zip', content: '提醒内容' });
+    assert.equal(pub.code, 'ok');
+    const taskId = pub.task.id;
+
+    const poll1 = await B.pollWorkflowTasks();
+    assert.equal(poll1.enabled, false);
+    assert.equal(poll1.results.length, 0);
+    assert.equal(poll1.pending, 1);
+    assert.equal(runsB.length, 0, '未开启自动执行不得运行工作流');
+    assert.ok(!fs.existsSync(path.join(dir, 'b', 'share_workflow', taskId, 'prompt.zip')));
+    const pending1 = B.listPendingWorkflowTasks();
+    assert.equal(pending1.length, 1);
+    assert.equal(pending1[0].id, taskId);
+    assert.equal(pending1[0].content, '提醒内容');
+    const prompts = () => events.filter((e) => e.type === 'workflow-prompt');
+    assert.equal(prompts().length, 1, '首次发现新任务应发出提示事件');
+    assert.equal(prompts()[0].payload.total, 1);
+
+    const poll2 = await B.pollWorkflowTasks();
+    assert.equal(poll2.pending, 1);
+    assert.equal(prompts().length, 1, '同一任务不重复提示');
+    assert.equal(runsB.length, 0);
+
+    const rej = await B.rejectWorkflowTask(taskId);
+    assert.equal(rej.code, 'ok');
+    assert.equal(B.listPendingWorkflowTasks().length, 0);
+    assert.equal(B.store.isWorkflowRejected(taskId), true);
+    assert.equal(A.store.findWorkflowTask(taskId).targets.find((t) => t.machineId === B.pub.machineId).status, 'rejected');
+
+    const poll3 = await B.pollWorkflowTasks();
+    assert.equal(poll3.pending, 0);
+    assert.equal(B.listPendingWorkflowTasks().length, 0);
+    assert.equal(prompts().length, 1, '已拒绝的任务不再提示');
+  } finally { await h.stop(); }
+});

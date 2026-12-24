@@ -33,7 +33,7 @@ async function loadWorkflowTasks() {
 }
 const WF_STATUS_KEY: Record<string, string> = {
   pending: 'wfpub.status_pending', offline: 'wfpub.status_offline', running: 'wfpub.status_running',
-  done: 'wfpub.status_done', failed: 'wfpub.status_failed',
+  done: 'wfpub.status_done', failed: 'wfpub.status_failed', rejected: 'wfpub.status_rejected',
 };
 function wfStatusText(status: string) { return t(WF_STATUS_KEY[status] || 'wfpub.status_pending'); }
 function wfTaskLabel(task: WorkflowTask) {
@@ -178,6 +178,7 @@ defineExpose({ load: loadWorkflowTasks });
 .status-dot.failed { border-color: var(--err); background: transparent; }
 .status-dot.running { border-color: var(--ac2); background: transparent; }
 .status-dot.pending, .status-dot.offline { border-color: var(--tx6); background: transparent; }
+.status-dot.rejected { border-color: var(--tx4); border-style: dashed; background: transparent; }
 .wlink { background: none; border: none; padding: 0; color: var(--ac2); text-decoration: underline dotted; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wdel { background: none; border: 1px solid var(--err); color: var(--err); border-radius: 4px; padding: 1px 8px; cursor: pointer; font-size: 11px; font-family: inherit; white-space: nowrap; }
 .wdel:hover { background: color-mix(in srgb, var(--err) 12%, transparent); }

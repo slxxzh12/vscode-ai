@@ -424,8 +424,16 @@ onBeforeUnmount(() => {
       <div class="wfdialog">
         <div class="hint">{{ $t('wfpub.publish_hint') }}</div>
         <div class="wffield">
-          <span class="wflabel">{{ $t('wfpub.content_label') }}</span>
+          <span class="wflabel"><span class="req" aria-hidden="true">*</span>{{ $t('wfpub.content_label') }}</span>
           <el-input v-model="wfContent" type="textarea" :rows="4" :placeholder="$t('wfpub.content_ph')" />
+        </div>
+        <div class="wffield">
+          <span class="wflabel"><span class="req" aria-hidden="true">*</span>{{ $t('wfpub.zip_label') }}</span>
+          <div class="row">
+            <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
+            <button class="mvbtn" :disabled="wfUploading" @click="pickWorkflowZip">{{ $t('wfpub.pick_zip') }}</button>
+            <span class="wfzip">{{ wfZipName || $t('wfpub.no_zip') }}</span>
+          </div>
         </div>
         <div class="wffield">
           <span class="wflabel">{{ $t('wfpub.target_groups') }}</span>
@@ -444,11 +452,6 @@ onBeforeUnmount(() => {
           <el-date-picker v-model="wfExpiresAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" clearable style="width: 100%" :placeholder="$t('wfpub.expires_ph')" />
         </div>
         <div class="hint">{{ $t('wfpub.target_hint') }}</div>
-        <div class="row">
-          <input ref="wfFileInput" class="wffile" type="file" accept=".zip,application/zip" @change="onWorkflowFileChange" />
-          <button class="mvbtn" :disabled="wfUploading" @click="pickWorkflowZip">{{ $t('wfpub.pick_zip') }}</button>
-          <span class="wfzip">{{ wfZipName || $t('wfpub.no_zip') }}</span>
-        </div>
         <div v-if="wfUploadErr" class="err">{{ wfUploadErr }}</div>
       </div>
       <template #footer>
@@ -507,6 +510,7 @@ onBeforeUnmount(() => {
 .joinok-title { font-weight: 700; color: var(--ac2); font-size: 13px; }
 .wffield { display: flex; flex-direction: column; gap: 4px; }
 .wflabel { font-size: 12px; color: var(--tx4); }
+.req { color: var(--err); margin-right: 4px; font-weight: 700; }
 .wfzip { font-size: 12px; color: var(--tx4); word-break: break-all; }
 .wfdialog { display: flex; flex-direction: column; gap: 10px; }
 .wffooter { display: flex; justify-content: flex-end; gap: 8px; }

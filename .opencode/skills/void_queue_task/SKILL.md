@@ -1,9 +1,9 @@
 ---
-name: df_queue_task
+name: void_queue_task
 description: 在运行中的 AI 作业里往「定时任务/任务队列」添加任务（一次性排队执行或创建周期/延时定时任务）。当用户要求“把这个加到任务队列/定时任务/稍后执行/用 skill 排个任务”时使用。
 ---
 
-# 往任务队列添加任务（df_queue_task）
+# 往任务队列添加任务（void_queue_task）
 
 ## 适用场景
 

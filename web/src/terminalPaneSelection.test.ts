@@ -120,4 +120,15 @@ describe('joinCopyRows', () => {
   it('末尾空行被去掉，nbsp 转为空格', () => {
     expect(joinCopyRows([{ text: 'a\u00a0b' }, { text: '' }, { text: '' }])).toBe('a b');
   });
+
+  it('中间空行与纯空白行一律去掉', () => {
+    const rows = [
+      { text: 'line1' },
+      { text: '' },
+      { text: '   ' },
+      { text: '\u00a0\u00a0' },
+      { text: 'line2' },
+    ];
+    expect(joinCopyRows(rows, '\r\n')).toBe('line1\r\nline2');
+  });
 });

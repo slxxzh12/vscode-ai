@@ -103,6 +103,7 @@ export class CollabEngine {
     this.shareWorkflowDir = shareWorkflowDir || (workflowsTimerDir ? path.join(path.dirname(workflowsTimerDir), 'share_workflow') : null);
     this.executeWorkflowJobs = typeof executeWorkflowJobs === 'function' ? executeWorkflowJobs : null;
     this.resolveWorkflowCwd = typeof resolveWorkflowCwd === 'function' ? resolveWorkflowCwd : null;
+    this._pendingWorkflowTasks = [];   // 未开启自动执行时缓存的 Server 待执行工作流（不下载、不执行）
     this.log = logger;
     _extendChat(this);
   }
@@ -1594,6 +1595,7 @@ export class CollabEngine {
   setWorkflowAutoRun(enabled) {
     const next = enabled === true;
     if (this.store.setWorkflowAutoRun) this.store.setWorkflowAutoRun(next);
+    if (next) this._pendingWorkflowTasks = [];
     this._emit('synced', {});
     return next;
   }
@@ -2001,7 +2003,7 @@ export class CollabEngine {
     if (!(g.members || []).some((m) => m.machineId === p.machineId)) return { ok: false, error: 'not-member' };
     const task = this.store.findWorkflowTask(taskId);
     if (!task || task.groupId !== g.id) return { ok: false, error: 'task-not-found' };
-    const st = ['pending', 'running', 'done', 'failed'].includes(String(status)) ? String(status) : 'running';
+    const st = ['pending', 'running', 'done', 'failed', 'rejected'].includes(String(status)) ? String(status) : 'running';
     const jobList = Array.isArray(jobs)
       ? jobs
         .filter((j) => j && j.schedulerTaskId)
@@ -2020,14 +2022,91 @@ export class CollabEngine {
       status: st,
       error: error ? String(error).slice(0, 500) : null,
       ...(startedAt ? { startedAt: Number(startedAt) || null } : {}),
-      ...(st === 'done' || st === 'failed' ? { finishedAt: Number(finishedAt) || Date.now() } : {}),
+      ...(st === 'done' || st === 'failed' || st === 'rejected' ? { finishedAt: Number(finishedAt) || Date.now() } : {}),
       ...(jobList.length ? { jobs: jobList } : {}),
     };
     this._updateWorkflowTarget(taskId, p.machineId, patch);
     return { ok: true };
   }
+  listPendingWorkflowTasks() {
+    if (this.isWorkflowAutoRun()) return [];
+    return (this._pendingWorkflowTasks || []).map((t) => ({ ...t }));
+  }
+  // 未开启自动执行时仍向各 Server 查询发给本机的待执行工作流，只缓存元数据（不下载/不解压/不执行）；
+  // 发现新任务时发出 workflow-prompt 事件，供界面弹提示。
+  async refreshPendingWorkflowTasks() {
+    if (this.isWorkflowAutoRun()) {
+      this._pendingWorkflowTasks = [];
+      return [];
+    }
+    const out = [];
+    const seenIds = new Set();
+    let responded = false;
+    const groups = this.store.listGroups()
+      .filter((g) => g.hubId !== this.pub.machineId && (g.members || []).some((m) => m.machineId === this.pub.machineId));
+    for (const g of groups) {
+      const hub = (g.members || []).find((m) => m.machineId === g.hubId) || this._knownProfile(g.hubId);
+      if (!hub) continue;
+      let res;
+      try { res = await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_PULL, { groupId: g.id })); }
+      catch { continue; }
+      if (!res.ok) continue;
+      responded = true;
+      const tasks = Array.isArray(res.data && res.data.tasks) ? res.data.tasks : [];
+      for (const task of tasks) {
+        if (!task || !task.id) continue;
+        const id = String(task.id);
+        if (seenIds.has(id)) continue;
+        if (this.store.isWorkflowRejected && this.store.isWorkflowRejected(id)) continue;
+        if (this.store.getWorkflowRun(id)) continue;
+        seenIds.add(id);
+        out.push({
+          id,
+          groupId: g.id,
+          hubId: g.hubId,
+          name: task.name || 'workflow.zip',
+          content: task.content || '',
+          workflowIds: Array.isArray(task.workflowIds) ? task.workflowIds : [],
+          workflows: Array.isArray(task.workflows) ? task.workflows : [],
+          createdAt: Number(task.createdAt) || 0,
+        });
+      }
+    }
+    if (!responded) return this.listPendingWorkflowTasks();
+    const prompted = new Set(this.store.listWorkflowPrompted ? this.store.listWorkflowPrompted() : []);
+    const fresh = out.filter((t) => !prompted.has(t.id));
+    this._pendingWorkflowTasks = out;
+    if (fresh.length) {
+      try { this.store.markWorkflowPrompted?.(fresh.map((t) => t.id)); } catch { /* ignore */ }
+      this._emit('workflow-prompt', { tasks: fresh, total: out.length });
+    }
+    return this.listPendingWorkflowTasks();
+  }
+  async rejectWorkflowTask(taskId) {
+    const id = String(taskId || '');
+    if (!id) return { code: 'not-found' };
+    const hit = (this._pendingWorkflowTasks || []).find((t) => t.id === id) || null;
+    try { this.store.addWorkflowRejected?.(id); } catch { /* ignore */ }
+    this._pendingWorkflowTasks = (this._pendingWorkflowTasks || []).filter((t) => t.id !== id);
+    if (hit && hit.hubId && hit.hubId !== this.pub.machineId) {
+      const g = this.store.findGroup(hit.groupId);
+      const hub = (g && (g.members || []).find((m) => m.machineId === hit.hubId)) || this._knownProfile(hit.hubId);
+      if (hub) {
+        try {
+          await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_REPORT, {
+            groupId: hit.groupId, taskId: id, status: 'rejected', error: null,
+            startedAt: null, finishedAt: Date.now(), jobs: [],
+          }));
+        } catch (e) { this.log?.warn?.('workflow reject report failed', (e && e.message) || e); }
+      }
+    }
+    return { code: 'ok', id };
+  }
   async pollWorkflowTasks() {
-    if (!this.isWorkflowAutoRun()) return { code: 'ok', enabled: false, results: [] };
+    if (!this.isWorkflowAutoRun()) {
+      const pending = await this.refreshPendingWorkflowTasks();
+      return { code: 'ok', enabled: false, results: [], pending: pending.length };
+    }
     const results = [];
     const groups = this.store.listGroups()
       .filter((g) => g.hubId !== this.pub.machineId && (g.members || []).some((m) => m.machineId === this.pub.machineId));

@@ -21,7 +21,7 @@ function seedWorkflows() {
 
 test('seed 配置：工作流默认顺序 常用 > 需求 > 开发 > 问题定位 > 测试 > 文档 > 文档仓初始化', () => {
   const workflows = seedWorkflows();
-  assert.deepEqual(workflows.map((w) => w.label), ['常用工作流', '需求工作流', '开发工作流', '问题定位工作流', '测试工作流', '文档工作流', '文档仓初始化工作流']);
+  assert.deepEqual(workflows.map((w) => w.label), ['void常用工作流', '需求工作流', '开发工作流', '问题定位工作流', '测试工作流', '文档工作流', '文档仓初始化工作流']);
 });
 
 test('seed 配置：开发工作流覆盖 基础环境检查→读取→编码→自验证→提交→Push→合并', () => {

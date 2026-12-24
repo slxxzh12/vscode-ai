@@ -19,6 +19,8 @@ export function defaultData() {
     workflowTasks: [],   // master 发布的工作流任务 { id, groupId, name, hash, size, zipName, workflowIds, workflows, createdAt, targets }
     workflowRuns: {},    // 本机执行标签 { taskId: { taskId, groupId, hubId, status, workflowIds, startedAt, finishedAt, error, jobs } }
     workflowAutoRun: false, // 成员侧是否自动接收并执行 Master 发来的工作流（默认关闭，需用户显式勾选）
+    workflowRejected: [],  // 成员侧拒绝执行的工作流任务 ID（不再提醒/领取）
+    workflowPrompted: [],  // 成员侧已弹过提示的工作流任务 ID（避免重复提醒）
     hubTokens: {},      // 入群时保存的访问令牌 { [groupId]: token }，Server 换 IP/端口后可直接重连
     memberHeartbeats: {}, // Server 侧记录的成员最近心跳时间 { [machineId]: ts }
   };
@@ -277,6 +279,29 @@ export class CollabStore {
 
   getWorkflowAutoRun() { return this.data.workflowAutoRun === true; }
   setWorkflowAutoRun(enabled) { this.data.workflowAutoRun = enabled === true; this.save(); return this.data.workflowAutoRun; }
+
+  listWorkflowRejected() { return Array.isArray(this.data.workflowRejected) ? this.data.workflowRejected : []; }
+  isWorkflowRejected(id) { return this.listWorkflowRejected().includes(String(id || '')); }
+  addWorkflowRejected(id) {
+    const key = String(id || '');
+    if (!key) return false;
+    if (!Array.isArray(this.data.workflowRejected)) this.data.workflowRejected = [];
+    if (!this.data.workflowRejected.includes(key)) this.data.workflowRejected.push(key);
+    if (this.data.workflowRejected.length > 500) this.data.workflowRejected.splice(0, this.data.workflowRejected.length - 500);
+    this.save();
+    return true;
+  }
+  listWorkflowPrompted() { return Array.isArray(this.data.workflowPrompted) ? this.data.workflowPrompted : []; }
+  markWorkflowPrompted(ids) {
+    const list = (Array.isArray(ids) ? ids : [ids]).map((x) => String(x || '')).filter(Boolean);
+    if (!list.length) return [];
+    if (!Array.isArray(this.data.workflowPrompted)) this.data.workflowPrompted = [];
+    const set = new Set(this.data.workflowPrompted);
+    for (const id of list) set.add(id);
+    this.data.workflowPrompted = [...set].slice(-500);
+    this.save();
+    return this.data.workflowPrompted;
+  }
 
   // ---- pending cmds ----
   listPendingCmds() { return this.data.pendingCmds; }

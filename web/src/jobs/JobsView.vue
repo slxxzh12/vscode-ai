@@ -10,6 +10,8 @@ import JobQueueIcon from './JobQueueIcon.vue';
 import Pager from '../components/Pager.vue';
 import CleanupDialog from '../scheduler/CleanupDialog.vue';
 import VerifyReportPanel from '../scheduler/VerifyReportPanel.vue';
+import JobPromptView from './JobPromptView.vue';
+import { fetchJobPrompt, type JobPromptDetail } from './jobPrompt';
 import { copyText } from '../clipboard';
 
 const jobs = useJobs();
@@ -110,10 +112,33 @@ async function reclassify() {
   alert(t('jobs.stats.reclassified', { n: r?.updated ?? 0 }));
 }
 
+const detailPrompt = ref<JobPromptDetail | null>(null);
+const detailPromptLoading = ref(false);
+let detailPromptSeq = 0;
+async function loadDetailPrompt(row: Job | null) {
+  const id = String(row?.jobId || '').trim();
+  if (!id) { detailPrompt.value = null; detailPromptLoading.value = false; return; }
+  const seq = ++detailPromptSeq;
+  detailPromptLoading.value = true;
+  try {
+    const d = await fetchJobPrompt(id);
+    if (seq === detailPromptSeq) detailPrompt.value = d;
+  } finally {
+    if (seq === detailPromptSeq) detailPromptLoading.value = false;
+  }
+}
 function openDetail(row: Job) {
   detail.value = row;
   priorityInput.value = Number(row.weight) || 0;
+  void loadDetailPrompt(row);
 }
+watch(() => {
+  const d = detail.value;
+  return d ? `${d.jobId}:${d.status}` : '';
+}, (key, old) => {
+  if (!key) { detailPromptSeq += 1; detailPrompt.value = null; detailPromptLoading.value = false; return; }
+  if (key !== old && detail.value) void loadDetailPrompt(detail.value);
+});
 function syncDetail() {
   if (!detail.value) return;
   const hit = jobs.state.jobs.find((j) => String(j.jobId) === String(detail.value!.jobId));
@@ -488,6 +513,11 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.job')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
+        <el-table-column :label="$t('jobs.col.actions')" width="80">
+          <template #default="{ row }">
+            <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
+          </template>
+        </el-table-column>
       </el-table>
     </section>
     <div class="job-list">
@@ -557,6 +587,11 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.job')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
+        <el-table-column :label="$t('jobs.col.actions')" width="80">
+          <template #default="{ row }">
+            <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
     <Pager
@@ -564,70 +599,81 @@ onMounted(() => { void loadPipelineAutoDev(); });
       :total="jobs.state.total" :page="jobs.state.page" :page-size="jobs.state.pageSize"
       @update:page="jobs.goPage($event)" @update:page-size="jobs.setPageSize($event)"
     />
-    <aside v-if="detail" class="job-drawer">
-      <button class="close" @click="detail = null">×</button>
-      <h3>{{ $t('jobs.detail.title') }}</h3>
-      <div>jobId: {{ detail.jobId }}</div>
-      <div>{{ $t('jobs.col.executor') }}: {{ executorOf(detail) }}</div>
-      <div>{{ $t('jobs.col.session') }}:
-        <button v-if="sessionIdOf(detail)" class="sess-open" @click="openExecution(detail)">{{ sessionIdOf(detail) }}</button>
-        <button v-if="sessionIdOf(detail)" class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click="copySessionLink(detail)">🔗</button>
-        <span v-if="!sessionIdOf(detail)" class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
-      </div>
-      <div v-if="sessionUrlOf(detail)" class="session-url">
-        <a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a>
-      </div>
-      <div>{{ $t('jobs.col.ip') }}: {{ detail.createIP || '—' }}</div>
-      <div>parentJobId: {{ detail.parentJobId || '—' }}</div>
-      <div>traceId: {{ detail.traceId || '—' }}</div>
-      <div>{{ $t('sched.field.topic') }}: {{ detail.topic || jobs.state.topic }}</div>
-      <div>uniqueKey: {{ detail.uniqueKey || '—' }}</div>
-      <div>partition: P{{ detail.partitionId }}</div>
-      <div>{{ $t('jobs.col.weight') }}: {{ detail.weight ?? 0 }}</div>
-      <div>status: {{ jobStatusLabel(detail.status) }} <JobQueueIcon :status="detail.status" class="st-icon" /></div>
-      <div>workIP: {{ detail.workIP || '—' }}</div>
-      <div>runtime: {{ detail.runtime ?? '—' }} ms</div>
-      <div v-if="detail.status === 0 || detail.status === 4" class="priority-edit">
-        <label>{{ $t('jobs.col.weight') }}
-          <input type="number" min="-1000000" max="1000000" v-model.number="priorityInput" />
-        </label>
-        <button @click="applyPriority">{{ $t('jobs.action.set_priority') }}</button>
-      </div>
-      <div v-if="detailNgaSession" class="dim">nga session: {{ detailNgaSession }}</div>
-      <div v-if="detailReportId" class="dim">{{ $t('sched.report.id') }}: {{ detailReportId }}</div>
-      <div v-if="detailReportArchive" class="dim" :title="detailReportArchive">{{ $t('sched.report.archive') }}: {{ detailReportArchive }}</div>
-      <div v-if="detailReportUrl" class="dim report-url"><a :href="detailReportUrl" target="_blank" rel="noopener">{{ detailReportUrl }}</a></div>
-      <div v-if="detailUsDev?.items?.length" class="usdev">
-        <h4>{{ $t('pipeline.usdev.title') }}</h4>
-        <div v-for="it in detailUsDev.items" :key="it.us" class="usrow">
-          <div class="ushead">
-            <b>{{ it.us }}</b>
-            <span class="dim">{{ $t('pipeline.usdev.status.' + it.status) }}</span>
-            <span v-if="it.branch" class="dim">{{ it.branch }}</span>
-            <span v-if="it.commit" class="dim">{{ it.commit.slice(0, 7) }}</span>
+    <div v-if="detail" class="job-modal-mask" data-section="job-detail-modal" @click.self="detail = null">
+      <section class="job-modal" role="dialog" aria-modal="true">
+        <header class="jm-head">
+          <h3>{{ $t('jobs.detail.title') }}</h3>
+          <button class="jm-close" @click="detail = null">×</button>
+        </header>
+        <div class="jm-body">
+          <div class="jm-grid">
+            <div class="jm-row"><span class="jm-label">jobId</span><span class="jm-value jid">{{ detail.jobId }}</span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.executor') }}</span><span class="jm-value">{{ executorOf(detail) }}</span></div>
+            <div class="jm-row">
+              <span class="jm-label">{{ $t('jobs.col.session') }}</span>
+              <span class="jm-value">
+                <button v-if="sessionIdOf(detail)" class="sess-open" @click="openExecution(detail)">{{ sessionIdOf(detail) }}</button>
+                <button v-if="sessionIdOf(detail)" class="sess-linkcopy" :title="$t('jobs.session.copy_url')" @click="copySessionLink(detail)">🔗</button>
+                <span v-if="!sessionIdOf(detail)" class="dim">{{ detail.status === 3 ? $t('jobs.session.preparing') : '—' }}</span>
+              </span>
+            </div>
+            <div v-if="sessionUrlOf(detail)" class="jm-row jm-span"><span class="jm-label">URL</span><span class="jm-value session-url"><a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a></span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.ip') }}</span><span class="jm-value">{{ detail.workIP || detail.createIP || '—' }}</span></div>
+            <div class="jm-row"><span class="jm-label">parentJobId</span><span class="jm-value">{{ detail.parentJobId || '—' }}</span></div>
+            <div class="jm-row"><span class="jm-label">traceId</span><span class="jm-value">{{ detail.traceId || '—' }}</span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('sched.field.topic') }}</span><span class="jm-value">{{ detail.topic || jobs.state.topic }}</span></div>
+            <div class="jm-row"><span class="jm-label">uniqueKey</span><span class="jm-value">{{ detail.uniqueKey || '—' }}</span></div>
+            <div class="jm-row"><span class="jm-label">partition</span><span class="jm-value">P{{ detail.partitionId }}</span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.weight') }}</span><span class="jm-value">{{ detail.weight ?? 0 }}</span></div>
+            <div class="jm-row"><span class="jm-label">status</span><span class="jm-value">{{ jobStatusLabel(detail.status) }} <JobQueueIcon :status="detail.status" class="st-icon" /></span></div>
+            <div class="jm-row"><span class="jm-label">runtime</span><span class="jm-value">{{ detail.runtime ?? '—' }} ms</span></div>
+            <div v-if="detailNgaSession" class="jm-row jm-span"><span class="jm-label">nga session</span><span class="jm-value">{{ detailNgaSession }}</span></div>
+            <div v-if="detailReportId" class="jm-row"><span class="jm-label">{{ $t('sched.report.id') }}</span><span class="jm-value">{{ detailReportId }}</span></div>
+            <div v-if="detailReportArchive" class="jm-row jm-span"><span class="jm-label">{{ $t('sched.report.archive') }}</span><span class="jm-value" :title="detailReportArchive">{{ detailReportArchive }}</span></div>
+            <div v-if="detailReportUrl" class="jm-row jm-span"><span class="jm-label">Report URL</span><span class="jm-value report-url"><a :href="detailReportUrl" target="_blank" rel="noopener">{{ detailReportUrl }}</a></span></div>
           </div>
-          <div v-if="it.error" class="dim">{{ usErrorText(it.error) }}</div>
-          <div v-if="it.prUrl" class="uspr">
-            <a :href="it.prUrl" target="_blank" rel="noopener">{{ it.prUrl }}</a>
-            <span v-if="it.mergeStatus" class="dim">· {{ $t('pipeline.usdev.merge.' + it.mergeStatus) }}</span>
+          <div v-if="detail.status === 0 || detail.status === 4" class="priority-edit">
+            <label>{{ $t('jobs.col.weight') }}
+              <input type="number" min="-1000000" max="1000000" v-model.number="priorityInput" />
+            </label>
+            <button @click="applyPriority">{{ $t('jobs.action.set_priority') }}</button>
           </div>
-          <div v-if="it.logFiles?.length" class="uslogs">
-            <a v-for="f in it.logFiles" :key="f" :href="usLogUrl(it, f)" target="_blank" rel="noopener">{{ f }}</a>
+          <JobPromptView :detail="detailPrompt" :loading="detailPromptLoading" />
+          <div v-if="detailUsDev?.items?.length" class="usdev">
+            <h4>{{ $t('pipeline.usdev.title') }}</h4>
+            <div v-for="it in detailUsDev.items" :key="it.us" class="usrow">
+              <div class="ushead">
+                <b>{{ it.us }}</b>
+                <span class="dim">{{ $t('pipeline.usdev.status.' + it.status) }}</span>
+                <span v-if="it.branch" class="dim">{{ it.branch }}</span>
+                <span v-if="it.commit" class="dim">{{ it.commit.slice(0, 7) }}</span>
+              </div>
+              <div v-if="it.error" class="dim">{{ usErrorText(it.error) }}</div>
+              <div v-if="it.prUrl" class="uspr">
+                <a :href="it.prUrl" target="_blank" rel="noopener">{{ it.prUrl }}</a>
+                <span v-if="it.mergeStatus" class="dim">· {{ $t('pipeline.usdev.merge.' + it.mergeStatus) }}</span>
+              </div>
+              <div v-if="it.logFiles?.length" class="uslogs">
+                <a v-for="f in it.logFiles" :key="f" :href="usLogUrl(it, f)" target="_blank" rel="noopener">{{ f }}</a>
+              </div>
+              <VerifyReportPanel v-if="it.verify" :job-id="detail.jobId" :us="it.us" />
+              <button v-if="it.status === 'failed' && pipelineAutoDev" @click="retryUs(it.us)">{{ $t('pipeline.usdev.retry') }}</button>
+            </div>
           </div>
-          <VerifyReportPanel v-if="it.verify" :job-id="detail.jobId" :us="it.us" />
-          <button v-if="it.status === 'failed' && pipelineAutoDev" @click="retryUs(it.us)">{{ $t('pipeline.usdev.retry') }}</button>
+          <div class="jm-report-title">{{ $t('jobs.detail.title') }} · {{ $t('sched.detail.report') }}</div>
+          <div v-if="detailReport" ref="detailReportBody" class="report md-body" v-html="detailReportHtml" />
+          <pre v-else class="report empty">{{ $t('sched.report.empty') }}</pre>
         </div>
-      </div>
-      <div v-if="detailReport" ref="detailReportBody" class="report md-body" v-html="detailReportHtml" />
-      <pre v-else class="report">{{ $t('sched.report.empty') }}</pre>
-      <div class="acts">
-        <button v-if="detail && sessionIdOf(detail) && onOpenSession" :disabled="resuming" @click="openExecution(detail)">{{ $t('jobs.action.resume_session') }}</button>
-        <button v-if="detail.status === 4" @click="jobs.approve(detail.jobId)">{{ $t('jobs.action.approve') }}</button>
-        <button v-if="detail.status === 4" @click="jobs.reject(detail.jobId)">{{ $t('jobs.action.reject') }}</button>
-        <button v-if="detail.status === 0 || detail.status === 3" @click="jobs.cancel(detail.jobId)">{{ $t('jobs.action.cancel') }}</button>
-        <button v-if="detail.status === 2" @click="jobs.retry(detail.jobId)">{{ $t('jobs.action.retry') }}</button>
-      </div>
-    </aside>
+        <footer class="acts">
+          <button v-if="detail && sessionIdOf(detail) && onOpenSession" :disabled="resuming" @click="openExecution(detail)">{{ $t('jobs.action.resume_session') }}</button>
+          <button v-if="detail.status === 4" @click="jobs.approve(detail.jobId)">{{ $t('jobs.action.approve') }}</button>
+          <button v-if="detail.status === 4" @click="jobs.reject(detail.jobId)">{{ $t('jobs.action.reject') }}</button>
+          <button v-if="detail.status === 0 || detail.status === 3" @click="jobs.cancel(detail.jobId)">{{ $t('jobs.action.cancel') }}</button>
+          <button v-if="detail.status === 2" @click="jobs.retry(detail.jobId)">{{ $t('jobs.action.retry') }}</button>
+          <button class="jm-footer-close" @click="detail = null">{{ $t('common.close') }}</button>
+        </footer>
+      </section>
+    </div>
     <div v-if="configOpen" class="modal">
       <h3>{{ $t('jobs.config.title') }}</h3>
       <label>{{ $t('jobs.config.backend') }}: <b>{{ config.backend }}</b></label>
@@ -701,16 +747,35 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .priority-edit input { width: 90px; }
 .hint { font-size: 12px; opacity: .65; }
 .jid { opacity: .55; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.job-drawer { position: fixed; right: 0; top: 0; bottom: 0; width: 360px; overflow: auto; padding: 14px; background: var(--panel-bg, #1e1e1e); border-left: 1px solid var(--border-color, #333); z-index: 20; }
-.job-drawer .close { float: right; }
-.job-drawer .report { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 50vh; overflow: auto; }
-.usdev { margin: 10px 0; padding: 8px 0; border-top: 1px solid var(--border-color, #333); }
-.usdev h4 { margin: 0 0 8px; font-size: 13px; }
-.usrow { padding: 6px 0; font-size: 12px; border-bottom: 1px dashed var(--border-color, #333); }
+.job-modal-mask { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .45); }
+.job-modal { width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--bg2, var(--bg1)); color: var(--tx1, var(--tx)); border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); overflow: hidden; }
+.jm-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--bd, var(--border-color, #333)); background: var(--bg2, var(--bg1)); }
+.jm-head h3 { margin: 0; font-size: 15px; color: var(--tx1, var(--tx)); }
+.jm-close { background: transparent; border: none; color: var(--tx3, var(--tx2)); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+.jm-close:hover { color: var(--ac2); }
+.jm-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.jm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
+.jm-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.65; min-width: 0; }
+.jm-span { grid-column: 1 / -1; }
+.jm-label { flex: none; min-width: 90px; color: var(--tx4, var(--tx3)); }
+.jm-value { min-width: 0; color: var(--tx1, var(--tx)); word-break: break-all; }
+.jm-value a, .session-url a, .uspr a, .uslogs a { color: var(--ac2); word-break: break-all; }
+.jm-body .sess-open, .jm-body .sess-linkcopy { background: transparent; border: none; color: var(--ac2); cursor: pointer; padding: 0 2px; font-size: 12px; text-decoration: underline dotted; }
+.jm-body .report { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.6; color: var(--tx2, var(--tx)); background: var(--bg1, var(--bg2)); border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 6px; padding: 10px 12px; overflow: auto; }
+.jm-body .report.empty { color: var(--tx4, var(--tx3)); }
+.jm-report-title { font-size: 12px; font-weight: 700; color: var(--tx2, var(--tx)); margin-top: 2px; }
+.detail-btn { background: var(--bg5, var(--bg4)); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
+.detail-btn:hover { border-color: var(--ac2); color: var(--ac2); }
+.usdev { margin: 4px 0 0; padding: 8px 0; border-top: 1px solid var(--bd, var(--border-color, #333)); }
+.usdev h4 { margin: 0 0 8px; font-size: 13px; color: var(--tx1, var(--tx)); }
+.usrow { padding: 6px 0; font-size: 12px; border-bottom: 1px dashed var(--bd, var(--border-color, #333)); color: var(--tx2, var(--tx)); }
 .ushead { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .uslogs { display: flex; gap: 8px; margin: 4px 0; }
 .uspr { margin: 4px 0; word-break: break-all; }
-.job-drawer .acts { display: flex; gap: 6px; margin-top: 10px; }
+.acts { flex: none; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--bd, var(--border-color, #333)); background: var(--bg2, var(--bg1)); }
+.acts button { background: var(--bg4); color: var(--tx2); border: 1px solid var(--bd); border-radius: 4px; padding: 4px 12px; cursor: pointer; font-size: 12px; }
+.acts button:hover { border-color: var(--ac2); color: var(--ac2); }
+.acts .jm-footer-close { color: var(--tx3); }
 .modal { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 8px; width: 320px; padding: 16px; background: var(--panel-bg, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 8px; z-index: 30; }
 .modal label { display: flex; justify-content: space-between; gap: 8px; }
 </style>

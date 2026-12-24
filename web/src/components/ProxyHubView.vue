@@ -6,13 +6,14 @@ import AiSiteView from '../tools/ai-site/AiSiteView.vue';
 import LlmProxyView from './ProxyView.vue';
 import AgentClusterView from '../collaboration/AgentClusterView.vue';
 import AuthUsersView from '../auth/AuthUsersView.vue';
+import ChannelsView from '../channels/ChannelsView.vue';
 import { pendingProxyTab, clearPendingProxyTab, activeProxyTab, type ProxyTab } from '../uiIntents';
 
 const KEY = 'devflow-proxy-tab';
 function loadTab(): ProxyTab {
   try {
     const v = sessionStorage.getItem(KEY);
-    if (v === 'llm' || v === 'ai' || v === 'nginx' || v === 'static' || v === 'master' || v === 'auth') return v;
+    if (v === 'llm' || v === 'ai' || v === 'nginx' || v === 'static' || v === 'master' || v === 'auth' || v === 'channels') return v;
   } catch { /* ignore */ }
   return 'master';
 }
@@ -63,6 +64,7 @@ watch(pendingProxyTab, (v) => {
     <el-tabs :model-value="tab" class="hubtabs" @tab-change="(n: string | number) => setTab(n as ProxyTab)">
       <el-tab-pane :label="$t('proxy.tabs.master')" name="master"><AgentClusterView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.auth')" name="auth"><AuthUsersView :invite-base="inviteBase" /></el-tab-pane>
+      <el-tab-pane :label="$t('proxy.tabs.channels')" name="channels"><ChannelsView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.ai')" name="ai"><AiSiteView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.static')" name="static"><StaticSitesView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.llm')" name="llm"><LlmProxyView /></el-tab-pane>

@@ -192,6 +192,7 @@ if (isMain) {
   let session = arg('session');
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
   const agentResultPath = arg('agent-result') || process.env.DEVFLOW_AGENT_RESULT_PATH || '';
+  const promptLogFile = arg('prompt-log') || process.env.DEVFLOW_PROMPT_LOG || '';
   const stateFile = arg('state');
   const start = Math.max(0, Number(arg('start')) || 0);
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
@@ -224,6 +225,20 @@ if (isMain) {
     ? tLang(language, 'sched.prompt.result_contract', { agentResultPath })
     : '';
   const withResultContract = (text) => (resultContract ? `${text}\n\n---\n\n${resultContract}` : text);
+  if (promptLogFile) {
+    try {
+      const payload = {
+        workflow, dir, cwd, agent, language: language || '',
+        context: context || '',
+        steps: steps.map((st, i) => ({ index: i, stage: st.stage || '', prompt: withResultContract(st.prompt || '') })),
+        updatedAt: Date.now(),
+      };
+      fs.mkdirSync(path.dirname(promptLogFile), { recursive: true });
+      const tmp = promptLogFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, promptLogFile);
+    } catch { /* best-effort */ }
+  }
 
   (async () => {
     console.log(`[run-workflow] ${workflow} · ${steps.length} 个步骤，从第 ${start + 1} 步开始，agent=${agent}`);

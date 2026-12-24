@@ -304,3 +304,51 @@ test('定时任务一次性副本：先跑引导词，再按编号从前到后�
   assert.ok(String(specs[1].args[0]).endsWith('run-workflow-steps.mjs'));
   assert.ok(specs[1].args.includes('--session=ses_g'), '按引导得到的 sessionId 续跑');
 });
+
+test('published workflow: no strict agent-result contract, records agentId/session in result and registry', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const wf = createAiWorkflow({ dataDir: path.dirname(store.dir), prompt: 'do it' });
+  const task = store.createTask({
+    name: 'pub-wf', type: 'ai',
+    ai: { source: 'prompt', prompt: '', workflowDir: wf.dir, workflowPublishTaskId: 'pub-1' },
+    once: true, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  let completed = null;
+  const queue = {
+    claim: async () => ({ jobId: 'jpub', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 1000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed = { id, ...r }; },
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jpub', status: 3, result: null }),
+    applyCallback: async () => ({ ok: true }),
+  };
+  const specs = [];
+  const runner = {
+    run: async ({ spec }) => {
+      specs.push(spec);
+      const st = spec.args.find((a) => String(a).startsWith('--state='));
+      if (st) fs.writeFileSync(String(st).slice(8), JSON.stringify({ workflow: path.basename(wf.dir), total: 1, completedThrough: 0, sessionId: 'ses_pub', status: 'done' }), 'utf8');
+      return { exitCode: 0, timedOut: false, durationMs: 2, stdout: '' };
+    },
+    stop: () => true,
+  };
+  const recorded = [];
+  const registry = { recordSession: (sid, entry) => { recorded.push({ sid, entry }); } };
+  const c = createConsumer({
+    queue, store, runner, agentId: 'nga', agentRegistry: registry,
+    worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+  });
+  await c.runOnce(0);
+  assert.equal(specs.length, 1);
+  assert.equal(specs[0].env.DEVFLOW_AGENT_RESULT_PATH, undefined, 'published workflow must not require agent-result.json');
+  assert.equal(completed.status, 1);
+  assert.equal(completed.result.agentId, 'nga');
+  assert.equal(completed.result.workflowState.sessionId, 'ses_pub');
+  assert.equal(completed.result.agentResultMissing, true);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].sid, 'ses_pub');
+  assert.equal(recorded[0].entry.agentId, 'nga');
+});

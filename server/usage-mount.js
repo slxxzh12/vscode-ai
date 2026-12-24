@@ -113,10 +113,19 @@ function tokenOf(req) {
   return m ? m[1].trim() : '';
 }
 
-function remoteIpOf(req) {
+function normalizeIp(raw) {
+  return String(raw || '').trim().replace(/^::ffff:/, '').trim();
+}
+function isLoopbackIp(ip) {
+  const s = normalizeIp(ip);
+  return !s || s === '::1' || s === '0.0.0.0' || s === '::' || s === 'localhost' || /^127\./.test(s);
+}
+function remoteIpOf(req, reportedHost = '') {
   const xff = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
-  const raw = xff || String((req.socket && req.socket.remoteAddress) || '');
-  return raw.replace(/^::ffff:/, '').trim();
+  const sock = normalizeIp(xff || String((req.socket && req.socket.remoteAddress) || ''));
+  const host = normalizeIp(reportedHost);
+  if (isLoopbackIp(sock) && host && !isLoopbackIp(host) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) return host;
+  return sock;
 }
 
 function verifyToken(checkToken, req) {
@@ -144,7 +153,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         return sendJson(res, 400, { error: 'bad-body' });
       }
       const jwtEmployeeId = jwtEmployeeIdOf(verified);
-      const remoteIp = remoteIpOf(req);
+      const remoteIp = remoteIpOf(req, typeof body.host === 'string' ? body.host : '');
       const rec = peers.upsert({
         ...body.usage,
         machineId: body.machineId,

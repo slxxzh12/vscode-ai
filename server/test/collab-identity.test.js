@@ -29,8 +29,16 @@ test('用户名/host/port 更新会被刷新', () => {
   loadIdentity({ file: f, username: 'alice', host: '192.168.1.5', port: 3001 });
   const c = loadIdentity({ file: f, username: 'bob', host: '0.0.0.0', port: 3999 });
   assert.equal(c.username, 'bob');
-  assert.equal(c.host, '0.0.0.0');
+  assert.notEqual(c.host, '0.0.0.0');
+  assert.notEqual(c.host, '127.0.0.1');
   assert.equal(c.port, 3999);
+});
+
+test('loopback 绑定地址不写入对外 host，改用本机非回环地址', () => {
+  const f = tmpFile();
+  const id = loadIdentity({ file: f, host: '127.0.0.1', port: 3001 });
+  assert.ok(!/^127\./.test(id.host));
+  assert.ok(id.machineId.startsWith(`${id.host}:`));
 });
 
 test('工号 employeeId 持久化；未探测到时不覆盖已存值', () => {

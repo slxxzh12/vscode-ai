@@ -106,4 +106,51 @@ describe('ClientSettings', () => {
     expect((askChk.element as HTMLInputElement).checked).toBe(true);
     w.unmount();
   });
+
+  it('未开启自动执行时展示 Server 下发的工作流任务，可拒绝', async () => {
+    const joinedGroup = {
+      id: 'g1', name: 'srv', serverName: '研发服务', hubId: 'hub-1', createdAt: 1,
+      members: [
+        { machineId: 'hub-1', username: 'owner', employeeId: '', host: '192.168.54.142', port: 22222, publicKey: 'k2' },
+        { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      ],
+    };
+    const snapshot = {
+      identity: { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      group: null, groups: [joinedGroup], heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
+    };
+    const tasks = [{
+      id: 'wt1', name: 'flow.zip', content: '待执行流程说明', createdAt: 1710000000000,
+      workflows: [{ id: '100_流程', label: '流程' }],
+    }];
+    const rejected: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
+      if (u.includes('/api/collab/workflows/pending/') && u.endsWith('/reject') && init?.method === 'POST') {
+        rejected.push(u);
+        tasks.length = 0;
+        return ok({ code: 'ok' });
+      }
+      if (u.startsWith('/api/collab/workflows/pending')) return ok({ tasks: [...tasks] });
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
+      if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
+      return ok({});
+    }));
+    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const sec = w.find('[data-section="server-workflow-pending"]');
+    expect(sec.exists()).toBe(true);
+    expect(sec.text()).toContain('待执行流程说明');
+    expect(sec.text()).toContain('流程');
+    const btn = sec.find('[data-action="reject-pending-workflow"]');
+    expect(btn.exists()).toBe(true);
+    expect(btn.text()).toBe(t('wfpend.reject'));
+    await btn.trigger('click');
+    await flushPromises();
+    expect(rejected.some((u) => u.includes('/api/collab/workflows/pending/wt1/reject'))).toBe(true);
+    expect(w.find('[data-action="pending-workflow-item"]').exists()).toBe(false);
+    w.unmount();
+  });
 });

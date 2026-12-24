@@ -21,6 +21,7 @@ const { webInputMtime } = require("./web-build-fresh");
 const { zipDir } = require("./zip-dir");
 const { removeSourceMaps } = require("./remove-source-maps");
 const { startTimer } = require("./build-timer");
+const { packFilterFor } = require("./pack-filter");
 
 const timer = startTimer();
 console.log("[build] start time: " + timer.startText);
@@ -188,7 +189,7 @@ if (fs.existsSync(path.join(ROOT, "demo_plugins"))) {
 for (const sub of ["skills", "workflows", "workflows_timer", "agents"]) {
   const from = path.join(ROOT, ".opencode", sub);
   if (fs.existsSync(from)) {
-    cpDir(from, path.join(APP, ".opencode", sub), (e) => e.name !== "skills-checked.json");
+    cpDir(from, path.join(APP, ".opencode", sub), packFilterFor(sub));
   }
 }
 

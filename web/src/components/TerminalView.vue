@@ -1934,17 +1934,18 @@ function selectionTextForCopy(): string {
   if (!term) return '';
   const fallback = term.getSelection();
   if (!fallback) return '';
+  const eol = /Win/i.test(navigator.platform || navigator.userAgent) ? '\r\n' : '\n';
   const pos = currentSelectionRange();
-  if (!pos) return fallback;
-  const gutter = detectPaneGutterForScreen();
-  if (!gutter) return fallback;
+  const gutter = pos ? detectPaneGutterForScreen() : null;
+  if (!pos || !gutter) {
+    return joinCopyRows(fallback.split(/\r?\n/).map((text) => ({ text })), eol);
+  }
   const buffer = term.buffer.active;
   const spans = rowSpansForCopy(pos, gutter);
   const rows = spans.map((span) => {
     const line = buffer.getLine(span.row);
     return { text: line ? line.translateToString(true, span.from, span.to) : '', isWrapped: !!line?.isWrapped };
   });
-  const eol = /Win/i.test(navigator.platform || navigator.userAgent) ? '\r\n' : '\n';
   return joinCopyRows(rows, eol);
 }
 
@@ -2039,6 +2040,33 @@ function onTabClose(id: string, ev: Event) {
   } else {
     props.center.closeById(id);
   }
+}
+const tabMenu = ref<{ x: number; y: number; tabId: string } | null>(null);
+function onTabContextMenu(e: MouseEvent, tabId: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  const x = Math.min(Math.max(4, e.clientX), Math.max(4, window.innerWidth - 180));
+  const y = Math.min(Math.max(4, e.clientY), Math.max(4, window.innerHeight - 48));
+  tabMenu.value = { x, y, tabId };
+}
+function closeTabMenu() { tabMenu.value = null; }
+function closeOtherTabs() {
+  const menu = tabMenu.value;
+  tabMenu.value = null;
+  if (!menu) return;
+  const keep = menu.tabId;
+  const others = props.center.tabs.value.filter((t) => t.id !== keep);
+  for (const tab of others) {
+    if (tab.kind === 'session' && tab.id.startsWith('s:')) {
+      const sid = tab.id.slice(2);
+      props.terminal.killSession(sid);
+      props.center.removeSession(sid);
+    } else {
+      props.center.closeById(tab.id);
+    }
+  }
+  const kept = props.center.tabs.value.find((t) => t.id === keep);
+  if (kept) onTabClick(keep);
 }
 
 watch([agentId, agents, wfKind], saveCfg, { deep: true });
@@ -2385,6 +2413,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-for="t in center.visibleTabs.value" :key="t.id" class="tab"
         :class="{ active: center.activeId.value === t.id }" @click="onTabClick(t.id)"
+        @contextmenu.prevent="onTabContextMenu($event, t.id)"
         @dblclick="t.kind === 'session' && openTabDialog(t.id)">
         <span v-if="t.kind === 'session'" :class="['dot', sessionState(t.id.slice(2))]" />
         <span v-else-if="t.kind === 'run'" class="file-ic">▶</span>
@@ -2394,6 +2423,11 @@ onBeforeUnmount(() => {
       </div>
       <button class="new" @click="openNew">{{ $t('term.new_session_btn') }}</button>
       <span v-if="terminal.state.status === 'reconnecting'" class="net">{{ $t('app.reconnecting') }}</span>
+    </div>
+    <div v-if="tabMenu" class="tabmenu-mask" @click="closeTabMenu" @contextmenu.prevent="closeTabMenu">
+      <div class="tabmenu" :style="{ left: tabMenu.x + 'px', top: tabMenu.y + 'px' }" @click.stop>
+        <button type="button" class="tabmenu-item" data-action="close-other-tabs" @click="closeOtherTabs">{{ $t('term.close_other_tabs') }}</button>
+      </div>
     </div>
 
     <div v-if="showWelcome" class="welcome-layer">
@@ -2812,6 +2846,10 @@ onBeforeUnmount(() => {
 .file-ic { color: var(--ac2); font-size: 11px; }
 .tab .x { color: var(--tx3); padding: 0 3px; }
 .tab .x:hover { color: var(--err); }
+.tabmenu-mask { position: fixed; inset: 0; z-index: 4000; }
+.tabmenu { position: fixed; min-width: 150px; background: var(--bg2); border: 1px solid var(--bd); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.tabmenu-item { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--tx1); font-size: 12px; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+.tabmenu-item:hover { background: color-mix(in srgb, var(--ac) 22%, transparent); color: var(--ac2); }
 .new { background: none; border: none; color: var(--ac2); cursor: pointer; flex: none; margin-left: 4px; }
 .net { margin-left: auto; color: var(--warn); flex: none; }
 .term-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }

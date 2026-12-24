@@ -117,6 +117,8 @@ import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
 import { createStaticUploadMount } from './static-upload-mount.js';
 import { createAiSite, DEFAULT_AI_SITE_PORT } from './ai-site/index.js';
+import { createChannels } from './channels/core.js';
+import { createChannelsMount } from './channels/mount.js';
 import { createAuth, createAuthMount } from './auth/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
 import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
@@ -1092,15 +1094,19 @@ function buildWorkspace({ paths, port }) {
   eventBus.on('heartbeat', () => broadcastCollab(CollabS2C.COLLAB_HEARTBEAT, {}));
   eventBus.on('tasks', (payload) => broadcastCollab(CollabS2C.COLLAB_TASKS, payload));
   eventBus.on('workflow-autorun', (payload) => broadcastCollab(CollabS2C.COLLAB_WORKFLOW_AUTORUN, payload));
+  eventBus.on('workflow-prompt', (payload) => broadcastCollab(CollabS2C.COLLAB_WORKFLOW_PROMPT, payload));
 
   const groups = engine.store.listGroups();
   const isHub = groups.some((g) => g.hubId === engine.pub.machineId);
+  let channels = null;
   const scheduler = createScheduler({
     dir: paths.schedulerDir,
     manifestRoot: path.join(paths.schedulerDir, 'manifests'),
     projectResolver: (id) => projects.listProjects().find((p) => p.id === id)?.root ?? null,
     logger: log,
     agentCmd: agentBin || agent?.cmd || 'opencode',
+    agentId: agent?.id || '',
+    agentRegistry: agentSessionRegistry,
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
     machineId: engine.pub.machineId,
     hostport: `${HOST}:${port}`,
@@ -1114,11 +1120,14 @@ function buildWorkspace({ paths, port }) {
     }),
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     isLocal: isLocalReq,
+    verifyChannelToken: (token) => (channels ? channels.verifyToken(token) : null),
+    onChannelTaskCreated: (task, origin, opts) => channels?.recordTaskOrigin(task, origin, opts),
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
     runCodegen,
     runInit,
     onJobEvent: (evt, payload) => {
       broadcastSched(evt === 'run-end' ? SchedulerS2C.SCHED_RUN_END : SchedulerS2C.SCHED_RUN_START, payload);
+      try { void channels?.handleSchedulerEvent(evt, payload); } catch { /* ignore */ }
       if (evt === 'run-end' && payload && payload.taskId) {
         try {
           const st = scheduler.store.getTask(payload.taskId);
@@ -1150,6 +1159,18 @@ function buildWorkspace({ paths, port }) {
       }
     },
   });
+  channels = createChannels({
+    dir: paths.channelsDir,
+    root: APP_DIR,
+    port,
+    sessionManager,
+    scheduler,
+    projects,
+    resolveAgent: () => defaultAgent(),
+    prepareAgentCreate,
+    logger: log,
+  });
+  const channelsMount = createChannelsMount({ channels, projects, logger: log });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
   engine.setWorkflowCwdResolver(() => {
     try {
@@ -1482,7 +1503,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1504,6 +1525,7 @@ function initWorkspace(paths, port) {
   }
   void ws.proxyEngine.startEnabled().catch((e) => log.warn('proxy start failed', (e && e.message) || e));
   void ws.aiSite.start().catch((e) => log.warn('ai-site start failed', (e && e.message) || e));
+  void ws.channels.start().catch((e) => log.warn('channels start failed', (e && e.message) || e));
   void restoreSessions({
     ledger: ws.sessionLedger,
     sessionManager: ws.sessionManager,
@@ -2390,6 +2412,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname.startsWith('/api/scheduler/queue')) {
     await ws.scheduler.jobsMount(req, res); return;
   }
+  if (url.pathname.startsWith('/api/channels')) { await ws.channelsMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler/agent/')) { await ws.scheduler.agentMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler')) { await ws.scheduler.mount(req, res); return; }
   if (url.pathname.startsWith('/api/navicat')) { await ws.navicatMount(req, res, url); return; }

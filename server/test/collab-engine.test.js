@@ -246,13 +246,13 @@ test('membersOnline：探测群成员在线状态（本机恒在线，可达成�
   } finally { await h.stop(); }
 });
 
-test('发布任务按时间清理：超过 180 天的任务被删除，近期任务保留', async () => {
+test('发布任务按有效期清理：已过期任务被删除，未过期任务保留', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {
     const [A] = h.nodes;
     const now = Date.now();
-    A.store.addWorkflowTask({ id: 'old', groupId: A.pub.machineId, name: 'old.zip', createdAt: now - 181 * 24 * 3600 * 1000, targets: [] });
-    A.store.addWorkflowTask({ id: 'new', groupId: A.pub.machineId, name: 'new.zip', createdAt: now - 179 * 24 * 3600 * 1000, targets: [] });
+    A.store.addWorkflowTask({ id: 'old', groupId: A.pub.machineId, name: 'old.zip', createdAt: now - 1000, expiresAt: now - 1, targets: [] });
+    A.store.addWorkflowTask({ id: 'new', groupId: A.pub.machineId, name: 'new.zip', createdAt: now - 1000, expiresAt: now + 60000, targets: [] });
     A.store.setWorkflowRun('old', { taskId: 'old', status: 'done' });
     const list = A.listWorkflowTasks();
     assert.deepEqual(list.map((t) => t.id), ['new']);
@@ -523,8 +523,10 @@ test('joinByLink 用实际连通地址覆盖服务器自报地址，同机多端
     const res = await A._inJoin({ from: { ...A.pub, host: '127.0.0.1', port: 55555 }, payload: { token: 'good' } });
     assert.equal(res.ok, true);
     const after = A.store.getGroup().members.find((m) => m.machineId === A.pub.machineId);
-    assert.equal(after.host, keptHost);
-    assert.equal(after.port, keptPort);
+    assert.equal(after.host, A.pub.host);
+    assert.equal(after.port, A.pub.port);
+    assert.notEqual(after.port, 55555);
+    assert.ok(keptPort > 0 && keptHost.length > 0);
   } finally { await h.stop(); }
 });
 

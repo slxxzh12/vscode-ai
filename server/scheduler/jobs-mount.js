@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readLogTail } from './report.js';
+import { buildSteps } from '../run-workflow-steps.mjs';
 import { cleanupRecords } from './cleanup.js';
 import { locateVerifyReport } from '../pipeline/us-verify.js';
 import { jobTaskIdsOf } from './task-job-ids.js';
@@ -16,6 +17,78 @@ const readBody = (req, limit = 1024 * 1024) => new Promise((resolve, reject) => 
   req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); } });
   req.on('error', reject);
 });
+
+function readPromptDetail({ job, store }) {
+  const snap = (() => { try { return JSON.parse(job.paramStr || '{}'); } catch { return {}; } })();
+  const task = snap.task || {};
+  const type = String(task.type || job.methodName || '');
+  const out = {
+    jobId: job.jobId,
+    taskId: job.taskId || task.id || '',
+    taskName: String(task.name || ''),
+    type,
+    source: String(task.ai?.source || ''),
+    prompt: '',
+    context: '',
+    steps: [],
+    details: {
+      taskId: task.id || job.taskId || '',
+      type,
+      cwd: task.cwd || '',
+      runCwd: task.runCwd || '',
+      filePath: task.filePath || '',
+      command: task.command || '',
+      language: task.language || '',
+      agent: task.ai?.agent || task.codegen?.agent || '',
+      workflowDir: task.ai?.workflowDir || task.workflowDir || '',
+      subtaskDir: task.codegen?.subtaskDir || '',
+      us: task.codegen?.us || '',
+      docsDir: task.codegen?.docsDir || '',
+      codeDir: task.codegen?.codeDir || '',
+      base: task.codegen?.base || '',
+      provider: task.codegen?.provider || '',
+      deliveryFrom: task.codegen?.deliveryFrom || '',
+      autoMerge: task.codegen?.autoMerge !== false,
+      gateCheck: !!task.codegen?.gateCheck,
+    },
+  };
+  if (task.ai && typeof task.ai.prompt === 'string' && task.ai.prompt.trim()) out.prompt = task.ai.prompt;
+  else if (task.type === 'shell' && task.command) out.prompt = String(task.command);
+  else if (task.ai?.source === 'command' && task.ai.commandName) out.prompt = String(task.ai.commandName);
+  // 优先读取执行时落盘的提示词快照（与真实执行一致，含上下文/结果约定）
+  try {
+    if (store && typeof store.runDirFor === 'function') {
+      const f = path.join(store.runDirFor(task.id || job.taskId, job.jobId), 'prompts.json');
+      if (fs.existsSync(f)) {
+        const snapPrompts = JSON.parse(fs.readFileSync(f, 'utf8'));
+        if (snapPrompts && typeof snapPrompts === 'object') {
+          out.context = String(snapPrompts.context || '');
+          if (Array.isArray(snapPrompts.steps)) {
+            out.steps = snapPrompts.steps.map((s, i) => ({
+              index: Number.isInteger(s?.index) ? s.index : i,
+              stage: String(s?.stage || ''),
+              prompt: String(s?.prompt || ''),
+            }));
+          }
+          if (snapPrompts.workflow) out.details.workflow = String(snapPrompts.workflow);
+          if (snapPrompts.agent) out.details.agent = String(snapPrompts.agent);
+          if (snapPrompts.cwd) out.details.executedCwd = String(snapPrompts.cwd);
+        }
+      }
+    }
+  } catch { /* fallback below */ }
+  if (!out.steps.length) {
+    const wfDir = out.details.subtaskDir || out.details.workflowDir;
+    if (wfDir && fs.existsSync(wfDir)) {
+      try {
+        const until = type === 'codegen' && out.details.provider !== 'workflow' ? String(out.details.deliveryFrom || '') : '';
+        const steps = buildSteps(path.dirname(wfDir), path.basename(wfDir), { until, language: out.details.language || '' });
+        out.steps = (steps || []).map((s, i) => ({ index: i, stage: String(s.stage || ''), prompt: String(s.prompt || '') }));
+      } catch { /* best-effort */ }
+    }
+  }
+  return out;
+}
 
 export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null }) {
   const isMaster = () => role === 'master';
@@ -142,7 +215,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(file, 'utf8'));
       }
-      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority|continue))?$/);
+      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority|continue|prompt))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);
         const action = m[2];
@@ -163,6 +236,11 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           if (!text) return sendJson(res, 404, { error: 'no-report' });
           res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
           return res.end(text);
+        }
+        if (action === 'prompt' && req.method === 'GET') {
+          const job = await queue.getJob(id);
+          if (!job) return sendJson(res, 404, { error: 'not-found' });
+          return sendJson(res, 200, readPromptDetail({ job, store }));
         }
         if (action === 'log' && req.method === 'GET') {
           const job = await queue.getJob(id);

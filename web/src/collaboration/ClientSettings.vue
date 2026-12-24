@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { useCollab } from './useCollab';
+import { pendingWorkflowList, clearWorkflowList } from '../uiIntents';
+
+interface PendingWorkflowTask {
+  id: string;
+  name?: string;
+  content?: string;
+  workflowIds?: string[];
+  workflows?: { id: string; label?: string }[];
+  createdAt?: number;
+}
 
 const emit = defineEmits<{ (e: 'changed'): void }>();
 const collab = useCollab();
@@ -81,6 +91,51 @@ const autoRunErr = ref('');
 const askAutoOpen = ref(false);
 const askAutoChecked = ref(true);
 
+const pendingTasks = ref<PendingWorkflowTask[]>([]);
+const pendingBusy = ref('');
+const pendingErr = ref('');
+const pendingHighlight = ref(false);
+const pendingSectionRef = ref<HTMLElement | null>(null);
+
+async function loadPendingTasks() {
+  try {
+    const r = await fetch('/api/collab/workflows/pending').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] }));
+    pendingTasks.value = Array.isArray(r && r.tasks) ? r.tasks : [];
+  } catch { pendingTasks.value = []; }
+}
+async function rejectPendingTask(task: PendingWorkflowTask) {
+  const id = String(task.id || '');
+  if (!id || pendingBusy.value) return;
+  pendingBusy.value = id;
+  pendingErr.value = '';
+  try {
+    const res = await fetch(`/api/collab/workflows/pending/${encodeURIComponent(id)}/reject`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(String((data as any)?.error || `HTTP ${res.status}`));
+    await loadPendingTasks();
+  } catch (e) {
+    pendingErr.value = t('wfpend.reject_failed', { msg: (e as Error)?.message || String(e) });
+  } finally { pendingBusy.value = ''; }
+}
+function pendingWorkflowLabel(task: PendingWorkflowTask): string {
+  const names = (task.workflows || []).map((w) => w.label || w.id).filter(Boolean);
+  return names.length ? names.join(', ') : (task.name || '-');
+}
+function pendingWorkflowTitle(task: PendingWorkflowTask): string {
+  return String(task.content || '').trim() || pendingWorkflowLabel(task);
+}
+function fmtPendingTime(ms?: number): string {
+  if (!ms) return '-';
+  try { return new Date(ms).toLocaleString(); } catch { return '-'; }
+}
+function highlightPendingList() {
+  pendingHighlight.value = true;
+  nextTick(() => {
+    try { pendingSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
+  });
+  setTimeout(() => { pendingHighlight.value = false; }, 2500);
+}
+
 async function loadAutoRun() {
   try {
     const r = await fetch('/api/collab/workflow-auto-run').then((x) => x.json());
@@ -96,6 +151,7 @@ async function saveAutoRun(enabled: boolean) {
     if (r.error) throw new Error(r.error);
     autoRun.value = !!r.enabled;
     autoRunMsg.value = t('master_mode.auto_workflow_saved');
+    void loadPendingTasks();
     setTimeout(() => { autoRunMsg.value = ''; }, 1500);
   } catch (e) {
     autoRunErr.value = t('master_mode.auto_workflow_failed', { msg: (e as Error)?.message || String(e) });
@@ -148,13 +204,22 @@ async function join() {
 }
 
 let hubTimer: ReturnType<typeof setInterval> | null = null;
+let pendingTimer: ReturnType<typeof setInterval> | null = null;
+watch(pendingWorkflowList, (v) => {
+  if (!v) return;
+  clearWorkflowList();
+  highlightPendingList();
+}, { immediate: true });
 onMounted(() => {
   void loadAutoRun();
+  void loadPendingTasks();
   collab.refresh().then(() => loadHubStatus()).catch(() => {});
   hubTimer = setInterval(() => { void loadHubStatus(); }, 10000);
+  pendingTimer = setInterval(() => { void loadPendingTasks(); }, 10000);
 });
 onBeforeUnmount(() => {
   if (hubTimer) { clearInterval(hubTimer); hubTimer = null; }
+  if (pendingTimer) { clearInterval(pendingTimer); pendingTimer = null; }
 });
 defineExpose({ openAddClient });
 </script>
@@ -171,6 +236,53 @@ defineExpose({ openAddClient });
       </div>
       <button class="mvbtn primary add-client-big" data-action="add-client" @click="openAddClient">{{ $t('master_mode.add_client') }}</button>
     </div>
+
+    <section class="card">
+      <div class="ch">
+        <span>{{ $t('master_mode.auto_workflow_title') }}</span>
+        <span class="badge" :class="{ ok: autoRun }">{{ autoRun ? $t('master_mode.on') : $t('master_mode.off') }}</span>
+      </div>
+      <div class="hint">{{ $t('master_mode.auto_workflow_hint') }}</div>
+      <label class="autochk">
+        <input type="checkbox" :checked="autoRun" :disabled="autoRunBusy" @change="onAutoRunToggle" />
+        <span>{{ $t('master_mode.auto_workflow_label') }}</span>
+      </label>
+      <div v-if="autoRunMsg" class="authmsg">{{ autoRunMsg }}</div>
+      <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
+    </section>
+
+    <section
+      v-if="joinedGroup && !autoRun"
+      ref="pendingSectionRef"
+      class="card pending-card"
+      :class="{ highlight: pendingHighlight }"
+      data-section="server-workflow-pending"
+    >
+      <div class="ch">
+        <span>{{ $t('wfpend.title') }}</span>
+        <span class="badge" :class="{ warn: pendingTasks.length > 0 }">{{ pendingTasks.length }}</span>
+      </div>
+      <div class="hint">{{ $t('wfpend.hint') }}</div>
+      <div v-if="!pendingTasks.length" class="hint">{{ $t('wfpend.empty') }}</div>
+      <div v-else class="pend-list">
+        <div v-for="task in pendingTasks" :key="task.id" class="pend-item" data-action="pending-workflow-item">
+          <div class="pend-main">
+            <div class="pend-title" :title="pendingWorkflowTitle(task)">{{ pendingWorkflowTitle(task) }}</div>
+            <div class="pend-meta">
+              <span>{{ pendingWorkflowLabel(task) }}</span>
+              <span>{{ fmtPendingTime(task.createdAt) }}</span>
+            </div>
+          </div>
+          <button
+            class="mvbtn reject-btn"
+            data-action="reject-pending-workflow"
+            :disabled="pendingBusy === task.id"
+            @click="rejectPendingTask(task)"
+          >{{ pendingBusy === task.id ? $t('wfpend.rejecting') : $t('wfpend.reject') }}</button>
+        </div>
+      </div>
+      <div v-if="pendingErr" class="err">{{ pendingErr }}</div>
+    </section>
 
     <section v-if="joinedGroup" class="card">
       <div class="ch">{{ $t('master_mode.connected_server') }}</div>
@@ -191,20 +303,6 @@ defineExpose({ openAddClient });
       <div class="hint">{{ $t('master_mode.hub_address_hint') }}</div>
       <div v-if="hubAddrMsg" class="authmsg">{{ hubAddrMsg }}</div>
       <div v-if="hubAddrErr" class="err">{{ hubAddrErr }}</div>
-    </section>
-
-    <section class="card auto-card">
-      <div class="ch">
-        <span>{{ $t('master_mode.auto_workflow_title') }}</span>
-        <span class="badge" :class="{ ok: autoRun }">{{ autoRun ? $t('master_mode.on') : $t('master_mode.off') }}</span>
-      </div>
-      <div class="hint">{{ $t('master_mode.auto_workflow_hint') }}</div>
-      <label class="autochk">
-        <input type="checkbox" :checked="autoRun" :disabled="autoRunBusy" @change="onAutoRunToggle" />
-        <span>{{ $t('master_mode.auto_workflow_label') }}</span>
-      </label>
-      <div v-if="autoRunMsg" class="authmsg">{{ autoRunMsg }}</div>
-      <div v-if="autoRunErr" class="err">{{ autoRunErr }}</div>
     </section>
 
     <el-dialog
@@ -297,7 +395,16 @@ defineExpose({ openAddClient });
 .cs-title h4 { margin: 0; font-size: 13px; color: var(--tx1); }
 .cs-srv { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg1); display: flex; flex-direction: column; gap: 8px; }
-.auto-card { border: none; padding: 4px 0 0; background: transparent; border-top: 1px dashed var(--bd); border-radius: 0; }
+.pending-card { transition: box-shadow .3s ease, border-color .3s ease; }
+.pending-card.highlight { border-color: var(--ac2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac2) 28%, transparent); }
+.badge.warn { color: var(--warn); border-color: var(--warn); }
+.pend-list { display: flex; flex-direction: column; gap: 6px; }
+.pend-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
+.pend-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pend-title { font-size: 12px; font-weight: 600; color: var(--tx1); white-space: pre-wrap; word-break: break-word; max-height: 54px; overflow: hidden; }
+.pend-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--tx4); }
+.reject-btn { border-color: var(--err); color: var(--err); flex: none; }
+.reject-btn:hover { border-color: var(--err); color: var(--err); filter: brightness(1.1); }
 .ch { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--tx1); }
 .badge { font-size: 11px; font-weight: 400; border: 1px solid var(--bd); border-radius: 999px; padding: 1px 8px; color: var(--tx4); }
 .badge.ok { color: var(--ac2); border-color: var(--ac2); }

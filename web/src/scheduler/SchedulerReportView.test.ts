@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { mountC } from '../test-utils';
 import SchedulerReportView from './SchedulerReportView.vue';
@@ -9,6 +9,10 @@ const jobs = [
   { jobId: 'j1', status: 1, createTime: 1, runtime: 5, result: JSON.stringify({ reportMarkdown: '# 报告一' }) },
   { jobId: 'j2', status: 2, createTime: 2, runtime: 7, result: JSON.stringify({ reportMarkdown: '# 报告二' }) },
 ];
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ steps: [], prompt: '' }) } as any)));
+});
 
 function mountView(over = {}) {
   return mountC(SchedulerReportView, {
