@@ -1113,6 +1113,7 @@ function buildWorkspace({ paths, port }) {
       employeeId: String(remoteUserOf(req)?.employeeId || remoteUserOf(req)?.username || engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || ''),
     }),
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
+    isLocal: isLocalReq,
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
     runCodegen,
     runInit,
@@ -2389,6 +2390,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname.startsWith('/api/scheduler/queue')) {
     await ws.scheduler.jobsMount(req, res); return;
   }
+  if (url.pathname.startsWith('/api/scheduler/agent/')) { await ws.scheduler.agentMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler')) { await ws.scheduler.mount(req, res); return; }
   if (url.pathname.startsWith('/api/navicat')) { await ws.navicatMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/report')) {

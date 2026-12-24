@@ -98,4 +98,54 @@ describe('AuthUsersView', () => {
     expect(w.find('[data-field="token-value"]').exists()).toBe(true);
     w.unmount();
   });
+
+  it('新增用户弹窗用复选框勾选现有分组，默认群组必选锁定，并可直接新增分组且自动勾选', async () => {
+    const DEF = t('auth.groups.default');
+    let groups = ['研发部', '测试组'];
+    fetchMock.mockImplementation((u: string, opt?: RequestInit) => {
+      const s = String(u);
+      if (s === '/api/auth/groups' && opt?.method === 'POST') {
+        const name = JSON.parse(String(opt.body)).name;
+        if (!groups.some((g) => g.toLowerCase() === String(name).toLowerCase())) groups = [...groups, name];
+        return okJson({ ok: true, group: name, groups: [DEF, ...groups], defaultGroup: DEF });
+      }
+      if (s === '/api/auth/groups') return okJson({ groups: [DEF, ...groups], defaultGroup: DEF });
+      if (s === '/api/auth/users' && opt?.method === 'POST') {
+        return okJson({ ok: true, user: USER, token: { id: 't1', employeeId: 'E1001', jti: 'j', iat: 1, exp: USER.exp, revoked: false, jwt: 'a.b.c', lastUsedAt: 0, uses: 0 } });
+      }
+      if (s === '/api/auth/users') return okJson({ users: [USER], migrated: false });
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="add-auth-user"]').trigger('click');
+    await flushPromises();
+    expect(w.find('.el-select').exists()).toBe(false);
+    expect(w.findAll('.el-checkbox').length).toBe(3);
+    const defCb = w.findAll('.el-checkbox').find((x) => x.text().includes(DEF));
+    expect(defCb).toBeTruthy();
+    const defInput = defCb!.find('input[type="checkbox"]').element as HTMLInputElement;
+    expect(defInput.checked).toBe(true);
+    expect(defInput.disabled).toBe(true);
+
+    await w.find('[data-field="new-group"]').setValue('新分组');
+    await w.find('[data-action="add-group"]').trigger('click');
+    await flushPromises();
+    const postGroup = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/auth/groups' && (c[1] as RequestInit)?.method === 'POST');
+    expect(postGroup).toBeTruthy();
+    expect(JSON.parse(String((postGroup![1] as RequestInit).body)).name).toBe('新分组');
+    const newCb = w.findAll('.el-checkbox').find((x) => x.text().includes('新分组'));
+    expect(newCb).toBeTruthy();
+    expect((newCb!.find('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true);
+
+    const testCb = w.findAll('.el-checkbox').find((x) => x.text().includes('测试组'));
+    await testCb!.find('input[type="checkbox"]').setValue(true);
+    await w.find('[data-field="employee-id"]').setValue('E1001');
+    await w.find('[data-action="submit-auth-user"]').trigger('click');
+    await flushPromises();
+    const postUser = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/auth/users' && (c[1] as RequestInit)?.method === 'POST');
+    expect(postUser).toBeTruthy();
+    expect(JSON.parse(String((postUser![1] as RequestInit).body)).groups.sort()).toEqual([DEF, '新分组', '测试组'].sort());
+    w.unmount();
+  });
 });

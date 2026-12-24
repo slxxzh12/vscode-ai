@@ -70,6 +70,9 @@ export function useAuth() {
     reissue: (id: string, body: { expiresAt?: number; revokeOld?: boolean } = {}) =>
       post<{ ok: boolean; token: AuthToken }>(`/api/auth/users/${encodeURIComponent(id)}/token`, body),
     tokens: (id: string) => json<{ ok: boolean; tokens: AuthToken[] }>(`/api/auth/users/${encodeURIComponent(id)}/token`),
+    listGroups: () => json<{ groups: string[]; defaultGroup?: string }>('/api/auth/groups'),
+    addGroup: (name: string) =>
+      post<{ ok: boolean; group: string; groups: string[]; defaultGroup?: string }>('/api/auth/groups', { name }),
     rotateSecret: (reissue = true) =>
       post<{ ok: boolean; rotated: boolean; reissued: AuthToken[] }>('/api/auth/rotate-secret', { reissue }),
     setSecret: (secret: string, reissue = true) =>

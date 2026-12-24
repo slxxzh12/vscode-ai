@@ -598,11 +598,17 @@ export function createConsumer({
     return stopJob(job.jobId);
   }
 
+  function verifyJobToken(jobId, token) {
+    if (!jobId || !token) return false;
+    const cur = callbacks.get(String(jobId));
+    return !!cur && cur === String(token);
+  }
+
   function stop() {
     stopped = true;
     for (const loop of loops.values()) clearInterval(loop.timer);
     loops.clear();
     callbacks.clear();
   }
-  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, stop };
+  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, stop };
 }

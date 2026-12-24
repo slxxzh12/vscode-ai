@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { signJwt, verifyJwt } from '../llm-jwt.js';
+import { tLang } from '../i18n.js';
 
 const DAY_MS = 86400000;
 const DEFAULT_DAYS = 30;
 const SECRET_BYTES = 24; // 48 hex chars（>= 24 位）
 export const SECRET_MIN_LENGTH = 24;
+const MAX_GROUPS = 200;
+const DEFAULT_GROUP = tLang('zh-CN', 'auth.groups.default');
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 
@@ -90,6 +93,25 @@ function normalizeGroups(value) {
     if (out.length >= 32) break;
   }
   return out;
+}
+
+function normalizeGroupName(value) {
+  const s = String(value ?? '').trim();
+  if (!s || s.length > 32 || /[\u0000-\u001f]/.test(s)) throw err('bad-request', 'invalid group');
+  return s;
+}
+
+function sameGroup(a, b) {
+  return String(a || '').toLowerCase() === String(b || '').toLowerCase();
+}
+
+function isDefaultGroupName(name) {
+  return sameGroup(name, DEFAULT_GROUP);
+}
+
+function withDefaultGroup(list) {
+  const out = normalizeGroups(list).filter((g) => !isDefaultGroupName(g));
+  return [DEFAULT_GROUP, ...out];
 }
 
 function normalizeOptionalName(value) {
@@ -178,15 +200,38 @@ export function createAuth({
   const secretFile = path.join(dir, 'secret.json');
   const usersFile = path.join(dir, 'users.json');
   const tokensFile = path.join(dir, 'tokens.json');
+  const groupsFile = path.join(dir, 'groups.json');
 
   let loaded = false;
   let secret = '';
   let users = [];
   let tokens = [];
+  let groups = [DEFAULT_GROUP];
   let meta = { migrated: false, legacyLlmPending: false, legacyMigrated: false };
 
   function persistSecret() {
     writeJsonAtomic(secretFile, { jwtSecret: secret });
+  }
+
+  function persistGroups() {
+    writeJsonAtomic(groupsFile, { groups });
+  }
+
+  function mergeGroupsIntoGlobal(list) {
+    let changed = false;
+    for (const g of Array.isArray(list) ? list : []) {
+      const name = String(g ?? '').trim();
+      if (!name) continue;
+      if (isDefaultGroupName(name)) {
+        if (groups[0] !== DEFAULT_GROUP) { groups = [DEFAULT_GROUP, ...groups.filter((x) => !isDefaultGroupName(x))]; changed = true; }
+        continue;
+      }
+      if (groups.some((x) => sameGroup(x, name))) continue;
+      if (groups.length >= MAX_GROUPS) break;
+      groups.push(name);
+      changed = true;
+    }
+    return changed;
   }
 
   function persistUsers() {
@@ -233,11 +278,31 @@ export function createAuth({
         legacyLlmPending: rawUsers.legacyLlmPending === true,
         legacyMigrated: rawUsers.legacyMigrated === true,
       };
+      let usersChanged = false;
+      for (const u of users) {
+        const next = withDefaultGroup(u.groups);
+        if (next.length !== (Array.isArray(u.groups) ? u.groups.length : 0) || next.some((g, i) => g !== (u.groups || [])[i])) {
+          u.groups = next;
+          usersChanged = true;
+        }
+      }
+      if (usersChanged) try { persistUsers(); } catch { /* ignore */ }
     } else {
       users = [];
       meta = { migrated: false, legacyLlmPending: false, legacyMigrated: false };
       try { persistUsers(); } catch { /* ignore */ }
     }
+
+    const rawGroups = readJson(groupsFile);
+    groups = [DEFAULT_GROUP];
+    if (rawGroups && typeof rawGroups === 'object') {
+      mergeGroupsIntoGlobal(Array.isArray(rawGroups.groups) ? rawGroups.groups : []);
+    }
+    let groupsChanged = !rawGroups || !Array.isArray(rawGroups.groups) || !sameGroup(rawGroups.groups[0], DEFAULT_GROUP);
+    for (const u of users) {
+      if (mergeGroupsIntoGlobal(u.groups)) groupsChanged = true;
+    }
+    if (groupsChanged) try { persistGroups(); } catch { /* ignore */ }
 
     const rawTokens = readJson(tokensFile);
     if (rawTokens && typeof rawTokens === 'object') {
@@ -357,10 +422,27 @@ export function createAuth({
       lastLoginAt: 0,
       uses: 0,
       lastRunAt: 0,
-      groups: normalizeGroups(input.groups),
+      groups: withDefaultGroup(input.groups),
     };
     users.push(u);
     return u;
+  }
+
+  function listGroups() {
+    ensureLoaded();
+    return [...groups];
+  }
+
+  function addGroup(name) {
+    ensureLoaded();
+    const clean = normalizeGroupName(name);
+    if (isDefaultGroupName(clean)) return DEFAULT_GROUP;
+    const existing = groups.find((g) => sameGroup(g, clean));
+    if (existing) return existing;
+    if (groups.length >= MAX_GROUPS) throw err('bad-request', 'too many groups');
+    groups.push(clean);
+    persistGroups();
+    return clean;
   }
 
   function issueToken(employeeId, { exp, at = now() } = {}) {
@@ -443,6 +525,7 @@ export function createAuth({
   function createUser(input = {}) {
     ensureLoaded();
     const u = createUserRecord(input);
+    if (mergeGroupsIntoGlobal(u.groups)) persistGroups();
     persistUsers();
     return userView(u);
   }
@@ -461,7 +544,10 @@ export function createAuth({
       u.name = name || null;
     }
     if (patch.enabled !== undefined) u.enabled = !!patch.enabled;
-    if (patch.groups !== undefined) u.groups = normalizeGroups(patch.groups);
+    if (patch.groups !== undefined) {
+      u.groups = withDefaultGroup(patch.groups);
+      if (mergeGroupsIntoGlobal(u.groups)) persistGroups();
+    }
     if (patch.expiresAt !== undefined) {
       const exp = parseExpiresAt(patch.expiresAt, { defaultMs: 0 });
       u.exp = exp === undefined ? 0 : exp;
@@ -649,6 +735,7 @@ export function createAuth({
     const snapshot = {
       users: users.map((u) => ({ ...u, sources: Array.isArray(u.sources) ? [...u.sources] : undefined })),
       tokens: tokens.map((t) => ({ ...t })),
+      groups: [...groups],
       meta: { ...meta },
     };
 
@@ -693,7 +780,7 @@ export function createAuth({
             lastLoginAt: patch.lastLoginAt || 0,
             uses: patch.uses || 0,
             lastRunAt: patch.lastRunAt || 0,
-            groups: normalizeGroups(patch.groups),
+            groups: withDefaultGroup(patch.groups),
             sources: patch.source ? [patch.source] : [],
           };
           if (findUserById(u.id)) u.id = crypto.randomUUID();
@@ -777,6 +864,8 @@ export function createAuth({
       meta.legacyLlmPending = pending;
       if (aiUsers.length || llmTokens.length) meta.legacyMigrated = true;
 
+      for (const u of users) mergeGroupsIntoGlobal(u.groups);
+      persistGroups();
       persistUsers();
       persistTokens();
 
@@ -792,6 +881,7 @@ export function createAuth({
       // 回滚内存状态，不写 migrated 标记，保留旧数据
       users = snapshot.users;
       tokens = snapshot.tokens;
+      groups = snapshot.groups;
       meta = snapshot.meta;
       logger?.warn?.('auth: legacy migration failed', (e && e.message) || e);
       return { migrated: false, error: String((e && e.message) || e) };
@@ -803,7 +893,10 @@ export function createAuth({
 
   return {
     dir,
-    files: { secretFile, usersFile, tokensFile },
+    files: { secretFile, usersFile, tokensFile, groupsFile },
+    defaultGroup: DEFAULT_GROUP,
+    listGroups,
+    addGroup,
     getSecret() { ensureLoaded(); return secret; },
     hasSecret,
     issueToken,

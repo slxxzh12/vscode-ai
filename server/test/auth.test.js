@@ -369,3 +369,46 @@ test('mount：用户列表返回在线状态与最近在线时间', async () => 
   assert.equal(list.body.users[0].online, true);
   assert.equal(list.body.users[0].lastSeenAt, 98765);
 });
+
+test('store：全局分组清单持久化，内置默认群组全员必属，大小写不敏感去重', () => {
+  const dir = tmpDir();
+  const auth = createAuth({ dir, logger: { warn() {} } });
+  const DEF = '默认群组';
+  assert.deepEqual(auth.listGroups(), [DEF]);
+  auth.addGroup(' 研发部 ');
+  auth.addGroup('研发部');
+  assert.deepEqual(auth.listGroups(), [DEF, '研发部']);
+  const user = auth.createUser({ employeeId: 'E1', groups: ['测试组', '研发部'] });
+  assert.deepEqual(user.groups, [DEF, '测试组', '研发部']);
+  const noGroups = auth.createUser({ employeeId: 'E2' });
+  assert.deepEqual(noGroups.groups, [DEF]);
+  auth.updateUser(user.id, { groups: ['运维组'] });
+  assert.deepEqual(auth.getUser(user.id).groups, [DEF, '运维组']);
+  assert.deepEqual(auth.listGroups(), [DEF, '研发部', '测试组', '运维组']);
+  assert.throws(() => auth.addGroup(''), (e) => e.code === 'bad-request');
+  assert.throws(() => auth.addGroup('x'.repeat(33)), (e) => e.code === 'bad-request');
+  const reloaded = createAuth({ dir, logger: { warn() {} } });
+  assert.deepEqual(reloaded.listGroups(), [DEF, '研发部', '测试组', '运维组']);
+  assert.deepEqual(reloaded.getUserByEmployeeId('E2').groups, [DEF]);
+});
+
+test('mount：全局分组接口 GET/POST，含默认群组、去重与参数校验', async () => {
+  const auth = mkAuth();
+  const DEF = '默认群组';
+  const mount = createAuthMount({ auth, logger: { warn() {} } });
+  const empty = await callMount(mount, { path: '/api/auth/groups' });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.groups, [DEF]);
+  assert.equal(empty.body.defaultGroup, DEF);
+  const added = await callMount(mount, { method: 'POST', path: '/api/auth/groups', body: { name: ' 研发部 ' } });
+  assert.equal(added.status, 200);
+  assert.equal(added.body.group, '研发部');
+  assert.deepEqual(added.body.groups, [DEF, '研发部']);
+  const dup = await callMount(mount, { method: 'POST', path: '/api/auth/groups', body: { name: '研发部' } });
+  assert.equal(dup.status, 200);
+  assert.deepEqual(dup.body.groups, [DEF, '研发部']);
+  const bad = await callMount(mount, { method: 'POST', path: '/api/auth/groups', body: { name: '' } });
+  assert.equal(bad.status, 400);
+  const after = await callMount(mount, { path: '/api/auth/groups' });
+  assert.deepEqual(after.body.groups, [DEF, '研发部']);
+});

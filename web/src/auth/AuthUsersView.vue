@@ -24,6 +24,62 @@ const form = ref({
   expiresAt: defaultDateStr(),
   groups: [] as string[],
 });
+const groupOptions = ref<string[]>([]);
+const defaultGroup = ref(t('auth.groups.default'));
+const newGroup = ref('');
+const groupAdding = ref(false);
+
+function sameGroup(a: string, b: string): boolean {
+  return String(a || '').toLowerCase() === String(b || '').toLowerCase();
+}
+function isDefaultGroup(name: string): boolean {
+  return sameGroup(name, defaultGroup.value);
+}
+function ensureDefaultGroup(list: string[]): string[] {
+  const def = defaultGroup.value || t('auth.groups.default');
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [def, ...(Array.isArray(list) ? list : [])]) {
+    const g = String(raw || '').trim();
+    if (!g || seen.has(g.toLowerCase())) continue;
+    seen.add(g.toLowerCase());
+    out.push(g);
+  }
+  return out;
+}
+async function loadGroups() {
+  let res: { groups?: string[]; defaultGroup?: string } | null = null;
+  try { res = await api.listGroups(); } catch { res = null; }
+  const def = String(res?.defaultGroup || '').trim() || t('auth.groups.default');
+  defaultGroup.value = def;
+  groupOptions.value = ensureDefaultGroup(Array.isArray(res?.groups) ? res!.groups : []);
+}
+async function addGroupHandler() {
+  const name = newGroup.value.trim();
+  if (!name) return;
+  const existing = groupOptions.value.find((g) => sameGroup(g, name));
+  if (existing) {
+    if (!form.value.groups.some((g) => sameGroup(g, existing))) form.value.groups.push(existing);
+    newGroup.value = '';
+    return;
+  }
+  groupAdding.value = true;
+  try {
+    const res = await api.addGroup(name);
+    const def = String(res.defaultGroup || '').trim();
+    if (def) defaultGroup.value = def;
+    groupOptions.value = Array.isArray(res.groups)
+      ? ensureDefaultGroup(res.groups)
+      : ensureDefaultGroup([...groupOptions.value, res.group || name]);
+    const added = res.group || name;
+    if (!form.value.groups.some((g) => sameGroup(g, added))) form.value.groups.push(added);
+    newGroup.value = '';
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  } finally {
+    groupAdding.value = false;
+  }
+}
 
 const tokenOpen = ref(false);
 const tokenTitle = ref('');
@@ -100,20 +156,26 @@ onBeforeUnmount(() => {
   onlineTimer = null;
 });
 
-function openAdd() {
+async function openAdd() {
+  await loadGroups();
   editingId.value = '';
-  form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr(), groups: [] };
+  form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr(), groups: ensureDefaultGroup([]) };
+  newGroup.value = '';
   formOpen.value = true;
 }
-function openEdit(row: AuthUser) {
+async function openEdit(row: AuthUser) {
+  await loadGroups();
   editingId.value = row.id;
+  const groups = ensureDefaultGroup(Array.isArray(row.groups) ? [...row.groups] : []);
+  groupOptions.value = ensureDefaultGroup([...groupOptions.value, ...groups]);
   form.value = {
     employeeId: row.employeeId,
     name: row.name || row.username || '',
     enabled: row.enabled,
     expiresAt: expToDateStr(row.exp) || defaultDateStr(),
-    groups: Array.isArray(row.groups) ? [...row.groups] : [],
+    groups,
   };
+  newGroup.value = '';
   formOpen.value = true;
 }
 function showToken(title: string, jwt: string) {
@@ -147,13 +209,14 @@ async function submitForm() {
   try {
     const expiresAt = dateToExpiresAt(f.expiresAt);
     const displayName = f.name.trim();
+    const groups = ensureDefaultGroup(f.groups);
     if (editingId.value) {
       await api.update(editingId.value, {
         username: displayName,
         name: displayName,
         enabled: f.enabled,
         expiresAt,
-        groups: f.groups,
+        groups,
       });
       ElMessage.success(t('auth.updated'));
       formOpen.value = false;
@@ -165,7 +228,7 @@ async function submitForm() {
         name: displayName || undefined,
         enabled: f.enabled,
         expiresAt,
-        groups: f.groups,
+        groups,
       });
       formOpen.value = false;
       ElMessage.success(t('auth.created'));
@@ -443,18 +506,35 @@ async function submitSecret() {
           <el-input v-model="form.name" data-field="name" />
         </el-form-item>
         <el-form-item :label="$t('auth.form.groups')">
-          <el-select
-            v-model="form.groups"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            style="width: 100%"
-            :placeholder="$t('auth.form.groups_ph')"
-            data-field="groups"
-          >
-            <el-option v-for="g in form.groups" :key="g" :label="g" :value="g" />
-          </el-select>
+          <div class="groupseditor" data-field="groups">
+            <div v-if="groupOptions.length" class="groupchecks">
+              <el-checkbox-group v-model="form.groups">
+                <el-checkbox
+                  v-for="g in groupOptions"
+                  :key="g"
+                  :value="g"
+                  :disabled="isDefaultGroup(g)"
+                >{{ g }}</el-checkbox>
+              </el-checkbox-group>
+            </div>
+            <span v-else class="muted">{{ $t('auth.form.groups_empty') }}</span>
+            <div class="groupadd">
+              <el-input
+                v-model="newGroup"
+                size="small"
+                :placeholder="$t('auth.form.groups_add_ph')"
+                data-field="new-group"
+                @keyup.enter="addGroupHandler"
+              />
+              <el-button
+                size="small"
+                type="primary"
+                :loading="groupAdding"
+                data-action="add-group"
+                @click="addGroupHandler"
+              >{{ $t('auth.form.groups_add') }}</el-button>
+            </div>
+          </div>
         </el-form-item>
         <template v-if="editingId">
           <el-form-item :label="$t('auth.form.enabled')">
@@ -544,5 +624,8 @@ async function submitSecret() {
 .invite-hint { margin-top: 12px; }
 .tokenbox :deep(textarea) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .authdialog { max-width: 92vw; }
+.groupseditor { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.groupchecks { max-height: 160px; overflow: auto; }
+.groupadd { display: flex; align-items: center; gap: 6px; }
 </style>
 

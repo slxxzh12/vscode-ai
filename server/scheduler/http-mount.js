@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { listAiCommands } from './ai-commands.js';
-import { createAiWorkflow, pruneAiWorkflows } from './ai-workflow.js';
+import { createTaskFromInput } from './task-create.js';
 import { pickFile, pickFolder as defaultPickFolder } from '../native-dialog.js';
 import { scanProjectSkills, scanProjectWorkflows, inferProjectRoot, scanTaskDirs, dirTaskIdentity, createDirTask, addTaskDir, readTaskDirs } from './dir-tasks.js';
 import { getLocale } from '../i18n.js';
@@ -73,23 +73,8 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
       if (p === '/api/scheduler/tasks' && req.method === 'POST') {
         const meta = operatorOf(req);
         const input = await readBody(req);
-        // 一次性 AI 任务：先把提示词写成一份真实工作流（<数据目录>/workflows_ai_subtask/...），
-        // 执行时由 consumer 用 run-workflow-steps.mjs 跑这份工作流。
-        if (input && input.once === true && input.type === 'ai'
-          && input.ai && input.ai.source === 'prompt'
-          && typeof input.ai.prompt === 'string' && input.ai.prompt.trim()) {
-          try {
-            const dataDir = path.dirname(store.dir);
-            const wf = createAiWorkflow({ dataDir, prompt: input.ai.prompt });
-            if (wf.dir) input.ai = { ...input.ai, workflowDir: wf.dir };
-            pruneAiWorkflows({ dataDir });
-          } catch { /* 生成失败则退回内联提示词 */ }
-        }
-        const r = store.createTask(input, meta);
+        const r = await createTaskFromInput({ store, engine, queue, input, meta });
         if (r.error) return sendJson(res, 400, { error: r.error });
-        await savePrompt(r.task, meta);
-        engine.reschedule(r.task);
-        engine.notifyTasksChanged();
         return sendJson(res, 200, { task: await withNext(r.task) });
       }
       if (p === '/api/scheduler/tasks/export' && req.method === 'GET') {

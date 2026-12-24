@@ -79,7 +79,7 @@ const autoRunBusy = ref(false);
 const autoRunMsg = ref('');
 const autoRunErr = ref('');
 const askAutoOpen = ref(false);
-const askAutoChecked = ref(false);
+const askAutoChecked = ref(true);
 
 async function loadAutoRun() {
   try {
@@ -141,7 +141,7 @@ async function join() {
     };
     joinInput.value = '';
     addOpen.value = false;
-    askAutoChecked.value = false;
+    askAutoChecked.value = true;
     askAutoOpen.value = true;
     emit('changed');
   } catch (e) { joinErr.value = (e as Error).message || String(e); }

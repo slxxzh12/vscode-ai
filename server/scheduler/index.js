@@ -5,6 +5,7 @@ import { createEngine } from './engine.js';
 import { createRunner } from './runner.js';
 import { createSchedulerMount } from './http-mount.js';
 import { createJobsMount } from './jobs-mount.js';
+import { createAgentTasksMount } from './agent-tasks.js';
 import { readAiCommand } from './ai-commands.js';
 import { createQueue } from './queue/index.js';
 import { createWorkerRegistry } from './queue/workers.js';
@@ -20,6 +21,7 @@ export function createScheduler({
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
   operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
+  isLocal = () => true,
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
   const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
@@ -207,6 +209,10 @@ export function createScheduler({
   }
 
   const mount = createSchedulerMount({ engine, store, queue, logger, operatorOf });
+  const agentMount = createAgentTasksMount({
+    store, engine, queue, logger, operatorOf, isLocal,
+    verifyJobToken: (jobId, token) => (consumer ? consumer.verifyJobToken(jobId, token) : false),
+  });
   const jobsMount = createJobsMount({
     queue, store, registry: () => registry, role, hostport, machineId, logger,
     stopJob: (jobId) => consumer?.stopJob(jobId),
@@ -214,7 +220,7 @@ export function createScheduler({
     continueJob: (jobId) => continueWorkflowJob(jobId),
   });
   return {
-    store, engine, queue, mount, jobsMount, start, stop, syncQueueConfig,
+    store, engine, queue, mount, agentMount, jobsMount, start, stop, syncQueueConfig,
     getRole: () => role,
     get registry() { return registry; }, get consumer() { return consumer; },
   };

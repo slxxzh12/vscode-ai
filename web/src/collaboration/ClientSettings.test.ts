@@ -101,6 +101,9 @@ describe('ClientSettings', () => {
     expect(w.text()).toContain('E778');
     expect(w.text()).toContain('研发服务器');
     expect(w.text()).toContain('192.168.54.142:22222');
+    const askChk = w.find('.modaldlg .autochk input');
+    expect(askChk.exists()).toBe(true);
+    expect((askChk.element as HTMLInputElement).checked).toBe(true);
     w.unmount();
   });
 });

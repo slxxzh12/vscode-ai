@@ -117,6 +117,17 @@ export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = conso
         return sendJson(res, 405, { error: 'method-not-allowed' });
       }
 
+      if (seg[0] === 'groups' && !seg[1]) {
+        if (method === 'GET') {
+          return sendJson(res, 200, { groups: auth.listGroups(), defaultGroup: auth.defaultGroup });
+        }
+        if (method === 'POST') {
+          const group = auth.addGroup(body.name);
+          return sendJson(res, 200, { ok: true, group, groups: auth.listGroups(), defaultGroup: auth.defaultGroup });
+        }
+        return sendJson(res, 405, { error: 'method-not-allowed' });
+      }
+
       if (seg[0] === 'rotate-secret' && !seg[1]) {
         if (method !== 'POST') return sendJson(res, 405, { error: 'method-not-allowed' });
         const reissue = body.reissue !== false;
