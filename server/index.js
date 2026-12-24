@@ -930,6 +930,13 @@ function buildWorkspace({ paths, port }) {
         createdAt: s.createdAt, updatedAt: Date.now(), state: 'running',
         ...(agentSessionId ? { agentSessionId } : {}),
       });
+      if (s.background) {
+        try {
+          for (const conn of (gateway?.conns || [])) {
+            conn.send({ type: S2C.SESSION_CREATED, session: sessionManager.summary(s), background: true });
+          }
+        } catch { /* ignore broadcast errors */ }
+      }
       if (s.kind === 'agent') {
         if (!agentSessionId) scheduleAgentDiscovery(s);
         startupGuard?.arm(s);
@@ -1238,6 +1245,7 @@ function buildWorkspace({ paths, port }) {
     projects,
     resolveAgent: () => defaultAgent(),
     listAgents: () => agentList().map((a) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd || a.id })),
+    getDefaultProjectId: () => { try { return currentProject?.read?.() || ''; } catch { return ''; } },
     resolveWorkflow: async ({ projectId = '', query = '' } = {}) => {
       try {
         const ctx = { workflowStore, workflowExtraDirs, sessionManager, sessionLedger, projects, paths };

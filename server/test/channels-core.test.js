@@ -456,6 +456,59 @@ test('channels core：/workflow 列表、触发、步骤进度与状态查询', 
   await core.stop();
 });
 
+test('channels core：同一会话可反复发送并收到对应回复', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一轮' });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第二轮' });
+  assert.equal(sm.n, 1);
+  assert.equal(core.store.getProjectSession('p1').sessionId, 's1');
+  const finals = globalThis.__chSent.filter((m) => m.text.includes('最终答案内容'));
+  assert.equal(finals.length, 2);
+  assert.ok(sm.writes.filter((w) => w.id === 's1' && w.data.includes('第一轮')).length >= 1);
+  assert.ok(sm.writes.filter((w) => w.id === 's1' && w.data.includes('第二轮')).length >= 1);
+  await core.stop();
+});
+
+test('channels core：未显式绑定用户时回退到默认项目', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    getDefaultProjectId: () => 'p1',
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({ accessMode: 'all', custom: { enabled: true, pluginPath: 'plugin.js', config: {} } });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '用默认项目' });
+  const sess = sm.get('s1');
+  assert.ok(sess);
+  assert.equal(sess.projectId, 'p1');
+  assert.equal(sess.cwd, projectRoot);
+  assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));
+  await core.stop();
+});
+
 test('channels core：未实现模板不会启动并显示 not-implemented', async () => {
   const dir = tmp();
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');

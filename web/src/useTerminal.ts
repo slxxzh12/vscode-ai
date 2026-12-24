@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import { C2S, S2C } from '@devflow/shared';
 
 export type ConnStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
-export interface SessionSummary { id: string; name: string; projectId: string | null; state: 'running' | 'exited'; cwd: string; cols: number; rows: number; exitCode: number | null; createdAt?: number; lastActiveAt?: number; kind?: 'agent' | 'shell' | 'workflow'; agentId?: string | null; agentSessionId?: string | null; launchCommand?: string | null; restored?: boolean; resumed?: boolean; recreated?: boolean; }
+export interface SessionSummary { id: string; name: string; projectId: string | null; state: 'running' | 'exited'; cwd: string; cols: number; rows: number; exitCode: number | null; createdAt?: number; lastActiveAt?: number; kind?: 'agent' | 'shell' | 'workflow'; agentId?: string | null; agentSessionId?: string | null; launchCommand?: string | null; restored?: boolean; resumed?: boolean; recreated?: boolean; background?: boolean; }
 export type Handler = (msg: any) => void;
 
 export interface UseTerminalOptions {
@@ -165,7 +165,7 @@ export function useTerminal(opts: UseTerminalOptions = {}) {
         emit(S2C.SESSION_LIST, msg); break;
       case S2C.SESSION_CREATED: {
         state.sessions = state.sessions.filter((s) => s.id !== msg.session.id).concat([msg.session]);
-        state.activeSessionId = msg.session.id;
+        if (!msg.background) state.activeSessionId = msg.session.id;
         createdResolve?.(msg.session); createdResolve = null; createdReject = null;
         const rid = String(msg.requestId || '');
         const restore = rid ? restorePending.get(rid) : null;

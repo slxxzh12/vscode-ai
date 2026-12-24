@@ -68,6 +68,16 @@ describe('useTerminal', () => {
     expect(hook.term.state.activeSessionId).toBe('sX');
   });
 
+  it('后台会话 session-created 只加入会话列表，不抢占当前激活会话', () => {
+    hook.term.connect();
+    const ws = hook.sockets[0];
+    ws.emitOpen();
+    hook.term.state.activeSessionId = 's_active';
+    ws.emitMessage({ type: S2C.SESSION_CREATED, background: true, session: { id: 's_bg', name: '后台会话', projectId: 'p1', state: 'running', cwd: '', cols: 80, rows: 24, exitCode: null } });
+    expect(hook.term.state.sessions.some((s) => s.id === 's_bg')).toBe(true);
+    expect(hook.term.state.activeSessionId).toBe('s_active');
+  });
+
   it('createSession 收 create-failed 时 reject（不再永久挂起），后续仍可正常创建', async () => {
     hook.term.connect();
     const ws = hook.sockets[0];

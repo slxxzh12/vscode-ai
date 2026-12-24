@@ -1844,8 +1844,9 @@ watch(() => props.terminal.state.sessions.map((s) => s.id), (ids) => {
   const visible = visibleSessionSet.value;
   const active = props.terminal.state.activeSessionId;
   const restored = new Set(props.terminal.state.sessions.filter((s) => s.restored).map((s) => s.id));
+  const background = new Set(props.terminal.state.sessions.filter((s) => s.background).map((s) => s.id));
   for (const id of ids) {
-    if (visible && !visible.has(id) && id !== active && !restored.has(id)) continue;
+    if (visible && !visible.has(id) && id !== active && !restored.has(id) && !background.has(id)) continue;
     props.center.ensureSession(id, tabLabel(id), sessionState(id), sessionProjectId(id));
   }
   for (const old of knownSessions.value) if (!ids.includes(old)) props.center.removeSession(old);

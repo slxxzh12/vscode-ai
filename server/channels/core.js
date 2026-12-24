@@ -26,6 +26,7 @@ export function createChannels({
   projects = null,
   resolveAgent = () => ({ id: 'opencode', cmd: 'opencode' }),
   listAgents = null,
+  getDefaultProjectId = null,
   resolveWorkflow = null,
   restoreSessionById = null,
   stopJob = null,
@@ -259,7 +260,10 @@ export function createChannels({
   }
 
   function resolveProject(channel, userId) {
-    const pid = store.findBinding(channel, userId);
+    let pid = store.findBinding(channel, userId);
+    if (!pid && typeof getDefaultProjectId === 'function') {
+      try { pid = String(getDefaultProjectId() || '').trim(); } catch { pid = ''; }
+    }
     if (!pid) return null;
     const rootDir = projectRootOf(pid);
     if (!rootDir) return null;
@@ -402,7 +406,7 @@ export function createChannels({
       ...(forcedId ? { id: forcedId } : {}),
       projectId: project.id, cwd: project.root,
       name: t('channels.bot.project_session_name', { project: project.id }),
-      kind: 'agent', agentId: agent.id, agentCmd: agent.cmd, env,
+      kind: 'agent', agentId: agent.id, agentCmd: agent.cmd, env, background: true,
     });
     const launch = agent.cmd ? String(agent.cmd) : 'opencode';
     readyAtBySession.set(session.id, Date.now() + 100 + launchDelayMs);
