@@ -6,12 +6,13 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createChannelStore } from '../channels/store.js';
 import { createChannels } from '../channels/core.js';
-import { parseSlashCommand, parseCronSpec, splitMessageText } from '../channels/commands.js';
+import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from '../channels/commands.js';
 import { SchedulerStore } from '../scheduler/store.js';
 import { createEngine } from '../scheduler/engine.js';
 import { setLocale } from '../i18n.js';
 
 setLocale('zh-CN');
+process.env.DEVFLOW_DINGTALK_CONFIG_FILE = path.join(os.tmpdir(), `df-no-dingtalk-${process.pid}.ini`);
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'channels-'));
 
@@ -87,10 +88,12 @@ test('channels store：保存脱敏、访问模式、绑定、任务来源', () 
   const s = createChannelStore({ dir });
   s.update({ accessMode: 'whitelist', whitelist: [{ channel: 'dingtalk', userId: 'u1', conversationId: '' }], bindings: [{ channel: 'dingtalk', userId: 'u1', projectId: 'p1' }], dingtalk: { enabled: true, appKey: 'ak', appSecret: 'sec' } });
   const pub = s.publicConfig();
-  assert.equal(pub.dingtalk.appSecret, '');
-  assert.equal(pub.dingtalk.appSecretSet, true);
-  assert.equal(pub.dingtalk.appKey, 'ak');
-  assert.equal(pub.dingtalk.enabled, true);
+  const dtPub = pub.channels.find((c) => c.id === 'dingtalk');
+  assert.ok(dtPub);
+  assert.equal(dtPub.config.appSecret, undefined);
+  assert.equal(dtPub.secretsSet.appSecret, true);
+  assert.equal(dtPub.config.appKey, 'ak');
+  assert.equal(dtPub.enabled, true);
   assert.equal(s.isAllowed('dingtalk', { userId: 'u1' }), true);
   assert.equal(s.isAllowed('dingtalk', { userId: 'u2' }), false);
   assert.equal(s.findBinding('dingtalk', 'u1'), 'p1');
@@ -100,9 +103,41 @@ test('channels store：保存脱敏、访问模式、绑定、任务来源', () 
   assert.equal(s.getTaskOrigin('t1').channel, 'custom');
   // 再次保存不覆盖已有 secret
   s.update({ dingtalk: { appKey: 'ak2', appSecret: '' } });
-  assert.equal(s.effectiveDingtalk().appSecret, 'sec');
+  assert.equal(s.effectiveChannel('dingtalk').config.appSecret, 'sec');
   s.update({ dingtalk: { clearAppSecret: true } });
-  assert.equal(s.effectiveDingtalk().appSecret, '');
+  assert.equal(s.effectiveChannel('dingtalk').config.appSecret, '');
+  assert.equal(s.getProjectSession('p1'), null);
+  const ps = s.setProjectSession('p1', { cwd: '/tmp/p1', sessionId: 's1', agentId: 'a1', agentCmd: 'a1' });
+  assert.equal(ps.projectId, 'p1');
+  assert.equal(ps.sessionId, 's1');
+  assert.equal(createChannelStore({ dir }).getProjectSession('p1').agentId, 'a1');
+  s.clearProjectSession('p1');
+  assert.equal(s.getProjectSession('p1'), null);
+  assert.equal(s.effectiveChannel('dingtalk').enabled, false);
+});
+
+test('channels store：从 env ini 的 [dingtalk] 块读取配置并自动启用；无配置默认不启用', () => {
+  const dir = tmp();
+  const noCfg = createChannelStore({ dir, envFile: path.join(dir, 'missing.ini') });
+  assert.equal(noCfg.effectiveChannel('dingtalk').enabled, false);
+  assert.equal(noCfg.publicConfig().channels.find((c) => c.id === 'dingtalk').enabled, false);
+
+  const ini = path.join(dir, 'release.ini');
+  fs.writeFileSync(ini, '[gitee]\ntoken=x\n\n[dingtalk]\napp_id=app-1\nagent_id=agent-1\napp_key=key-1\napp_secret=sec-1\n', 'utf8');
+  const s = createChannelStore({ dir, envFile: ini });
+  const eff = s.effectiveChannel('dingtalk');
+  assert.equal(eff.enabled, true);
+  assert.equal(eff.meta.fromFile, true);
+  assert.equal(eff.config.appKey, 'key-1');
+  assert.equal(eff.config.appSecret, 'sec-1');
+  const pub = s.publicConfig().channels.find((c) => c.id === 'dingtalk');
+  assert.equal(pub.enabled, true);
+  assert.equal(pub.config.appKey, 'key-1');
+  assert.equal(pub.config.appSecret, undefined);
+  assert.equal(pub.secretsSet.appSecret, true);
+  // 界面显式关闭后，即使 ini 有配置也不再启用
+  s.update({ dingtalk: { enabled: false } });
+  assert.equal(s.effectiveChannel('dingtalk').enabled, false);
 });
 
 test('commands：解析斜杠指令与定时语法', () => {
@@ -112,10 +147,14 @@ test('commands：解析斜杠指令与定时语法', () => {
   assert.deepEqual(parseCronSpec('every 2 hour 巡检'), { schedule: { mode: 'interval', interval: { every: 2, unit: 'hour' } }, prompt: '巡检' });
   assert.deepEqual(parseCronSpec('daily 9:30 巡检'), { schedule: { mode: 'daily', daily: { at: '09:30', weekdays: [] } }, prompt: '巡检' });
   assert.equal(parseCronSpec('bad').error, 'bad-schedule');
+  assert.deepEqual(parseWorkflowCommand(''), { action: 'list', query: '', jobId: '' });
+  assert.deepEqual(parseWorkflowCommand('run 测试流'), { action: 'run', query: '测试流', jobId: '' });
+  assert.deepEqual(parseWorkflowCommand('测试流'), { action: 'run', query: '测试流', jobId: '' });
+  assert.deepEqual(parseWorkflowCommand('status j1'), { action: 'status', query: '', jobId: 'j1' });
   assert.deepEqual(splitMessageText('a'.repeat(500), 200), ['a'.repeat(200), 'a'.repeat(200), 'a'.repeat(100)]);
 });
 
-test('channels core：插件收消息、白名单、绑定、整轮完成后一次性回复', async () => {
+test('channels core：插件收消息、白名单、绑定、收到回执并在完成后回最终结果', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -142,16 +181,17 @@ test('channels core：插件收消息、白名单、绑定、整轮完成后一�
   assert.match(globalThis.__chSent[0].text, /未授权/);
   globalThis.__chSent.length = 0;
 
-  // 已授权 + 已绑定 → 创建 PTY 会话，完整回答后只发送一次
+  // 已授权 + 已绑定 → 创建 PTY 会话，先回执，完成后回最终结果
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好', extra: { msgId: 'm1', sessionWebhook: 'http://x' } });
   assert.equal(sm.writes.length >= 2, true);
   assert.ok(sm.writes.some((w) => w.data.includes('DF_DONE:')));
   await wait(80);
-  assert.equal(globalThis.__chSent.length, 1);
-  assert.ok(globalThis.__chSent[0].text.includes('最终答案内容'));
-  assert.ok(!globalThis.__chSent[0].text.includes('DF_DONE'));
-  assert.equal(globalThis.__chSent[0].conversationId, 'c1');
-  assert.deepEqual(globalThis.__chSent[0].extra, { msgId: 'm1', sessionWebhook: 'http://x' });
+  assert.equal(globalThis.__chSent.length, 2);
+  assert.ok(globalThis.__chSent[0].text.includes('已收到'));
+  assert.ok(globalThis.__chSent[1].text.includes('最终答案内容'));
+  assert.ok(!globalThis.__chSent[1].text.includes('DF_DONE'));
+  assert.equal(globalThis.__chSent[1].conversationId, 'c1');
+  assert.deepEqual(globalThis.__chSent[1].extra, { msgId: 'm1', sessionWebhook: 'http://x' });
   const sess = sm.get('s1');
   assert.equal(sess.kind, 'agent');
   assert.ok(sess.env.DEVFLOW_CHANNEL_TOKEN);
@@ -211,11 +251,216 @@ test('channels core：/task 入队、任务完成回发结果，/project 切换�
   await core.stop();
 });
 
+test('channels core：同一项目全局一个会话、多人共用并持久化', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const sch = fakeScheduler();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({ dir, root, sessionManager: sm, scheduler: sch, projects, logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400 });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1' }, { channel: 'custom', userId: 'u2' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }, { channel: 'custom', userId: 'u2', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一条' });
+  await globalThis.__chOnMessage({ userId: 'u2', conversationId: 'c2', text: '第二条' });
+  assert.equal(sm.n, 1);
+  const rec = core.store.getProjectSession('p1');
+  assert.equal(rec.sessionId, 's1');
+  assert.equal(rec.agentId, 'opencode');
+  assert.ok(fs.existsSync(path.join(dir, 'sessions.json')));
+  assert.ok(sm.writes.filter((w) => w.id === 's1').length >= 4);
+  await core.stop();
+});
+
+test('channels core：/agent 切换复用同一会话记录（同目录仍只有一个会话）', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const sch = fakeScheduler();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }, { id: 'a2', name: 'Beta', cmd: 'agent-two' }];
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: sch, projects,
+    resolveAgent: () => ({ id: 'a1', cmd: 'agent-one' }),
+    listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
+  assert.equal(sm.n, 1);
+  assert.equal(core.store.getProjectSession('p1').agentId, 'a1');
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/agent' });
+  assert.match(globalThis.__chSent.at(-1).text, /a2/);
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/agent Beta' });
+  assert.match(globalThis.__chSent.at(-1).text, /已切换项目 p1 的 Agent：a2/);
+  await wait(150);
+  const rec = core.store.getProjectSession('p1');
+  assert.equal(rec.sessionId, 's1');
+  assert.equal(rec.agentId, 'a2');
+  assert.ok(sm.writes.some((w) => w.id === 's1' && w.data.includes('agent-two')));
+  assert.equal(sm.sessions.size, 1);
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '继续' });
+  assert.equal(core.store.getProjectSession('p1').sessionId, 's1');
+  assert.equal(sm.n, 2);
+  await core.stop();
+});
+
+test('channels core：重启后按持久化会话恢复，恢复失败自动重建并提示', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const makeCore = (sm, restoreSessionById) => createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    restoreSessionById, logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  const cfg = {
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  };
+
+  // 恢复成功：复用 s_old
+  const sm1 = new FakeSessionManager();
+  const restored = [];
+  const core1 = makeCore(sm1, async (id) => {
+    restored.push(id);
+    const s = { id, alive: true };
+    sm1.sessions.set(id, s);
+    return { ok: true, session: s };
+  });
+  core1.store.setProjectSession('p1', { projectId: 'p1', cwd: projectRoot, sessionId: 's_old', agentId: 'opencode', agentCmd: 'opencode' });
+  globalThis.__chSent = [];
+  await core1.updateConfig(cfg);
+  await core1.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '恢复一下' });
+  assert.deepEqual(restored, ['s_old']);
+  assert.equal(sm1.n, 0);
+  assert.equal(core1.store.getProjectSession('p1').sessionId, 's_old');
+  await core1.stop();
+
+  // 恢复失败：重建新会话并提示
+  const sm2 = new FakeSessionManager();
+  const core2 = makeCore(sm2, async () => ({ ok: false, reason: 'missing' }));
+  core2.store.setProjectSession('p1', { projectId: 'p1', cwd: projectRoot, sessionId: 's_gone', agentId: 'opencode', agentCmd: 'opencode' });
+  globalThis.__chSent = [];
+  await core2.updateConfig(cfg);
+  await core2.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '重建一下' });
+  assert.equal(sm2.n, 1);
+  assert.equal(core2.store.getProjectSession('p1').sessionId, 's1');
+  assert.ok(globalThis.__chSent.some((m) => m.text.includes('原会话无法恢复')));
+  assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));
+  await core2.stop();
+});
+
+test('channels core：回执后按节流发送过程进度，完成回最终结果', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+    progressIntervalMs: 0, progressMaxPerTurn: 3, progressMaxLen: 20,
+  });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '写点东西' });
+  assert.equal(globalThis.__chSent.length, 3);
+  assert.match(globalThis.__chSent[0].text, /已收到/);
+  assert.match(globalThis.__chSent[1].text, /执行进度/);
+  assert.match(globalThis.__chSent[1].text, /中间过程/);
+  assert.match(globalThis.__chSent[2].text, /最终答案内容/);
+  assert.ok(!globalThis.__chSent.some((m) => m.text.includes('DF_DONE')));
+  await core.stop();
+});
+
+test('channels core：/workflow 列表、触发、步骤进度与状态查询', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const sch = fakeScheduler();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const wfDir = projectRoot;
+  const resolveWorkflow = async ({ query }) => {
+    if (!query) return { workflows: [{ id: 'wf1', label: '测试流', steps: 2, dir: wfDir }] };
+    if (query === '测试流' || query === 'wf1') return { workflow: { id: 'wf1', label: '测试流', dir: wfDir, steps: 2 } };
+    return { error: 'not-found' };
+  };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: sch, projects, resolveWorkflow,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400, workflowPollMs: 20,
+  });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/workflow' });
+  assert.match(globalThis.__chSent.at(-1).text, /wf1/);
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/workflow run 测试流' });
+  assert.match(globalThis.__chSent.at(-1).text, /已入队执行/);
+  const task = sch.store.listTasks().find((t) => t.ai && t.ai.workflowDir === wfDir);
+  assert.ok(task);
+  const job = sch.queue.jobs.find((j) => j.taskId === task.id);
+  assert.ok(job);
+  const runDir = sch.store.runDirFor(task.id, job.jobId);
+  fs.mkdirSync(runDir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'workflow-state.json'), JSON.stringify({ workflow: 'wf1', total: 2, currentIndex: 0, completedThrough: -1, status: 'running' }), 'utf8');
+  await wait(70);
+  assert.ok(globalThis.__chSent.some((m) => m.text.includes('进度') && m.text.includes('1/2')));
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: `/workflow status ${job.jobId}` });
+  assert.match(globalThis.__chSent.at(-1).text, new RegExp(job.jobId));
+  job.result = JSON.stringify({ reportMarkdown: '# 工作流完成', workflowState: { workflow: 'wf1', total: 2, completedThrough: 1, status: 'done' } });
+  await core.handleSchedulerEvent('run-end', { taskId: task.id, jobId: job.jobId, status: 1 });
+  assert.match(globalThis.__chSent.at(-1).text, /工作流完成/);
+  await core.stop();
+
+  // 未找到工作流
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/workflow run nope' });
+  assert.match(globalThis.__chSent.at(-1).text, /未找到工作流/);
+  await core.stop();
+});
+
 test('channels core：未实现模板不会启动并显示 not-implemented', async () => {
   const dir = tmp();
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
   const core = createChannels({ dir, root, logger: { info() {}, warn() {} } });
-  await core.updateConfig({ custom: { enabled: true, pluginPath: 'demo_plugins/channel.js', config: {} } });
+  await core.updateConfig({ custom: { enabled: true, pluginPath: 'demo_plugins/msg/channel.js', config: {} } });
   await core.start();
   const st = core.status();
   assert.equal(st.channels.custom.running, false);

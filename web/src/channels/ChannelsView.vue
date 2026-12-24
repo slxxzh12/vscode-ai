@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { t } from '../i18n';
+import { locale, t } from '../i18n';
 import { useChannels, type ChannelBindingItem, type ChannelWhitelistItem } from './useChannels';
 
 const api = useChannels();
 const form = ref<any>(null);
-const customConfigText = ref('{}');
+const configJsonTexts = ref<Record<string, string>>({});
 const busy = ref(false);
 const msg = ref('');
 
 const status = computed(() => api.config.value?.status);
 const projects = computed(() => api.projects.value || []);
+const channelIds = computed<string[]>(() => (form.value?.channels || []).map((c: any) => String(c.id || '')).filter(Boolean));
+function defaultChannelId() { return channelIds.value[0] || ''; }
 
 function syncForm() {
   const c = api.config.value;
@@ -20,10 +22,20 @@ function syncForm() {
     accessMode: c.accessMode,
     whitelist: (c.whitelist || []).map((x) => ({ ...x })),
     bindings: (c.bindings || []).map((x) => ({ ...x })),
-    dingtalk: { ...c.dingtalk, appSecret: '' },
-    custom: { enabled: c.custom.enabled, pluginPath: c.custom.pluginPath },
+    channels: (c.channels || []).map((ch) => ({
+      ...ch,
+      fields: Array.isArray(ch.fields) ? ch.fields.map((f) => ({ ...f })) : [],
+      config: { ...(ch.config || {}) },
+      secretsSet: { ...(ch.secretsSet || {}) },
+      meta: { ...(ch.meta || {}) },
+    })),
   };
-  try { customConfigText.value = JSON.stringify(c.custom.config || {}, null, 2); } catch { customConfigText.value = '{}'; }
+  const texts: Record<string, string> = {};
+  for (const ch of c.channels || []) {
+    if (!ch.configJson) continue;
+    try { texts[ch.id] = JSON.stringify(ch.config || {}, null, 2); } catch { texts[ch.id] = '{}'; }
+  }
+  configJsonTexts.value = texts;
 }
 
 onMounted(async () => {
@@ -31,11 +43,11 @@ onMounted(async () => {
 });
 
 function addWhitelist() {
-  form.value?.whitelist?.push({ channel: 'dingtalk', userId: '', conversationId: '' });
+  form.value?.whitelist?.push({ channel: defaultChannelId(), userId: '', conversationId: '' });
 }
 function removeWhitelist(i: number) { form.value?.whitelist?.splice(i, 1); }
 function addBinding() {
-  form.value?.bindings?.push({ channel: 'dingtalk', userId: '', projectId: '' });
+  form.value?.bindings?.push({ channel: defaultChannelId(), userId: '', projectId: '' });
 }
 function removeBinding(i: number) { form.value?.bindings?.splice(i, 1); }
 
@@ -43,33 +55,42 @@ async function saveAll() {
   if (!form.value) return;
   busy.value = true; msg.value = '';
   try {
-    let customCfg: Record<string, any> = {};
-    try { customCfg = JSON.parse(customConfigText.value || '{}'); } catch { throw new Error(t('channels.error.bad_json')); }
     const f = form.value;
+    const fallbackCh = defaultChannelId();
+    const channels = (f.channels || []).map((ch: any) => {
+      let cfgObj: Record<string, any> = {};
+      if (ch.configJson) {
+        try { cfgObj = JSON.parse(configJsonTexts.value[ch.id] || '{}'); } catch { throw new Error(t('channels.error.bad_json')); }
+      }
+      for (const field of ch.fields || []) {
+        const val = ch.config ? ch.config[field.key] : '';
+        if (field.secret) {
+          const s = String(val ?? '');
+          if (s) cfgObj[field.key] = s;
+        } else {
+          cfgObj[field.key] = typeof val === 'string' ? val.trim() : val;
+        }
+      }
+      return {
+        id: String(ch.id || '').trim(),
+        enabled: !!ch.enabled,
+        pluginPath: String(ch.pluginPath || '').trim(),
+        config: cfgObj,
+      };
+    }).filter((ch: any) => ch.id);
     await api.save({
       accessMode: f.accessMode,
       whitelist: (f.whitelist || []).map((x: ChannelWhitelistItem) => ({
-        channel: String(x.channel || 'dingtalk').trim() || 'dingtalk',
+        channel: String(x.channel || fallbackCh).trim() || fallbackCh,
         userId: String(x.userId || '').trim(),
         conversationId: String(x.conversationId || '').trim(),
       })).filter((x: ChannelWhitelistItem) => x.userId || x.conversationId),
       bindings: (f.bindings || []).map((x: ChannelBindingItem) => ({
-        channel: String(x.channel || 'dingtalk').trim() || 'dingtalk',
+        channel: String(x.channel || fallbackCh).trim() || fallbackCh,
         userId: String(x.userId || '').trim(),
         projectId: String(x.projectId || '').trim(),
       })).filter((x: ChannelBindingItem) => x.userId && x.projectId),
-      dingtalk: {
-        enabled: !!f.dingtalk.enabled,
-        appKey: String(f.dingtalk.appKey || '').trim(),
-        appSecret: String(f.dingtalk.appSecret || ''),
-        clearAppSecret: !!(f.dingtalk.clearAppSecret),
-        pluginPath: String(f.dingtalk.pluginPath || '').trim(),
-      },
-      custom: {
-        enabled: !!f.custom.enabled,
-        pluginPath: String(f.custom.pluginPath || '').trim(),
-        config: customCfg,
-      },
+      channels,
     });
     syncForm();
     ElMessage.success(t('channels.saved'));
@@ -97,6 +118,20 @@ function statusTag(s: any) {
   if (s.error) return { text: `${t('channels.status.error')}: ${s.error}`, type: 'danger' as const };
   return { text: t('channels.status.stopped'), type: 'info' as const };
 }
+
+function pickText(value: any, key?: string): string {
+  if (key) return t(key);
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object') {
+    const loc = String(locale.value || '');
+    return String(value[loc] || value['zh-CN'] || value.en || Object.values(value)[0] || '');
+  }
+  return '';
+}
+function fieldPlaceholder(ch: any, field: any): string {
+  if (field.secret && ch.secretsSet && ch.secretsSet[field.key]) return t('channels.secret_keep_ph');
+  return pickText(field.placeholder, field.placeholderKey);
+}
 </script>
 
 <template>
@@ -112,47 +147,33 @@ function statusTag(s: any) {
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-body">
-      <section class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.dingtalk.title') }}</div>
+      <section v-for="ch in (form?.channels || [])" :key="ch.id" class="cv-card">
+        <div class="cv-card-title">{{ pickText(ch.title, ch.titleKey) || ch.id }}</div>
         <div class="cv-row">
           <span class="cv-label">{{ $t('channels.enabled') }}</span>
-          <el-switch v-model="form.dingtalk.enabled" v-if="form" />
-          <el-tag size="small" :type="statusTag(status?.channels?.dingtalk).type" class="cv-tag">{{ statusTag(status?.channels?.dingtalk).text }}</el-tag>
+          <el-switch v-model="ch.enabled" v-if="form" />
+          <el-tag size="small" :type="statusTag(status?.channels?.[ch.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[ch.id]).text }}</el-tag>
         </div>
         <template v-if="form">
           <el-form label-position="top" size="small">
-            <el-form-item :label="$t('channels.dingtalk.app_key')">
-              <el-input v-model="form.dingtalk.appKey" data-field="dt-app-key" :placeholder="$t('channels.dingtalk.app_key_ph')" />
-            </el-form-item>
-            <el-form-item :label="$t('channels.dingtalk.app_secret')">
-              <el-input v-model="form.dingtalk.appSecret" type="password" show-password data-field="dt-app-secret" :placeholder="form.dingtalk.appSecretSet ? $t('channels.secret_keep_ph') : $t('channels.dingtalk.app_secret_ph')" />
+            <el-form-item v-for="field in (ch.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
+              <el-input
+                v-model="ch.config[field.key]"
+                :type="field.secret ? 'password' : 'text'"
+                :show-password="!!field.secret"
+                :data-field="field.dataField || undefined"
+                :placeholder="fieldPlaceholder(ch, field)"
+              />
             </el-form-item>
             <el-form-item :label="$t('channels.plugin_path')">
-              <el-input v-model="form.dingtalk.pluginPath" data-field="dt-plugin-path" />
+              <el-input v-model="ch.pluginPath" :data-field="`${ch.id}-plugin-path`" />
+            </el-form-item>
+            <el-form-item v-if="ch.configJson" :label="pickText(ch.configJsonLabel, ch.configJsonLabelKey)">
+              <el-input v-model="configJsonTexts[ch.id]" type="textarea" :rows="3" :data-field="`${ch.id}-config`" />
             </el-form-item>
           </el-form>
-          <div class="cv-hint">{{ $t('channels.dingtalk.hint') }}</div>
-          <div class="cv-hint" v-if="form.dingtalk.envAppKey || form.dingtalk.envAppSecret">{{ $t('channels.env_override') }}</div>
-        </template>
-      </section>
-
-      <section class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.custom.title') }}</div>
-        <div class="cv-row">
-          <span class="cv-label">{{ $t('channels.enabled') }}</span>
-          <el-switch v-model="form.custom.enabled" v-if="form" />
-          <el-tag size="small" :type="statusTag(status?.channels?.custom).type" class="cv-tag">{{ statusTag(status?.channels?.custom).text }}</el-tag>
-        </div>
-        <template v-if="form">
-          <el-form label-position="top" size="small">
-            <el-form-item :label="$t('channels.plugin_path')">
-              <el-input v-model="form.custom.pluginPath" data-field="custom-plugin-path" />
-            </el-form-item>
-            <el-form-item :label="$t('channels.custom.config_json')">
-              <el-input v-model="customConfigText" type="textarea" :rows="3" data-field="custom-config" />
-            </el-form-item>
-          </el-form>
-          <div class="cv-hint">{{ $t('channels.custom.hint') }}</div>
+          <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
+          <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
         </template>
       </section>
 
@@ -171,8 +192,7 @@ function statusTag(s: any) {
           <el-table-column :label="$t('channels.whitelist.channel')" width="130">
             <template #default="{ row }">
               <el-select v-model="row.channel" size="small">
-                <el-option label="dingtalk" value="dingtalk" />
-                <el-option label="custom" value="custom" />
+                <el-option v-for="cid in channelIds" :key="cid" :label="cid" :value="cid" />
               </el-select>
             </template>
           </el-table-column>
@@ -195,8 +215,7 @@ function statusTag(s: any) {
           <el-table-column :label="$t('channels.whitelist.channel')" width="130">
             <template #default="{ row }">
               <el-select v-model="row.channel" size="small">
-                <el-option label="dingtalk" value="dingtalk" />
-                <el-option label="custom" value="custom" />
+                <el-option v-for="cid in channelIds" :key="cid" :label="cid" :value="cid" />
               </el-select>
             </template>
           </el-table-column>

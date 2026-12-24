@@ -28,6 +28,19 @@ export function parseCronSpec(rest) {
   return { error: 'bad-schedule' };
 }
 
+// 支持：/workflow（列表）、/workflow run <名称|id>、/workflow status [jobId]；也兼容 /workflow <名称|id> 直接触发。
+export function parseWorkflowCommand(rest) {
+  const s = String(rest || '').trim();
+  if (!s) return { action: 'list', query: '', jobId: '' };
+  const m = s.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  const head = String(m && m[1] || '').toLowerCase();
+  const tail = String((m && m[2]) || '').trim();
+  if (head === 'run' || head === 'start') return { action: 'run', query: tail, jobId: '' };
+  if (head === 'status') return { action: 'status', query: '', jobId: tail };
+  if (head === 'help') return { action: 'help', query: '', jobId: '' };
+  return { action: 'run', query: s, jobId: '' };
+}
+
 export function splitMessageText(text, maxLen = 3500) {
   const s = String(text ?? '');
   if (!s) return [];

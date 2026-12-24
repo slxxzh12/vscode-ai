@@ -8,16 +8,38 @@ export interface ChannelStatusItem {
   running: boolean; error: string | null; implemented: boolean | null; pluginPath: string;
   enabled?: boolean; plugin?: ChannelPluginInfo;
 }
+export interface LocalizedText { [locale: string]: string }
+export interface ChannelFieldDef {
+  key: string;
+  labelKey?: string;
+  label?: string | LocalizedText;
+  placeholderKey?: string;
+  placeholder?: string | LocalizedText;
+  dataField?: string;
+  secret?: boolean;
+}
+export interface ChannelConfigItem {
+  id: string;
+  titleKey?: string;
+  hintKey?: string;
+  title?: string | LocalizedText;
+  hint?: string | LocalizedText;
+  fields: ChannelFieldDef[];
+  configJson: boolean;
+  configJsonLabelKey?: string;
+  configJsonLabel?: string | LocalizedText;
+  enabled: boolean;
+  pluginPath: string;
+  config: Record<string, any>;
+  secretsSet: Record<string, boolean>;
+  meta: Record<string, any>;
+}
 export interface ChannelsConfig {
   accessMode: 'whitelist' | 'all';
   whitelist: ChannelWhitelistItem[];
   bindings: ChannelBindingItem[];
-  dingtalk: {
-    enabled: boolean; appKey: string; appSecret: string; appSecretSet: boolean;
-    envAppKey: boolean; envAppSecret: boolean; pluginPath: string;
-  };
-  custom: { enabled: boolean; pluginPath: string; config: Record<string, any> };
-  status: { started: boolean; channels: { dingtalk: ChannelStatusItem; custom: ChannelStatusItem } };
+  channels: ChannelConfigItem[];
+  status: { started: boolean; channels: Record<string, ChannelStatusItem> };
   logs: ChannelLogItem[];
 }
 export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }

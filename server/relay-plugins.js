@@ -11,30 +11,33 @@ function normalizeExport(mod) {
 export async function loadPlugins(dir) {
   const plugins = [];
   const entries = [];
-  if (!dir || !fs.existsSync(dir)) return { plugins, entries };
-  let files = [];
-  try {
-    files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')).sort();
-  } catch {
-    return { plugins, entries };
-  }
+  const dirs = Array.isArray(dir) ? dir : [dir];
   const stamp = Date.now();
-  for (const file of files) {
-    const full = path.join(dir, file);
+  for (const one of dirs) {
+    if (!one || !fs.existsSync(one)) continue;
+    let files = [];
     try {
-      const mod = await import(`${pathToFileURL(full).href}?v=${stamp}`);
-      const list = normalizeExport(mod);
-      if (!list.length) {
-        entries.push({ file, name: '', priority: 100, error: 'no-plugin-export' });
-        continue;
+      files = fs.readdirSync(one).filter((f) => f.endsWith('.mjs')).sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      const full = path.join(one, file);
+      try {
+        const mod = await import(`${pathToFileURL(full).href}?v=${stamp}_${file}`);
+        const list = normalizeExport(mod);
+        if (!list.length) {
+          entries.push({ file, name: '', priority: 100, error: 'no-plugin-export' });
+          continue;
+        }
+        for (const p of list) {
+          const priority = Number.isFinite(p.priority) ? p.priority : 100;
+          plugins.push({ ...p, priority, file });
+          entries.push({ file, name: p.name, priority, error: null });
+        }
+      } catch (e) {
+        entries.push({ file, name: '', priority: 100, error: String((e && e.message) || e) });
       }
-      for (const p of list) {
-        const priority = Number.isFinite(p.priority) ? p.priority : 100;
-        plugins.push({ ...p, priority, file });
-        entries.push({ file, name: p.name, priority, error: null });
-      }
-    } catch (e) {
-      entries.push({ file, name: '', priority: 100, error: String((e && e.message) || e) });
     }
   }
   plugins.sort((a, b) => a.priority - b.priority);
@@ -63,6 +66,11 @@ async function runHook(hook, plugin, ctx, logger) {
 
 export async function runRequestPlugins(plugins, ctx, logger = console) {
   for (const p of plugins) await runHook('onRequest', p, ctx, logger);
+  return ctx;
+}
+
+export async function runUpstreamPlugins(plugins, ctx, logger = console) {
+  for (const p of plugins) await runHook('onUpstream', p, ctx, logger);
   return ctx;
 }
 

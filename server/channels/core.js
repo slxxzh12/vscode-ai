@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createChannelStore } from './store.js';
 import { loadChannelPlugin, channelPluginInfo } from './plugin.js';
-import { parseSlashCommand, parseCronSpec, splitMessageText } from './commands.js';
+import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
 import { t } from '../i18n.js';
@@ -9,6 +11,9 @@ import { t } from '../i18n.js';
 const LOG_MAX = 200;
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const CHAT_MAX_LEN = 3500;
+const JOB_RUNNING = 3;
+const JOB_QUEUED = 0;
+const JOB_PENDING = 4;
 
 function errText(e) { return String((e && e.message) || e || 'error'); }
 
@@ -20,19 +25,33 @@ export function createChannels({
   scheduler = null,
   projects = null,
   resolveAgent = () => ({ id: 'opencode', cmd: 'opencode' }),
+  listAgents = null,
+  resolveWorkflow = null,
+  restoreSessionById = null,
+  stopJob = null,
   prepareAgentCreate = null,
   logger = console,
   launchDelayMs = 1200,
   turnIdleMs = 180000,
   turnMaxMs = 30 * 60 * 1000,
+  progressIntervalMs = 5000,
+  progressMaxPerTurn = 10,
+  progressMaxLen = 500,
+  workflowPollMs = 5000,
 } = {}) {
-  const store = createChannelStore({ dir, logger });
+  const store = createChannelStore({ dir, root, logger });
   const logs = [];
   const adapters = new Map();
-  const states = { dingtalk: { running: false, error: null, implemented: null, pluginPath: '' }, custom: { running: false, error: null, implemented: null, pluginPath: '' } };
+  const states = {};
+  for (const id of store.channelIds()) states[id] = { running: false, error: null, implemented: null, pluginPath: '' };
   const tokens = new Map();
-  const chats = new Map();
   const seenMsgIds = new Map();
+  const projectLocks = new Map();
+  const activeTurns = new Map();
+  const workflowWatches = new Map();
+  const lastWorkflowByProject = new Map();
+  const promptedProjects = new Set();
+  const readyAtBySession = new Map();
   let started = false;
   let stopping = false;
 
@@ -44,26 +63,20 @@ export function createChannels({
   }
 
   function slotConfig(slot) {
-    const cfg = store.raw();
-    if (slot === 'dingtalk') {
-      const eff = store.effectiveDingtalk();
-      return {
-        pluginPath: cfg.dingtalk.pluginPath,
-        config: { appKey: eff.appKey, appSecret: eff.appSecret, clientId: eff.appKey, clientSecret: eff.appSecret },
-      };
-    }
-    return { pluginPath: cfg.custom.pluginPath, config: { ...(cfg.custom.config || {}) } };
+    const eff = store.effectiveChannel(slot);
+    return { pluginPath: eff.pluginPath, config: eff.config || {} };
   }
 
   function slotEnabled(slot) {
-    const cfg = store.raw();
-    return slot === 'dingtalk' ? cfg.dingtalk.enabled : cfg.custom.enabled;
+    return store.effectiveChannel(slot).enabled;
   }
 
   async function startSlot(slot) {
+    if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
     const info = slotConfig(slot);
     states[slot] = { ...states[slot], pluginPath: info.pluginPath, error: null };
-    if (!slotEnabled(slot)) {
+    const hasWatch = typeof store.channelModule?.(slot)?.startWatch === 'function';
+    if (!hasWatch && !slotEnabled(slot)) {
       states[slot].running = false;
       states[slot].implemented = null;
       return;
@@ -84,10 +97,32 @@ export function createChannels({
         error: (m) => addLog(slot, 'error', m),
         debug: () => {},
       };
+      const onMessage = (msg) => handleIncomingQueued(slot, msg);
+      if (hasWatch && typeof plugin.raw?.startWatch === 'function') {
+        await plugin.raw.startWatch({
+          config: info.config,
+          getConfig: () => store.effectiveChannel(slot),
+          root,
+          logger: chLog,
+          onMessage,
+          onState: (st) => {
+            if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
+            states[slot] = { ...states[slot], ...(st && typeof st === 'object' ? st : {}) };
+          },
+        });
+        adapters.set(slot, plugin);
+        addLog(slot, 'info', `channel watcher started: ${plugin.name || slot}`);
+        return;
+      }
+      if (!slotEnabled(slot)) {
+        states[slot].running = false;
+        states[slot].implemented = null;
+        return;
+      }
       await plugin.start({
         config: info.config,
         logger: chLog,
-        onMessage: (msg) => handleIncomingQueued(slot, msg),
+        onMessage,
       });
       adapters.set(slot, plugin);
       states[slot].running = true;
@@ -102,17 +137,22 @@ export function createChannels({
   }
 
   async function stopSlot(slot) {
+    if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
     const adapter = adapters.get(slot);
     adapters.delete(slot);
     states[slot].running = false;
     if (!adapter) return;
-    try { await adapter.stop(); } catch (e) { addLog(slot, 'warn', `channel stop failed: ${errText(e)}`); }
+    try {
+      if (typeof adapter.raw?.stopWatch === 'function') await adapter.raw.stopWatch();
+      else await adapter.stop();
+    } catch (e) { addLog(slot, 'warn', `channel stop failed: ${errText(e)}`); }
   }
 
   async function reload() {
     stopping = false;
-    await Promise.all(['dingtalk', 'custom'].map((s) => stopSlot(s)));
-    await Promise.all(['dingtalk', 'custom'].map((s) => startSlot(s)));
+    const ids = store.channelIds();
+    await Promise.all(ids.map((s) => stopSlot(s)));
+    await Promise.all(ids.map((s) => startSlot(s)));
     started = true;
   }
 
@@ -124,20 +164,24 @@ export function createChannels({
 
   async function stop() {
     stopping = true;
-    await Promise.all(['dingtalk', 'custom'].map((s) => stopSlot(s)));
+    for (const w of workflowWatches.values()) { if (w.timer) clearTimeout(w.timer); }
+    workflowWatches.clear();
+    await Promise.all(store.channelIds().map((s) => stopSlot(s)));
     started = false;
   }
 
   function status() {
     const cfg = store.raw();
-    return {
-      started,
-      accessMode: cfg.accessMode,
-      channels: {
-        dingtalk: { ...states.dingtalk, enabled: cfg.dingtalk.enabled, plugin: channelPluginInfo(root, cfg.dingtalk.pluginPath) },
-        custom: { ...states.custom, enabled: cfg.custom.enabled, plugin: channelPluginInfo(root, cfg.custom.pluginPath) },
-      },
-    };
+    const channels = {};
+    for (const id of store.channelIds()) {
+      const eff = store.effectiveChannel(id);
+      channels[id] = {
+        ...(states[id] || { running: false, error: null, implemented: null, pluginPath: '' }),
+        enabled: eff.enabled,
+        plugin: channelPluginInfo(root, eff.pluginPath),
+      };
+    }
+    return { started, accessMode: cfg.accessMode, channels };
   }
 
   function publicConfig() {
@@ -206,12 +250,20 @@ export function createChannels({
     } catch { return ''; }
   }
 
+  function projectById(projectId) {
+    try {
+      const list = projects && typeof projects.listProjects === 'function' ? projects.listProjects() : [];
+      const hit = list.find((p) => p.id === projectId);
+      return hit && hit.root && hit.exists !== false ? { id: hit.id, name: hit.name || hit.id, root: hit.root } : null;
+    } catch { return null; }
+  }
+
   function resolveProject(channel, userId) {
     const pid = store.findBinding(channel, userId);
     if (!pid) return null;
     const rootDir = projectRootOf(pid);
     if (!rootDir) return null;
-    return { id: pid, root: rootDir };
+    return { id: pid, name: pid, root: rootDir };
   }
 
   async function reply(channel, msg, text) {
@@ -225,6 +277,10 @@ export function createChannels({
       conversationId: String(msg.conversationId || ''),
       extra: msg.extra && typeof msg.extra === 'object' ? msg.extra : {},
     };
+  }
+
+  function taskMeta(origin) {
+    return { createIP: '127.0.0.1', employeeId: `channel:${origin.channel}` };
   }
 
   async function createTaskForOrigin({ origin, prompt, name, schedule, once, run }) {
@@ -243,8 +299,7 @@ export function createChannels({
       once: !!once,
       enabled: once ? false : true,
     };
-    const meta = { createIP: '127.0.0.1', employeeId: `channel:${origin.channel}` };
-    const r = await createTaskFromInput({ store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input, meta });
+    const r = await createTaskFromInput({ store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input, meta: taskMeta(origin) });
     if (r.error) return r;
     store.recordTaskOrigin(r.task.id, origin);
     if (run && once) {
@@ -253,6 +308,164 @@ export function createChannels({
       return { task: r.task, job: rr && rr.job };
     }
     return { task: r.task };
+  }
+
+  async function createWorkflowTaskForOrigin({ origin, project, workflow }) {
+    if (!scheduler || !scheduler.store || !scheduler.engine || !scheduler.queue) {
+      return { error: 'scheduler-unavailable' };
+    }
+    if (!workflow || !workflow.dir) return { error: 'workflow-dir-missing' };
+    const input = {
+      name: t('channels.bot.workflow_task_name', { name: workflow.label || workflow.id }),
+      type: 'ai',
+      ai: { source: 'prompt', prompt: '', workflowDir: workflow.dir },
+      cwd: project.root,
+      runCwd: project.root,
+      once: true,
+      enabled: false,
+      schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
+    };
+    const r = await createTaskFromInput({ store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input, meta: taskMeta(origin) });
+    if (r.error) return r;
+    store.recordTaskOrigin(r.task.id, origin);
+    const rr = await scheduler.engine.manualRun(r.task.id);
+    if (rr && rr.error) return { task: r.task, error: rr.error };
+    return { task: r.task, job: rr && rr.job };
+  }
+
+  // —— Agent 列表与项目级会话 ——
+  function agentList() {
+    try {
+      const list = typeof listAgents === 'function' ? listAgents() : null;
+      if (Array.isArray(list) && list.length) {
+        return list.filter((a) => a && a.id).map((a) => ({
+          id: String(a.id),
+          name: String(a.name || a.id),
+          cmd: String(a.cmd || a.id),
+        }));
+      }
+    } catch { /* ignore */ }
+    const a = (typeof resolveAgent === 'function' ? resolveAgent() : null) || {};
+    const id = String(a.id || 'opencode');
+    return [{ id, name: String(a.name || id), cmd: String(a.cmd || 'opencode') }];
+  }
+
+  function agentById(id) {
+    const key = String(id || '').trim();
+    if (!key) return null;
+    return agentList().find((a) => a.id === key) || null;
+  }
+
+  function defaultAgentInfo() {
+    let def = null;
+    try { def = typeof resolveAgent === 'function' ? resolveAgent() : null; } catch { def = null; }
+    const id = String((def && def.id) || '').trim();
+    if (id) {
+      const hit = agentById(id);
+      if (hit) return hit;
+    }
+    return { id: id || 'opencode', name: String((def && def.name) || id || 'opencode'), cmd: String((def && def.cmd) || 'opencode') };
+  }
+
+  function agentForProject(project) {
+    const rec = project ? store.getProjectSession(project.id) : null;
+    if (rec && rec.agentId) {
+      const hit = agentById(rec.agentId);
+      if (hit) return hit;
+      return { id: rec.agentId, name: rec.agentId, cmd: rec.agentCmd || rec.agentId };
+    }
+    return defaultAgentInfo();
+  }
+
+  function findAgent(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return null;
+    const list = agentList();
+    return list.find((a) => String(a.id || '').toLowerCase() === q || String(a.name || '').toLowerCase() === q)
+      || list.find((a) => String(a.id || '').toLowerCase().includes(q) || String(a.name || '').toLowerCase().includes(q))
+      || null;
+  }
+
+  async function createAgentSession(project, channel, msg, agent, forcedId = '') {
+    if (!sessionManager) throw new Error('session-manager-unavailable');
+    const ctx = { channel, userId: msg.userId, projectId: project.id, conversationId: msg.conversationId };
+    const token = issueToken(ctx);
+    const env = {
+      DEVFLOW_CHANNEL_TOKEN: token,
+      DEVFLOW_CHANNELS_API: `http://127.0.0.1:${port}`,
+      DEVFLOW_CHANNEL_ID: channel,
+      DEVFLOW_CHANNEL_USER: msg.userId,
+      DEVFLOW_CHANNEL_PROJECT: project.id,
+    };
+    try { if (typeof prepareAgentCreate === 'function') prepareAgentCreate({ kind: 'agent', projectId: project.id, cwd: project.root, agentId: agent.id }); } catch { /* ignore */ }
+    const session = await sessionManager.create({
+      ...(forcedId ? { id: forcedId } : {}),
+      projectId: project.id, cwd: project.root,
+      name: t('channels.bot.project_session_name', { project: project.id }),
+      kind: 'agent', agentId: agent.id, agentCmd: agent.cmd, env,
+    });
+    const launch = agent.cmd ? String(agent.cmd) : 'opencode';
+    readyAtBySession.set(session.id, Date.now() + 100 + launchDelayMs);
+    setTimeout(() => {
+      try { sessionManager.write(session.id, `${launch}\r`); } catch { /* ignore */ }
+    }, 100);
+    return session;
+  }
+
+  async function ensureProjectSession(project, channel, msg, { agent: forcedAgent = null } = {}) {
+    let rec = store.getProjectSession(project.id);
+    const hadSession = !!(rec && rec.sessionId);
+    if (rec && rec.sessionId) {
+      let live = sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null;
+      if (!live || live.alive === false) {
+        if (typeof restoreSessionById === 'function') {
+          try {
+            const r = await restoreSessionById(rec.sessionId);
+            if (r && r.ok) {
+              live = (sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null) || r.session || null;
+            }
+          } catch (e) { addLog(channel, 'warn', `restore session failed: ${errText(e)}`); }
+        }
+      }
+      if (live && live.alive !== false) {
+        const useAgent = agentById(rec.agentId) || agentForProject(project);
+        return { sessionId: rec.sessionId, rec, agent: useAgent, readyAt: readyAtBySession.get(rec.sessionId) || 0 };
+      }
+    }
+    const agent = forcedAgent || agentForProject(project);
+    let session = null;
+    if (sessionManager) {
+      try {
+        session = await createAgentSession(project, channel, msg, agent);
+      } catch (e) { addLog(channel, 'error', `create session failed: ${errText(e)}`); throw e; }
+    }
+    if (!session) throw new Error('session-manager-unavailable');
+    const saved = store.setProjectSession(project.id, {
+      projectId: project.id, cwd: project.root, sessionId: session.id,
+      agentId: agent.id, agentCmd: agent.cmd, createdAt: rec?.createdAt || Date.now(),
+    });
+    return { sessionId: session.id, rec: saved || store.getProjectSession(project.id), agent, created: true, rebuilt: hadSession, readyAt: readyAtBySession.get(session.id) || 0 };
+  }
+
+  async function switchProjectAgent(project, channel, msg, agent) {
+    const rec = store.getProjectSession(project.id);
+    if (!rec) {
+      const r = await ensureProjectSession(project, channel, msg, { agent });
+      return { sessionId: r.sessionId, rec: r.rec, agent, switched: false };
+    }
+    const same = String(rec.agentId || '') === agent.id && String(rec.agentCmd || '') === agent.cmd;
+    if (same) {
+      const live = sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null;
+      if (live && live.alive !== false) return { sessionId: rec.sessionId, rec, agent, switched: false, unchanged: true };
+    }
+    try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
+    const session = await createAgentSession(project, channel, msg, agent, rec.sessionId);
+    const saved = store.setProjectSession(project.id, {
+      projectId: project.id, cwd: project.root, sessionId: session.id,
+      agentId: agent.id, agentCmd: agent.cmd, createdAt: rec.createdAt || Date.now(),
+      ...(rec.lastWorkflowJobId ? { lastWorkflowJobId: rec.lastWorkflowJobId } : {}),
+    });
+    return { sessionId: session.id, rec: saved || store.getProjectSession(project.id), agent, switched: true };
   }
 
   function helpText() {
@@ -269,6 +482,107 @@ export function createChannels({
     };
   }
 
+  function isDuplicateMessage(channel, msg) {
+    const msgId = String(msg?.extra?.msgId || '').trim();
+    if (!msgId) return false;
+    const now = Date.now();
+    for (const [k, at] of seenMsgIds) if (now - at > 10 * 60 * 1000) seenMsgIds.delete(k);
+    const key = `${channel}:${msgId}`;
+    if (seenMsgIds.has(key)) return true;
+    seenMsgIds.set(key, now);
+    return false;
+  }
+
+  function workflowStatePath(taskId, jobId) {
+    try {
+      if (!scheduler?.store?.runDirFor) return '';
+      return path.join(scheduler.store.runDirFor(taskId, jobId), 'workflow-state.json');
+    } catch { return ''; }
+  }
+
+  function readWorkflowState(taskId, jobId, job = null) {
+    try {
+      const file = workflowStatePath(taskId, jobId);
+      if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch { /* fall back to job result */ }
+    try {
+      const r = job && job.result ? JSON.parse(job.result) : {};
+      return r && r.workflowState && typeof r.workflowState === 'object' ? r.workflowState : null;
+    } catch { return null; }
+  }
+
+  function jobStatusLabel(status) {
+    const n = Number(status);
+    if (n === 1) return t('channels.bot.job_status.success');
+    if (n === 2) return t('channels.bot.job_status.failed');
+    if (n === JOB_RUNNING) return t('channels.bot.job_status.running');
+    if (n === JOB_PENDING) return t('channels.bot.job_status.pending');
+    return t('channels.bot.job_status.queued');
+  }
+
+  function workflowStatusText(job, state) {
+    const lines = [];
+    if (job) lines.push(t('channels.bot.workflow_status_job', { jobId: job.jobId || '', status: jobStatusLabel(job.status) }));
+    if (state && typeof state === 'object') {
+      const total = Number(state.total) || 0;
+      const completed = Number.isInteger(state.completedThrough) ? Number(state.completedThrough) + 1 : 0;
+      const cur = Number.isInteger(state.failedIndex) ? Number(state.failedIndex) + 1 : (Number.isInteger(state.currentIndex) ? Number(state.currentIndex) + 1 : 0);
+      lines.push(t('channels.bot.workflow_status_steps', {
+        total: total || '-',
+        completed: Math.max(0, completed),
+        current: Math.max(0, cur),
+        state: String(state.status || ''),
+      }));
+      if (state.error) lines.push(t('channels.bot.workflow_status_error', { msg: String(state.error) }));
+    }
+    return lines.join('\n');
+  }
+
+  async function getJobSafe(jobId) {
+    try { return jobId && scheduler?.queue?.getJob ? await scheduler.queue.getJob(jobId) : null; } catch { return null; }
+  }
+
+  function startWorkflowWatch({ projectId, origin, taskId, jobId, name }) {
+    if (!jobId || workflowWatches.has(jobId)) return;
+    const w = { projectId, origin, taskId, jobId, name, lastKey: '', timer: null };
+    workflowWatches.set(jobId, w);
+    const stopWatch = () => {
+      const cur = workflowWatches.get(jobId);
+      if (cur?.timer) clearTimeout(cur.timer);
+      workflowWatches.delete(jobId);
+    };
+    w.stop = stopWatch;
+    const poll = async () => {
+      if (!workflowWatches.has(jobId)) return;
+      const job = await getJobSafe(jobId);
+      if (!job) { stopWatch(); return; }
+      const state = readWorkflowState(taskId, jobId, job);
+      if (state) {
+        const key = `${state.status || ''}|${state.currentIndex ?? ''}|${state.completedThrough ?? ''}|${state.failedIndex ?? ''}|${state.total ?? ''}`;
+        if (key !== w.lastKey) {
+          w.lastKey = key;
+          const total = Number(state.total) || 0;
+          const failed = Number.isInteger(state.failedIndex);
+          const stepNo = failed ? Number(state.failedIndex) + 1 : (Number.isInteger(state.currentIndex) ? Number(state.currentIndex) + 1 : 0);
+          const text = t('channels.bot.workflow_progress', {
+            name: name || jobId,
+            step: stepNo > 0 ? stepNo : 1,
+            total: total || '?',
+            state: String(state.status || ''),
+          });
+          await sendRaw(origin.channel, { userId: origin.userId, conversationId: origin.conversationId, extra: origin.extra }, text);
+        }
+      }
+      const st = Number(job.status);
+      if (st !== JOB_RUNNING && st !== JOB_QUEUED && st !== JOB_PENDING) { stopWatch(); return; }
+      const cur = workflowWatches.get(jobId);
+      if (!cur) return;
+      cur.timer = setTimeout(() => { cur.timer = null; void poll(); }, workflowPollMs);
+      cur.timer.unref?.();
+    };
+    void poll();
+  }
+
   async function handleCommand(channel, msg, cmd, project) {
     const origin = originOf(channel, msg);
     if (cmd.command === 'help') { await reply(channel, msg, helpText()); return; }
@@ -281,8 +595,9 @@ export function createChannels({
         return;
       }
       const want = cmd.arg;
-      const hit = list.find((p) => p.id === want || p.name === cmd.rest);
+      const hit = list.find((p) => p.id === want || p.name === cmd.rest || p.id === cmd.rest);
       if (!hit) { await reply(channel, msg, t('channels.bot.project_not_found', { name: cmd.rest })); return; }
+      if (hit.exists === false) { await reply(channel, msg, t('channels.bot.project_missing_root', { name: cmd.rest })); return; }
       store.setBinding({ channel, userId: msg.userId, projectId: hit.id });
       await reply(channel, msg, t('channels.bot.project_bound', { id: hit.id, root: hit.root }));
       return;
@@ -291,32 +606,74 @@ export function createChannels({
       await reply(channel, msg, t('channels.bot.need_bind'));
       return;
     }
+    if (cmd.command === 'agent') {
+      const curAgent = agentForProject(project);
+      if (!cmd.rest) {
+        const lines = agentList().map((a) => `- ${a.id}${a.name && a.name !== a.id ? ` (${a.name})` : ''}${a.id === curAgent.id ? ` ${t('channels.bot.current_mark')}` : ''}`).join('\n');
+        await reply(channel, msg, t('channels.bot.agent_list', { agent: curAgent.id, list: lines }));
+        return;
+      }
+      const hit = findAgent(cmd.rest);
+      if (!hit) { await reply(channel, msg, t('channels.bot.agent_not_found', { name: cmd.rest })); return; }
+      try {
+        const r = await switchProjectAgent(project, channel, msg, hit);
+        await reply(channel, msg, t('channels.bot.agent_switched', { agent: r.agent.id, project: project.id }));
+      } catch (e) {
+        await reply(channel, msg, t('channels.bot.agent_switch_failed', { msg: errText(e) }));
+      }
+      return;
+    }
     if (cmd.command === 'new') {
-      const key = chatKey(channel, msg.userId, project.id);
-      const st = chats.get(key);
-      if (st?.sessionId) { try { sessionManager?.kill?.(st.sessionId); } catch { /* ignore */ } }
-      chats.delete(key);
+      const rec = store.getProjectSession(project.id);
+      if (rec?.sessionId) { try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ } }
+      store.clearProjectSession(project.id);
+      promptedProjects.delete(project.id);
       await reply(channel, msg, t('channels.bot.new_session'));
       return;
     }
     if (cmd.command === 'stop') {
-      const key = chatKey(channel, msg.userId, project.id);
-      const st = chats.get(key);
-      if (st?.turn) { st.turn.cancelled = true; try { sessionManager?.write?.(st.sessionId, '\x03'); } catch { /* ignore */ } }
+      const turn = activeTurns.get(project.id);
+      if (turn && !turn.done) {
+        turn.cancelled = true;
+        try { sessionManager?.write?.(turn.sessionId, '\x03'); } catch { /* ignore */ }
+        try { await turn.stop?.(); } catch { /* ignore */ }
+      }
+      const rec = store.getProjectSession(project.id);
+      const wfJobId = lastWorkflowByProject.get(project.id) || rec?.lastWorkflowJobId || '';
+      if (wfJobId && typeof stopJob === 'function') {
+        const job = await getJobSafe(wfJobId);
+        if (job && Number(job.status) === JOB_RUNNING) {
+          try { await stopJob(wfJobId); } catch { /* ignore */ }
+        }
+      }
       await reply(channel, msg, t('channels.bot.stop_req'));
       return;
     }
     if (cmd.command === 'status') {
-      const key = chatKey(channel, msg.userId, project.id);
-      const st = chats.get(key);
+      const rec = store.getProjectSession(project.id);
+      const agent = agentForProject(project);
       let sum = null;
       try { sum = scheduler?.queue?.summary ? await scheduler.queue.summary() : null; } catch { sum = null; }
+      const turn = activeTurns.get(project.id);
+      const live = rec?.sessionId && sessionManager?.get ? sessionManager.get(rec.sessionId) : null;
+      const online = !!(live && live.alive !== false);
+      const wfJobId = lastWorkflowByProject.get(project.id) || rec?.lastWorkflowJobId || '';
+      let wfText = t('channels.bot.workflow_none');
+      if (wfJobId) {
+        const job = await getJobSafe(wfJobId);
+        const state = readWorkflowState(job?.taskId || '', wfJobId, job);
+        const t1 = [job ? `job=${job.jobId} ${jobStatusLabel(job.status)}` : `job=${wfJobId}`, ...(state ? [workflowStatusText(null, state)] : [])].filter(Boolean).join(' · ');
+        if (t1) wfText = t1;
+      }
       await reply(channel, msg, t('channels.bot.status_block', {
         project: `${project.id}（${project.root}）`,
-        session: `${st?.sessionId || t('channels.bot.session_none')}${st?.turn ? t('channels.bot.busy_suffix') : ''}`,
+        agent: agent.id,
+        session: `${rec?.sessionId || t('channels.bot.session_none')}${turn && !turn.done ? t('channels.bot.busy_suffix') : ''}`,
+        online: online ? t('channels.bot.running') : t('channels.bot.stopped'),
         channel,
         state: states[channel]?.running ? t('channels.bot.running') : t('channels.bot.stopped'),
         queue: sum ? t('channels.bot.queue_summary', { queued: sum.queued || 0, running: sum.running || 0 }) : t('channels.bot.queue_unavailable'),
+        workflow: wfText,
       }));
       return;
     }
@@ -347,15 +704,76 @@ export function createChannels({
       await reply(channel, msg, t('channels.bot.cron_created', { name: r.task.name, id: r.task.id }));
       return;
     }
+    if (cmd.command === 'workflow') {
+      await handleWorkflowCommand(channel, msg, cmd.rest, project, origin);
+      return;
+    }
     await reply(channel, msg, t('channels.bot.unknown_cmd'));
   }
 
-  function chatKey(channel, userId, projectId) {
-    return `${channel}:${userId}:${projectId}`;
+  async function handleWorkflowCommand(channel, msg, rest, project, origin) {
+    const parsed = parseWorkflowCommand(rest);
+    if (parsed.action === 'help') { await reply(channel, msg, t('channels.bot.usage_workflow')); return; }
+    if (typeof resolveWorkflow !== 'function') { await reply(channel, msg, t('channels.bot.workflow_unavailable')); return; }
+    if (parsed.action === 'list') {
+      let r = null;
+      try { r = await resolveWorkflow({ projectId: project.id, query: '' }); } catch (e) { r = { error: errText(e) }; }
+      if (r && r.error) { await reply(channel, msg, t('channels.bot.workflow_list_failed', { msg: String(r.error) })); return; }
+      const list = Array.isArray(r?.workflows) ? r.workflows : [];
+      if (!list.length) { await reply(channel, msg, t('channels.bot.workflow_empty')); return; }
+      const lines = list.slice(0, 50).map((w) => {
+        const steps = Number.isFinite(Number(w.steps)) ? ` | ${t('channels.bot.workflow_steps', { n: Number(w.steps) })}` : '';
+        return `- ${w.id} | ${w.label || w.id}${steps}`;
+      }).join('\n');
+      await reply(channel, msg, t('channels.bot.workflow_list', { list: lines }));
+      return;
+    }
+    if (parsed.action === 'status') {
+      let jobId = parsed.jobId;
+      if (!jobId) {
+        const rec = store.getProjectSession(project.id);
+        jobId = lastWorkflowByProject.get(project.id) || rec?.lastWorkflowJobId || '';
+      }
+      if (!jobId) { await reply(channel, msg, t('channels.bot.workflow_no_job')); return; }
+      const job = await getJobSafe(jobId);
+      if (!job) { await reply(channel, msg, t('channels.bot.workflow_job_not_found', { id: jobId })); return; }
+      const taskId = job.taskId || '';
+      const state = readWorkflowState(taskId, jobId, job);
+      const text = [workflowStatusText(job, state)].filter(Boolean).join('\n');
+      await reply(channel, msg, text || t('channels.bot.workflow_job_not_found', { id: jobId }));
+      return;
+    }
+    if (!parsed.query) { await reply(channel, msg, t('channels.bot.usage_workflow')); return; }
+    let r = null;
+    try { r = await resolveWorkflow({ projectId: project.id, query: parsed.query }); } catch (e) { r = { error: errText(e) }; }
+    if (r && r.error) {
+      if (r.error === 'ambiguous' && Array.isArray(r.candidates) && r.candidates.length) {
+        await reply(channel, msg, t('channels.bot.workflow_ambiguous', { query: parsed.query, list: r.candidates.map((x) => x.id || x.label || x).join(', ') }));
+      } else if (r.error === 'no-steps') {
+        await reply(channel, msg, t('channels.bot.workflow_no_steps', { query: parsed.query }));
+      } else if (r.error === 'workflow-dir-missing') {
+        await reply(channel, msg, t('channels.bot.workflow_dir_missing', { query: parsed.query }));
+      } else {
+        await reply(channel, msg, t('channels.bot.workflow_not_found', { query: parsed.query }));
+      }
+      return;
+    }
+    const wf = r && r.workflow ? r.workflow : null;
+    if (!wf || !wf.dir) { await reply(channel, msg, t('channels.bot.workflow_not_found', { query: parsed.query })); return; }
+    const created = await createWorkflowTaskForOrigin({ origin, project, workflow: wf });
+    if (created.error) { await reply(channel, msg, t('channels.bot.workflow_run_failed', { msg: created.error })); return; }
+    const jobId = String(created.job?.jobId || '');
+    if (jobId) {
+      lastWorkflowByProject.set(project.id, jobId);
+      const rec = store.getProjectSession(project.id);
+      if (rec) { try { store.setProjectSession(project.id, { ...rec, lastWorkflowJobId: jobId }); } catch { /* ignore */ } }
+      startWorkflowWatch({ projectId: project.id, origin, taskId: created.task.id, jobId, name: wf.label || wf.id });
+    }
+    await reply(channel, msg, t('channels.bot.workflow_queued', { name: wf.label || wf.id, jobId: jobId || '-', taskId: created.task.id }));
   }
 
-  function cleanReply(raw, prompt, marker) {
-    let s = stripAnsi(raw);
+  function sanitizeVisible(raw, prompt, marker) {
+    let s = stripAnsi(String(raw || ''));
     if (prompt) {
       const p = String(prompt).replace(/\r/g, '');
       const pi = s.lastIndexOf(p);
@@ -369,47 +787,30 @@ export function createChannels({
     return s.trim();
   }
 
-  async function ensureChatSession(channel, msg, project) {
-    const key = chatKey(channel, msg.userId, project.id);
-    let st = chats.get(key);
-    if (st?.sessionId) {
-      const live = sessionManager?.get?.(st.sessionId);
-      if (live && live.alive !== false) return { key, st };
-      chats.delete(key);
-      st = null;
-    }
-    if (!sessionManager) throw new Error('session-manager-unavailable');
-    if (!st) st = { sessionId: '', key, turn: null, queue: [], readyAt: 0, token: '', startedOnce: false };
-    const agent = (typeof resolveAgent === 'function' ? resolveAgent() : null) || {};
-    const agentId = agent.id || 'opencode';
-    const agentCmd = agent.cmd || 'opencode';
-    const ctx = { channel, userId: msg.userId, projectId: project.id, conversationId: msg.conversationId };
-    const token = issueToken(ctx);
-    const env = {
-      DEVFLOW_CHANNEL_TOKEN: token,
-      DEVFLOW_CHANNELS_API: `http://127.0.0.1:${port}`,
-      DEVFLOW_CHANNEL_ID: channel,
-      DEVFLOW_CHANNEL_USER: msg.userId,
-      DEVFLOW_CHANNEL_PROJECT: project.id,
-    };
-    try { if (typeof prepareAgentCreate === 'function') prepareAgentCreate({ kind: 'agent', projectId: project.id, cwd: project.root, agentId }); } catch { /* ignore */ }
-    const session = await sessionManager.create({
-      projectId: project.id, cwd: project.root,
-      name: t('channels.bot.session_name', { channel, user: msg.userId }),
-      kind: 'agent', agentId, agentCmd, env,
+  function cleanReply(raw, prompt, marker) {
+    return sanitizeVisible(raw, prompt, marker);
+  }
+
+  // 同一项目目录串行执行（多人共享一个会话，避免并发写坏 PTY）
+  function enqueueProject(projectId, run) {
+    const key = String(projectId || '');
+    let st = projectLocks.get(key);
+    if (!st) { st = { running: false, queue: [] }; projectLocks.set(key, st); }
+    return new Promise((resolve, reject) => {
+      st.queue.push({ run, resolve, reject });
+      if (!st.running) void drainProject(key);
     });
-    st.sessionId = session.id;
-    st.turn = null;
-    st.queue = st.queue || [];
-    st.readyAt = 0;
-    st.token = token;
-    chats.set(key, st);
-    const launch = agent.cmd ? String(agent.cmd) : 'opencode';
-    st.readyAt = Date.now() + 100 + launchDelayMs;
-    setTimeout(() => {
-      try { sessionManager.write(session.id, `${launch}\r`); } catch { /* ignore */ }
-    }, 100);
-    return { key, st };
+  }
+
+  async function drainProject(projectId) {
+    const st = projectLocks.get(projectId);
+    if (!st || st.running) return;
+    st.running = true;
+    while (st.queue.length) {
+      const it = st.queue.shift();
+      try { await it.run(); it.resolve(); } catch (e) { it.reject(e); }
+    }
+    st.running = false;
   }
 
   function chatPromptWithTool(channel, msg, project, text, marker, firstTurn) {
@@ -424,32 +825,56 @@ export function createChannels({
   }
 
   async function processChat(channel, msg, project, text) {
-    const { key, st } = await ensureChatSession(channel, msg, project);
+    const ensured = await ensureProjectSession(project, channel, msg);
+    const sessionId = ensured.sessionId;
+    const agent = ensured.agent;
+    await reply(channel, msg, t('channels.bot.ack', { project: project.id, agent: agent.id || '' }));
+    if (ensured.rebuilt) await reply(channel, msg, t('channels.bot.session_rebuilt', { project: project.id }));
     const marker = `DF_DONE:${crypto.randomBytes(4).toString('hex')}:0`;
-    const firstTurn = !st.turn && !st.startedOnce;
-    st.startedOnce = true;
+    const firstTurn = !promptedProjects.has(project.id);
+    promptedProjects.add(project.id);
     const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
-    const wait = Math.max(0, (st.readyAt || 0) - Date.now()) + 150;
+    const wait = Math.max(0, (ensured.readyAt || 0) - Date.now()) + 150;
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (stopping) return;
+    let resolveDone;
+    const done = new Promise((r) => { resolveDone = r; });
     const turn = {
-      marker, prompt, raw: '', buffer: '', cancelled: false, done: false,
-      idleTimer: null, maxTimer: null, resolve: null,
+      sessionId, marker, prompt, raw: '', cancelled: false, done: false,
+      idleTimer: null, maxTimer: null, cleanup: null, stop: null,
+      lastProgressAt: Date.now(), progressCount: 0, lastProgressText: '', progressChain: Promise.resolve(),
     };
-    st.turn = turn;
     const finish = async (extraText = '') => {
       if (turn.done) return;
       turn.done = true;
       if (turn.idleTimer) clearTimeout(turn.idleTimer);
       if (turn.maxTimer) clearTimeout(turn.maxTimer);
       try { turn.cleanup?.(); } catch { /* ignore */ }
-      st.turn = null;
+      if (activeTurns.get(project.id) === turn) activeTurns.delete(project.id);
+      try { await turn.progressChain; } catch { /* ignore */ }
       const cleaned = cleanReply(turn.raw, prompt, marker) || extraText;
       const out = cleaned && cleaned.trim() ? cleaned.trim() : t('channels.bot.reply_empty');
-      await sendRaw(channel, msg, out);
+      try { await sendRaw(channel, msg, out); } finally { resolveDone(); }
+    };
+    turn.stop = () => finish(t('channels.bot.stop_req'));
+    activeTurns.set(project.id, turn);
+    const maybeProgress = () => {
+      if (turn.done || turn.cancelled || progressIntervalMs < 0) return;
+      if (turn.progressCount >= progressMaxPerTurn) return;
+      const now = Date.now();
+      if (now - turn.lastProgressAt < progressIntervalMs) return;
+      const visible = sanitizeVisible(turn.raw, prompt, marker);
+      if (!visible || visible === turn.lastProgressText) return;
+      const body = visible.length > progressMaxLen ? `…${visible.slice(-progressMaxLen)}` : visible;
+      turn.lastProgressAt = now;
+      turn.progressCount += 1;
+      turn.lastProgressText = visible;
+      turn.progressChain = turn.progressChain
+        .then(() => sendRaw(channel, msg, t('channels.bot.progress', { text: body })))
+        .catch(() => {});
     };
     const onData = (session, chunk) => {
-      if (!session || session.id !== st.sessionId || turn.done) return;
+      if (!session || session.id !== sessionId || turn.done) return;
       const s = String(chunk || '');
       turn.raw += s;
       if (turn.raw.length > 512 * 1024) turn.raw = turn.raw.slice(-256 * 1024);
@@ -462,6 +887,7 @@ export function createChannels({
       if (turn.idleTimer) clearTimeout(turn.idleTimer);
       turn.idleTimer = setTimeout(() => { void finish(); }, turnIdleMs);
       turn.idleTimer.unref?.();
+      maybeProgress();
     };
     sessionManager.on?.('data', onData);
     turn.cleanup = () => sessionManager.off?.('data', onData);
@@ -470,26 +896,21 @@ export function createChannels({
     turn.idleTimer = setTimeout(() => { void finish(); }, turnIdleMs);
     turn.idleTimer.unref?.();
     try {
-      sessionManager.write(st.sessionId, prompt);
+      sessionManager.write(sessionId, prompt);
       await new Promise((r) => setTimeout(r, 30));
-      sessionManager.write(st.sessionId, '\r');
+      sessionManager.write(sessionId, '\r');
     } catch (e) {
       addLog(channel, 'error', `write pty failed: ${errText(e)}`);
       await finish(t('channels.bot.write_failed', { msg: errText(e) }));
       turn.cleanup?.();
     }
+    await done;
   }
 
-  async function handleIncoming(channel, rawMsg) {
+  const handleIncoming = async (channel, rawMsg) => {
     const msg = normalizeIncoming(rawMsg);
     if (!msg.text) return;
-    const msgId = String(msg.extra?.msgId || '').trim();
-    if (msgId) {
-      const now = Date.now();
-      for (const [k, t] of seenMsgIds) if (now - t > 10 * 60 * 1000) seenMsgIds.delete(k);
-      if (seenMsgIds.has(`${channel}:${msgId}`)) return;
-      seenMsgIds.set(`${channel}:${msgId}`, now);
-    }
+    if (isDuplicateMessage(channel, msg)) return;
     addLog(channel, 'info', `incoming ${msg.userId}: ${msg.text.slice(0, 120)}`);
     if (!checkAccess(channel, msg)) {
       addLog(channel, 'warn', `denied ${channel}/${msg.userId}/${msg.conversationId}`);
@@ -498,45 +919,26 @@ export function createChannels({
     }
     const cmd = parseSlashCommand(msg.text);
     const project = resolveProject(channel, msg.userId);
-    if (cmd && cmd.command !== 'project') {
+    if (cmd) {
       try { await handleCommand(channel, msg, cmd, project); } catch (e) { await reply(channel, msg, t('channels.bot.cmd_failed', { msg: errText(e) })); }
       return;
     }
-    try { await handleCommand(channel, msg, cmd, project); } catch (e) { await reply(channel, msg, t('channels.bot.cmd_failed', { msg: errText(e) })); }
-  }
-
-  async function processQueueItem(channel, msg, project, text) {
-    try { await processChat(channel, msg, project, text); } catch (e) { await reply(channel, msg, t('channels.bot.chat_failed', { msg: errText(e) })); }
-  }
-
-  // 普通对话串行：同一 (channel,user,project) 排队，避免并发写同一个 PTY
-  const origHandleIncoming = handleIncoming;
-  async function handleIncomingQueued(channel, rawMsg) {
-    const msg = normalizeIncoming(rawMsg);
-    if (!msg.text) return;
-    const cmd = parseSlashCommand(msg.text);
-    if (cmd) return origHandleIncoming(channel, rawMsg);
-    if (!checkAccess(channel, msg)) return origHandleIncoming(channel, rawMsg);
-    const project = resolveProject(channel, msg.userId);
     if (!project) { await reply(channel, msg, t('channels.bot.need_bind')); return; }
-    const key = chatKey(channel, msg.userId, project.id);
-    let st = chats.get(key);
-    if (!st) { st = { key, sessionId: '', turn: null, queue: [], readyAt: 0, token: '' }; chats.set(key, st); }
-    if (!st.queue) st.queue = [];
-    const item = { channel, msg, project, text: msg.text };
-    if (st.turn || st.queue.length) {
-      st.queue.push(item);
-      return;
-    }
-    await processQueueItem(channel, msg, project, msg.text);
-    while (st.queue.length) {
-      const next = st.queue.shift();
-      await processQueueItem(next.channel, next.msg, next.project, next.text);
-    }
+    await enqueueProject(project.id, async () => {
+      try { await processChat(channel, msg, project, msg.text); } catch (e) { await reply(channel, msg, t('channels.bot.chat_failed', { msg: errText(e) })); }
+    });
+  };
+
+  async function handleIncomingQueued(channel, rawMsg) {
+    return handleIncoming(channel, rawMsg);
   }
 
   async function handleSchedulerEvent(evt, payload) {
     if (evt !== 'run-end' || !payload || !payload.taskId) return;
+    if (payload.jobId) {
+      const w = workflowWatches.get(String(payload.jobId));
+      if (w) { try { w.stop?.(); } catch { /* ignore */ } }
+    }
     const origin = store.getTaskOrigin(payload.taskId);
     if (!origin) return;
     let task = null;

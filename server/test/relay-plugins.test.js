@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadPlugins, runRequestPlugins, runResponsePlugins, pluginCacheKeyOverride, seedPlugins, EXAMPLE_PLUGIN, writeExamplePlugin } from '../relay-plugins.js';
+import { loadPlugins, runRequestPlugins, runUpstreamPlugins, runResponsePlugins, pluginCacheKeyOverride, seedPlugins, EXAMPLE_PLUGIN, writeExamplePlugin } from '../relay-plugins.js';
 
 const noLog = { warn() {} };
 function tmpDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'dfp-')); }
@@ -43,6 +43,20 @@ test('onRequest 抛错默认抛出，failOpen 跳过', async () => {
   const ctx = { headers: {}, path: '/x' };
   await runRequestPlugins([{ ...boom, failOpen: true }], ctx, noLog);
   assert.equal(ctx.path, '/x');
+});
+
+test('runUpstreamPlugins 可设置上游请求头与参数，且 loadPlugins 支持多目录', async () => {
+  const dirA = tmpDir();
+  const dirB = tmpDir();
+  write(dirA, 'a.mjs', 'export default { name: "a", priority: 10, onUpstream: (c) => { c.headers["x-a"] = c.upstreamKey; } };');
+  write(dirB, 'b.mjs', 'export default { name: "b", priority: 20, onRequest: (c) => { if (c.json) { c.json.temperature = 0.2; c.body = Buffer.from(JSON.stringify(c.json)); } } };');
+  const { plugins } = await loadPlugins([dirA, dirB]);
+  assert.deepEqual(plugins.map((p) => p.name), ['a', 'b']);
+  const ctx = { headers: {}, upstreamKey: 'UP', json: {}, body: Buffer.from('{}') };
+  await runUpstreamPlugins(plugins, ctx, noLog);
+  assert.equal(ctx.headers['x-a'], 'UP');
+  await runRequestPlugins(plugins, ctx, noLog);
+  assert.equal(ctx.json.temperature, 0.2);
 });
 
 test('runResponsePlugins 改写响应', async () => {

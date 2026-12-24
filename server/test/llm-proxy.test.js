@@ -178,6 +178,27 @@ test('onCacheKey 返回 null 绕过缓存', async (t) => {
   assert.equal(calls, 2);
 });
 
+test('onUpstream 可自定义上游请求头并拿到 upstreamKey', async (t) => {
+  let seen = {};
+  const upstream = http.createServer((req, res) => {
+    seen = req.headers;
+    req.on('data', () => {});
+    req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); });
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => upstream.close());
+  const baseURL = `http://127.0.0.1:${upstream.address().port}/v1`;
+  const auth = { verify: (tok) => (tok === 'valid-token' ? { employeeId: 'e' } : null) };
+  const plugins = [{ name: 'up', onUpstream: (ctx) => { ctx.headers['x-custom-auth'] = ctx.upstreamKey; ctx.headers.authorization = `Custom ${ctx.upstreamKey}`; } }];
+  const front = await startProxy({ auth, getProvider: () => ({ baseURL, apiKey: 'UPKEY' }), isEnabled: () => true, cache: createCache(), plugins });
+  t.after(() => front.close());
+  const url = `http://127.0.0.1:${front.address().port}/chat`;
+  const r = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer valid-token', 'content-type': 'application/json' }, body: '{"model":"m"}' });
+  await r.text();
+  assert.equal(seen['x-custom-auth'], 'UPKEY');
+  assert.equal(seen.authorization, 'Custom UPKEY');
+});
+
 test('onRequest 可改写 providerId 实现按内容路由', async (t) => {
   const hits = [];
   const mk = (name) => http.createServer((req, res) => {

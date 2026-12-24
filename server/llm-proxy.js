@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { runRequestPlugins, runResponsePlugins, pluginCacheKeyOverride } from './relay-plugins.js';
+import { runRequestPlugins, runUpstreamPlugins, runResponsePlugins, pluginCacheKeyOverride } from './relay-plugins.js';
 import { createKeyPool } from './llm-keypool.js';
 
 const REQUEST_LIMIT = 32 * 1024 * 1024;
@@ -190,7 +190,19 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     const coolIfError = (status) => {
       if (upstreamKey && (status === 401 || status === 403 || status === 429 || status >= 500)) keyPool.cool(ctx.providerId, upstreamKey);
     };
-    const headers = injectUpstreamAuth(ctx.headers, upstreamKey);
+    ctx.upstreamKey = upstreamKey || '';
+    ctx.target = target.href;
+    const hasUpstreamHook = activePlugins.some((p) => typeof p.onUpstream === 'function');
+    if (hasUpstreamHook) {
+      try {
+        await runUpstreamPlugins(activePlugins, ctx, logger);
+      } catch {
+        return deny(res, 502, 'plugin error');
+      }
+    } else {
+      ctx.headers = injectUpstreamAuth(ctx.headers, upstreamKey);
+    }
+    const headers = ctx.headers || {};
     if (Buffer.isBuffer(ctx.body) && ctx.body.length) headers['content-length'] = String(ctx.body.length);
 
     if (isStreaming(ctx) || !activeCache) {

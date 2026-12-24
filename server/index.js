@@ -1237,6 +1237,41 @@ function buildWorkspace({ paths, port }) {
     scheduler,
     projects,
     resolveAgent: () => defaultAgent(),
+    listAgents: () => agentList().map((a) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd || a.id })),
+    resolveWorkflow: async ({ projectId = '', query = '' } = {}) => {
+      try {
+        const ctx = { workflowStore, workflowExtraDirs, sessionManager, sessionLedger, projects, paths };
+        const list = workflowsForSession(ctx, '', log, getLocale(), projectId).filter((w) => (w.stages || []).length > 0);
+        const stepCount = (w) => (w.stages || []).reduce((n, s) => n + (Array.isArray(s.prompts) ? s.prompts.length : 0), 0);
+        if (!query) {
+          return {
+            workflows: list.map((w) => ({ id: w.id, label: w.label || w.id, steps: stepCount(w), dir: w.dir || '' })),
+          };
+        }
+        const q = String(query).trim();
+        const ql = q.toLowerCase();
+        const strip = (s) => String(s || '').replace(/^\d+_/, '').toLowerCase();
+        let hits = list.filter((w) => String(w.id) === q || String(w.label || '') === q || String(w.id).toLowerCase() === ql || String(w.label || '').toLowerCase() === ql);
+        if (!hits.length) hits = list.filter((w) => strip(w.id) === ql || strip(w.label) === ql);
+        if (!hits.length) hits = list.filter((w) => String(w.id).toLowerCase().includes(ql) || String(w.label || '').toLowerCase().includes(ql) || strip(w.id).includes(ql));
+        if (!hits.length) return { error: 'not-found' };
+        if (hits.length > 1) {
+          const exact = hits.filter((w) => String(w.id) === q || String(w.label || '') === q);
+          if (exact.length === 1) hits = exact;
+          else return { error: 'ambiguous', candidates: hits.map((w) => ({ id: w.id, label: w.label || w.id })) };
+        }
+        const wf = hits[0];
+        const dir = String(wf.dir || '').trim();
+        if (!dir || !fs.existsSync(dir)) return { error: 'workflow-dir-missing' };
+        const steps = stepCount(wf);
+        if (!steps) return { error: 'no-steps' };
+        return { workflow: { id: wf.id, label: wf.label || wf.id, dir, steps } };
+      } catch (e) {
+        return { error: String((e && e.message) || e) };
+      }
+    },
+    restoreSessionById,
+    stopJob: (jobId) => scheduler.consumer?.stopJob?.(jobId) || false,
     prepareAgentCreate,
     logger: log,
   });
@@ -1641,7 +1676,7 @@ function buildWorkspace({ paths, port }) {
     sessionManager, sessionLedger, postmanHistory, notepadStore, fileStores,
   });
   seedPlugins(paths.relayPluginsDir, path.join(__dirname, '..', 'config', 'relay-plugins'));
-  const llmMount = createLlmMount({ vault: llmVault, auth, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, relayTestsDir: path.join(paths.downloadsDir, 'relay-tests') });
+  const llmMount = createLlmMount({ vault: llmVault, auth, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, defaultPluginsDir: path.join(APP_DIR, 'demo_plugins', 'llm_proxy'), relayTestsDir: path.join(paths.downloadsDir, 'relay-tests') });
   const translateMount = createTranslateMount({
     translator: createTranslator({ provider: defaultProviderResolver() }),
     catalog: defaultCatalog(),

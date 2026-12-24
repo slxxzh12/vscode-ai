@@ -129,7 +129,7 @@ function buildTestBat({ host, port, pid, baseURL, jwt, model, stream }) {
   ].join('\r\n');
 }
 
-export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
+export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, defaultPluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
   let plugins = [];
   let entries = [];
   // 页面不再要求密钥库解锁：未解锁/未初始化时按默认启用处理，已解锁时沿用保存的开关。
@@ -156,8 +156,9 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
   }
 
   async function reloadPlugins() {
-    if (!pluginsDir) { plugins = []; entries = []; proxy.setPlugins(plugins); return entries; }
-    const loaded = await loadPlugins(pluginsDir);
+    const dirs = [pluginsDir, defaultPluginsDir].filter(Boolean);
+    if (!dirs.length) { plugins = []; entries = []; proxy.setPlugins(plugins); return entries; }
+    const loaded = await loadPlugins(dirs);
     plugins = loaded.plugins;
     entries = loaded.entries;
     proxy.setPlugins(plugins);

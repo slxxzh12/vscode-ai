@@ -30,9 +30,17 @@ fs-stats/workflow/
 
 ## 消息通道 JS（代理 → 消息接入）
 
-- `demo_plugins/dingtalk.js`：钉钉 Stream 通道默认实现（AppKey/AppSecret 从「代理 → 消息接入」配置或环境变量读取），用户可覆盖本文件替换实现。
-- `demo_plugins/channel.js`：自定义消息通道模板，用户可覆盖实现：
-  - `start({ onMessage, config, logger })`：获取消息后调用 `await onMessage({ userId, conversationId, text, extra })`；
-  - `send({ conversationId, userId, text, extra })`：发送回复/任务结果；
-  - `implemented: true` 表示已实现（模板为 `false` 时不会启动）。
-- 设置页可修改插件路径（默认 `demo_plugins/dingtalk.js` / `demo_plugins/channel.js`）。
+消息通道全部集中在 `demo_plugins/msg/`，**一个通道一个 JS 文件**（自动发现，无需额外清单或配置 helper）：
+
+- `msg/interface.js`：消息通道接口（`MessageChannel` 基类），约定 `start/stop/send` 与入站/出站消息字段；新通道继承即可。
+- `msg/dingtalk.js`：钉钉 Stream 通道单文件实现（继承 `MessageChannel`），包含收发实现、`resolveConfig` 配置解析（环境变量 > 界面配置 > 用户目录 `env/gitee-release.ini` 的 `[dingtalk]` 块；无配置默认不启用/不连接，界面开关或 ini `enabled=false` 可关闭）、后台定时器（`startWatch`，默认每 30 秒检查一次：发现配置齐全才建立 Stream 监听，配置失效自动断开；未配置则静默等待）以及 `meta` 界面字段/中英文案。
+- `msg/channel.js`：自定义消息通道模板（继承 `MessageChannel`），同样单文件，可复制修改。
+- **换成企业微信 / Telegram 等**：直接复制 `msg/dingtalk.js` 改名（如 `telegram.js`），改同一个文件里的 `id`、`meta`、`resolveConfig`、`start/send/stop` 即可；核心代码和前端无需改动，旧通道可在界面关闭或删除文件。
+- 单文件导出：`id`、`implemented`、`meta`（`title`/`hint`/`fields` 支持 `{ 'zh-CN': ..., en: ... }`）、可选 `resolveConfig(...)`、`start`、`stop`、`send`。
+- 核心通道代码（`server/channels/*`）与前端 `web/src/channels/*` 不包含任何钉钉绑定，界面由插件 `meta` 自动渲染。
+
+## LLM 中转站代理转换（代理 → LLM 中转站）
+
+- `demo_plugins/llm_proxy/default.mjs`：默认上游转发转换逻辑（设置请求参数、设置/清理请求头、注入上游鉴权头等），用户可直接修改本文件后点击「重载插件」生效。
+- 每个 `.mjs` 是一个中转插件：支持 `onRequest(ctx)`（改参数/路径/查询串/请求头）、`onUpstream(ctx)`（拿到 `ctx.upstreamKey` 后设置鉴权头或按上游微调）、`onCacheKey(ctx)`、`onResponse(ctx)`。
+- 想换其他上游协议/厂商时，可直接仿照 `default.mjs` 复制并在 `demo_plugins/llm_proxy/` 下新增自己的 `.mjs` 实现，核心 `server/llm-proxy.js` 只负责鉴权、选上游、缓存与透传转发；用户数据目录 `downloads/relay-plugins/` 下的自定义插件也会一起加载。
