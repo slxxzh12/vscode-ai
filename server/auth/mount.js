@@ -34,7 +34,26 @@ function statusOf(code) {
   return 400;
 }
 
-export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = console, onlineUsers = null } = {}) {
+function mergeUserInfo(a, b) {
+  const x = (a && typeof a === 'object') ? a : {};
+  const y = (b && typeof b === 'object') ? b : {};
+  const preferY = Number(y.lastSeenAt) > Number(x.lastSeenAt) || (!!y.online && !x.online);
+  const pick = (field) => {
+    const xv = x[field];
+    const yv = y[field];
+    return preferY ? (yv || xv || '') : (xv || yv || '');
+  };
+  return {
+    online: x.online === true || y.online === true,
+    lastSeenAt: Math.max(Number(x.lastSeenAt) || 0, Number(y.lastSeenAt) || 0),
+    host: pick('host'),
+    port: Number(pick('port')) || 0,
+    hostname: pick('hostname'),
+    version: pick('version'),
+  };
+}
+
+export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = console, onlineUsers = null, userInfo = null } = {}) {
   if (!auth) throw new Error('auth required');
 
   return async function mount(req, res, url) {
@@ -63,9 +82,24 @@ export function createAuthMount({ auth, isLocal = defaultIsLocal, logger = conso
           try {
             if (typeof onlineUsers === 'function') onlineMap = onlineUsers() || {};
           } catch { onlineMap = {}; }
+          let infoMap = {};
+          try {
+            if (typeof userInfo === 'function') infoMap = userInfo() || {};
+          } catch { infoMap = {}; }
           const withOnline = users.map((u) => {
-            const seen = Math.max(Number(onlineMap[u.id]) || 0, Number(onlineMap[u.employeeId]) || 0);
-            return { ...u, online: seen > 0, lastSeenAt: seen };
+            const info = mergeUserInfo(infoMap[u.id], infoMap[u.employeeId]);
+            const seenMap = Math.max(Number(onlineMap[u.id]) || 0, Number(onlineMap[u.employeeId]) || 0);
+            const seen = Math.max(seenMap, Number(info.lastSeenAt) || 0);
+            const online = info.online === true || seenMap > 0;
+            return {
+              ...u,
+              online,
+              lastSeenAt: seen,
+              host: info.host || '',
+              port: Number(info.port) || 0,
+              hostname: info.hostname || '',
+              version: info.version || '',
+            };
           });
           const m = auth.meta();
           return sendJson(res, 200, { users: withOnline, migrated: !!m.legacyMigrated });

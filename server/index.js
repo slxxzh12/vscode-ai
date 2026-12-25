@@ -91,7 +91,7 @@ import { seedPlugins } from './relay-plugins.js';
 import { publicFingerprint } from './collaboration/identity.js';
 import { createVault } from './llm-vault.js';
 import { createUsageStore, normalizeUsage } from './usage-store.js';
-import { collectMemberOnlineUsers } from './auth/online.js';
+import { collectMemberOnlineUsers, collectMemberUserInfo } from './auth/online.js';
 import { createLlmMount } from './llm-mount.js';
 import { createLlmRelayServer, DEFAULT_LLM_RELAY_PORT } from './llm-relay-server.js';
 import { detectEmployeeId, resolveRelayModel, opencodeConfigDir } from './llm-config.js';
@@ -248,7 +248,9 @@ function remoteSessionOf(req) {
 }
 const REMOTE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
 let memberOnlineProvider = null;
+let memberInfoProvider = null;
 function setMemberOnlineProvider(fn) { memberOnlineProvider = typeof fn === 'function' ? fn : null; }
+function setMemberInfoProvider(fn) { memberInfoProvider = typeof fn === 'function' ? fn : null; }
 function onlineUsersMap(now = Date.now()) {
   const out = {};
   for (const [sid, s] of remoteSessions) {
@@ -264,6 +266,49 @@ function onlineUsersMap(now = Date.now()) {
       const ts = Number(at) || 0;
       if (ts > 0) out[key] = Math.max(Number(out[key]) || 0, ts);
     }
+  } catch { /* best-effort */ }
+  return out;
+}
+// 用户授权列表展示用：在线/最近在线时间 + IP+端口 + 黑洞版本（合并远程网页会话与群成员资料）
+function authUserInfoMap(now = Date.now()) {
+  const out = {};
+  const put = (key, info = {}) => {
+    const k = String(key || '').trim();
+    if (!k) return;
+    const incoming = {
+      online: !!info.online,
+      lastSeenAt: Number(info.lastSeenAt) || 0,
+      host: String(info.host || '').trim(),
+      port: Number(info.port) || 0,
+      hostname: String(info.hostname || '').trim(),
+      version: String(info.version || '').trim(),
+    };
+    const prev = out[k];
+    if (!prev) { out[k] = incoming; return; }
+    const preferNew = (incoming.online !== prev.online)
+      ? incoming.online
+      : incoming.lastSeenAt >= prev.lastSeenAt;
+    const pick = (field) => (preferNew ? (incoming[field] || prev[field]) : (prev[field] || incoming[field]));
+    out[k] = {
+      online: prev.online || incoming.online,
+      lastSeenAt: Math.max(prev.lastSeenAt, incoming.lastSeenAt),
+      host: pick('host'),
+      port: pick('port'),
+      hostname: pick('hostname'),
+      version: pick('version'),
+    };
+  };
+  for (const [, s] of remoteSessions) {
+    if (!s) continue;
+    if (now - Number(s.createdAt || 0) >= REMOTE_SESSION_MS) continue;
+    const online = now - Number(s.lastSeen || 0) <= REMOTE_ONLINE_WINDOW_MS;
+    const info = { online, lastSeenAt: Number(s.lastSeen) || 0, host: s.ip || '', port: 0, version: '' };
+    if (s.userId) put(s.userId, info);
+    if (s.employeeId) put(s.employeeId, info);
+  }
+  try {
+    const extra = memberInfoProvider ? (memberInfoProvider(now) || {}) : {};
+    for (const [key, info] of Object.entries(extra)) put(key, info);
   } catch { /* best-effort */ }
   return out;
 }
@@ -1106,6 +1151,7 @@ function buildWorkspace({ paths, port }) {
   });
   engine.peer = makePeerClient();
   setMemberOnlineProvider((now) => collectMemberOnlineUsers({ engine, now }));
+  setMemberInfoProvider((now) => collectMemberUserInfo({ engine, now }));
   engine.cleanupStagedImports();
   const collabMount = createCollabMount({ engine, logger: log });
   const usagePeers = engine.peers;
@@ -1637,7 +1683,7 @@ function buildWorkspace({ paths, port }) {
   });
   // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
   try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
-  const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log, onlineUsers: onlineUsersMap });
+  const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log, onlineUsers: onlineUsersMap, userInfo: authUserInfoMap });
   const staticUploadMount = createStaticUploadMount({
     auth,
     store: proxyStore,

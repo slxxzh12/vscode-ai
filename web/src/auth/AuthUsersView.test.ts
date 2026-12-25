@@ -73,6 +73,20 @@ describe('AuthUsersView', () => {
     w.unmount();
   });
 
+  it('用户列表在工号旁展示 IP:端口 与黑洞版本', async () => {
+    fetchMock.mockImplementation((u: string) => {
+      if (String(u) === '/api/auth/users') {
+        return okJson({ users: [{ ...USER, host: '10.0.0.8', port: 33333, version: 'v20261225' }], migrated: false });
+      }
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.text()).toContain('10.0.0.8:33333');
+    expect(w.text()).toContain('v20261225');
+    w.unmount();
+  });
+
   it('提供 inviteBase 时展示邀请链接（含当前 JWT）', async () => {
     const w = mountC(AuthUsersView, { props: { inviteBase: 'http://10.0.0.5:22222' }, global: { plugins: [ElementPlus] } });
     await flushPromises();

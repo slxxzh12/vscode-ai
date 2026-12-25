@@ -3031,6 +3031,8 @@ export const messages = {
   'auth.secret_confirm_msg': '保存后将更换签名密钥，旧 token 全部失效并重签当前有效用户 token。确定继续？',
   'auth.secret_saved': '签名密钥已保存，已重签 {n} 个 token',
   'auth.col.employee_id': '工号',
+  'auth.col.address': 'IP:端口',
+  'auth.col.version': '黑洞版本',
   'auth.col.user': '姓名',
   'auth.col.status': '状态',
   'auth.col.expires': '有效期',

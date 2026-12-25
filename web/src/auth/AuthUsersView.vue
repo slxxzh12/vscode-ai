@@ -137,6 +137,17 @@ function isExpired(u: AuthUser): boolean {
 function fmtTime(ms: number): string {
   return ms > 0 ? new Date(ms).toLocaleString() : '-';
 }
+function addrText(u: AuthUser): string {
+  const host = String(u.host || '').trim();
+  const port = Number(u.port) || 0;
+  if (!host) return '';
+  if (!port) return host;
+  const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${h}:${port}`;
+}
+function userMeta(u: AuthUser): string {
+  return [addrText(u), String(u.version || '').trim()].filter(Boolean).join(' · ');
+}
 function fmtExp(exp: number): string {
   return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
 }
@@ -463,7 +474,14 @@ async function submitSecret() {
 
     <div class="tablewrap">
       <el-table v-loading="loading" :data="paged" size="small" :empty-text="$t('auth.empty')" height="100%">
-        <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" min-width="130" />
+        <el-table-column :label="$t('auth.col.employee_id')" min-width="170">
+          <template #default="{ row }">
+            <div class="empcell">
+              <span class="empid">{{ row.employeeId }}</span>
+              <span v-if="userMeta(row)" class="muted" :title="`${$t('auth.col.address')}: ${addrText(row) || '-'} · ${$t('auth.col.version')}: ${row.version || '-'}`">{{ userMeta(row) }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('auth.col.user')" min-width="150">
           <template #default="{ row }">
             <span>{{ row.name || row.username || '-' }}</span>
@@ -696,6 +714,8 @@ async function submitSecret() {
 .search { width: 220px; }
 .tablewrap { flex: 1; min-height: 0; }
 .muted { color: var(--tx4); font-size: 12px; }
+.empcell { display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
+.empid { color: var(--tx1); }
 .grptag { margin: 1px 4px 1px 0; }
 .online-cell { display: inline-flex; align-items: center; gap: 6px; }
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }

@@ -13,7 +13,7 @@ const exp = Math.floor(now / 1000) + 86400;
 const USER = {
   id: 'u1', employeeId: 'E1001', username: 'alice', name: 'Alice', enabled: true,
   exp, revoked: false, createdAt: 1, updatedAt: 1, lastLoginAt: 0, uses: 3, lastRunAt: 0, hasToken: true,
-  online: true, lastSeenAt: now,
+  online: true, lastSeenAt: now, host: '10.0.0.8', port: 33333, version: 'v20261225',
 };
 const USER2 = { ...USER, id: 'u2', employeeId: 'E1002', username: 'bob', name: 'Bob', online: false, lastSeenAt: 0 };
 
@@ -49,6 +49,8 @@ describe('ProxyView 客户端接入 Token', () => {
     expect(rows[0].text()).toContain(t('auth.online'));
     expect(rows[1].find('.online-dot').classes()).not.toContain('on');
     expect(rows[1].text()).toContain(t('auth.offline'));
+    expect(rows[0].text()).toContain('10.0.0.8:33333');
+    expect(rows[0].text()).toContain('v20261225');
     const dl = rows[0].find('[data-action="download-opencode-json"]');
     expect(dl.exists()).toBe(true);
     expect(dl.attributes('href')).toBe('/api/llm-admin/opencode-bundle?token=t1');

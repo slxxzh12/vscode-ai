@@ -15,6 +15,10 @@ export interface AuthUser {
   hasToken: boolean;
   online?: boolean;
   lastSeenAt?: number;
+  host?: string;
+  port?: number;
+  hostname?: string;
+  version?: string;
 }
 
 export interface AuthToken {

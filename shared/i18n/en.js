@@ -3031,6 +3031,8 @@ export const messages = {
   'auth.secret_confirm_msg': 'Saving replaces the signing secret, invalidates all existing tokens, and reissues tokens for currently active users. Continue?',
   'auth.secret_saved': 'Signing secret saved; reissued {n} token(s)',
   'auth.col.employee_id': 'Employee ID',
+  'auth.col.address': 'IP:Port',
+  'auth.col.version': 'Void Version',
   'auth.col.user': 'Name',
   'auth.col.status': 'Status',
   'auth.col.expires': 'Expires',

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { VERSION } from '../version.js';
 
 function genKeyPair() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -62,7 +63,7 @@ export function addressMachineId(host, port) {
 // 读/建 identity 并持久化到 file。返回对象: { machineId, username, employeeId, host, port, publicKey, privateKey }
 // 每个应用实例（各自数据目录）独立身份：machineId 取启动时 IP+端口，公私钥只存在该应用的 identity 文件里；
 // 身份（IP+端口）变化时重新生成该应用的公私钥，同 IP+端口重启保持身份与密钥不变。
-export function loadIdentity({ file, username = detectUsername(), employeeId = '', host = detectHost(), port = 22222 }) {
+export function loadIdentity({ file, username = detectUsername(), employeeId = '', host = detectHost(), port = 22222, version = VERSION }) {
   const cur = readJson(file) || {};
   const p = Number(port) || 0;
   if (p > 0) {
@@ -85,6 +86,7 @@ export function loadIdentity({ file, username = detectUsername(), employeeId = '
   cur.employeeId = employeeId || cur.employeeId || '';
   cur.host = normalizeHost(host);
   cur.port = port;
+  cur.version = String(version || '').trim() || cur.version || '';
   writeAtomic(file, cur);
   return { ...cur };
 }
@@ -108,6 +110,6 @@ export function rememberAuthEmployeeId({ file, identity, user } = {}) {
 export function toPublicProfile(id) {
   return {
     machineId: id.machineId, username: id.username, employeeId: id.employeeId || '',
-    host: id.host, port: id.port, publicKey: id.publicKey,
+    host: id.host, port: id.port, version: id.version || '', publicKey: id.publicKey,
   };
 }

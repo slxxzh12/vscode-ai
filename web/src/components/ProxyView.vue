@@ -116,6 +116,17 @@ function userOnlineTitle(u: AuthUser): string {
   const state = userOnline(u) ? t('auth.online') : t('auth.offline');
   return u.lastSeenAt ? `${state} · ${fmtTime(u.lastSeenAt)}` : state;
 }
+function userAddr(u: AuthUser): string {
+  const host = String(u.host || '').trim();
+  const port = Number(u.port) || 0;
+  if (!host) return '';
+  if (!port) return host;
+  const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${h}:${port}`;
+}
+function userMeta(u: AuthUser): string {
+  return [userAddr(u), String(u.version || '').trim()].filter(Boolean).join(' · ');
+}
 
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -367,8 +378,13 @@ async function copyConfig() {
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('llm.token.employee')" min-width="110">
-          <template #default="{ row }"><b>{{ row.user.employeeId }}</b></template>
+        <el-table-column :label="$t('llm.token.employee')" min-width="170">
+          <template #default="{ row }">
+            <div class="empcell">
+              <b>{{ row.user.employeeId }}</b>
+              <span v-if="userMeta(row.user)" class="muted" :title="`${$t('auth.col.address')}: ${userAddr(row.user) || '-'} · ${$t('auth.col.version')}: ${row.user.version || '-'}`">{{ userMeta(row.user) }}</span>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('auth.col.user')" min-width="130">
           <template #default="{ row }">
@@ -424,6 +440,7 @@ button { background: var(--ac); color: var(--onac); border: 1px solid var(--ac);
 button.ghost { background: var(--bg5); color: var(--tx2); border-color: var(--bd); }
 button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--tx4); font-size: 12px; }
+.empcell { display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
 .testcurls { display: flex; flex-direction: column; gap: 8px; }
 .testcurl { display: flex; flex-direction: column; gap: 4px; }
 .urllink { color: var(--ac2); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }

@@ -381,6 +381,29 @@ test('mount：用户列表返回在线状态与最近在线时间', async () => 
   assert.equal(list.body.users[0].lastSeenAt, 98765);
 });
 
+test('mount：用户列表返回成员 IP+端口 与黑洞版本', async () => {
+  const auth = mkAuth();
+  const user = auth.createUser({ employeeId: 'E-INFO', name: 'Info User' });
+  const mount = createAuthMount({
+    auth,
+    logger: { warn() {} },
+    onlineUsers: () => ({ [user.employeeId]: 98765 }),
+    userInfo: () => ({
+      [user.employeeId]: {
+        online: true, lastSeenAt: 98765,
+        host: '10.0.0.8', port: 33333, hostname: 'pc8', version: 'v20261225',
+      },
+    }),
+  });
+  const list = await callMount(mount, { path: '/api/auth/users' });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.users[0].online, true);
+  assert.equal(list.body.users[0].lastSeenAt, 98765);
+  assert.equal(list.body.users[0].host, '10.0.0.8');
+  assert.equal(list.body.users[0].port, 33333);
+  assert.equal(list.body.users[0].version, 'v20261225');
+});
+
 test('store：全局分组清单持久化，内置默认群组全员必属，大小写不敏感去重', () => {
   const dir = tmpDir();
   const auth = createAuth({ dir, logger: { warn() {} } });

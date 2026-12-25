@@ -527,7 +527,7 @@ export class CollabEngine {
     if (!Array.isArray(g.members)) g.members = [];
     const self = g.members.find((m) => m.machineId === this.pub.machineId);
     const me = {
-      host: this.pub.host, port: this.pub.port, username: this.pub.username,
+      host: this.pub.host, port: this.pub.port, version: this.pub.version || '', username: this.pub.username,
       employeeId: this.pub.employeeId || '',
       ...(self && self.authEmployeeId ? { authEmployeeId: self.authEmployeeId } : {}),
     };
@@ -653,9 +653,11 @@ export class CollabEngine {
         // 自加入（同 machineId）保留群主对外地址，不能被本地端口覆盖
         if (member.employeeId) existing.employeeId = member.employeeId;
         if (member.authEmployeeId) existing.authEmployeeId = member.authEmployeeId;
+        if (member.version) existing.version = member.version;
       } else {
         Object.assign(existing, {
           host: member.host || existing.host, port: member.port || existing.port,
+          version: member.version || existing.version || '',
           username: authUsername || member.username || existing.username,
           employeeId: authEmployeeId || existing.employeeId || '',
           ...(authEmployeeId || member.authEmployeeId ? { authEmployeeId: authEmployeeId || member.authEmployeeId } : {}),
@@ -730,7 +732,7 @@ export class CollabEngine {
     g.name = String(name == null ? '' : name).trim() || profileLabel(this.pub);
     g.hubId = this.pub.machineId;
     const self = g.members.find((m) => m.machineId === this.pub.machineId);
-    const me = { host: this.pub.host, port: this.pub.port, username: this.pub.username, employeeId: this.pub.employeeId || '' };
+    const me = { host: this.pub.host, port: this.pub.port, version: this.pub.version || '', username: this.pub.username, employeeId: this.pub.employeeId || '' };
     if (self) Object.assign(self, me); else g.members.push({ ...this.pub });
     this.store.upsertGroup(g);
     await this._broadcastMemberSync(g);
@@ -762,7 +764,7 @@ export class CollabEngine {
     for (const g of groups) {
       const me = g.members.find((m) => m.machineId === this.pub.machineId);
       Object.assign(me, {
-        host: this.pub.host, port: this.pub.port, username: this.pub.username,
+        host: this.pub.host, port: this.pub.port, version: this.pub.version || '', username: this.pub.username,
         employeeId: this.pub.employeeId || '', commands: this.myCmdCache,
       });
       this.store.upsertGroup(g);
@@ -806,6 +808,7 @@ export class CollabEngine {
     const prof = (env.payload && env.payload.profile) || {};
     Object.assign(m, {
       host: prof.host || m.host, port: prof.port || m.port,
+      version: prof.version || m.version || '',
       username: m.authUsername || prof.username || m.username,
       employeeId: m.authEmployeeId || prof.employeeId || m.employeeId || '',
       commands: Array.isArray(env.payload && env.payload.commands) ? env.payload.commands : (m.commands || []),
@@ -832,7 +835,7 @@ export class CollabEngine {
         const hub = (g.members || []).find((m) => m.machineId === local.hubId);
         if (hub) {
           const stale = local.members.find((m) => m.machineId === hub.machineId);
-          if (stale) Object.assign(stale, { host: hub.host, port: hub.port, username: hub.username, employeeId: hub.employeeId });
+          if (stale) Object.assign(stale, { host: hub.host, port: hub.port, version: hub.version || '', username: hub.username, employeeId: hub.employeeId });
           else local.members.push({ ...hub });
         }
       }
@@ -1106,6 +1109,7 @@ export class CollabEngine {
         ...(m.employeeId ? { employeeId: m.employeeId } : {}),
         ...(m.host ? { host: m.host } : {}),
         ...(m.port ? { port: m.port } : {}),
+        ...(m.version ? { version: m.version } : {}),
       };
     }
     return out;
