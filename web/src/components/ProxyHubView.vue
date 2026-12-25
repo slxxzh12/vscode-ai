@@ -138,6 +138,6 @@ async function onImportConfigFile(ev: Event) {
 .hubtabs :deep(.el-tab-pane) { height: 100%; }
 .authtab { height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; box-sizing: border-box; }
 .authtab :deep(.mm) { height: auto; flex: none; overflow: visible; }
-.authtab :deep(.authview.embedded) { flex: none; padding: 0 10px; }
+.authtab :deep(.authview.embedded) { flex: none; padding: 0 14px; }
 .authtab :deep(.authview.embedded .tablewrap) { height: 420px; }
 </style>

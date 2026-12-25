@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
 import { useLlm, type LlmStatus, type LlmToken, type LlmPluginEntry } from '../useLlm';
 import { useAuth, type AuthUser } from '../auth/useAuth';
-import { isOnline, fmtTime } from '../collaboration/usagePeers';
+import { fmtTime } from '../collaboration/usagePeers';
 import ModelSetupCard from './ModelSetupCard.vue';
 import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
@@ -33,7 +33,8 @@ const userTokenMap = computed(() => {
   for (const tk of tokens.value) if (tk.employeeId && !m.has(tk.employeeId)) m.set(tk.employeeId, tk);
   return m;
 });
-const userRows = computed(() => authUsers.value.map((u) => ({ user: u, token: userTokenMap.value.get(u.employeeId) || null })));
+interface UserRow { user: AuthUser; token: LlmToken | null }
+const userRows = computed<UserRow[]>(() => authUsers.value.map((u) => ({ user: u, token: userTokenMap.value.get(u.employeeId) || null })));
 
 // —— 中转接口说明/curl 示例（每个已配置 provider 的每个模型都生成一条）——
 interface TestCurlItem { key: string; label: string; url: string; curl: string }
@@ -42,8 +43,11 @@ function providerRelayBase(p: { id: string; baseURL: string }): string {
   try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { bp = ''; }
   return `http://${st.value?.host}:${st.value?.port}/api/llm/${encodeURIComponent(p.id)}${bp}`;
 }
+const expandedToken = computed(() => tokens.value.find((x) => x.id === expanded.value) || null);
+const showTestLinks = ref(false);
 const testCurls = computed<TestCurlItem[]>(() => {
   const out: TestCurlItem[] = [];
+  const jwt = expandedToken.value?.jwt || '<JWT>';
   for (const p of st.value?.providers || []) {
     const base = providerRelayBase(p);
     const models = Array.isArray(p.models) && p.models.length ? p.models : ['<model>'];
@@ -53,7 +57,7 @@ const testCurls = computed<TestCurlItem[]>(() => {
         key: `${p.id}::${model}`,
         label: `${p.id} · ${model}`,
         url,
-        curl: `curl "${url}" -H "Content-Type: application/json" -H "Authorization: Bearer <JWT>" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}]}'`,
+        curl: `curl "${url}" -H "Content-Type: application/json" -H "Authorization: Bearer ${jwt}" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}]}'`,
       });
     }
   }
@@ -104,10 +108,13 @@ async function refresh() {
     err.value = t('llm.failed', { msg: e?.message || e });
   }
 }
-function tokenOnline(tk: LlmToken): boolean { return isOnline(tk.lastUsedAt); }
-function tokenStateTitle(tk: LlmToken): string {
-  const state = tokenOnline(tk) ? t('usage.online') : t('usage.offline');
-  return tk.lastUsedAt ? `${state} · ${t('llm.token.last_used')} ${fmtTime(tk.lastUsedAt)}` : state;
+function isUserExpired(u: AuthUser): boolean {
+  return Number(u.exp) > 0 && Date.now() >= Number(u.exp) * 1000;
+}
+function userOnline(u: AuthUser): boolean { return !!u.online; }
+function userOnlineTitle(u: AuthUser): string {
+  const state = userOnline(u) ? t('auth.online') : t('auth.offline');
+  return u.lastSeenAt ? `${state} · ${fmtTime(u.lastSeenAt)}` : state;
 }
 
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
@@ -151,13 +158,28 @@ function selectedProviders() {
   }
   return out;
 }
-function toggleToken(tk: LlmToken) {
-  if (expanded.value === tk.id) { expanded.value = null; return; }
-  expanded.value = tk.id;
-  rowKeys.value = allModelKeys();
-  rowManual.value = {};
-  configText.value = '';
-  loadExamples(tk);
+const tableRef = ref<any>(null);
+function onRowClick(row: UserRow, column: any) {
+  if (!row.token) return;
+  if (column?.type === 'expand') return;
+  tableRef.value?.toggleRowExpansion(row, expanded.value !== row.token.id);
+}
+function onExpandChange(row: UserRow, expandedRows: UserRow[]) {
+  if (!row.token) return;
+  const isOpen = (expandedRows || []).some((r) => r.user.id === row.user.id);
+  if (isOpen) {
+    if (expanded.value !== row.token.id) {
+      showTestLinks.value = false;
+      expanded.value = row.token.id;
+      rowKeys.value = allModelKeys();
+      rowManual.value = {};
+      configText.value = '';
+      loadExamples(row.token);
+    }
+  } else if (expanded.value === row.token.id) {
+    expanded.value = null;
+    showTestLinks.value = false;
+  }
 }
 async function genConfig(tk: LlmToken) {
   await run(async () => {
@@ -282,68 +304,111 @@ async function copyConfig() {
       <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
       <div class="muted">{{ $t('llm.token.managed_hint') }}</div>
       <div class="muted" data-field="relay-endpoint">{{ $t('llm.proxy.endpoint') }}</div>
-      <div v-if="testCurls.length" class="testcurls">
-        <div v-for="item in testCurls" :key="item.key" class="testcurl">
-          <div class="row">
-            <b class="tlabel">{{ item.label }}</b>
-            <a class="urllink" :href="item.url" target="_blank" rel="noopener">{{ item.url }}</a>
-            <button class="ghost" data-action="copy-test-curl" @click="copyCurl(item)">{{ copiedCurlKey === item.key ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
-          </div>
-          <pre class="cfg">{{ item.curl }}</pre>
-        </div>
-      </div>
-      <div v-else class="muted">{{ $t('llm.test.need_selection') }}</div>
       <div v-if="!userRows.length" class="muted">{{ $t('llm.token.none') }}</div>
-      <div v-for="row in userRows" :key="row.user.id" class="tok">
-        <div class="trow" :class="{ 'trow-click': !!row.token }" @click="row.token && toggleToken(row.token)">
-          <span class="tok-dot" :class="{ on: row.token && tokenOnline(row.token) }" :title="row.token ? tokenStateTitle(row.token) : $t('llm.token.no_token')" :aria-label="row.token && tokenOnline(row.token) ? $t('usage.online') : $t('usage.offline')" />
-          <b>{{ row.user.employeeId }}</b>
-          <span v-if="row.user.name || row.user.username" class="muted">{{ row.user.name || row.user.username }}</span>
-          <span v-if="!row.user.enabled" class="warn">{{ $t('llm.token.disabled') }}</span>
-          <template v-if="row.token">
-            <span class="tokstate" :class="{ on: tokenOnline(row.token) }">{{ tokenOnline(row.token) ? $t('usage.online') : $t('usage.offline') }}</span>
-            <span class="muted">{{ row.token.exp > 0 ? new Date(row.token.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}{{ row.token.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
-            <a class="dlbtn dlbtn-sm" :href="opencodeJsonUrl(row.token)" download @click.stop>{{ $t('llm.config.download_json') }}</a>
+      <el-table
+        v-else
+        ref="tableRef"
+        :data="userRows"
+        :row-key="(row: UserRow) => row.user.id"
+        size="small"
+        class="toktable"
+        @row-click="onRowClick"
+        @expand-change="onExpandChange"
+      >
+        <el-table-column type="expand" width="40">
+          <template #default="{ row }">
+            <div v-if="row.token && expanded === row.token.id" class="tok-body">
+              <div class="row">
+                <el-button size="small" type="primary" @click="genConfig(row.token)">{{ $t('llm.config.generate') }}</el-button>
+                <el-button size="small" :disabled="!configText" @click="copyConfig">{{ copied ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
+                <el-button size="small" tag="a" :href="opencodeJsonUrl(row.token)" download>{{ $t('llm.config.download_json') }}</el-button>
+                <el-button size="small" tag="a" :href="bundleUrl(row.token)" download>{{ $t('llm.config.download') }}</el-button>
+                <el-button size="small" @click="applyConfig(row.token)">{{ $t('llm.config.apply_local') }}</el-button>
+                <el-button size="small" @click="rowKeys = allModelKeys()">{{ $t('llm.config.all') }}</el-button>
+                <el-button size="small" @click="rowKeys = []">{{ $t('llm.config.none') }}</el-button>
+                <el-button size="small" data-action="test-links" @click="showTestLinks = !showTestLinks">{{ $t('llm.token.test_links') }}</el-button>
+              </div>
+              <div v-if="showTestLinks" class="testcurls">
+                <div v-for="item in testCurls" :key="item.key" class="testcurl">
+                  <div class="row">
+                    <b class="tlabel">{{ item.label }}</b>
+                    <a class="urllink" :href="item.url" target="_blank" rel="noopener">{{ item.url }}</a>
+                    <el-button size="small" data-action="copy-test-curl" @click="copyCurl(item)">{{ copiedCurlKey === item.key ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
+                  </div>
+                  <pre class="cfg">{{ item.curl }}</pre>
+                </div>
+                <div v-if="!testCurls.length" class="muted">{{ $t('llm.test.need_selection') }}</div>
+              </div>
+              <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
+              <div v-for="p in st?.providers || []" :key="p.id" class="pvgroup">
+                <div class="pvname">{{ p.id }}</div>
+                <div v-if="p.models.length" class="models">
+                  <label v-for="m in p.models" :key="m" class="mchk">
+                    <input type="checkbox" :value="p.id + '::' + m" v-model="rowKeys" /> {{ m }}
+                  </label>
+                </div>
+                <div v-else class="row">
+                  <input v-model="rowManual[p.id]" :placeholder="$t('llm.config.manual')" />
+                </div>
+              </div>
+              <div v-if="examples" class="tests">
+                <div class="tlabel">{{ $t('llm.test.non_stream') }}</div>
+                <pre class="cfg">{{ examples.nonStream }}</pre>
+                <el-button size="small" :disabled="testing" @click="runTest(row.token, false)">{{ $t('llm.test.run') }}</el-button>
+                <div class="tlabel">{{ $t('llm.test.stream') }}</div>
+                <pre class="cfg">{{ examples.stream }}</pre>
+                <el-button size="small" :disabled="testing" @click="runTest(row.token, true)">{{ $t('llm.test.run') }}</el-button>
+                <div v-if="testing || testStatus !== null" class="tlabel">{{ $t('llm.test.response') }} <span v-if="testStatus !== null">· HTTP {{ testStatus }}</span></div>
+                <pre v-if="testing || testOut" class="cfg">{{ testOut }}<span v-if="testing" class="cursor">▊</span></pre>
+              </div>
+              <div v-else-if="!selectedProviders().length" class="muted">{{ $t('llm.test.need_selection') }}</div>
+              <div class="muted">{{ $t('llm.config.download_hint') }}</div>
+              <pre v-if="configText" class="cfg">{{ configText }}</pre>
+            </div>
           </template>
-          <span v-else class="tokstate">{{ $t('llm.token.no_token') }}</span>
-        </div>
-        <div v-if="row.token && expanded === row.token.id" class="tok-body">
-          <div class="row">
-            <button @click="genConfig(row.token)">{{ $t('llm.config.generate') }}</button>
-            <button :disabled="!configText" @click="copyConfig">{{ copied ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
-            <a class="dlbtn" :href="opencodeJsonUrl(row.token)" download>{{ $t('llm.config.download_json') }}</a>
-            <a class="dlbtn" :href="bundleUrl(row.token)" download>{{ $t('llm.config.download') }}</a>
-            <button class="ghost" @click="applyConfig(row.token)">{{ $t('llm.config.apply_local') }}</button>
-            <button class="ghost" @click="rowKeys = allModelKeys()">{{ $t('llm.config.all') }}</button>
-            <button class="ghost" @click="rowKeys = []">{{ $t('llm.config.none') }}</button>
-          </div>
-          <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
-          <div v-for="p in st?.providers || []" :key="p.id" class="pvgroup">
-            <div class="pvname">{{ p.id }}</div>
-            <div v-if="p.models.length" class="models">
-              <label v-for="m in p.models" :key="m" class="mchk">
-                <input type="checkbox" :value="p.id + '::' + m" v-model="rowKeys" /> {{ m }}
-              </label>
-            </div>
-            <div v-else class="row">
-              <input v-model="rowManual[p.id]" :placeholder="$t('llm.config.manual')" />
-            </div>
-          </div>
-          <div v-if="examples" class="tests">
-            <div class="tlabel">{{ $t('llm.test.non_stream') }}</div>
-            <pre class="cfg">{{ examples.nonStream }}</pre>
-            <button class="ghost" :disabled="testing" @click="runTest(row.token, false)">{{ $t('llm.test.run') }}</button>
-            <div class="tlabel">{{ $t('llm.test.stream') }}</div>
-            <pre class="cfg">{{ examples.stream }}</pre>
-            <button class="ghost" :disabled="testing" @click="runTest(row.token, true)">{{ $t('llm.test.run') }}</button>
-            <div v-if="testing || testStatus !== null" class="tlabel">{{ $t('llm.test.response') }} <span v-if="testStatus !== null">· HTTP {{ testStatus }}</span></div>
-            <pre v-if="testing || testOut" class="cfg">{{ testOut }}<span v-if="testing" class="cursor">▊</span></pre>
-          </div>
-          <div v-else-if="!selectedProviders().length" class="muted">{{ $t('llm.test.need_selection') }}</div>
-          <div class="muted">{{ $t('llm.config.download_hint') }}</div>
-          <pre v-if="configText" class="cfg">{{ configText }}</pre>
-        </div>
-      </div>
+        </el-table-column>
+        <el-table-column :label="$t('llm.token.employee')" min-width="110">
+          <template #default="{ row }"><b>{{ row.user.employeeId }}</b></template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.user')" min-width="130">
+          <template #default="{ row }">
+            <span v-if="row.user.name || row.user.username">{{ row.user.name || row.user.username }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.status')" width="96">
+          <template #default="{ row }">
+            <el-tag v-if="row.user.revoked" type="danger" size="small">{{ $t('auth.status.revoked') }}</el-tag>
+            <el-tag v-else-if="isUserExpired(row.user)" type="warning" size="small">{{ $t('auth.status.expired') }}</el-tag>
+            <el-tag v-else-if="!row.user.enabled" type="info" size="small">{{ $t('auth.status.disabled') }}</el-tag>
+            <el-tag v-else type="success" size="small">{{ $t('auth.status.enabled') }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.online')" width="96">
+          <template #default="{ row }">
+            <span class="online-cell" :title="userOnlineTitle(row.user)">
+              <span class="online-dot" :class="{ on: userOnline(row.user) }" />
+              <span>{{ userOnline(row.user) ? $t('auth.online') : $t('auth.offline') }}</span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('llm.token.expires')" min-width="130">
+          <template #default="{ row }">
+            <template v-if="row.token">
+              <span>{{ row.token.exp > 0 ? new Date(row.token.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}</span>
+              <el-tag v-if="row.token.revoked" type="danger" size="small" class="tok-revoked">{{ $t('llm.token.revoked') }}</el-tag>
+            </template>
+            <span v-else class="muted">{{ $t('llm.token.no_token') }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.actions')" min-width="190" align="right">
+          <template #default="{ row }">
+            <el-button v-if="row.token" size="small" type="primary" tag="a" :href="opencodeJsonUrl(row.token)" download data-action="download-opencode-json">
+              {{ $t('llm.config.download_json') }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
   </div>
 </template>
@@ -365,21 +430,15 @@ button:disabled { opacity: .5; cursor: default; }
 .urllink:hover { text-decoration: underline; }
 .warn { color: var(--warn); font-size: 12px; }
 .err { color: var(--err); font-size: 12px; }
-.prow, .trow { display: flex; gap: 8px; align-items: center; font-size: 12px; }
-.tok-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .5; }
-.tok-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 0 rgba(46, 204, 113, .6); animation: tok-breath 1.6s ease-in-out infinite; }
-@keyframes tok-breath {
-  0% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, .55); }
-  50% { opacity: 1; box-shadow: 0 0 0 6px rgba(46, 204, 113, 0); }
-  100% { opacity: .65; box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); }
-}
-.tokstate { flex: none; color: var(--tx4); font-size: 11px; }
-.tokstate.on { color: var(--ac2); }
-.prow .muted, .trow .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.prow .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw { font-weight: 400; font-size: 12px; display: flex; gap: 4px; align-items: center; }
-.tok { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }
-.trow-click { cursor: pointer; padding: 6px 8px; }
-.tok-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--bd); background: var(--bg1); }
+.toktable { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }
+.tok-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--bg1); }
+.tok-revoked { margin-left: 6px; }
+.online-cell { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); }
+.online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }
+.online-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }
 .models { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; }
 .mchk { display: flex; gap: 4px; align-items: center; color: var(--tx2); }
 .pvgroup { display: flex; flex-direction: column; gap: 4px; }
@@ -387,8 +446,6 @@ button:disabled { opacity: .5; cursor: default; }
 .tests { display: flex; flex-direction: column; gap: 4px; }
 .tlabel { color: var(--tx3); font-size: 12px; margin-top: 4px; }
 .cursor { color: var(--ac); }
-.dlbtn { display: inline-flex; align-items: center; background: var(--ac); color: var(--onac); border: 1px solid var(--ac); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-family: inherit; text-decoration: none; font-size: 13px; }
-.dlbtn-sm { flex: none; padding: 2px 8px; font-size: 11px; margin-left: auto; }
 .cfg { background: var(--bg1); border: 1px solid var(--bd); border-radius: 4px; padding: 8px; font-size: 12px; overflow: auto; max-height: 320px; white-space: pre-wrap; }
 .ex summary { cursor: pointer; color: var(--tx2); font-size: 12px; display: flex; gap: 8px; align-items: center; }
 .ex .cfg { margin-top: 8px; }

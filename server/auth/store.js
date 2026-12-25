@@ -5,7 +5,7 @@ import { signJwt, verifyJwt } from '../llm-jwt.js';
 import { tLang } from '../i18n.js';
 
 const DAY_MS = 86400000;
-const DEFAULT_DAYS = 30;
+const DEFAULT_DAYS = 365;
 const SECRET_BYTES = 24; // 48 hex chars（>= 24 位）
 export const SECRET_MIN_LENGTH = 24;
 const MAX_GROUPS = 200;

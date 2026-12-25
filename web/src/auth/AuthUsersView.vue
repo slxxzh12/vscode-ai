@@ -119,7 +119,7 @@ function ymd(d: Date): string {
 }
 function defaultDateStr(): string {
   const d = new Date();
-  d.setDate(d.getDate() + 30);
+  d.setFullYear(d.getFullYear() + 1);
   return ymd(d);
 }
 function expToDateStr(exp: number): string {
@@ -267,25 +267,44 @@ async function submitForm() {
   }
 }
 
-async function extendExpiry(row: AuthUser) {
-  if (!requireServerMode()) return;
+const extendOpen = ref(false);
+const extendRow = ref<AuthUser | null>(null);
+const extendMonths = ref(6);
+const extendAddToken = ref(true);
+const extendBusy = ref(false);
+const extendMonthsOptions = [6, 12, 24, 36];
+function extendTargetDate(row: AuthUser, months: number): Date {
   const base = Math.max(Date.now(), Number(row.exp) * 1000 || 0);
   const d = new Date(base);
-  d.setMonth(d.getMonth() + 3);
-  const expiresAt = d.getTime();
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
+const extendPreviewDate = computed(() => (extendRow.value ? extendTargetDate(extendRow.value, extendMonths.value).toLocaleString() : ''));
+function openExtend(row: AuthUser) {
+  if (!requireServerMode()) return;
+  extendRow.value = row;
+  extendMonths.value = 6;
+  extendAddToken.value = true;
+  extendOpen.value = true;
+}
+async function confirmExtend() {
+  const row = extendRow.value;
+  if (!row) return;
+  extendBusy.value = true;
   try {
-    await ElMessageBox.confirm(
-      t('auth.extend_confirm', { date: d.toLocaleString() }),
-      row.employeeId,
-      { type: 'warning' },
-    );
-  } catch { return; }
-  try {
+    const expiresAt = extendTargetDate(row, extendMonths.value).getTime();
     await api.update(row.id, { expiresAt });
-    ElMessage.success(t('auth.extended'));
+    if (extendAddToken.value) {
+      const res = await api.reissue(row.id, { expiresAt, revokeOld: false });
+      if (res.token?.jwt) showToken(`${row.employeeId} · ${t('auth.token.title')}`, res.token.jwt);
+    }
+    ElMessage.success(t('auth.extended', { n: extendMonths.value }));
+    extendOpen.value = false;
     await reload();
   } catch (e: any) {
     ElMessage.error(errText(e));
+  } finally {
+    extendBusy.value = false;
   }
 }
 
@@ -318,21 +337,6 @@ async function toggleRevoke(row: AuthUser) {
   }
 }
 
-async function reissue(row: AuthUser) {
-  if (!requireServerMode()) return;
-  try {
-    await ElMessageBox.confirm(t('auth.reissue_confirm'), row.employeeId, { type: 'warning' });
-  } catch { return; }
-  try {
-    const res = await api.reissue(row.id, { revokeOld: true });
-    ElMessage.success(t('auth.reissued'));
-    await reload();
-    if (res.token?.jwt) showToken(t('auth.token.title'), res.token.jwt);
-  } catch (e: any) {
-    ElMessage.error(errText(e));
-  }
-}
-
 async function viewToken(row: AuthUser, title = '') {
   if (!requireServerMode()) return;
   try {
@@ -350,10 +354,6 @@ async function viewToken(row: AuthUser, title = '') {
 async function viewInvite(row: AuthUser) {
   return viewToken(row, `${row.employeeId} · ${t('auth.invite_link.title')}`);
 }
-function opencodeBundleUrl(row: AuthUser): string {
-  return `/api/llm-admin/opencode-bundle?token=${encodeURIComponent(row.id)}`;
-}
-
 async function remove(row: AuthUser) {
   if (!requireServerMode()) return;
   try {
@@ -517,7 +517,7 @@ async function submitSecret() {
               <el-button link size="small" type="primary" data-action="edit-auth-user" @click="openEdit(row)">
                 {{ $t('auth.action.edit') }}
               </el-button>
-              <el-button v-if="row.exp > 0" link size="small" type="primary" data-action="extend-auth-user" @click="extendExpiry(row)">
+              <el-button v-if="row.exp > 0" link size="small" type="primary" data-action="extend-auth-user" @click="openExtend(row)">
                 {{ $t('auth.action.extend') }}
               </el-button>
               <el-switch
@@ -528,15 +528,9 @@ async function submitSecret() {
               <el-button link size="small" :type="row.revoked ? 'success' : 'warning'" data-action="revoke-auth-user" @click="toggleRevoke(row)">
                 {{ row.revoked ? $t('auth.action.restore') : $t('auth.action.revoke') }}
               </el-button>
-              <el-button link size="small" type="primary" data-action="reissue-auth-token" @click="reissue(row)">
-                {{ $t('auth.action.reissue') }}
-              </el-button>
               <el-button link size="small" type="primary" data-action="copy-auth-token" @click="viewToken(row)">
                 {{ $t('auth.action.copy_token') }}
               </el-button>
-              <a class="action-link" :href="opencodeBundleUrl(row)" :title="$t('auth.action.download_config_hint')" download data-action="download-opencode-config">
-                {{ $t('auth.action.download_config') }}
-              </a>
               <el-button v-if="inviteBase" link size="small" type="primary" data-action="copy-auth-invite" @click="viewInvite(row)">
                 {{ $t('auth.action.copy_invite') }}
               </el-button>
@@ -648,6 +642,29 @@ async function submitSecret() {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="extendOpen" :title="$t('auth.extend_dialog.title')" width="420px" class="authdialog">
+      <div v-if="extendRow" class="token-hint">{{ extendRow.employeeId }} · {{ extendRow.name || extendRow.username || '-' }}</div>
+      <el-form label-position="top">
+        <el-form-item :label="$t('auth.extend_dialog.months')">
+          <el-radio-group v-model="extendMonths" data-field="extend-months">
+            <el-radio-button v-for="m in extendMonthsOptions" :key="m" :value="m">
+              {{ $t('auth.extend_dialog.months_option', { n: m }) }}
+            </el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="extendAddToken" data-field="extend-add-token">{{ $t('auth.extend_dialog.add_token') }}</el-checkbox>
+        </el-form-item>
+        <div class="token-hint">{{ $t('auth.extend_dialog.preview', { date: extendPreviewDate }) }}</div>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="extendOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button size="small" type="primary" :loading="extendBusy" data-action="submit-extend" @click="confirmExtend">
+          {{ $t('common.ok') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="tokenOpen" :title="tokenTitle" width="560px" class="authdialog">
       <div class="token-hint">{{ $t('auth.token.hint') }}</div>
       <el-input v-model="tokenValue" type="textarea" :rows="3" readonly class="tokenbox" data-field="token-value" />
@@ -685,8 +702,6 @@ async function submitSecret() {
 .online-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }
 .dim { color: var(--tx4); }
 .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.action-link { font-size: 12px; color: var(--ac2); text-decoration: none; cursor: pointer; }
-.action-link:hover { text-decoration: underline; }
 .pager { flex: none; display: flex; justify-content: flex-end; }
 .token-hint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; line-height: 1.6; }
 .invite-hint { margin-top: 12px; }
