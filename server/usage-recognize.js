@@ -44,6 +44,7 @@ export async function recognizeViaMaster({ masterUrl, token, data, mime, identit
   await postJson(fetchFn, `${base}/api/usage/report`, token, {
     machineId: identity.machineId, username: identity.username || '',
     host: identity.host || '', port: Number(identity.port) || 0,
+    hostname: identity.hostname || '', version: identity.version || '',
     usage: { ...metrics, source: 'image', days },
   }, timeoutMs);
   return { metrics, model: r.model, reported: true, via: 'master' };

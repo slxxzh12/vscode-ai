@@ -52,13 +52,15 @@ export function mergeMachines(
   for (const m of members || []) {
     const machineId = String(m?.machineId || '');
     if (!machineId) continue;
-    const prof = m as { username?: string; employeeId?: string; host?: string; port?: number };
+    const prof = m as { username?: string; employeeId?: string; host?: string; port?: number; hostname?: string; version?: string };
     // 成员资料优先（工号/主机更权威），用量数字仍取上报那一份
     const identity: Partial<MachineRow> = {
       ...(prof.username ? { username: prof.username } : {}),
       ...(prof.employeeId ? { employeeId: prof.employeeId } : {}),
       ...(prof.host ? { host: prof.host } : {}),
       ...(prof.port ? { port: prof.port } : {}),
+      ...(prof.hostname ? { hostname: prof.hostname } : {}),
+      ...(prof.version ? { version: prof.version } : {}),
     };
     const cur = out.get(machineId);
     out.set(machineId, cur

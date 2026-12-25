@@ -161,6 +161,8 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         username: typeof body.username === 'string' ? body.username : '',
         host: typeof body.host === 'string' ? body.host : '',
         port: Number(body.port) || 0,
+        hostname: typeof body.hostname === 'string' ? body.hostname.trim().slice(0, 255) : '',
+        version: typeof body.version === 'string' ? body.version.trim().slice(0, 64) : '',
         ...(remoteIp ? { remoteIp } : {}),
         ...(Number.isFinite(Number(body.voidMessages)) ? { voidMessages: Math.max(0, Math.round(Number(body.voidMessages))) } : {}),
         ...(Number.isFinite(Number(body.voidChars)) ? { voidChars: Math.max(0, Math.round(Number(body.voidChars))) } : {}),

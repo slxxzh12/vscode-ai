@@ -125,7 +125,7 @@ function userAddr(u: AuthUser): string {
   return `${h}:${port}`;
 }
 function userMeta(u: AuthUser): string {
-  return [userAddr(u), String(u.version || '').trim()].filter(Boolean).join(' · ');
+  return [userAddr(u), String(u.hostname || '').trim(), String(u.version || '').trim()].filter(Boolean).join(' · ');
 }
 
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
@@ -382,7 +382,7 @@ async function copyConfig() {
           <template #default="{ row }">
             <div class="empcell">
               <b>{{ row.user.employeeId }}</b>
-              <span v-if="userMeta(row.user)" class="muted" :title="`${$t('auth.col.address')}: ${userAddr(row.user) || '-'} · ${$t('auth.col.version')}: ${row.user.version || '-'}`">{{ userMeta(row.user) }}</span>
+              <span v-if="userMeta(row.user)" class="muted" :title="`${$t('auth.col.address')}: ${userAddr(row.user) || '-'} · ${$t('auth.col.hostname')}: ${row.user.hostname || '-'} · ${$t('auth.col.version')}: ${row.user.version || '-'}`">{{ userMeta(row.user) }}</span>
             </div>
           </template>
         </el-table-column>

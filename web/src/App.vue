@@ -43,7 +43,7 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, activeClusterTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
@@ -341,7 +341,7 @@ function hashToolOf(): ToolId | null {
   return r === 'tools' && sub && (TOOL_IDS as string[]).includes(sub) ? (sub as ToolId) : null;
 }
 function applyHash() {
-  const [r, sub, third] = parseHashSegs();
+  const [r, sub] = parseHashSegs();
   if (r === 'msgsearch') {
     messageSearchOpen.value = true;
     return;
@@ -363,7 +363,6 @@ function applyHash() {
     rail.value = 'proxy';
     if (sub === 'nginx' || sub === 'static' || sub === 'llm' || sub === 'master' || sub === 'auth' || sub === 'ai') {
       requestProxyTab(sub);
-      if (sub === 'master') activeClusterTab.value = third === 'token' ? 'token' : 'server';
     }
     return;
   }
@@ -389,7 +388,6 @@ function applyHash() {
   if (r === 'stat' && (sub === 'token' || sub === 'group' || sub === 'master')) {
     rail.value = 'proxy';
     requestProxyTab('master');
-    if (sub === 'token') activeClusterTab.value = 'token';
     return;
   }
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
@@ -405,10 +403,7 @@ function currentHash() {
     return `#explorer/${historyTab.value}`;
   }
   if (rail.value === 'stat') return `#stat/${statTab.value}`;
-  if (rail.value === 'proxy') {
-    if (activeProxyTab.value === 'master') return `#proxy/master/${activeClusterTab.value}`;
-    return `#proxy/${activeProxyTab.value}`;
-  }
+  if (rail.value === 'proxy') return `#proxy/${activeProxyTab.value}`;
   return `#${rail.value}`;
 }
 function syncHash() {
@@ -425,7 +420,7 @@ function pushToolHash(id: string) {
     window.history.pushState({}, '', window.location.pathname + window.location.search + next);
   }
 }
-watch([rail, historyTab, statTab, activeProxyTab, activeClusterTab, () => center.activeId.value, messageSearchOpen], syncHash);
+watch([rail, historyTab, statTab, activeProxyTab, () => center.activeId.value, messageSearchOpen], syncHash);
 watch(pendingSchedulerOpen, (v) => {
   if (!v) return;
   rail.value = 'stat';
@@ -508,7 +503,6 @@ function openWorkflowPendingList() {
   workflowPendingNotice.value = null;
   rail.value = 'proxy';
   requestProxyTab('master');
-  activeClusterTab.value = 'token';
   requestWorkflowList();
 }
 function closeWorkflowPendingNotice() {

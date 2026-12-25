@@ -110,7 +110,9 @@ const isMaster = computed(() => !!group.value && group.value.hubId === me.value)
           <div v-for="m in group?.members || []" :key="m.machineId" class="member-row">
             <span class="mname">{{ m.username || m.employeeId }}</span>
             <span v-if="m.employeeId && m.employeeId !== m.username" class="mempid">{{ m.employeeId }}</span>
+            <span v-if="m.hostname" class="mhostname">{{ m.hostname }}</span>
             <span class="maddr">{{ m.host }}:{{ m.port }}</span>
+            <span v-if="m.version" class="mver">{{ m.version }}</span>
           </div>
         </div>
       </aside>
@@ -187,6 +189,7 @@ input, select { background: var(--bg4); border: 1px solid var(--bd); color: var(
 .members-list { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 10px; }
 .member-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 12px; border-bottom: 1px solid var(--bd); }
 .member-row .maddr { color: var(--tx5); }
+.member-row .mhostname, .member-row .mver { color: var(--tx5); font-size: 11px; }
 .mtabs button { background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 3px 12px; font-size: 12px; cursor: pointer; font-family: inherit; }
 .mtabs button.on { background: var(--ac); border-color: var(--ac); color: var(--onac); }
 .mbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }

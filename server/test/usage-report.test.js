@@ -110,7 +110,7 @@ test('reportNow：带 X-DF-Token POST 到 /api/usage/report，body 带机器身�
   const local = [];
   const r = createUsageReporter({
     file,
-    identity: () => ({ machineId: 'm1', employeeId: 'e1', username: 'u1', host: '10.0.0.2', port: 22222 }),
+    identity: () => ({ machineId: 'm1', employeeId: 'e1', username: 'u1', host: '10.0.0.2', port: 22222, hostname: 'alice-pc' }),
     peers: { upsert: (u) => { local.push(u); return u; } },
     collect: async ({ cmd, days }) => ({ agent: cmd, days, sessions: 4, messages: 8, input: 1000, output: 100 }),
     fetchFn: async (url, opts) => { seen.push({ url, opts }); return { ok: true, json: async () => ({ ok: true }) }; },
@@ -126,9 +126,12 @@ test('reportNow：带 X-DF-Token POST 到 /api/usage/report，body 带机器身�
   assert.equal(body.machineId, 'm1');
   assert.equal(body.employeeId, 'e1');
   assert.equal(body.host, '10.0.0.2');
+  assert.equal(body.port, 22222);
+  assert.equal(body.hostname, 'alice-pc');
   assert.equal(body.usage.sessions, 4);
   assert.equal(local.length, 1);
   assert.equal(local[0].sessions, 4);
+  assert.equal(local[0].hostname, 'alice-pc');
   assert.equal(r.status().lastOk, true);
   assert.equal(r.status().lastError, '');
 });

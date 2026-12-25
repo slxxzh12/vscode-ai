@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import { collectAgentStats, isClaudeFamily, readStatsFile, refreshStatsOutput } from './collaboration/agent-stats.js';
 import { SOURCE_AUTO, SOURCE_IMAGE } from './usage-store.js';
 import path from 'node:path';
@@ -236,6 +237,8 @@ export function createUsageReporter({
       ...voidFields,
       machineId: me.machineId || '', employeeId: me.employeeId || '', username: me.username || '',
       host: me.host || '', port: me.port || 0,
+      hostname: me.hostname || os.hostname() || '',
+      version: me.version || '',
     };
     // 本机自己也留一份：每台机器的「机器用量」至少能看到自己
     try {
@@ -256,7 +259,7 @@ export function createUsageReporter({
     }
     const wire = {
       machineId: self.machineId, employeeId: self.employeeId, username: self.username,
-      host: self.host, port: self.port, usage: clean,
+      host: self.host, port: self.port, hostname: self.hostname, version: self.version, usage: clean,
       ...voidFields,
       ...(sessionRows ? { sessionRows } : {}),
       ...(voidSessionDays && voidSessionDays.length ? { voidSessionDays } : {}),

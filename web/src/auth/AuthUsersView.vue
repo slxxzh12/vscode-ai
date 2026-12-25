@@ -146,7 +146,7 @@ function addrText(u: AuthUser): string {
   return `${h}:${port}`;
 }
 function userMeta(u: AuthUser): string {
-  return [addrText(u), String(u.version || '').trim()].filter(Boolean).join(' · ');
+  return [addrText(u), String(u.hostname || '').trim(), String(u.version || '').trim()].filter(Boolean).join(' · ');
 }
 function fmtExp(exp: number): string {
   return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
@@ -478,7 +478,7 @@ async function submitSecret() {
           <template #default="{ row }">
             <div class="empcell">
               <span class="empid">{{ row.employeeId }}</span>
-              <span v-if="userMeta(row)" class="muted" :title="`${$t('auth.col.address')}: ${addrText(row) || '-'} · ${$t('auth.col.version')}: ${row.version || '-'}`">{{ userMeta(row) }}</span>
+              <span v-if="userMeta(row)" class="muted" :title="`${$t('auth.col.address')}: ${addrText(row) || '-'} · ${$t('auth.col.hostname')}: ${row.hostname || '-'} · ${$t('auth.col.version')}: ${row.version || '-'}`">{{ userMeta(row) }}</span>
             </div>
           </template>
         </el-table-column>

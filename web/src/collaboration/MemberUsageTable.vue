@@ -16,7 +16,7 @@ const props = defineProps<{
   peers: Record<string, CollabUsage>;
   group?: CollabGroup | null;
   online?: Record<string, boolean>;
-  serverInfo?: { id?: string; name?: string; host?: string; port?: number; agent?: string } | null;
+  serverInfo?: { id?: string; name?: string; host?: string; port?: number; hostname?: string; version?: string; agent?: string } | null;
   authUsers?: MemberAuthUser[] | null;
 }>();
 const snap = computed(() => props.collab.state.value ?? EMPTY_SNAPSHOT);
@@ -120,12 +120,27 @@ function isLoopbackIp(ip: unknown): boolean {
   const s = String(ip || '').trim().replace(/^::ffff:/i, '');
   return !s || s === '::1' || s === '::' || s === '0.0.0.0' || s === 'localhost' || /^127\./.test(s);
 }
-function rowIp(row: MachineRow): string {
+function rowHost(row: MachineRow): string {
   const mid = String(row.machineId || '').trim()
     .replace(/^\[([^\]]+)\]:\d+$/, '$1')
     .replace(/^([^:]+):\d+$/, '$1');
   const list = [row.remoteIp, row.host, mid].map((x) => String(x || '').trim()).filter(Boolean);
-  return list.find((ip) => !isLoopbackIp(ip)) || list[0] || '-';
+  return list.find((ip) => !isLoopbackIp(ip)) || list[0] || '';
+}
+function rowPort(row: MachineRow): number {
+  const fromReport = Number(row.port) || 0;
+  if (fromReport) return fromReport;
+  const m = String(row.machineId || '').trim().match(/:(\d+)$/);
+  return m ? Number(m[1]) || 0 : 0;
+}
+function rowIp(row: MachineRow): string {
+  return rowHost(row) || '-';
+}
+function rowAddr(row: MachineRow): string {
+  const host = rowHost(row);
+  if (!host) return '-';
+  const port = rowPort(row);
+  return port ? `${host}:${port}` : host;
 }
 const serverOnline = computed(() => {
   const ids = [effectiveHubId.value, hubId.value].filter(Boolean);
@@ -148,6 +163,18 @@ const serverName = computed(() => {
   const row = hubRow.value;
   const user = hub?.username || row?.username || hub?.employeeId || row?.employeeId || '';
   return String(g.serverName || user || g.name || '').trim();
+});
+const serverHostname = computed(() => {
+  const info = props.serverInfo;
+  const fromInfo = String((info && info.hostname) || '').trim();
+  if (fromInfo) return fromInfo;
+  return String((hubMember.value as { hostname?: string } | null)?.hostname || '').trim();
+});
+const serverVersion = computed(() => {
+  const info = props.serverInfo;
+  const fromInfo = String((info && info.version) || '').trim();
+  if (fromInfo) return fromInfo;
+  return String((hubMember.value as { version?: string } | null)?.version || '').trim();
 });
 const serverAgent = computed(() => {
   const info = props.serverInfo;
@@ -250,9 +277,9 @@ async function exportCsv() {
   if (!rows.value.length) return;
   exporting.value = true;
   try {
-    const header = [t('usage.machine'), t('usage.agent'), t('usage.ip'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.void_messages'), t('usage.void_chars'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
+    const header = [t('usage.machine'), t('usage.agent'), t('usage.hostname'), t('usage.address'), t('usage.version'), t('usage.ip'), t('usage.host'), t('usage.port'), t('usage.sessions'), t('usage.messages'), t('usage.chat_messages'), t('usage.void_messages'), t('usage.void_chars'), t('usage.input'), t('usage.output'), t('usage.cache_read'), t('usage.cache_write'), t('usage.cost'), t('usage.last_report')];
     const data = rows.value.map((r) => [
-      machineLabel(r), r.agent || '', rowIp(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.voidMessages ?? '', r.voidChars ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
+      machineLabel(r), r.agent || '', r.hostname || '', rowAddr(r), r.version || '', rowIp(r), r.host || '', r.port || '', r.sessions ?? '', r.messages ?? '', r.chatMessages ?? '', r.voidMessages ?? '', r.voidChars ?? '', r.input ?? '', r.output ?? '', r.cacheRead ?? '', r.cacheWrite ?? '', r.totalCost ?? '', fmtTime(r.receivedAt),
     ]);
     await downloadZip(`group-members-${zipStamp()}.zip`, [{ name: 'group-members.csv', content: toCsv(header, data) }]);
   } catch (e) {
@@ -284,6 +311,8 @@ async function exportCsv() {
       <span class="srvtag">{{ $t('usage.server_side') }}</span>
       <span class="dot" :class="{ on: serverOnline }" :title="serverOnline ? $t('usage.online') : $t('usage.offline')" />
       <span class="srvname">{{ serverName || '-' }}</span>
+      <span v-if="serverHostname" class="srvagent" :title="$t('usage.hostname')">{{ $t('usage.hostname') }}: {{ serverHostname }}</span>
+      <span v-if="serverVersion" class="srvagent" :title="$t('usage.version')">{{ $t('usage.version') }}: {{ serverVersion }}</span>
       <span class="srvagent" :title="$t('usage.agent')">{{ $t('usage.agent') }}: {{ serverAgent || '-' }}</span>
       <span class="srvstate">{{ serverOnline ? $t('usage.online') : $t('usage.offline') }}</span>
       <span class="kl">{{ $t('master_mode.server_address') }}</span>
@@ -322,10 +351,16 @@ async function exportCsv() {
       <el-table-column :label="$t('usage.agent')" min-width="96">
         <template #default="{ row }">{{ row.agent || '-' }}</template>
       </el-table-column>
-      <el-table-column :label="$t('usage.ip')" sortable :sort-by="(r: any) => rowIp(r)" min-width="130">
+      <el-table-column :label="$t('usage.hostname')" min-width="130">
+        <template #default="{ row }"><span :title="row.hostname || ''">{{ row.hostname || '-' }}</span></template>
+      </el-table-column>
+      <el-table-column :label="$t('usage.address')" sortable :sort-by="(r: any) => rowAddr(r)" min-width="150">
         <template #default="{ row }">
-          <span class="ipval" :title="row.host && row.remoteIp && row.host !== row.remoteIp ? `${row.remoteIp} / ${row.host}` : rowIp(row)">{{ rowIp(row) }}</span>
+          <span class="ipval" :title="row.host && row.remoteIp && row.host !== row.remoteIp ? `${row.remoteIp} / ${row.host}${rowPort(row) ? ':' + rowPort(row) : ''}` : rowAddr(row)">{{ rowAddr(row) }}</span>
         </template>
+      </el-table-column>
+      <el-table-column :label="$t('usage.version')" min-width="120">
+        <template #default="{ row }"><span :title="row.version || ''">{{ row.version || '-' }}</span></template>
       </el-table-column>
       <el-table-column prop="messages" :label="$t('usage.messages')" sortable width="80" align="right">
         <template #default="{ row }">{{ num(row.messages) }}</template>

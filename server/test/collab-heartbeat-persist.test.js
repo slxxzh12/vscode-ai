@@ -105,3 +105,21 @@ test('重启后凭保存的邀请令牌自动重连并恢复心跳（本机 IP �
   assert.ok(beats.some((x) => x && x.ok === true), JSON.stringify(beats));
   assert.ok((A.store.listMemberHeartbeats()[B2engine.pub.machineId] || 0) > 0, '服务端应记录到新身份心跳');
 });
+
+test('成员心跳携带黑洞版本并刷新 Server 侧成员资料', () => {
+  const dir = tmpDir('collab-hb-ver-');
+  const A0 = makeNode(dir, 'serverA', '127.0.0.1', 39981);
+  A0.identity.version = 'v1';
+  const A = new CollabEngine({ store: A0.store, identity: A0.identity, logger: quiet });
+  const g0 = A.ensureGroup();
+  g0.members.push({ machineId: 'c1:22222', username: 'u', host: '10.0.0.2', port: 33333, hostname: 'pc1', version: 'v1', publicKey: 'PK' });
+  A.store.upsertGroup(g0);
+  const r = A._inHeartbeat({
+    from: { machineId: 'c1:22222' },
+    payload: { groupId: g0.id, version: 'v2', host: '10.0.0.2', port: 33333, hostname: 'pc2' },
+  });
+  assert.equal(r.ok, true);
+  const m = A.store.getGroup().members.find((x) => x.machineId === 'c1:22222');
+  assert.equal(m.version, 'v2');
+  assert.equal(m.hostname, 'pc2');
+});

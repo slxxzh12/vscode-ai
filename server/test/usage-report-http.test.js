@@ -38,7 +38,7 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   t.after(() => A.server.close());
   const r = await call(A.port, 'POST', '/api/usage/report', {
     headers: { 'X-DF-Token': 'good' },
-    body: { machineId: 'slave1', username: 'u1', host: '10.0.0.2', port: 22222, usage: { sessions: 3, days: 7, messages: 9, input: 111, output: 22 } },
+    body: { machineId: 'slave1', username: 'u1', host: '10.0.0.2', port: 22222, hostname: 'slave-pc', usage: { sessions: 3, days: 7, messages: 9, input: 111, output: 22 } },
   });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true });
@@ -48,6 +48,8 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   assert.equal(seen[0].machineId, 'slave1');
   assert.ok(A.peers.get('slave1').receivedAt > 0);
   assert.equal(A.peers.get('slave1').remoteIp, '10.0.0.2');
+  assert.equal(A.peers.get('slave1').port, 22222);
+  assert.equal(A.peers.get('slave1').hostname, 'slave-pc');
 });
 
 test('POST /api/usage/report：支持 Bearer JWT，并用 JWT 工号覆盖上报工号', async (t) => {

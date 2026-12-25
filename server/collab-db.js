@@ -10,7 +10,7 @@ export function createCollabDb({ file, logger = console } = {}) {
     CREATE TABLE IF NOT EXISTS member (
       group_id TEXT NOT NULL,
       machine_id TEXT NOT NULL,
-      username TEXT, employee_id TEXT, host TEXT, port INTEGER,
+      username TEXT, employee_id TEXT, host TEXT, port INTEGER, hostname TEXT,
       public_key TEXT, updated_at INTEGER,
       PRIMARY KEY (group_id, machine_id)
     );
@@ -31,11 +31,15 @@ export function createCollabDb({ file, logger = console } = {}) {
       update_time INTEGER
     );
   `);
+  try {
+    const cols = db.prepare('PRAGMA table_info(member)').all().map((r) => r.name);
+    if (!cols.includes('hostname')) db.exec('ALTER TABLE member ADD COLUMN hostname TEXT');
+  } catch (e) { logger?.warn?.('member hostname migration failed', (e && e.message) || e); }
 
-  const upsertMember = db.prepare(`INSERT INTO member (group_id, machine_id, username, employee_id, host, port, public_key, updated_at)
-    VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(group_id,machine_id) DO UPDATE SET
+  const upsertMember = db.prepare(`INSERT INTO member (group_id, machine_id, username, employee_id, host, port, hostname, public_key, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(group_id,machine_id) DO UPDATE SET
     username=excluded.username, employee_id=excluded.employee_id, host=excluded.host, port=excluded.port,
-    public_key=excluded.public_key, updated_at=excluded.updated_at`);
+    hostname=excluded.hostname, public_key=excluded.public_key, updated_at=excluded.updated_at`);
   const delCmd = db.prepare('DELETE FROM member_command WHERE group_id = ? AND machine_id = ?');
   const delMember = db.prepare('DELETE FROM member WHERE group_id = ? AND machine_id = ?');
   const insCmd = db.prepare(`INSERT INTO member_command (group_id, machine_id, name, updated_at) VALUES (?,?,?,?)
@@ -49,7 +53,7 @@ export function createCollabDb({ file, logger = console } = {}) {
 
   const mRow = (r) => (r ? {
     groupId: r.group_id, machineId: r.machine_id, username: r.username, employeeId: r.employee_id,
-    host: r.host, port: r.port, publicKey: r.public_key, updatedAt: r.updated_at,
+    host: r.host, port: r.port, hostname: r.hostname || '', publicKey: r.public_key, updatedAt: r.updated_at,
   } : null);
 
   return {
@@ -58,7 +62,7 @@ export function createCollabDb({ file, logger = console } = {}) {
       if (!m || !m.groupId || !m.machineId) return null;
       try {
         upsertMember.run(String(m.groupId), String(m.machineId), m.username || '', m.employeeId || '',
-          m.host || '', Number(m.port) || 0, m.publicKey || '', Number(now));
+          m.host || '', Number(m.port) || 0, m.hostname || '', m.publicKey || '', Number(now));
       } catch (e) { logger?.warn?.('member upsert failed', (e && e.message) || e); }
       return mRow(listMembers.all(String(m.groupId)).find((r) => r.machine_id === String(m.machineId)));
     },

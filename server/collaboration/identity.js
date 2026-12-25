@@ -42,6 +42,10 @@ export function detectUsername() {
   return (typeof os.userInfo === 'function' && os.userInfo().username) || process.env.USERNAME || process.env.USER || 'user';
 }
 
+export function detectHostname() {
+  try { return os.hostname() || ''; } catch { return ''; }
+}
+
 export function publicFingerprint(publicKeyPem) {
   return crypto.createHash('sha256').update(publicKeyPem).digest('hex').slice(0, 16);
 }
@@ -86,6 +90,7 @@ export function loadIdentity({ file, username = detectUsername(), employeeId = '
   cur.employeeId = employeeId || cur.employeeId || '';
   cur.host = normalizeHost(host);
   cur.port = port;
+  cur.hostname = detectHostname() || cur.hostname || '';
   cur.version = String(version || '').trim() || cur.version || '';
   writeAtomic(file, cur);
   return { ...cur };
@@ -110,6 +115,6 @@ export function rememberAuthEmployeeId({ file, identity, user } = {}) {
 export function toPublicProfile(id) {
   return {
     machineId: id.machineId, username: id.username, employeeId: id.employeeId || '',
-    host: id.host, port: id.port, version: id.version || '', publicKey: id.publicKey,
+    host: id.host, port: id.port, hostname: id.hostname || '', version: id.version || '', publicKey: id.publicKey,
   };
 }

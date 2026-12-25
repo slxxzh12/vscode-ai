@@ -1,4 +1,4 @@
-export interface CollabProfile { machineId: string; username: string; employeeId?: string; name?: string; authUsername?: string; authEmployeeId?: string; authName?: string; host: string; port: number; publicKey: string; }
+export interface CollabProfile { machineId: string; username: string; employeeId?: string; name?: string; authUsername?: string; authEmployeeId?: string; authName?: string; host: string; port: number; hostname?: string; version?: string; publicKey: string; }
 export interface CollabMember extends CollabProfile {}
 export interface CollabGroup { id: string; name: string; serverName?: string; hubId: string; createdAt: number; members: CollabMember[]; announcement?: string; }
 export interface CollabInboxItem { id: string; fromId: string; groupId: string | null; kind?: 'skill' | 'file'; skillName: string | null; fileName?: string | null; hash: string; size: number; status: 'received' | 'installed' | 'ignored' | 'invalid'; receivedAt: number; }
@@ -36,7 +36,7 @@ export interface CollabUsage {
   sessions?: number; messages?: number; totalCost?: number;
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number; chatMessages?: number;
   collectedAt?: number; receivedAt?: number; error?: string;
-  machineId?: string; employeeId?: string; username?: string; host?: string; port?: number; remoteIp?: string;
+  machineId?: string; employeeId?: string; username?: string; host?: string; port?: number; hostname?: string; version?: string; remoteIp?: string;
   source?: 'auto' | 'image';
   voidMessages?: number;
   voidChars?: number;

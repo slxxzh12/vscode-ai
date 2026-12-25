@@ -196,7 +196,7 @@ async function loadPeers() {
     const url = '/api/usage/peers?fresh=1&days=' + rangeDays.value + (sid ? `&masterId=${encodeURIComponent(sid)}` : '');
     const up = await fetch(url)
       .then((x) => (x.ok ? x.json() : { peers: {} }))
-      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number; agent?: string } | null; daily?: DailyMap; authUsers?: StatAuthUser[] };
+      .catch(() => ({ peers: {} })) as { peers?: Record<string, CollabUsage>; online?: Record<string, boolean>; server?: { id?: string; name?: string; host?: string; port?: number; hostname?: string; version?: string; agent?: string } | null; daily?: DailyMap; authUsers?: StatAuthUser[] };
     usagePeers.value = (up && up.peers) || {};
     usageOnline.value = (up && up.online && typeof up.online === 'object') ? up.online : {};
     usageServer.value = (up && up.server && typeof up.server === 'object') ? up.server : null;

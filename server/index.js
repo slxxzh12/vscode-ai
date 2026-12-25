@@ -230,6 +230,8 @@ function createRemoteSession(user = null, jwt = '', ip = '') {
     username,
     jwt: String(jwt || ''),
     ip: String(ip || ''),
+    hostname: (() => { try { return os.hostname() || ''; } catch { return ''; } })(),
+    version: VERSION,
     createdAt: now,
     lastSeen: now,
   });
@@ -302,7 +304,7 @@ function authUserInfoMap(now = Date.now()) {
     if (!s) continue;
     if (now - Number(s.createdAt || 0) >= REMOTE_SESSION_MS) continue;
     const online = now - Number(s.lastSeen || 0) <= REMOTE_ONLINE_WINDOW_MS;
-    const info = { online, lastSeenAt: Number(s.lastSeen) || 0, host: s.ip || '', port: 0, version: '' };
+    const info = { online, lastSeenAt: Number(s.lastSeen) || 0, host: s.ip || '', port: 0, hostname: s.hostname || '', version: s.version || VERSION };
     if (s.userId) put(s.userId, info);
     if (s.employeeId) put(s.employeeId, info);
   }
