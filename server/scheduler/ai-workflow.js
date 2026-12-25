@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 // 一次性 AI 任务的临时工作流根目录（与 workflows_timer_subtask 同级）。
 export const AI_WORKFLOW_DIR = 'workflows_ai_subtask';
@@ -12,7 +13,7 @@ function stampOf(ms) {
 }
 
 // 把一次性 AI 任务的提示词写成一个真实的工作流目录：<dataDir>/workflows_ai_subtask/<stamp>_<hash>/100_提示词.md
-export function createAiWorkflow({ dataDir, prompt, now = Date.now } = {}) {
+export function createAiWorkflow({ dataDir, prompt, workDir = '', language = '', now = Date.now } = {}) {
   const text = String(prompt ?? '');
   if (!dataDir || !text.trim()) return { error: 'bad-args' };
   const at = typeof now === 'function' ? now() : now;
@@ -22,6 +23,7 @@ export function createAiWorkflow({ dataDir, prompt, now = Date.now } = {}) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '100_提示词.md'), text.endsWith('\n') ? text : `${text}\n`, 'utf8');
+    writeWorkflowDirHintFile(dir, workDir, language);
     return { dir, id };
   } catch (e) {
     return { error: 'create-failed', message: String((e && e.message) || e) };

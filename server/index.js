@@ -11,6 +11,7 @@ import { createGateway } from './ws-gateway.js';
 import { createHttpApi, requireAuthHttp } from './http-api.js';
 import { Projects } from './projects.js';
 import { createLogger } from './log.js';
+import { writeWorkflowDirHintFile } from './workflow-guard.js';
 import { revealInOs } from './reveal.js';
 import { createStaticServer } from './static.js';
 import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
@@ -163,6 +164,20 @@ function defaultAgent() {
   return { ...a, id: a.id || '', cmd: a.cmd || 'opencode', statsCmd: a.statsCmd || '' };
 }
 
+// 按「当前配置的默认 Agent」或显式指定 id 解析运行期 CLI Agent：
+// 每次调用实时读配置（设置里切默认 Agent 后无需重启），并把命中的可执行目录放进 PATH。
+function resolveConfiguredAgent(agentId = '') {
+  const c = loadDevflowConfig(configFile);
+  const list = c.agents.list || [];
+  const wanted = String(agentId || '').trim();
+  const a = (wanted ? list.find((x) => x.id === wanted) : null)
+    || list.find((x) => x.id === c.agents.default)
+    || {};
+  const cmd = String(a.cmd || 'opencode').trim() || 'opencode';
+  const bin = ensureAgentOnPath(cmd) || cmd;
+  return { ...a, id: a.id || '', cmd, bin };
+}
+
 process.on('uncaughtException', (err) => log.error('uncaughtException', err));   // 三层兜底 #3
 process.on('unhandledRejection', (err) => log.error('unhandledRejection', err));
 
@@ -249,7 +264,7 @@ function remoteSessionOf(req) {
   s.lastSeen = Date.now();
   return s;
 }
-const REMOTE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
+const REMOTE_ONLINE_WINDOW_MS = 11 * 60 * 1000;
 let memberOnlineProvider = null;
 let memberInfoProvider = null;
 function setMemberOnlineProvider(fn) { memberOnlineProvider = typeof fn === 'function' ? fn : null; }
@@ -771,16 +786,13 @@ function buildWorkspace({ paths, port }) {
     workflowsDir: paths.workflowsTimerDir,
     stateFor: wpStateFor,
     resolveBranchUser,
-    resolveAgent: () => {
-      const cfg = loadDevflowConfig(configFile);
-      return (cfg.agents.list || []).find((x) => x.id === cfg.agents.default) || null;
-    },
+    resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     agentRegistry: agentSessionRegistry,
     logger: log,
   });
   const runInit = createInitExecutor({
     logger: log,
-    resolveAgent: () => defaultAgent(),
+    resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     workflowsDir: paths.workflowsDir,
     agentRegistry: agentSessionRegistry,
   });
@@ -1240,7 +1252,7 @@ function buildWorkspace({ paths, port }) {
     logger: log,
   });
   // 默认上报目标：入群时记住 master 的地址与邀请令牌（无需手填链接）；
-  // 不在入群时立即采集，交给 13:00-14:00 / 18:00-19:00 / 22:00 后的定时窗口（或用户手动「立即上报」）。
+  // 不在入群时立即采集，交给每 4 小时的定时窗口（或用户手动「立即上报」）。
   engine.onJoined = ({ host, port, token, user }) => {
     if (!host || !port || !token) return;
     const cfg = usageReporter.setConfig({ masterUrl: `http://${host}:${port}`, token });
@@ -1254,7 +1266,7 @@ function buildWorkspace({ paths, port }) {
   engine.fallbackJoinToken = () => {
     try { return String(usageReporter.config().token || ''); } catch { return ''; }
   };
-  // 成员接入 Server 后定期（随机 1-2 分钟）发送心跳
+  // 成员接入 Server 后定期（随机 3-5 分钟）发送心跳
   const memberHeartbeat = createMemberHeartbeat({ engine, logger: log });
   eventBus.on('friend-request', (payload) => broadcastCollab(CollabS2C.COLLAB_FRIEND_REQ, payload));
   eventBus.on('group-invite', (payload) => broadcastCollab(CollabS2C.COLLAB_GROUP_INVITE, payload));
@@ -1277,6 +1289,7 @@ function buildWorkspace({ paths, port }) {
     logger: log,
     agentCmd: agentBin || agent?.cmd || 'opencode',
     agentId: agent?.id || '',
+    resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     agentRegistry: agentSessionRegistry,
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
     machineId: engine.pub.machineId,
@@ -1343,7 +1356,14 @@ function buildWorkspace({ paths, port }) {
     scheduler,
     projects,
     resolveAgent: () => defaultAgent(),
-    listAgents: () => agentList().map((a) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd || a.id })),
+    listAgents: () => agentList().map((a) => ({
+      id: a.id,
+      name: a.name || a.id,
+      cmd: a.cmd || a.id,
+      ...(a.resume ? { resume: a.resume } : {}),
+      ...(a.resumeCmd ? { resumeCmd: a.resumeCmd } : {}),
+      ...(a.resumeDiscover ? { resumeDiscover: a.resumeDiscover } : {}),
+    })),
     getDefaultProjectId: () => { try { return currentProject?.read?.() || ''; } catch { return ''; } },
     resolveWorkflow: async ({ projectId = '', query = '' } = {}) => {
       try {
@@ -1397,6 +1417,7 @@ function buildWorkspace({ paths, port }) {
     for (const workflowId of workflowIds) {
       const wfPath = path.join(workflowDir, workflowId);
       if (!fs.existsSync(wfPath)) return { ok: false, error: 'workflow-dir-missing', jobs };
+      writeWorkflowDirHintFile(wfPath, cwd, getLocale());
       const label = String(workflowId).replace(/^\d+_/, '');
       // 用 runCwd 指定执行目录，不占用任务 cwd（cwd 会作为 manifest 目录，重复会被判 dir-taken）
       const input = {
@@ -1662,6 +1683,7 @@ function buildWorkspace({ paths, port }) {
     logger: log,
     runCodegen,
     aiBin: agentBin || agent?.cmd || 'opencode',
+    resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
   });
 
@@ -1893,7 +1915,7 @@ function initWorkspace(paths, port) {
   serverModeEnabled = loadServerMode(paths.serverModeFile);   // Server 模式开关（持久化，独立于远程访问）
   if (ws && ws.engine) ws.engine.serverName = loadServerName(paths.serverModeFile);
   if (serverModeEnabled) ws.engine.ensureGroup();
-  // 用量上报：每天 13:00-14:00、18:00-19:00 与 22:00 之后各自动采集一次，其他时间不主动调用 stats
+  // 用量上报：每 4 小时（0/4/8/12/16/20 点窗口）各自动采集一次，其他时间不主动调用 stats
   if (ws.usageReporter) { ws.usageReporter.stop(); ws.usageReporter.start(); }
   if (ws.memberHeartbeat) { ws.memberHeartbeat.stop(); ws.memberHeartbeat.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）

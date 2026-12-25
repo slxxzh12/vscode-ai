@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLangRoot } from '../workflow-store.js';
+import { writeWorkflowHintIntoDir } from '../workflow-guard.js';
 
 // US 引用里的 /、\ 与 Windows 非法字符转成 _，避免多级目录 / 路径穿越。
 export function safeUs(us) {
@@ -104,6 +105,7 @@ export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, 
     const prompt = subtaskPrompt({ us, docsDir, codeDir, base });
     for (const d of promptTargets) {
       fs.writeFileSync(path.join(d, '100_任务提示词.md'), prompt, 'utf8');
+      writeWorkflowHintIntoDir(d, dir, codeDir);
     }
     return { dir, workflowId };
   } catch (e) {

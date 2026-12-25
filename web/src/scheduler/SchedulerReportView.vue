@@ -31,6 +31,10 @@ const jobPrompt = ref<JobPromptDetail | null>(null);
 const jobPromptLoading = ref(false);
 const jobPromptKey = ref('');
 const continuing = ref(false);
+const retrying = ref(false);
+const cliAgents = ref<{ id: string; name?: string; cmd?: string }[]>([]);
+const defaultCliAgent = ref('');
+const retryAgentId = ref('');
 const actionMsg = ref('');
 let logSeq = 0;
 let promptSeq = 0;
@@ -70,6 +74,12 @@ const hasRunning = computed(() => jobs.value.some((j) => j.status === 3));
 const processText = computed(() => formatNgaEvents(logText.value));
 const hasWorkflow = computed(() => !!((props.task.ai as any)?.workflowDir || (props.task as any).workflowDir));
 const canContinue = computed(() => hasWorkflow.value && !!activeJob.value && activeJob.value.status === 2);
+const canRetry = computed(() => !!activeJob.value && activeJob.value.status === 2);
+const defaultAgentLabel = computed(() => {
+  const cur = cliAgents.value.find((a) => a.id === defaultCliAgent.value);
+  const base = t('jobs.retry.agent_default');
+  return cur ? `${base} · ${cur.name || cur.id}` : base;
+});
 const folderPath = computed(() => {
   const cwd = String(props.task.cwd || '').trim();
   if (cwd) return cwd;
@@ -158,6 +168,38 @@ async function continueWorkflow() {
     continuing.value = false;
   }
 }
+async function loadCliAgents() {
+  try {
+    const res = await fetch('/api/agents');
+    const d = await res.json();
+    cliAgents.value = Array.isArray(d?.agents) ? d.agents.map((a: any) => ({
+      id: String(a?.id || ''), name: String(a?.name || ''), cmd: String(a?.cmd || ''),
+    })).filter((a: any) => a.id) : [];
+    defaultCliAgent.value = String(d?.default || '');
+  } catch { cliAgents.value = []; defaultCliAgent.value = ''; }
+}
+async function retryJob() {
+  const job = activeJob.value;
+  if (!job || retrying.value) return;
+  retrying.value = true;
+  actionMsg.value = '';
+  try {
+    const res = await fetch(`/api/scheduler/jobs/${encodeURIComponent(job.jobId)}/retry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: retryAgentId.value || '', fresh: true }),
+    });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`);
+    actionMsg.value = t('sched.detail.retry_started');
+    await refreshJobs();
+    if (r.job?.jobId) selectJob(String(r.job.jobId));
+  } catch (e: any) {
+    actionMsg.value = t('sched.detail.retry_failed', { msg: String(e?.message || e) });
+  } finally {
+    retrying.value = false;
+  }
+}
 async function refreshPrompts() {
   if (!props.loadPrompts || props.task.type !== 'ai') return;
   const r = await props.loadPrompts(props.task.id, props.task.promptHash || '');
@@ -182,7 +224,7 @@ function openSession() {
 const hasSession = computed(() => !!(activeResult.value.sessionId || activeResult.value.ngaSessionId || activeResult.value.agentSessionId));
 
 onMounted(async () => {
-  await Promise.all([refreshJobs(), refreshPrompts()]);
+  await Promise.all([refreshJobs(), refreshPrompts(), loadCliAgents()]);
   timer = setInterval(() => {
     if (hasRunning.value) void refreshJobs();
     else if (activeId.value) void loadLog(activeId.value);
@@ -200,6 +242,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <span v-if="activeResult.ngaSessionId" class="rv-meta" :title="String(activeResult.ngaSessionId)">Nga: {{ activeResult.ngaSessionId }}</span>
       <button v-if="hasSession" class="rv-session" @click="openSession">{{ $t('sched.open_session') }}</button>
       <button v-if="canContinue" class="rv-continue" :disabled="continuing" @click="continueWorkflow">{{ $t('sched.detail.continue') }}</button>
+      <template v-if="canRetry">
+        <el-select v-model="retryAgentId" size="small" class="rv-agent-select" :placeholder="$t('jobs.retry.agent_default')">
+          <el-option value="" :label="defaultAgentLabel" />
+          <el-option v-for="a in cliAgents" :key="a.id" :value="a.id" :label="a.name || a.id" />
+        </el-select>
+        <button class="rv-retry" :disabled="retrying" @click="retryJob">{{ $t('jobs.action.retry') }}</button>
+      </template>
       <span v-if="actionMsg" class="rv-action-msg">{{ actionMsg }}</span>
     </header>
     <div v-if="folderPath" class="rv-folder-row">
@@ -264,9 +313,10 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 <style scoped>
 .report-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg0, var(--bg1)); }
 .rv-head { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
-.rv-back, .rv-session, .rv-continue { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.rv-back, .rv-session, .rv-continue, .rv-retry { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .rv-continue { color: var(--ac2); }
-.rv-continue:disabled { opacity: .6; cursor: default; }
+.rv-continue:disabled, .rv-retry:disabled { opacity: .6; cursor: default; }
+.rv-agent-select { width: 170px; }
 .rv-action-msg { color: var(--tx4); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-process { flex: none; max-height: 32vh; display: flex; flex-direction: column; border-bottom: 1px solid var(--bd); background: var(--bg1); }
 .rv-process-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px 4px; }

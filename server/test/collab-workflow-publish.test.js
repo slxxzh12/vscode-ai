@@ -19,11 +19,14 @@ test('extractWorkflowZip：安装 2 级工作流目录，同名（去前缀）�
     { name: '100_测试流程/100_第一步.md', data: 'old' },
     { name: '100_测试流程/200_脚本.js', data: 'console.log(1)' },
   ]);
-  const r1 = extractWorkflowZip(first, { destDir: dir });
+  const r1 = extractWorkflowZip(first, { destDir: dir, workDir: 'C:/proj' });
   assert.equal(r1.workflows.length, 1);
   assert.equal(r1.workflows[0].id, '100_测试流程');
   assert.equal(r1.workflows[0].label, '测试流程');
   assert.equal(fs.readFileSync(path.join(dir, '100_测试流程', '100_第一步.md'), 'utf8'), 'old');
+  const hintFile = path.join(dir, '100_测试流程', '000_系统提示词.md');
+  assert.ok(fs.existsSync(hintFile), '解压后工作流目录必须带 000_ 系统提示词');
+  assert.ok(fs.readFileSync(hintFile, 'utf8').includes('C:/proj'));
 
   const second = wfZip([{ name: '200_测试流程/100_新步骤.md', data: 'new' }]);
   const r2 = extractWorkflowZip(second, { destDir: dir });

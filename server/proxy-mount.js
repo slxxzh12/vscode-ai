@@ -21,9 +21,18 @@ function sendJson(res, status, obj) {
 
 const STATUS = { 'not-found': 404, 'bad-request': 400, 'port-in-use': 409 };
 
-function sendErr(res, code) {
+function sendErr(res, code, e) {
   const c = code && STATUS[code] ? code : 'bad-request';
-  sendJson(res, STATUS[c] || 400, { error: c });
+  const payload = { error: c };
+  if (e && e.message && e.message !== c) payload.message = e.message;
+  if (e && e.details) payload.details = e.details;
+  sendJson(res, STATUS[c] || 400, payload);
+}
+
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 export function createProxyMount({ store, engine, capture, logger = console, onRulesChanged = () => {}, getSiteInfo = () => null }) {
@@ -80,6 +89,29 @@ export function createProxyMount({ store, engine, capture, logger = console, onR
       return sendJson(res, 200, { ok: true, status: engine.status(), item: saved });
     }
 
+    if (head === 'export' && seg.length === 1 && m === 'GET') {
+      const body = JSON.stringify({ items: store.list() }, null, 2);
+      const filename = `nginx-rules-${stamp()}.json`;
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Length': Buffer.byteLength(body),
+      });
+      res.end(body);
+      return;
+    }
+
+    if (head === 'import' && seg.length === 1 && m === 'POST') {
+      const payload = Array.isArray(body) ? body : body?.items;
+      if (!Array.isArray(payload)) {
+        return sendJson(res, 400, { error: 'bad-request', message: 'items array required' });
+      }
+      const list = store.replaceAll(payload);
+      if (typeof engine.reloadAll === 'function') await engine.reloadAll();
+      await Promise.resolve(onRulesChanged()).catch(() => {});
+      return sendJson(res, 200, { ok: true, count: list.length, items: list, status: engine.status ? engine.status() : {} });
+    }
+
     if (head === 'log' && m === 'GET') {
       const rule = String(url.searchParams.get('rule') || '');
       return sendJson(res, 200, { items: engine.logs(rule) });
@@ -110,7 +142,7 @@ export function createProxyMount({ store, engine, capture, logger = console, onR
     if (!u.pathname.startsWith('/api/nginx')) return sendJson(res, 404, { error: 'not-found' });
     route(req, res, u).catch((e) => {
       logger?.warn?.('nginx mount error', (e && e.message) || e);
-      sendErr(res, (e && e.code) || 'bad-request');
+      sendErr(res, (e && e.code) || 'bad-request', e);
     });
   };
 }

@@ -80,13 +80,13 @@ if (!list.ok || !Array.isArray(list.json)) fail('list releases', list);
 let release = list.json.find((r) => r && r.tag_name === tag) || null;
 if (release) {
   const upd = await req('PATCH', `/releases/${release.id}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ name, body, prerelease: false }),
   });
   if (!upd.ok) fail('update release', upd);
 } else {
   const created = await req('POST', '/releases', {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ tag_name: tag, target_commitish: 'master', name, body, prerelease: false }),
   });
   if (!created.ok) fail('create release', created);

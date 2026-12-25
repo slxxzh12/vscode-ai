@@ -276,10 +276,12 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         }
         if (action === 'retry') {
           const body = await readBody(req).catch(() => ({}));
-          const hasAgent = body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'agent');
+          const has = (k) => !!(body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, k));
           const r = await queue.retry(id, {
             createMachineId: machineId, createIP: hostport,
-            ...(hasAgent ? { agent: body.agent } : {}),
+            ...(has('agent') ? { agent: body.agent } : {}),
+            ...(has('agentId') ? { agentId: body.agentId } : {}),
+            ...(body && body.fresh === true ? { fresh: true } : {}),
           });
           if (r.error) return sendJson(res, 409, { error: r.error });
           return sendJson(res, 200, r);

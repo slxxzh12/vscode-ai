@@ -364,5 +364,38 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       persist();
       return true;
     },
+    replaceAll(inputs) {
+      if (!Array.isArray(inputs)) throw err('bad-request', 'items array required');
+      const accepted = [];
+      const ids = new Set();
+      for (let i = 0; i < inputs.length; i++) {
+        const raw = inputs[i] && typeof inputs[i] === 'object' ? inputs[i] : {};
+        try {
+          const rule = normalizeRule(raw);
+          const baseId = raw.id ? String(raw.id) : '';
+          const id = baseId && !ids.has(baseId) ? baseId : crypto.randomUUID();
+          const item = {
+            id,
+            ...rule,
+            createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : nowIso(),
+            updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : nowIso(),
+          };
+          checkConflict(accepted, rule, id);
+          accepted.push(item);
+          ids.add(id);
+        } catch (e) {
+          const code = (e && e.code) || 'bad-request';
+          const label = String(raw.name || '').trim();
+          const message = (e && e.message) || code;
+          const out = err(code, `rule[${i}]${label ? ` (${label})` : ''}: ${message}`);
+          out.index = i;
+          out.details = [{ index: i, name: label, code, message }];
+          throw out;
+        }
+      }
+      items = accepted;
+      persist();
+      return items.map((x) => ({ ...x }));
+    },
   };
 }

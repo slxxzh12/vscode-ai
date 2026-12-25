@@ -29,22 +29,24 @@ test('parseInviteLink：缺 token / 非 http / 空串都报 bad-link', () => {
   assert.deepEqual(parseInviteLink('随便一串'), { error: 'bad-link' });
 });
 
-test('nextSlot：只在 13:00-14:00、18:00-19:00 与 22:00 之后各安排一次', () => {
+test('nextSlot：每 4 小时（0/4/8/12/16/20 点窗口）各安排一次', () => {
   const at = (h, m = 0, day = 19) => new Date(2026, 9, day, h, m, 0, 0).getTime();
-  // 13 点窗口内：未跑过立即执行；跑过后等 18 点
-  assert.deepEqual(nextSlot(at(13, 30), ''), { key: '2026-10-19:13', at: at(13, 30) });
-  assert.deepEqual(nextSlot(at(13, 30), '2026-10-19:13'), { key: '2026-10-19:18', at: at(18, 0) });
+  // 12 点窗口内：未跑过立即执行；跑过后等 16 点
+  assert.deepEqual(nextSlot(at(12, 30), ''), { key: '2026-10-19:12', at: at(12, 30) });
+  assert.deepEqual(nextSlot(at(12, 30), '2026-10-19:12'), { key: '2026-10-19:16', at: at(16, 0) });
   // 窗口外：等下一个时间点
-  assert.deepEqual(nextSlot(at(12, 30), ''), { key: '2026-10-19:13', at: at(13, 0) });
-  assert.deepEqual(nextSlot(at(14, 5), ''), { key: '2026-10-19:18', at: at(18, 0) });
-  // 18 点窗口内：未跑过立即执行；跑过后等 22 点
-  assert.deepEqual(nextSlot(at(18, 30), ''), { key: '2026-10-19:18', at: at(18, 30) });
-  assert.deepEqual(nextSlot(at(18, 30), '2026-10-19:18'), { key: '2026-10-19:22', at: at(22, 0) });
-  assert.deepEqual(nextSlot(at(19, 5), ''), { key: '2026-10-19:22', at: at(22, 0) });
-  // 22 点之后：未跑过立即执行；跑过后等次日 13 点
-  assert.deepEqual(nextSlot(at(23, 0), ''), { key: '2026-10-19:22', at: at(23, 0) });
-  assert.deepEqual(nextSlot(at(23, 0), '2026-10-19:22'), { key: '2026-10-20:13', at: at(13, 0, 20) });
-  assert.deepEqual(nextSlot(at(0, 30, 20), ''), { key: '2026-10-20:13', at: at(13, 0, 20) });
+  assert.deepEqual(nextSlot(at(11, 30), ''), { key: '2026-10-19:12', at: at(12, 0) });
+  assert.deepEqual(nextSlot(at(13, 5), ''), { key: '2026-10-19:16', at: at(16, 0) });
+  // 16 点窗口内：未跑过立即执行；跑过后等 20 点
+  assert.deepEqual(nextSlot(at(16, 30), ''), { key: '2026-10-19:16', at: at(16, 30) });
+  assert.deepEqual(nextSlot(at(16, 30), '2026-10-19:16'), { key: '2026-10-19:20', at: at(20, 0) });
+  assert.deepEqual(nextSlot(at(17, 5), ''), { key: '2026-10-19:20', at: at(20, 0) });
+  // 20 点窗口内：未跑过立即执行；跑过后等次日 0 点
+  assert.deepEqual(nextSlot(at(20, 30), ''), { key: '2026-10-19:20', at: at(20, 30) });
+  assert.deepEqual(nextSlot(at(20, 30), '2026-10-19:20'), { key: '2026-10-20:0', at: at(0, 0, 20) });
+  assert.deepEqual(nextSlot(at(21, 0), ''), { key: '2026-10-20:0', at: at(0, 0, 20) });
+  assert.deepEqual(nextSlot(at(23, 30), ''), { key: '2026-10-20:0', at: at(0, 0, 20) });
+  assert.deepEqual(nextSlot(at(1, 30, 20), ''), { key: '2026-10-20:4', at: at(4, 0, 20) });
 });
 
 test('loadReportConfig 默认值与 saveReportConfig 落盘读回', () => {
@@ -303,7 +305,7 @@ test('start：窗口内启动立即上报并记住本窗口，下一窗口不重
   saveReportConfig(file, { masterUrl: 'http://a:22222', token: 'tk' });
   const delays = [];
   let reported = 0;
-  const nowTs = new Date(2026, 9, 19, 13, 30, 0, 0).getTime();
+  const nowTs = new Date(2026, 9, 19, 12, 30, 0, 0).getTime();
   const r = createUsageReporter({
     file, identity: () => ({ machineId: 'm1' }),
     collect: async () => ({ sessions: 1 }),
@@ -315,8 +317,8 @@ test('start：窗口内启动立即上报并记住本窗口，下一窗口不重
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(reported, 1);
   assert.equal(delays[0], 0);
-  assert.equal(loadReportConfig(file).lastSlot, '2026-10-19:13');
-  assert.equal(delays[1], new Date(2026, 9, 19, 18, 0, 0, 0).getTime() - nowTs);
+  assert.equal(loadReportConfig(file).lastSlot, '2026-10-19:12');
+  assert.equal(delays[1], new Date(2026, 9, 19, 16, 0, 0, 0).getTime() - nowTs);
   r.stop();
 });
 
@@ -336,7 +338,7 @@ test('start：窗口外启动不立即上报，等到下一个窗口', async () 
   r.start();
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(reported, 0);
-  assert.deepEqual(delays, [new Date(2026, 9, 19, 18, 0, 0, 0).getTime() - nowTs]);
+  assert.deepEqual(delays, [new Date(2026, 9, 19, 16, 0, 0, 0).getTime() - nowTs]);
   r.stop();
 });
 

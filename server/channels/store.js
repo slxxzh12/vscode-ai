@@ -504,6 +504,7 @@ function normalizeConversationSession(raw) {
     updatedAt: Number(r.updatedAt) || Date.now(),
   };
   if (clean(r.lastWorkflowJobId, 200)) out.lastWorkflowJobId = clean(r.lastWorkflowJobId, 200);
+  if (clean(r.lastDoneToken, 200)) out.lastDoneToken = clean(r.lastDoneToken, 200);
   return out;
 }
 

@@ -7,12 +7,17 @@ import { createAiWorkflow, pruneAiWorkflows, AI_WORKFLOW_DIR } from '../schedule
 
 test('createAiWorkflow：把提示词写成工作流文件', () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwf-'));
-  const r = createAiWorkflow({ dataDir: data, prompt: '写一个冒泡排序', now: () => 1700000000000 });
+  const r = createAiWorkflow({ dataDir: data, prompt: '写一个冒泡排序', workDir: data, now: () => 1700000000000 });
   assert.ok(r.dir, r.error);
   assert.ok(r.dir.startsWith(path.join(data, AI_WORKFLOW_DIR)));
   const file = path.join(r.dir, '100_提示词.md');
   assert.ok(fs.existsSync(file));
   assert.equal(fs.readFileSync(file, 'utf8').trim(), '写一个冒泡排序');
+  const hintFile = path.join(r.dir, '000_系统提示词.md');
+  assert.ok(fs.existsSync(hintFile), '必须写入工作流目录系统提示词');
+  const hint = fs.readFileSync(hintFile, 'utf8');
+  assert.ok(hint.includes(r.dir));
+  assert.ok(hint.includes(data));
 });
 
 test('pruneAiWorkflows：删除超期目录，保留新目录', () => {

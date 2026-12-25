@@ -294,3 +294,42 @@ test('静态规则迁移：旧端口规则转固定前缀，不自动补齐 demo
   assert.equal(old.listenPort, 0);
   assert.equal(list.some((r) => r.name === 'demo_ppt'), false);
 });
+
+test('replaceAll：整体覆盖并保留 id/时间戳，缺 id 自动生成，重复 id 换新', () => {
+  const file = tmpFile();
+  const s = createProxyStore({ file });
+  s.create(PORT_RULE);
+  const out = s.replaceAll([
+    { ...PATH_RULE, id: 'keep-me', createdAt: '2026-01-01T00:00:00.000Z' },
+    { ...PORT_RULE, name: 'web2', listenPort: 18081 },
+  ]);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].id, 'keep-me');
+  assert.equal(out[0].createdAt, '2026-01-01T00:00:00.000Z');
+  assert.ok(out[1].id);
+  const reloaded = createProxyStore({ file }).list();
+  assert.equal(reloaded.length, 2);
+  assert.equal(reloaded.some((r) => r.name === 'web'), false);
+  const dup = s.replaceAll([
+    { ...PATH_RULE, id: 'x', pathPrefix: '/a' },
+    { ...PATH_RULE, id: 'x', pathPrefix: '/b' },
+  ]);
+  assert.notEqual(dup[0].id, dup[1].id);
+});
+
+test('replaceAll：非法或冲突时整体拒绝且不覆盖现有配置', () => {
+  const s = createProxyStore({ file: tmpFile() });
+  s.create(PORT_RULE);
+  assert.throws(
+    () => s.replaceAll([{ ...PATH_RULE }, { name: 'bad', mode: 'port', listenPort: 18090, target: { protocol: 'http', host: '', port: 1 } }]),
+    (e) => e.code === 'bad-request' && e.details?.[0]?.index === 1,
+  );
+  assert.deepEqual(s.list().map((r) => r.name), ['web']);
+  assert.throws(
+    () => s.replaceAll([{ ...PORT_RULE, name: 'a' }, { ...PORT_RULE, name: 'b' }]),
+    (e) => e.code === 'port-in-use',
+  );
+  assert.deepEqual(s.list().map((r) => r.name), ['web']);
+  assert.throws(() => s.replaceAll(null), (e) => e.code === 'bad-request');
+  assert.equal(s.replaceAll([]).length, 0);
+});

@@ -28,6 +28,8 @@ test('createSubtaskWorkflow：复制全部步骤、替换 100 为任务提示词
   assert.ok(r.dir, r.error);
   const files = fs.readdirSync(r.dir).sort();
   assert.ok(files.includes('100_任务提示词.md'));
+  assert.ok(files.includes('000_系统提示词.md'), '子工作流必须带 000_ 系统提示词');
+  assert.ok(fs.readFileSync(path.join(r.dir, '000_系统提示词.md'), 'utf8').includes(codeDir));
   assert.ok(!files.some((f) => f.startsWith('100_读取')));
   for (const name of ['200_编码实现.md', '300_自验证.md', '400_提交代码.md', '500_Push分支.md', '600_创建合并.md']) {
     assert.ok(files.includes(name), name);

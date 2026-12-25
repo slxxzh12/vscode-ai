@@ -137,13 +137,32 @@ function openDetail(row: Job) {
 const retryOpen = ref(false);
 const retryTarget = ref<Job | null>(null);
 const retryAgent = ref('');
+const retryCliAgent = ref('');
 const retryBusy = ref(false);
 const retryErr = ref('');
 const agentProfiles = ref<string[]>([]);
+const cliAgents = ref<{ id: string; name?: string; cmd?: string }[]>([]);
+const defaultCliAgent = ref('');
 function jobAgentOf(job: Job | null): string {
   if (!job) return '';
   const p = paramOf(job);
   return String(p.task?.ai?.agent || p.task?.codegen?.agent || '').trim();
+}
+function jobCliAgentOf(job: Job | null): string {
+  if (!job) return '';
+  return String(paramOf(job).task?.agentId || '').trim();
+}
+const defaultCliAgentLabel = computed(() => {
+  const cur = cliAgents.value.find((a) => a.id === defaultCliAgent.value);
+  const base = t('jobs.retry.agent_default');
+  return cur ? `${base} · ${cur.name || cur.id}` : base;
+});
+async function loadCliAgents() {
+  try {
+    const r = await jobs.listCliAgents();
+    cliAgents.value = r.agents;
+    defaultCliAgent.value = r.defaultId;
+  } catch { cliAgents.value = []; defaultCliAgent.value = ''; }
 }
 const retryAgentOptions = computed(() => {
   const list = [...agentProfiles.value];
@@ -160,17 +179,21 @@ async function loadAgentProfiles() {
 function openRetry(row: Job) {
   retryTarget.value = row;
   retryAgent.value = jobAgentOf(row);
+  retryCliAgent.value = jobCliAgentOf(row);
   retryErr.value = '';
   retryBusy.value = false;
   retryOpen.value = true;
   void loadAgentProfiles();
+  void loadCliAgents();
 }
 async function confirmRetry() {
   if (!retryTarget.value || retryBusy.value) return;
   retryBusy.value = true;
   retryErr.value = '';
   try {
-    await jobs.retry(retryTarget.value.jobId, retryAgent.value.trim());
+    await jobs.retry(retryTarget.value.jobId, retryAgent.value.trim(), {
+      agentId: retryCliAgent.value.trim(), fresh: true,
+    });
     retryOpen.value = false;
     await jobs.refresh();
     syncDetail();
@@ -796,6 +819,13 @@ onMounted(() => { void loadPipelineAutoDev(); });
             <el-select v-model="retryAgent" size="small" clearable filterable allow-create default-first-option :placeholder="$t('jobs.retry.agent_default')" class="retry-agent-select">
               <el-option value="" :label="$t('jobs.retry.agent_default')" />
               <el-option v-for="a in retryAgentOptions" :key="a" :value="a" :label="a" />
+            </el-select>
+          </div>
+          <div class="retry-agent-row">
+            <label class="jm-label">{{ $t('jobs.retry.cli_agent') }}</label>
+            <el-select v-model="retryCliAgent" size="small" filterable default-first-option :placeholder="$t('jobs.retry.agent_default')" class="retry-agent-select">
+              <el-option value="" :label="defaultCliAgentLabel" />
+              <el-option v-for="a in cliAgents" :key="a.id" :value="a.id" :label="a.name || a.id" />
             </el-select>
           </div>
           <div v-if="retryErr" class="retry-err">{{ retryErr }}</div>

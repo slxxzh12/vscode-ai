@@ -238,6 +238,7 @@ describe('JobsView', () => {
         }], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 1, total: 1 }, partitions: [], partitionCount: 16 });
       }
       if (url === '/api/scheduler/agents') return ok({ agents: ['developer', 'document'] });
+      if (url === '/api/agents') return ok({ default: 'nga', agents: [{ id: 'nga', name: 'nga' }, { id: 'opencode', name: 'OpenCode' }] });
       if (url === '/api/scheduler/jobs/j_fail/retry') {
         if (typeof init.body === 'string') retryBodies.push(init.body);
         return ok({ ok: true });
@@ -260,7 +261,7 @@ describe('JobsView', () => {
     await confirm!.trigger('click');
     await flushPromises();
     expect(retryBodies.length).toBeGreaterThan(0);
-    expect(JSON.parse(retryBodies[0])).toEqual({ agent: 'developer' });
+    expect(JSON.parse(retryBodies[0])).toEqual({ agent: 'developer', agentId: '', fresh: true });
   }, 60000);
 
   it('文档仓初始化作业记录会话后可点击标题跳转到 agent 会话', async () => {

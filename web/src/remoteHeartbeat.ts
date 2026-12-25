@@ -1,5 +1,5 @@
-export const CLIENT_HEARTBEAT_MIN_MS = 60 * 1000;
-export const CLIENT_HEARTBEAT_MAX_MS = 120 * 1000;
+export const CLIENT_HEARTBEAT_MIN_MS = 3 * 60 * 1000;
+export const CLIENT_HEARTBEAT_MAX_MS = 5 * 60 * 1000;
 
 export function randomHeartbeatDelay(rand: () => number = Math.random): number {
   const r = Number(rand());

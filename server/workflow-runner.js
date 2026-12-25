@@ -213,7 +213,7 @@ export class WorkflowRunner {
     const prevId = this._sessionRun.get(sessionId);
     if (prevId) { const prev = this.runs.get(prevId); if (prev) { try { prev.abort(); } catch { /* noop */ } } }
     const steps = expandAllSteps(wf.stages || []).map((s) => ({ ...s, status: 'waiting', startedAt: null, finishedAt: null }));
-    const run = new GroupRun(this, { id: wf.id, label: wf.label || wf.id }, wf.label || wf.id, steps, session, finalStatus);
+    const run = new GroupRun(this, { id: wf.id, label: wf.label || wf.id, dir: wf.dir || '' }, wf.label || wf.id, steps, session, finalStatus);
     this.runs.set(run.runId, run);
     this._sessionRun.set(sessionId, run.runId);
     if (steps.length) run._beginStep(0);

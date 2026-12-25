@@ -569,7 +569,7 @@ export class CollabEngine {
         });
       } catch { /* ignore */ }
       this._emit('synced', {});
-      // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 1-2 分钟续发）
+      // 入群后立即发一次心跳，让 Server 马上知道自己已接入（之后由定时器随机 3-5 分钟续发）
       void this.sendHeartbeatToGroup(group).catch(() => {});
       // 入群即知道 master 的地址与邀请令牌：交给上层作为「默认用量上报目标」
       try { this.onJoined?.({ host, port: reachablePort, token, group, user, serverName }); } catch { /* ignore */ }
@@ -1007,7 +1007,7 @@ export class CollabEngine {
       };
     });
   }
-  // 接入 Server 的客户端：向已加入的 Hub 发送心跳（定时器随机 1-2 分钟调用）
+  // 接入 Server 的客户端：向已加入的 Hub 发送心跳（定时器随机 3-5 分钟调用）
   async sendHeartbeatToGroup(g) {
     if (!g || !g.hubId || g.hubId === this.pub.machineId) return { ok: false, error: 'not-client' };
     const hub = (g.members || []).find((m) => m && m.machineId === g.hubId);
@@ -1873,7 +1873,7 @@ export class CollabEngine {
     let inst;
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
-      inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: rawName });
+      inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: rawName, workDir: this._workflowCwd() });
     } catch (e) { return { code: (e && e.code) || 'invalid-zip', message: String((e && e.message) || e) }; }
     const hash = crypto.createHash('sha256').update(zip).digest('hex');
     const safeBase = path.basename(rawName).replace(/[^\w.\-]+/g, '_') || 'workflow.zip';
@@ -2268,7 +2268,7 @@ export class CollabEngine {
       let inst;
       try {
         fs.rmSync(tempDir, { recursive: true, force: true });
-        inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: task.name || path.basename(String(task.zipName || 'workflow.zip')) });
+        inst = extractWorkflowZip(zip, { destDir: tempDir, logger: this.log, workflowName: task.name || path.basename(String(task.zipName || 'workflow.zip')), workDir: this._workflowCwd() });
       } catch (e) {
         const code = (e && e.code) || 'invalid-zip';
         await this._reportWorkflowStatus({ ...base, status: 'failed', error: code, finishedAt: Date.now() });

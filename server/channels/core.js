@@ -6,9 +6,16 @@ import { loadChannelPlugin, channelPluginInfo } from './plugin.js';
 import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
+import { buildLaunchCommand, agentSupportsPromptArg } from '../agent-resume.js';
 import { t } from '../i18n.js';
 
 const LOG_MAX = 200;
+// TUI 进度条/边框/旋转指示器等装饰字符：它们会与模型流式输出交错出现在 PTY 原始流里，
+// 做完成标记检测与回复提取前要先剔除，否则标记会被拆开（如 DF_DONE⬝⬝⬝:id:0）。
+const TUI_NOISE_RE = /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2800-\u28FF\u2B1D]/g;
+const DONE_TAIL_CHARS = 16384;
+const RESTORE_BOOT_MS = 20000;
+function stripTuiNoise(s) { return String(s || '').replace(TUI_NOISE_RE, ''); }
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const CHAT_MAX_LEN = 3500;
 const JOB_RUNNING = 3;
@@ -34,6 +41,7 @@ export function createChannels({
   logger = console,
   launchDelayMs = 1200,
   restoreDelayMs = 1600,
+  restoreReadyTimeoutMs = RESTORE_BOOT_MS,
   turnIdleMs = 180000,
   turnMaxMs = 30 * 60 * 1000,
   progressIntervalMs = 5000,
@@ -54,6 +62,7 @@ export function createChannels({
   const lastWorkflowByProject = new Map();
   const promptedProjects = new Set();
   const readyAtBySession = new Map();
+  const readySessions = new Set();
   let started = false;
   let stopping = false;
 
@@ -339,20 +348,29 @@ export function createChannels({
   }
 
   // —— Agent 列表与项目级会话 ——
+  function agentShape(a) {
+    const id = String(a.id);
+    const out = {
+      id,
+      name: String(a.name || id),
+      cmd: String(a.cmd || id),
+    };
+    for (const k of ['resume', 'resumeCmd', 'resumeDiscover']) {
+      if (typeof a[k] === 'string' && a[k]) out[k] = a[k];
+    }
+    return out;
+  }
+
   function agentList() {
     try {
       const list = typeof listAgents === 'function' ? listAgents() : null;
       if (Array.isArray(list) && list.length) {
-        return list.filter((a) => a && a.id).map((a) => ({
-          id: String(a.id),
-          name: String(a.name || a.id),
-          cmd: String(a.cmd || a.id),
-        }));
+        return list.filter((a) => a && a.id).map(agentShape);
       }
     } catch { /* ignore */ }
     const a = (typeof resolveAgent === 'function' ? resolveAgent() : null) || {};
     const id = String(a.id || 'opencode');
-    return [{ id, name: String(a.name || id), cmd: String(a.cmd || 'opencode') }];
+    return [agentShape({ ...a, id, name: a.name || id, cmd: a.cmd || 'opencode' })];
   }
 
   function agentById(id) {
@@ -369,7 +387,7 @@ export function createChannels({
       const hit = agentById(id);
       if (hit) return hit;
     }
-    return { id: id || 'opencode', name: String((def && def.name) || id || 'opencode'), cmd: String((def && def.cmd) || 'opencode') };
+    return agentShape({ ...(def || {}), id: id || 'opencode', name: (def && def.name) || id || 'opencode', cmd: (def && def.cmd) || 'opencode' });
   }
 
   function conversationKey(channel, msg) {
@@ -409,7 +427,7 @@ export function createChannels({
       || null;
   }
 
-  async function createAgentSession(project, channel, msg, agent, forcedId = '', sessionName = '') {
+  async function createAgentSession(project, channel, msg, agent, forcedId = '', sessionName = '', initialPrompt = '') {
     if (!sessionManager) throw new Error('session-manager-unavailable');
     const ctx = { channel, userId: msg.userId, projectId: project.id, conversationId: msg.conversationId };
     const token = issueToken(ctx);
@@ -427,7 +445,8 @@ export function createChannels({
       name: sessionName || conversationTitle(msg.conversationId),
       kind: 'agent', agentId: agent.id, agentCmd: agent.cmd, env, background: true,
     });
-    const launch = agent.cmd ? String(agent.cmd) : 'opencode';
+    const baseAgent = { ...agent, cmd: agent.cmd ? String(agent.cmd) : 'opencode' };
+    const launch = buildLaunchCommand({ agent: baseAgent, prompt: initialPrompt || '' }) || baseAgent.cmd;
     readyAtBySession.set(session.id, Date.now() + 100 + launchDelayMs);
     setTimeout(() => {
       try { sessionManager.write(session.id, `${launch}\r`); } catch { /* ignore */ }
@@ -435,19 +454,21 @@ export function createChannels({
     return session;
   }
 
-  async function ensureConversationSession(project, channel, msg, { agent: forcedAgent = null } = {}) {
+  async function ensureConversationSession(project, channel, msg, { agent: forcedAgent = null, initialPrompt = '' } = {}) {
     const key = conversationKey(channel, msg);
     const title = conversationTitle(msg.conversationId);
     const rec = key ? store.getConversationSession(key) : null;
     const hadSession = !!(rec && rec.sessionId);
     if (rec && rec.sessionId) {
       let live = sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null;
+      let restoredNow = false;
       if (!live || live.alive === false) {
         if (typeof restoreSessionById === 'function') {
           try {
             const r = await restoreSessionById(rec.sessionId, { name: title });
             if (r && r.ok) {
               live = (sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null) || r.session || null;
+              restoredNow = !!live;
               if (live) readyAtBySession.set(rec.sessionId, Date.now() + Math.max(0, restoreDelayMs));
             }
           } catch (e) { addLog(channel, 'warn', `restore session failed: ${errText(e)}`); }
@@ -455,14 +476,28 @@ export function createChannels({
       }
       if (live && live.alive !== false) {
         const useAgent = agentById(rec.agentId) || agentForConversation(project, channel, msg);
-        return { sessionId: rec.sessionId, rec, agent: useAgent, key, readyAt: readyAtBySession.get(rec.sessionId) || 0 };
+        const restoredAt = Number(live.restoredAt) || 0;
+        const age = restoredAt ? Date.now() - restoredAt : Infinity;
+        const needsReady = !!(restoredNow || (live.restored && !readySessions.has(rec.sessionId) && age < restoreReadyTimeoutMs));
+        const readyWaitMs = needsReady
+          ? (restoredNow ? Math.max(0, restoreReadyTimeoutMs) : Math.max(0, restoreReadyTimeoutMs - age))
+          : 0;
+        return {
+          sessionId: rec.sessionId, rec, agent: useAgent, key,
+          readyAt: readyAtBySession.get(rec.sessionId) || 0,
+          restored: needsReady,
+          readyToken: needsReady ? String(rec.lastDoneToken || '') : '',
+          readyWaitMs,
+          promptInjected: false,
+        };
       }
     }
     const agent = forcedAgent || agentForConversation(project, channel, msg);
+    const promptInjected = !!(initialPrompt && agentSupportsPromptArg(agent));
     let session = null;
     if (sessionManager) {
       try {
-        session = await createAgentSession(project, channel, msg, agent, '', title);
+        session = await createAgentSession(project, channel, msg, agent, '', title, promptInjected ? initialPrompt : '');
       } catch (e) { addLog(channel, 'error', `create session failed: ${errText(e)}`); throw e; }
     }
     if (!session) throw new Error('session-manager-unavailable');
@@ -470,8 +505,15 @@ export function createChannels({
       key, channel, conversationId: String(msg.conversationId || ''),
       projectId: project.id, cwd: project.root, sessionId: session.id,
       agentId: agent.id, agentCmd: agent.cmd, createdAt: rec?.createdAt || Date.now(),
+      lastDoneToken: '',
     }) : null;
-    return { sessionId: session.id, rec: saved || (key ? store.getConversationSession(key) : null), agent, key, created: true, rebuilt: hadSession, readyAt: readyAtBySession.get(session.id) || 0 };
+    if (promptInjected) readySessions.add(session.id);
+    return {
+      sessionId: session.id, rec: saved || (key ? store.getConversationSession(key) : null),
+      agent, key, created: true, rebuilt: hadSession,
+      readyAt: readyAtBySession.get(session.id) || 0,
+      promptInjected,
+    };
   }
 
   async function switchConversationAgent(project, channel, msg, agent) {
@@ -489,10 +531,12 @@ export function createChannels({
     }
     try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
     const session = await createAgentSession(project, channel, msg, agent, rec.sessionId, title);
+    readySessions.delete(session.id);
     const saved = key ? store.setConversationSession(key, {
       key, channel, conversationId: String(msg.conversationId || ''),
       projectId: project.id, cwd: project.root, sessionId: session.id,
       agentId: agent.id, agentCmd: agent.cmd, createdAt: rec.createdAt || Date.now(),
+      lastDoneToken: '',
       ...(rec.lastWorkflowJobId ? { lastWorkflowJobId: rec.lastWorkflowJobId } : {}),
     }) : null;
     return { sessionId: session.id, rec: saved || (key ? store.getConversationSession(key) : null), agent, switched: true };
@@ -807,18 +851,34 @@ export function createChannels({
   }
 
   function sanitizeVisible(raw, prompt, marker) {
-    let s = stripAnsi(String(raw || ''));
-    if (prompt) {
-      const p = String(prompt).replace(/\r/g, '');
-      const pi = s.lastIndexOf(p);
-      if (pi >= 0) s = s.slice(pi + p.length);
+    const s = stripTuiNoise(stripAnsi(String(raw || '')));
+    const m = String(marker || '');
+    const id = m.split(':')[1] || '';
+    const mIdx = m ? s.indexOf(m) : -1;
+    const head = mIdx >= 0 ? s.slice(0, mIdx) : s;
+    let out = '';
+    if (id) {
+      const startTok = `DFREPLYSTART${id}`;
+      const endTok = `DFREPLYEND${id}`;
+      const si = head.lastIndexOf(startTok);
+      if (si >= 0) {
+        const ei = head.indexOf(endTok, si + startTok.length);
+        out = ei > si ? head.slice(si + startTok.length, ei) : head.slice(si + startTok.length);
+      }
     }
-    const idx = s.indexOf('DF_DONE:');
-    if (idx >= 0) s = s.slice(0, idx);
-    s = s.replace(/\[DevFlow\][\s\S]*$/g, '');
-    s = s.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n');
-    try { s = s.replace(new RegExp(String(marker || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), ''); } catch { /* ignore */ }
-    return s.trim();
+    if (!out) {
+      let f = head;
+      if (prompt) {
+        const p = String(prompt).replace(/\r/g, '');
+        const pi = f.lastIndexOf(p);
+        if (pi >= 0) f = f.slice(pi + p.length);
+      }
+      f = f.replace(/^\[DevFlow\][^\r\n]*$/gm, '');
+      out = f;
+    }
+    out = out.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (m) out = out.split(m).join('').trim();
+    return out;
   }
 
   function cleanReply(raw, prompt, marker) {
@@ -859,33 +919,48 @@ export function createChannels({
   }
 
   async function processChat(channel, msg, project, text) {
-    const ensured = await ensureConversationSession(project, channel, msg);
+    const marker = `DF_DONE:${crypto.randomBytes(4).toString('hex')}:0`;
+    const preKey = conversationKey(channel, msg) || project.id;
+    const firstTurn = !promptedProjects.has(preKey);
+    const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
+    const ensured = await ensureConversationSession(project, channel, msg, { initialPrompt: prompt });
     const sessionId = ensured.sessionId;
     const agent = ensured.agent;
     const turnKey = ensured.key || project.id;
+    promptedProjects.add(turnKey);
     await reply(channel, msg, t('channels.bot.ack', { project: project.id, agent: agent.id || '' }));
     if (ensured.rebuilt) await reply(channel, msg, t('channels.bot.session_rebuilt', { project: project.id }));
-    const marker = `DF_DONE:${crypto.randomBytes(4).toString('hex')}:0`;
-    const firstTurn = !promptedProjects.has(turnKey);
-    promptedProjects.add(turnKey);
-    const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
-    const wait = Math.max(0, (ensured.readyAt || 0) - Date.now()) + 150;
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    if (stopping) return;
     let resolveDone;
     const done = new Promise((r) => { resolveDone = r; });
+    let resolveReady;
+    const readyPromise = new Promise((r) => { resolveReady = r; });
     const turn = {
       sessionId, marker, prompt, raw: '', cancelled: false, done: false,
       idleTimer: null, maxTimer: null, cleanup: null, stop: null,
       lastProgressAt: Date.now(), progressCount: 0, lastProgressText: '', progressChain: Promise.resolve(),
+      ready: false, sawStart: false, sawMarker: false,
     };
-    const finish = async (extraText = '') => {
-      if (turn.done) return;
-      turn.done = true;
+    const markReady = () => {
+      if (turn.ready) return;
+      turn.ready = true;
+      try { resolveReady(true); } catch { /* ignore */ }
+    };
+    const cleanupTurn = () => {
       if (turn.idleTimer) clearTimeout(turn.idleTimer);
       if (turn.maxTimer) clearTimeout(turn.maxTimer);
       try { turn.cleanup?.(); } catch { /* ignore */ }
       if (activeTurns.get(turnKey) === turn) activeTurns.delete(turnKey);
+    };
+    const finish = async (extraText = '') => {
+      if (turn.done) return;
+      turn.done = true;
+      cleanupTurn();
+      if (turn.sawMarker) {
+        readySessions.add(sessionId);
+        if (ensured.key) {
+          try { store.setConversationSession(ensured.key, { lastDoneToken: marker }); } catch { /* ignore */ }
+        }
+      }
       try { await turn.progressChain; } catch { /* ignore */ }
       const cleaned = cleanReply(turn.raw, prompt, marker) || extraText;
       const out = cleaned && cleaned.trim() ? cleaned.trim() : t('channels.bot.reply_empty');
@@ -895,6 +970,7 @@ export function createChannels({
     activeTurns.set(turnKey, turn);
     const maybeProgress = () => {
       if (turn.done || turn.cancelled || progressIntervalMs < 0) return;
+      if (!turn.sawStart) return;
       if (turn.progressCount >= progressMaxPerTurn) return;
       const now = Date.now();
       if (now - turn.lastProgressAt < progressIntervalMs) return;
@@ -908,14 +984,27 @@ export function createChannels({
         .then(() => sendRaw(channel, msg, t('channels.bot.progress', { text: body })))
         .catch(() => {});
     };
+    const idPart = marker.split(':')[1];
+    const idEsc = idPart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const doneRe = new RegExp(`DF_DONE:\\s*${idEsc}\\s*:0`);
+    const startTok = `DFREPLYSTART${idPart}`;
     const onData = (session, chunk) => {
       if (!session || session.id !== sessionId || turn.done) return;
       const s = String(chunk || '');
       turn.raw += s;
       if (turn.raw.length > 512 * 1024) turn.raw = turn.raw.slice(-256 * 1024);
-      const idPart = marker.split(':')[1];
-      const cleanNow = stripAnsi(turn.raw);
-      if (cleanNow.includes('DF_DONE:') && new RegExp(`DF_DONE:\\s*${idPart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:0`).test(cleanNow)) {
+      const tailRaw = turn.raw.length > DONE_TAIL_CHARS ? turn.raw.slice(-DONE_TAIL_CHARS) : turn.raw;
+      const cleanNow = stripTuiNoise(stripAnsi(tailRaw));
+      if (!turn.ready && ensured.restored) {
+        if (ensured.readyToken) {
+          if (cleanNow.includes(ensured.readyToken)) markReady();
+        } else if (/Ask anything/i.test(cleanNow)) {
+          markReady();
+        }
+      }
+      if (!turn.sawStart && cleanNow.includes(startTok)) turn.sawStart = true;
+      if (cleanNow.includes('DF_DONE') && doneRe.test(cleanNow)) {
+        turn.sawMarker = true;
         void finish();
         return;
       }
@@ -931,9 +1020,33 @@ export function createChannels({
     turn.idleTimer = setTimeout(() => { void finish(); }, turnIdleMs);
     turn.idleTimer.unref?.();
     try {
-      sessionManager.write(sessionId, prompt);
-      await new Promise((r) => setTimeout(r, 30));
-      sessionManager.write(sessionId, '\r');
+      if (ensured.promptInjected) {
+        // 初始提示词已随启动命令带入，由 Agent TUI 就绪后自动提交
+      } else if (ensured.restored) {
+        const waitMs = Math.max(0, Number(ensured.readyWaitMs ?? restoreReadyTimeoutMs) || 0);
+        if (waitMs > 0) {
+          let timer = null;
+          const timeoutP = new Promise((r) => { timer = setTimeout(() => r(false), waitMs); });
+          timer?.unref?.();
+          const ok = await Promise.race([readyPromise, timeoutP]);
+          if (timer) clearTimeout(timer);
+          if (ok) {
+            readySessions.add(sessionId);
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+        if (stopping || turn.done) { cleanupTurn(); return; }
+        sessionManager.write(sessionId, prompt);
+        await new Promise((r) => setTimeout(r, 30));
+        sessionManager.write(sessionId, '\r');
+      } else {
+        const wait = Math.max(0, (ensured.readyAt || 0) - Date.now()) + 150;
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        if (stopping || turn.done) { cleanupTurn(); return; }
+        sessionManager.write(sessionId, prompt);
+        await new Promise((r) => setTimeout(r, 30));
+        sessionManager.write(sessionId, '\r');
+      }
     } catch (e) {
       addLog(channel, 'error', `write pty failed: ${errText(e)}`);
       await finish(t('channels.bot.write_failed', { msg: errText(e) }));

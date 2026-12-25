@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { buildMarkerCmd } from './pty-runner.js';
 import { appendBuffer, matchDoneToken, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './workflow-marker.js';
-import { applyStepGuard } from './workflow-guard.js';
+import { applyStepGuard, workflowDirHint } from './workflow-guard.js';
 
 const newRunId = () => 'grp_' + crypto.randomBytes(4).toString('hex');
 
@@ -14,6 +14,8 @@ export class GroupRun {
     this.workflowId = workflow.id;
     this.workflowName = workflow.label;
     this.groupName = group;
+    this.workflowDir = String((workflow && workflow.dir) || '');
+    this.workDir = String((session && session.cwd) || '');
     this.sessionId = session.id;
     this.status = 'running';
     this.currentIndex = 0;
@@ -58,7 +60,11 @@ export class GroupRun {
     if (step.type === 'cmd') {
       line = buildMarkerCmd(step.text, this.runId, i, session.pty.shell);
     } else {
-      const text = applyStepGuard(step.text, i, step.type);
+      let text = applyStepGuard(step.text, i, step.type);
+      if (i === 0) {
+        const hint = workflowDirHint(this.workflowDir, this.workDir);
+        if (hint && !String(step.text || '').includes(hint)) text = `${hint}\n\n${text}`;
+      }
       line = `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
     }
     const ok = this.runner.sm.write(this.sessionId, line + '\r');

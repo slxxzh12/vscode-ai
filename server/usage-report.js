@@ -4,9 +4,8 @@ import { collectAgentStats, isClaudeFamily, readStatsFile, refreshStatsOutput } 
 import { SOURCE_AUTO, SOURCE_IMAGE } from './usage-store.js';
 import path from 'node:path';
 
-// 自动采集窗口：每天 13:00-14:00、18:00-19:00 与 22:00 之后各一次，其他时间不主动调用 stats。
-export const REPORT_SLOT_HOURS = [13, 18, 22];
-const LAST_SLOT_HOUR = REPORT_SLOT_HOURS[REPORT_SLOT_HOURS.length - 1];
+// 自动采集窗口：每 4 小时一次（0/4/8/12/16/20 点各一个 1 小时窗口），其他时间不主动调用 stats。
+export const REPORT_SLOT_HOURS = [0, 4, 8, 12, 16, 20];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CONFIG = { masterUrl: '', token: '', days: 60, masterPublicKey: '', lastSlot: '' };
 
@@ -119,15 +118,14 @@ function localDayKey(ts = Date.now()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// 当前所处的采集窗口 key（13 点窗口为 "<日期>:13"，18 点窗口为 "<日期>:18"，22 点后为 "<日期>:22"），不在窗口返回 ''。
+// 当前所处的采集窗口 key（如 12 点窗口为 "<日期>:12"），不在窗口返回 ''。
 export function currentSlotKey(ts = Date.now()) {
   const hour = new Date(ts).getHours();
-  if (hour >= LAST_SLOT_HOUR) return `${localDayKey(ts)}:${LAST_SLOT_HOUR}`;
   if (REPORT_SLOT_HOURS.includes(hour)) return `${localDayKey(ts)}:${hour}`;
   return '';
 }
 
-// 下一个自动采集点：处于窗口内且本窗口尚未跑过 → 立刻；否则等到下一个 13:00 / 18:00 / 22:00。
+// 下一个自动采集点：处于窗口内且本窗口尚未跑过 → 立刻；否则等到下一个 0/4/8/12/16/20 点。
 // lastSlot 用于避免同一天同一窗口因重启重复采集。
 export function nextSlot(ts = Date.now(), lastSlot = '') {
   const cur = currentSlotKey(ts);
@@ -178,7 +176,7 @@ export function saveReportConfig(file, cfg) {
   return next;
 }
 
-// slave 侧上报器：只在每天 13:00-14:00、18:00-19:00 与 22:00 之后各采集上报一次（先本地落库自己这份，再发给 master）；
+// slave 侧上报器：每 4 小时（0/4/8/12/16/20 点窗口）各采集上报一次（先本地落库自己这份，再发给 master）；
 // 其他时间不主动调用 stats。手动「立即上报」与图片识别上报不受此限制。
 export function createUsageReporter({
   file, identity, peers = null, onLocal = null, onCollected = null, cmd = 'opencode', statsCmd = '', resolveAgent = null, collect = null,

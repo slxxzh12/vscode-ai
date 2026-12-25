@@ -187,14 +187,37 @@ export function newAgentSessionId() {
   return randomUUID();
 }
 
+// 单引号安全包裹一个命令行参数（PowerShell 用 '' 转义单引号，POSIX 用 '\''）。
+export function quoteShellArg(text, platform = process.platform) {
+  const s = String(text ?? '').replace(/\r?\n/g, ' ').trim();
+  if (platform === 'win32') return `'${s.replace(/'/g, "''")}'`;
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+// Agent 是否支持「启动命令直接携带初始提示词」：opencode 系用 --prompt；Claude 系用位置参数。
+export function agentSupportsPromptArg(agent) {
+  if (!agent) return false;
+  return isOpencodeAgent(agent) || isClaudeAgent(agent);
+}
+
+// 拼接初始提示词参数（不支持的 Agent 返回空串，由上层改为交互式输入）。
+export function promptArgFor(agent, prompt, platform = process.platform) {
+  if (!prompt || !agent) return '';
+  if (isOpencodeAgent(agent)) return ` --prompt ${quoteShellArg(prompt, platform)}`;
+  if (isClaudeAgent(agent)) return ` ${quoteShellArg(prompt, platform)}`;
+  return '';
+}
+
 // 新建 Agent 会话时注入终端的启动命令：Claude 系带 `--session-id <id>`（id 用于后续 --resume），
-// 其余 agent 原样返回 cmd（opencode/pi 仍走各自的会话发现，不受影响）。
-export function buildLaunchCommand({ agent, agentSessionId } = {}) {
+// 其余 agent 原样返回 cmd（opencode/pi 仍走各自的会话发现，不受影响）；
+// 传入 prompt 时对支持初始提示词的 Agent 一并带上（TUI 启动就绪后自动提交，避免启动期丢输入）。
+export function buildLaunchCommand({ agent, agentSessionId, prompt } = {}) {
   if (!agent) return null;
   const cmd = (typeof agent.cmd === 'string' && agent.cmd.trim()) || '';
   const id = typeof agentSessionId === 'string' ? agentSessionId : '';
-  if (isClaudeAgent(agent) && id) return `${claudeBin(agent)} --session-id ${id}`;
-  return cmd || null;
+  const base = (isClaudeAgent(agent) && id) ? `${claudeBin(agent)} --session-id ${id}` : cmd;
+  if (!base) return null;
+  return `${base}${promptArgFor(agent, prompt)}`;
 }
 
 export function parseSessionList(text) {

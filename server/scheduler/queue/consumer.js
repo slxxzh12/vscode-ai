@@ -10,6 +10,7 @@ import { writeRunContext, ensureReport, writeRunResult, stripAnsi, archiveReport
 import { readAgentResult, agentResultError } from '../../agent-result.js';
 import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES } from '@devflow/shared/scheduler';
 import { tLang } from '../../i18n.js';
+import { writeWorkflowDirHintFile, writeWorkflowHintIntoDir } from '../../workflow-guard.js';
 
 // server/run-workflow-steps.mjs（本文件位于 server/scheduler/queue/）。
 const RUN_WORKFLOW_STEPS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'run-workflow-steps.mjs');
@@ -41,6 +42,7 @@ function writeTaskWorkflowFile({ tempRoot, cwd, task, prompt }) {
     fs.mkdirSync(dir, { recursive: true });
     const text = String(prompt || '').trim();
     if (text) fs.writeFileSync(path.join(dir, '100_prompt.md'), `${text}\n`, 'utf8');
+    writeWorkflowHintIntoDir(dir, dir, cwd, task && task.language ? String(task.language) : '');
     return dir;
   } catch { return ''; }
 }
@@ -139,9 +141,24 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
-  aiBin = 'opencode', agentId = '', agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, tempRoot = '',
+  aiBin = 'opencode', agentId = '', resolveAgent = null, agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, tempRoot = '',
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
+  // 执行期解析 CLI Agent：优先任务快照里的 agentId 覆盖，其次当前配置的默认 Agent；
+  // 每次执行都实时解析，设置里切换默认 Agent 后无需重启即可生效。
+  function runtimeAgentOf(task) {
+    const overrideId = String((task && task.agentId) || '').trim();
+    try {
+      if (typeof resolveAgent === 'function') {
+        const r = resolveAgent(overrideId);
+        if (r) {
+          const bin = String(r.bin || r.cmd || '').trim();
+          return { id: String(r.id || '').trim() || agentId, bin: bin || aiBin };
+        }
+      }
+    } catch { /* fallback below */ }
+    return { id: agentId, bin: aiBin };
+  }
   const loops = new Map();
   const running = new Map();
   const callbacks = new Map();
@@ -185,6 +202,9 @@ export function createConsumer({
       return;
     }
     const task = snap.task;
+    const runtimeAgent = runtimeAgentOf(task);
+    const effAiBin = runtimeAgent.bin || aiBin || 'opencode';
+    const effAgentId = runtimeAgent.id || agentId || '';
     const startedAt = now();
     const logFile = store.logFileFor(task.id, job.jobId);
     const run = { id: job.jobId, taskId: task.id, status: 'running', trigger: snap.trigger, startedAt, logFile };
@@ -249,7 +269,7 @@ export function createConsumer({
           if (runUsDev) {
             try {
               const usDev = await runUsDev({
-                runner, aiBin, opencodeDataDir, job, runId: job.jobId,
+                runner, aiBin: effAiBin, agentId: effAgentId, opencodeDataDir, job, runId: job.jobId,
                 logDir: ctx.outputDir, deadline, remaining, now,
                 docResults: r.results,
               });
@@ -294,7 +314,7 @@ export function createConsumer({
             const aiRes = await runner.run({
               runId: job.jobId,
               spec: buildSpawnSpec({ type: 'ai', language: task.language, ai: { source: 'prompt' } }, {
-                cwd, aiPrompt: prompt, aiBin, opencodeDataDir,
+                cwd, aiPrompt: prompt, aiBin: effAiBin, opencodeDataDir,
                 runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
               }),
               logPath,
@@ -319,7 +339,7 @@ export function createConsumer({
           result = { exitCode: null, error: 'no-codegen', durationMs: now() - startedAt, reason: 'failed' };
         } else {
           const r = await runCodegen({
-            task, job, run, ctx, runner, aiBin, opencodeDataDir,
+            task, job, run, ctx, runner, aiBin: effAiBin, agentId: effAgentId, opencodeDataDir,
             logPath, deadline, remaining, now, logger,
             stateFile: path.join(ctx.outputDir, 'workflow-state.json'),
           });
@@ -338,7 +358,7 @@ export function createConsumer({
           result = { exitCode: null, error: 'no-init', durationMs: now() - startedAt, reason: 'failed' };
         } else {
           const r = await runInit({
-            task, job, run, ctx, runner, aiBin, opencodeDataDir,
+            task, job, run, ctx, runner, aiBin: effAiBin, agentId: effAgentId, opencodeDataDir,
             logPath, deadline, remaining, now, logger,
           });
           status = r && r.ok ? S.SUCCESS : S.FAILED;
@@ -354,13 +374,14 @@ export function createConsumer({
         // 一次性 AI 任务：只带「引导词 + 提示词目录指针」。
         // 先执行引导词（若配置），再按共享提示词目录从前到后执行；不拷贝共享提示词。
         const wfDir = String(task.ai.workflowDir);
+        writeWorkflowDirHintFile(wfDir, cwd, task.language || '');
         const guide = task.ai.guide ? String(task.ai.prompt || '').trim() : '';
         let gateOk = true;
         if (guide) {
           const bootFile = writePromptFile(ctx.promptPath, promptWithOutput(guide, ctx, task.language));
           const bootRes = await runner.run({
             runId: job.jobId,
-            spec: buildSpawnSpec(task, { cwd, aiPrompt: guide, aiBin, opencodeDataDir, runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: bootFile, jsonFormat: true }),
+            spec: buildSpawnSpec(task, { cwd, aiPrompt: guide, aiBin: effAiBin, opencodeDataDir, runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: bootFile, jsonFormat: true }),
             logPath,
             timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
             onData: captureSessionId,
@@ -378,14 +399,13 @@ export function createConsumer({
           }
         }
         if (gateOk) {
-          const strictResult = !(task.ai && task.ai.workflowPublishTaskId);
           const wfEnv = {
             ...AGENT_ENV,
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
-            ...(strictResult && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
-            DEVFLOW_CODEGEN_AGENT: aiBin,
+            ...(ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
+            DEVFLOW_CODEGEN_AGENT: effAiBin,
             DEVFLOW_CODEGEN_ARGS: `run${task.ai && task.ai.agent ? ` --agent ${String(task.ai.agent).trim()}` : ''} --format json {prompt}`,
           };
           const wfStatePath = path.join(ctx.outputDir, 'workflow-state.json');
@@ -410,7 +430,7 @@ export function createConsumer({
           if (ngaSessionId && typeof agentRegistry?.recordSession === 'function') {
             try {
               agentRegistry.recordSession(ngaSessionId, {
-                source: 'workflow', agentId: agentId || '', agentCmd: aiBin,
+                source: 'workflow', agentId: effAgentId || '', agentCmd: effAiBin,
                 jobId: job.jobId, cwd, name: task.name || '',
                 ...(opencodeDataDir ? { env: { XDG_DATA_HOME: opencodeDataDir } } : {}),
               });
@@ -423,7 +443,7 @@ export function createConsumer({
             error: wfRes.error || (wfRes.timedOut ? 'timeout' : null),
             durationMs: wfRes.durationMs ?? (now() - startedAt),
             reason: wfRes.timedOut ? 'timeout' : (wfRes.exitCode === 0 ? 'success' : 'failed'),
-            ...(agentId ? { agentId } : {}),
+            ...(effAgentId ? { agentId: effAgentId } : {}),
             ...(wfState ? { workflowState: wfState } : {}),
           };
         }
@@ -438,7 +458,7 @@ export function createConsumer({
         const aiRes = await runner.run({
           runId: job.jobId,
           spec: buildSpawnSpec(task, {
-            cwd, aiPrompt: prompt, aiBin, opencodeDataDir,
+            cwd, aiPrompt: prompt, aiBin: effAiBin, opencodeDataDir,
             runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
           }),
           logPath,
@@ -459,6 +479,7 @@ export function createConsumer({
       result = { exitCode: null, error: String(e?.message || e), durationMs: now() - startedAt, reason: 'failed' };
     } finally {
       if (cwd) result.cwd = cwd;
+      if (effAgentId && !result.agentId) result.agentId = effAgentId;
       if (!result.workflowPath) {
         const wf = String((task.ai && task.ai.workflowDir) || task.workflowDir || (task.codegen && task.codegen.subtaskDir) || '').trim();
         if (wf) result.workflowPath = wf;
@@ -497,7 +518,7 @@ export function createConsumer({
             ai: { ...(task.ai || {}), source: 'prompt', prompt: '', sessionId: sid, guide: false },
           };
           const spec = buildSpawnSpec(inquiryTask, {
-            cwd, aiPrompt: inquiryText, aiBin, opencodeDataDir,
+            cwd, aiPrompt: inquiryText, aiBin: effAiBin, opencodeDataDir,
             runContextPath: ctx.contextPath, jobCallback: callback, jsonFormat: true,
           });
           await runner.run({

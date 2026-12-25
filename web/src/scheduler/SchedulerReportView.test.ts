@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import SchedulerReportView from './SchedulerReportView.vue';
 
@@ -22,6 +23,7 @@ function mountView(over = {}) {
       onBack: vi.fn(),
       ...over,
     },
+    global: { plugins: [ElementPlus] },
   });
 }
 
@@ -118,6 +120,27 @@ describe('SchedulerReportView', () => {
     await flushPromises();
     expect(calls.some((c) => c.url === '/api/scheduler/jobs/j1/continue' && c.method === 'POST')).toBe(true);
     expect(w.findAll('.report-item').length).toBe(1);
+  });
+
+  it('失败作业详情可选择运行 Agent 并重试新开会话', async () => {
+    const failedJob = { jobId: 'j1', status: 2, createTime: 1, runtime: 5, result: JSON.stringify({ reportMarkdown: '# r' }) };
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: init.body });
+      if (url === '/api/agents') {
+        return { ok: true, json: async () => ({ default: 'nga', agents: [{ id: 'nga', name: 'nga' }, { id: 'opencode', name: 'OpenCode' }] }) } as any;
+      }
+      if (String(url).endsWith('/retry')) return { ok: true, json: async () => ({ job: { jobId: 'j2', status: 0 } }) } as any;
+      return { ok: true, json: async () => ({}) } as any;
+    }));
+    const w = mountView({ loadJobs: vi.fn(async () => [failedJob]) });
+    await flushPromises();
+    expect(w.find('.rv-agent-select').exists()).toBe(true);
+    await w.find('.rv-retry').trigger('click');
+    await flushPromises();
+    const hit = calls.find((c) => c.url === '/api/scheduler/jobs/j1/retry');
+    expect(hit?.method).toBe('POST');
+    expect(JSON.parse(hit!.body!)).toEqual({ agentId: '', fresh: true });
   });
 
   it('点击 AI 任务按 sha256 选中并展示原始提示词与版本', async () => {

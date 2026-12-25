@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readZip } from './zip.js';
+import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 const PREFIX_RE = /^\d+_/;
 
@@ -93,7 +94,7 @@ function removeExistingWorkflows(destDir, workflowKeySet) {
 
 // 解析并安装工作流 zip：顶层每个 <数字前缀_工作流>/ 目录视为一个工作流（内部可含 .md 与语言子目录）。
 // 同名（去掉数字前缀后相同）覆盖已有目录；返回安装的工作流列表。
-export function extractWorkflowZip(zip, { destDir, logger = null, workflowName = '' } = {}) {
+export function extractWorkflowZip(zip, { destDir, logger = null, workflowName = '', workDir = '', language = '' } = {}) {
   let entries;
   try { entries = readEntries(zip); } catch (e) {
     const err = new Error('invalid-zip');
@@ -137,6 +138,9 @@ export function extractWorkflowZip(zip, { destDir, logger = null, workflowName =
     } catch (err) {
       logger?.warn?.('workflow zip write failed', e.name, (err && err.message) || err);
     }
+  }
+  for (const w of workflows) {
+    writeWorkflowDirHintFile(path.join(destDir, w.id), workDir, language);
   }
   return { workflows, files };
 }

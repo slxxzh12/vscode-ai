@@ -105,6 +105,8 @@ export interface NginxApi {
   captures: (id: string) => Promise<CaptureSummary[]>;
   capture: (ruleId: string, id: string) => Promise<CaptureDetail>;
   clearCaptures: (id: string) => Promise<void>;
+  exportRules: () => Promise<string>;
+  importRules: (data: unknown) => Promise<{ count: number }>;
   pickFolder: () => Promise<{ path?: string; cancelled?: boolean; error?: string; message?: string }>;
 }
 
@@ -162,9 +164,34 @@ export function useNginx(): NginxApi {
     await jfetch(`/api/nginx/captures?rule=${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
+  async function exportRules(): Promise<string> {
+    const res = await fetch('/api/nginx/export');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    const cd = res.headers?.get?.('content-disposition') || '';
+    const m = /filename="?([^";]+)"?/i.exec(cd);
+    const name = m ? m[1] : 'nginx-rules.json';
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return name;
+  }
+
+  async function importRules(data: unknown): Promise<{ count: number }> {
+    const res = await fetch('/api/nginx/import', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data) });
+    const j: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(String(j?.message || j?.error || `HTTP ${res.status}`));
+    await load();
+    return { count: Number(j?.count) || 0 };
+  }
+
   function pickFolder(): Promise<{ path?: string; cancelled?: boolean; error?: string; message?: string }> {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { rules, status, site, load, save, remove, start, stop, log, captures, capture, clearCaptures, pickFolder };
+  return { rules, status, site, load, save, remove, start, stop, log, captures, capture, clearCaptures, exportRules, importRules, pickFolder };
 }

@@ -6,6 +6,7 @@ import { useChannels } from './useChannels';
 
 const api = useChannels();
 const form = ref<any>(null);
+const activeChannelId = ref('');
 const configJsonTexts = ref<Record<string, string>>({});
 const busy = ref(false);
 const msg = ref('');
@@ -30,6 +31,8 @@ function syncForm() {
     try { texts[ch.id] = JSON.stringify(ch.config || {}, null, 2); } catch { texts[ch.id] = '{}'; }
   }
   configJsonTexts.value = texts;
+  const ids = (c.channels || []).map((ch) => ch.id);
+  if (!activeChannelId.value || !ids.includes(activeChannelId.value)) activeChannelId.value = ids[0] || '';
 }
 
 onMounted(async () => {
@@ -117,31 +120,32 @@ function fieldPlaceholder(ch: any, field: any): string {
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-body">
-      <section v-for="ch in (form?.channels || [])" :key="ch.id" class="cv-card">
-        <div class="cv-card-title">{{ pickText(ch.title, ch.titleKey) || ch.id }}</div>
-        <div class="cv-row">
-          <span class="cv-label">{{ $t('channels.enabled') }}</span>
-          <el-switch v-model="ch.enabled" v-if="form" />
-          <el-tag size="small" :type="statusTag(status?.channels?.[ch.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[ch.id]).text }}</el-tag>
-        </div>
-        <template v-if="form">
-          <el-form label-position="top" size="small">
-            <el-form-item v-for="field in (ch.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
-              <el-input
-                v-model="ch.config[field.key]"
-                :type="field.secret ? 'password' : 'text'"
-                :show-password="!!field.secret"
-                :data-field="field.dataField || undefined"
-                :placeholder="fieldPlaceholder(ch, field)"
-              />
-            </el-form-item>
-            <el-form-item v-if="ch.configJson" :label="pickText(ch.configJsonLabel, ch.configJsonLabelKey)">
-              <el-input v-model="configJsonTexts[ch.id]" type="textarea" :rows="3" :data-field="`${ch.id}-config`" />
-            </el-form-item>
-          </el-form>
-          <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
-          <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
-        </template>
+      <section v-if="form?.channels?.length" class="cv-card cv-channel-card">
+        <el-tabs v-model="activeChannelId" class="cv-tabs">
+          <el-tab-pane v-for="ch in (form?.channels || [])" :key="ch.id" :name="ch.id" :label="pickText(ch.title, ch.titleKey) || ch.id">
+            <div class="cv-row">
+              <span class="cv-label">{{ $t('channels.enabled') }}</span>
+              <el-switch v-model="ch.enabled" />
+              <el-tag size="small" :type="statusTag(status?.channels?.[ch.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[ch.id]).text }}</el-tag>
+            </div>
+            <el-form label-position="top" size="small">
+              <el-form-item v-for="field in (ch.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
+                <el-input
+                  v-model="ch.config[field.key]"
+                  :type="field.secret ? 'password' : 'text'"
+                  :show-password="!!field.secret"
+                  :data-field="field.dataField || undefined"
+                  :placeholder="fieldPlaceholder(ch, field)"
+                />
+              </el-form-item>
+              <el-form-item v-if="ch.configJson" :label="pickText(ch.configJsonLabel, ch.configJsonLabelKey)">
+                <el-input v-model="configJsonTexts[ch.id]" type="textarea" :rows="3" :data-field="`${ch.id}-config`" />
+              </el-form-item>
+            </el-form>
+            <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
+            <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
+          </el-tab-pane>
+        </el-tabs>
       </section>
 
       <section class="cv-card">
@@ -168,6 +172,8 @@ function fieldPlaceholder(ch: any, field: any): string {
 .cv-body { display: flex; flex-direction: column; gap: 12px; }
 .cv-card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 8px; }
 .cv-card-title { font-weight: 700; color: var(--tx1); font-size: 13px; }
+.cv-channel-card { gap: 0; }
+.cv-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
 .cv-row { display: flex; align-items: center; gap: 8px; }
 .cv-label { color: var(--tx4); font-size: 12px; }
 .cv-tag { margin-left: 4px; }

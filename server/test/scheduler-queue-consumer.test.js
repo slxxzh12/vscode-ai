@@ -67,6 +67,57 @@ test('普通命令：输出作为 prompt 再执行 AI，并写回成功与报告
   assert.equal(resultJson.ngaSessionId, 'ses_test_1');
 });
 
+test('命令执行使用实时解析的默认 CLI Agent，任务指定 agentId 时优先覆盖', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'a', type: 'shell', command: 'echo', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  let current = { id: 'def1', bin: 'bin-default-1' };
+  const specs = [];
+  const completed = [];
+  const pending = [
+    { jobId: 'j1', task },
+    { jobId: 'j2', task: { ...task, agentId: 'custom' } },
+    { jobId: 'j3', task },
+  ];
+  const queue = {
+    claim: async () => {
+      const x = pending.shift();
+      if (!x) return null;
+      return { jobId: x.jobId, partitionId: 0, paramStr: JSON.stringify({ task: x.task, trigger: 'manual', scheduledAt: 1 }), maxRunMilliSecond: 1000 };
+    },
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed.push({ id, ...r }); },
+    listJobs: async () => [],
+  };
+  const runner = {
+    run: async ({ spec }) => {
+      specs.push(spec);
+      if (spec.bin.startsWith('bin-')) {
+        const fi = spec.args.indexOf('--file');
+        const runDir = fi > 0 ? path.dirname(spec.args[fi + 1]) : '';
+        if (runDir) fs.writeFileSync(path.join(runDir, 'agent-result.json'), JSON.stringify({ status: 'success', summary: 'ok' }), 'utf8');
+        return { exitCode: 0, timedOut: false, durationMs: 2, stdout: 'ai done' };
+      }
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: 'out' };
+    },
+    stop: () => true,
+  };
+  const resolveAgent = (id) => (id === 'custom' ? { id: 'custom', bin: 'bin-custom' } : current);
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999, resolveAgent,
+  });
+  await c.runOnce(0);
+  current = { id: 'def2', bin: 'bin-default-2' };
+  await c.runOnce(0);
+  await c.runOnce(0);
+  const aiBins = specs.map((s) => s.bin).filter((b) => b.startsWith('bin-'));
+  assert.deepEqual(aiBins, ['bin-default-1', 'bin-custom', 'bin-default-2']);
+  assert.deepEqual(completed.map((x) => x.result.agentId), ['def1', 'custom', 'def2']);
+});
+
 test('AI 命令通过回调回写最终状态与结果', async () => {
   const dir = tmp();
   const store = new SchedulerStore({ dir });
@@ -305,7 +356,7 @@ test('定时任务一次性副本：先跑引导词，再按编号从前到后�
   assert.ok(specs[1].args.includes('--session=ses_g'), '按引导得到的 sessionId 续跑');
 });
 
-test('published workflow: no strict agent-result contract, records agentId/session in result and registry', async () => {
+test('published workflow: strict agent-result contract enabled, records agentId/session in result and registry', async () => {
   const dir = tmp();
   const store = new SchedulerStore({ dir });
   const wf = createAiWorkflow({ dataDir: path.dirname(store.dir), prompt: 'do it' });
@@ -330,6 +381,8 @@ test('published workflow: no strict agent-result contract, records agentId/sessi
       specs.push(spec);
       const st = spec.args.find((a) => String(a).startsWith('--state='));
       if (st) fs.writeFileSync(String(st).slice(8), JSON.stringify({ workflow: path.basename(wf.dir), total: 1, completedThrough: 0, sessionId: 'ses_pub', status: 'done' }), 'utf8');
+      const ar = spec.env && spec.env.DEVFLOW_AGENT_RESULT_PATH;
+      if (ar) fs.writeFileSync(ar, JSON.stringify({ status: 'success', summary: 'ok' }), 'utf8');
       return { exitCode: 0, timedOut: false, durationMs: 2, stdout: '' };
     },
     stop: () => true,
@@ -343,11 +396,12 @@ test('published workflow: no strict agent-result contract, records agentId/sessi
   });
   await c.runOnce(0);
   assert.equal(specs.length, 1);
-  assert.equal(specs[0].env.DEVFLOW_AGENT_RESULT_PATH, undefined, 'published workflow must not require agent-result.json');
+  assert.ok(String(specs[0].env.DEVFLOW_AGENT_RESULT_PATH).endsWith('agent-result.json'), 'published workflow must enforce agent-result.json');
   assert.equal(completed.status, 1);
   assert.equal(completed.result.agentId, 'nga');
   assert.equal(completed.result.workflowState.sessionId, 'ses_pub');
-  assert.equal(completed.result.agentResultMissing, true);
+  assert.equal(completed.result.agentResultStatus, 'success');
+  assert.equal(completed.result.agentResultMissing, undefined);
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0].sid, 'ses_pub');
   assert.equal(recorded[0].entry.agentId, 'nga');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SessionManager } from '../session-manager.js';
 import { WorkflowRunner } from '../workflow-runner.js';
 import { makeFakePtyFactory } from './helpers/fake-pty.js';
-import { stepGuard } from '../workflow-guard.js';
+import { stepGuard, workflowDirHint } from '../workflow-guard.js';
 
 const WFS = [{
   id: 'w1', name: 'W1', steps: [
@@ -198,6 +198,28 @@ test('第一步提示词前置分步确认约定，后续步骤不注入', async
   assert.ok(instances[0].pty.writes[0].includes('p0'));
   instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
   assert.ok(!instances[0].pty.writes[1].startsWith(stepGuard()));
+  assert.ok(instances[0].pty.writes[1].startsWith('p1'));
+  runner.stopAll();
+});
+
+test('工作流有 dir 时首步最前面注入工作流目录与工作目录提示，后续步骤不重复', async () => {
+  const W = [{ id: 'g', label: 'G', dir: '/wf/100_demo', stages: [
+    { id: 's', label: 'S', group: 'G1', prompts: ['p0', 'p1'] },
+  ] }];
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'DIR', cwd: process.cwd() });
+  const runner = new WorkflowRunner({ sessionManager: sm, getWorkflows: () => W, doneMarker: (t) => `DONE>${t}` });
+  const res = runner.startAll({ workflowId: 'g', sessionId: session.id });
+  const { runId } = res.run;
+  const hint = workflowDirHint('/wf/100_demo', session.cwd);
+  assert.ok(hint.includes('/wf/100_demo'));
+  assert.ok(hint.includes(session.cwd));
+  assert.ok(instances[0].pty.writes[0].startsWith(hint));
+  assert.ok(instances[0].pty.writes[0].includes(stepGuard()));
+  assert.ok(instances[0].pty.writes[0].includes('p0'));
+  instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
+  assert.ok(!instances[0].pty.writes[1].includes(hint));
   assert.ok(instances[0].pty.writes[1].startsWith('p1'));
   runner.stopAll();
 });

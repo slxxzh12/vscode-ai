@@ -35,6 +35,7 @@ export async function restoreRecord({
     replay: replay || null, env: rec.env || null,
   });
   sessionManager.markRestored(session.id);
+  session.restoredAt = Date.now();
   const agent = rec.kind === 'agent' ? (agents.find((a) => a.id === rec.agentId) || null) : null;
   // 账本没记下 agentSessionId（发现失败/未及时发现）时现场补一次发现，尽量续回原对话而非重开
   let agentSessionId = typeof rec.agentSessionId === 'string' ? rec.agentSessionId : '';

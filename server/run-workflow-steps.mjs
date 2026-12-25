@@ -5,8 +5,11 @@
 // 说明：步骤按 .md 文件名数字前缀升序；每条提示词交给 Agent 执行，某步失败即停；
 //      --until 指定的步骤（不含）之前停止；--context 会前置到每一步提示词。
 //      每一步会监控输出空闲时间，超过 --idle-continue-ms（默认 5 分钟）无任何输出则重启该步 Agent 继续（默认最多 3 次）。
+//      配置了 --agent-result 时，每步必须在该文件写出 status=success 才算完成；结果缺失/无效/失败时
+//      会用同一 session 重新打开会话继续询问（首次立即，之后每 --result-wait-ms 定期重试，默认 2 分钟），
+//      全部步骤都 success 才结束，避免 Agent 中途停下被误判为完成。
 // 可用环境变量覆盖：DEVFLOW_CODEGEN_AGENT / DEVFLOW_CODEGEN_ARGS（含 {prompt} 占位）、
-//      DEVFLOW_CODEGEN_IDLE_MS、DEVFLOW_CODEGEN_MAX_RETRIES。
+//      DEVFLOW_CODEGEN_IDLE_MS、DEVFLOW_CODEGEN_MAX_RETRIES、DEVFLOW_CODEGEN_RESULT_WAIT_MS。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,6 +23,10 @@ import { withAgentEnv } from './agent-env.js';
 export const DEFAULT_IDLE_CONTINUE_MS = 5 * 60 * 1000;
 // 0 表示不限制自动续跑次数（由任务总超时兜底，避免任务因空闲重试耗尽而失败）
 export const DEFAULT_MAX_CONTINUE_RETRIES = 0;
+// 结果缺失/无效时定期重开同一会话继续询问的间隔（毫秒）
+export const DEFAULT_RESULT_WAIT_MS = 2 * 60 * 1000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function arg(name, def = '') {
   const a = process.argv.find((x) => x.startsWith('--' + name + '='));
@@ -65,6 +72,7 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
   const wf = all.find((w) => w.id === workflow || w.label === workflow)
     || all.find((w) => String(w.id).includes(workflow) || String(w.label).includes(workflow));
   if (!wf) return [];
+  const workflowDir = path.resolve(wf.dir || path.join(dir, wf.id || workflow));
   const steps = [];
   const untilLabels = new Set();
   if (until) {
@@ -81,7 +89,7 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
     for (const p of st.prompts || []) {
       if (!p || !p.trim()) continue;
       const prompt = context ? `${context}\n\n---\n\n${p}` : p;
-      steps.push({ stage: label, prompt });
+      steps.push({ id: String(st.id || ''), stage: label, prompt, workflowDir });
     }
   }
   return steps;
@@ -250,6 +258,7 @@ if (isMain) {
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
   const heartbeatMs = Number(arg('heartbeat-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || idleMs || 0);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
+  const resultWaitMs = Math.max(0, Number(arg('result-wait-ms') || process.env.DEVFLOW_CODEGEN_RESULT_WAIT_MS || DEFAULT_RESULT_WAIT_MS));
   const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
@@ -278,12 +287,16 @@ if (isMain) {
     ? tLang(language, 'sched.prompt.result_contract', { agentResultPath })
     : '';
   const withResultContract = (text) => (resultContract ? `${text}\n\n---\n\n${resultContract}` : text);
+  const workflowDir = String((steps[0] && steps[0].workflowDir) || path.resolve(dir, workflow));
+  const dirHint = tLang(language, 'workflow.dirHint', { dir: workflowDir, cwd });
+  const hasHintStep = steps.some((s) => /^000_.*\.md$/i.test(String(s.id || '').split('/').pop()));
+  const withDirHint = (i, text) => (i === start && !hasHintStep ? `${dirHint}\n\n${text}` : text);
   if (promptLogFile) {
     try {
       const payload = {
         workflow, dir, cwd, agent, language: language || '',
         context: context || '',
-        steps: steps.map((st, i) => ({ index: i, stage: st.stage || '', prompt: withResultContract(st.prompt || '') })),
+        steps: steps.map((st, i) => ({ index: i, stage: st.stage || '', prompt: withResultContract(withDirHint(i, st.prompt || '')) })),
         updatedAt: Date.now(),
       };
       fs.mkdirSync(path.dirname(promptLogFile), { recursive: true });
@@ -332,7 +345,7 @@ if (isMain) {
         state.updatedAt = Date.now();
         writeState(stateFile, state);
       };
-      const args = makeArgs(withResultContract(step.prompt));
+      const args = makeArgs(withResultContract(withDirHint(i, step.prompt)));
       const retryArgs = makeArgs(withResultContract(continuePrompt));
       const r = await runAgentStep({
         agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
@@ -359,8 +372,14 @@ if (isMain) {
         let resultAsks = 0;
         while (!(ar.present && ar.valid && ar.ok)) {
           if (maxRestarts > 0 && resultAsks >= maxRestarts) break;
-          resultAsks += 1;
           const failedResult = !!(ar.present && ar.valid && ar.ok === false);
+          if (resultAsks > 0 && resultWaitMs > 0) {
+            state.updatedAt = Date.now();
+            writeState(stateFile, state);
+            console.log(`[run-workflow] 第 ${i + 1} 步尚未确认完成，${resultWaitMs}ms 后重开同一会话继续询问`);
+            await sleep(resultWaitMs);
+          }
+          resultAsks += 1;
           const askPrompt = failedResult
             ? tLang(language, 'sched.prompt.result_continue', { agentResultPath, error: agentResultError(ar) })
             : tLang(language, 'sched.prompt.result_inquiry', { agentResultPath });

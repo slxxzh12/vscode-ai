@@ -85,8 +85,12 @@ test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', ()
     assert.equal(calls.length, 2);
     assert.equal(calls[0].session, '');
     assert.match(calls[0].prompt, /STEP_A/);
+    assert.match(calls[0].prompt, /Workflow directory|工作流目录/i);
+    assert.ok(calls[0].prompt.includes(wfDir), '首步提示词应包含工作流目录');
+    assert.ok(calls[0].prompt.includes(root), '首步提示词应包含工作目录');
     assert.equal(calls[1].session, 'ses_first');
     assert.match(calls[1].prompt, /STEP_B/);
+    assert.ok(!/Workflow directory|工作流目录/i.test(calls[1].prompt), '工作流目录提示只在最前面注入一次');
     const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert.equal(state.total, 2);
     assert.equal(state.completedThrough, 1);
@@ -207,6 +211,70 @@ test('run-workflow-steps：结果失败时要求 Agent 继续执行直到成功'
     assert.match(calls[0].prompt, /STEP_A/);
     assert.match(calls[1].prompt, /未成功|continue executing/i);
     assert.equal(JSON.parse(fs.readFileSync(resultFile, 'utf8')).status, 'success');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('run-workflow-steps：Agent 中途退出未写结果时不推进，定期重开同一 session 续跑直到全部 success', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-midway-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'STEP_A');
+  fs.writeFileSync(path.join(wfDir, '200_B.md'), 'STEP_B');
+  const callsFile = path.join(root, 'calls.jsonl');
+  const resultFile = path.join(root, 'agent-result.json');
+  const stateFile = path.join(root, 'state.json');
+  const agentScript = path.join(root, 'fake-agent.cjs');
+  fs.writeFileSync(agentScript, `
+    const fs = require('node:fs');
+    const calls = ${JSON.stringify(callsFile)};
+    const resultPath = process.env.DEVFLOW_AGENT_RESULT_PATH;
+    const args = process.argv.slice(2);
+    const si = args.indexOf('--session');
+    const session = si >= 0 ? args[si + 1] : '';
+    const prompt = args[args.length - 1];
+    let n = 0; try { n = fs.readFileSync(calls, 'utf8').trim().split(/\\r?\\n/).length; } catch {}
+    fs.appendFileSync(calls, JSON.stringify({ n, session, prompt }) + '\\n');
+    console.log(JSON.stringify({ type: 'text', sessionID: session || 'ses_mid', text: prompt }));
+    if (n < 2) process.exit(0);
+    fs.writeFileSync(resultPath, JSON.stringify({ status: 'success', summary: 'ok' }));
+  `);
+  const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
+  delete childEnv.DEVFLOW_CODEGEN_HEARTBEAT_MS;
+  delete childEnv.DEVFLOW_CODEGEN_MAX_RETRIES;
+  delete childEnv.DEVFLOW_CODEGEN_RESULT_WAIT_MS;
+  const r = spawnSync(process.execPath, [
+    script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`, `--state=${stateFile}`,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...childEnv,
+      DEVFLOW_CODEGEN_AGENT: process.execPath,
+      DEVFLOW_CODEGEN_ARGS: `${agentScript} {prompt}`,
+      DEVFLOW_AGENT_RESULT_PATH: resultFile,
+      DEVFLOW_CODEGEN_IDLE_MS: '60000',
+      DEVFLOW_CODEGEN_RESULT_WAIT_MS: '30',
+    },
+  });
+  try {
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const calls = fs.readFileSync(callsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(calls.length, 4, '中途退出不写结果应被反复续跑，不得提前进入下一步');
+    assert.match(calls[0].prompt, /STEP_A/);
+    assert.equal(calls[0].session, '');
+    assert.equal(calls[1].session, 'ses_mid');
+    assert.match(calls[1].prompt, /最终结果|final result/i);
+    assert.equal(calls[2].session, 'ses_mid');
+    assert.match(calls[2].prompt, /最终结果|final result/i);
+    assert.equal(calls[3].session, 'ses_mid');
+    assert.match(calls[3].prompt, /STEP_B/);
+    assert.ok(r.stdout.includes('重开同一会话'));
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(state.completedThrough, 1);
+    assert.equal(state.status, 'done');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

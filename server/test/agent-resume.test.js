@@ -7,7 +7,7 @@ import {
   buildResumeCommand, parseSessionList, pickOpencodeSession, discoverAgentSessionId, isOpencodeAgent,
   isClaudeAgent, pickClaudeSession, discoverClaudeSessionId, claudeProjectSlugs,
   isPiAgent, piSessionDirName, pickPiSession, discoverPiSessionId,
-  newAgentSessionId, buildLaunchCommand,
+  newAgentSessionId, buildLaunchCommand, quoteShellArg, agentSupportsPromptArg, promptArgFor,
 } from '../agent-resume.js';
 
 const ITEMS = JSON.stringify([
@@ -117,6 +117,23 @@ test('buildLaunchCommand：Claude 系启动带 --session-id，其余原样 cmd',
   assert.equal(buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: '' }), 'claudecode');
   assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x' }), 'opencode');
   assert.equal(buildLaunchCommand({ agent: null, agentSessionId: 'x' }), null);
+});
+
+test('初始提示词参数：opencode 用 --prompt、Claude 用位置参数并按平台转义', () => {
+  const nga = { id: 'nga', cmd: 'nga', resume: 'opencode' };
+  assert.equal(agentSupportsPromptArg(nga), true);
+  assert.equal(agentSupportsPromptArg({ id: 'x', cmd: 'x' }), false);
+  assert.equal(quoteShellArg("a'b\nc", 'win32'), "'a''b c'");
+  assert.equal(quoteShellArg("a'b", 'linux'), "'a'\\''b'");
+  assert.equal(promptArgFor(nga, 'hi', 'linux'), " --prompt 'hi'");
+  assert.equal(promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', 'linux'), " 'hi'");
+  assert.equal(promptArgFor({ id: 'x', cmd: 'x' }, 'hi', 'linux'), '');
+  assert.equal(buildLaunchCommand({ agent: nga, prompt: 'hi' }), `nga${promptArgFor(nga, 'hi', process.platform)}`);
+  assert.equal(
+    buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: 's1', prompt: 'hi' }),
+    `claudecode --session-id s1${promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', process.platform)}`,
+  );
+  assert.equal(buildLaunchCommand({ agent: nga }), 'nga');
 });
 
 test('pickClaudeSession：按时间窗取最接近 since', () => {

@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createProxyMount } from '../proxy-mount.js';
+import { createProxyStore } from '../proxy-store.js';
+
+function tmpStore() {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxyhttp-')), 'rules.json');
+  return createProxyStore({ file });
+}
 
 function makeFakes() {
   const rules = [];
@@ -25,7 +34,7 @@ function call(mount, method, url, body) {
       const port = srv.address().port;
       const data = body ? JSON.stringify(body) : null;
       const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: data ? { 'content-type': 'application/json' } : {} }, (res) => {
-        let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => { srv.close(); resolve({ status: res.statusCode, body: s ? JSON.parse(s) : null }); });
+        let s = ''; res.on('data', (c) => { s += c; }); res.on('end', () => { srv.close(); resolve({ status: res.statusCode, headers: res.headers, body: s ? JSON.parse(s) : null }); });
       });
       if (data) req.write(data);
       req.end();
@@ -72,4 +81,44 @@ test('未知路径 404', async () => {
   const mount = createProxyMount({ store, engine, capture });
   const r = await call(mount, 'GET', '/api/nginx/nope');
   assert.equal(r.status, 404);
+});
+
+test('export/import 端点：导出同格式 JSON，导入覆盖并重新加载', async () => {
+  const store = tmpStore();
+  let reloads = 0;
+  const engine = { apply: async () => {}, remove: () => {}, stop: () => {}, reloadAll: async () => { reloads += 1; }, status: () => ({}) };
+  const capture = { list: () => [], read: () => null, clear: () => {}, removeRule: () => {} };
+  const mount = createProxyMount({ store, engine, capture });
+  const created = await call(mount, 'POST', '/api/nginx/rules', { name: 'a', mode: 'port', listenPort: 18080, target: { protocol: 'http', host: '127.0.0.1', port: 1 } });
+
+  const exp = await call(mount, 'GET', '/api/nginx/export');
+  assert.equal(exp.status, 200);
+  assert.equal(exp.body.items.length, 1);
+  assert.equal(exp.body.items[0].name, 'a');
+  assert.match(String(exp.headers['content-disposition']), /^attachment; filename="nginx-rules-\d{8}-\d{6}\.json"$/);
+
+  const imported = await call(mount, 'POST', '/api/nginx/import', { items: [
+    { id: 'r1', name: 'x', mode: 'port', listenPort: 18081, target: { protocol: 'http', host: '127.0.0.1', port: 1 } },
+  ] });
+  assert.equal(imported.status, 200);
+  assert.equal(imported.body.ok, true);
+  assert.equal(imported.body.count, 1);
+  assert.equal(imported.body.items[0].id, 'r1');
+  assert.equal(reloads, 1);
+  assert.deepEqual(store.list().map((r) => r.id), ['r1']);
+  assert.notEqual(created.body.item.id, 'r1');
+
+  const rawArray = await call(mount, 'POST', '/api/nginx/import', [
+    { name: 'y', mode: 'port', listenPort: 18082, target: { protocol: 'http', host: '127.0.0.1', port: 1 } },
+  ]);
+  assert.equal(rawArray.status, 200);
+  assert.deepEqual(store.list().map((r) => r.name), ['y']);
+
+  const bad = await call(mount, 'POST', '/api/nginx/import', { items: [{ name: 'bad', mode: 'port', listenPort: 18090, target: { protocol: 'http', host: '', port: 1 } }] });
+  assert.equal(bad.status, 400);
+  assert.ok(String(bad.body.message).includes('rule[0]'));
+  assert.deepEqual(store.list().map((r) => r.name), ['y']);
+
+  const missing = await call(mount, 'POST', '/api/nginx/import', { nope: [] });
+  assert.equal(missing.status, 400);
 });

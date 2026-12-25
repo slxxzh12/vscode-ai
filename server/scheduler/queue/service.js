@@ -58,6 +58,8 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
       traceId: task.traceId || null,
+      agentId: task.agentId ? String(task.agentId) : null,
+      ...(task.freshSession === true ? { freshSession: true } : {}),
     },
     trigger,
     scheduledAt: scheduledAt || null,
@@ -231,7 +233,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return r.error ? r : { ok: true };
   }
 
-  async function retry(jobId, { createIP = null, createMachineId = null, agent } = {}) {
+  async function retry(jobId, { createIP = null, createMachineId = null, agent, agentId, fresh = false } = {}) {
     const job = await repo.getJob(jobId);
     if (!job || job.status !== S.FAILED) return { error: 'not-failed' };
     let snap;
@@ -246,6 +248,26 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       if (task.codegen && typeof task.codegen === 'object') {
         task.codegen = { ...task.codegen, agent: nextAgent };
       }
+    }
+    if (agentId !== undefined && agentId !== null) {
+      const nextCliAgent = String(agentId).trim();
+      task = { ...task };
+      if (nextCliAgent) task.agentId = nextCliAgent; else delete task.agentId;
+    }
+    if (fresh) {
+      task = { ...task };
+      if (task.ai && typeof task.ai === 'object') {
+        const ai = { ...task.ai };
+        delete ai.sessionId;
+        delete ai.workflowStart;
+        task.ai = ai;
+      }
+      if (task.codegen && typeof task.codegen === 'object') {
+        const cg = { ...task.codegen };
+        delete cg.workflowStart;
+        task.codegen = cg;
+      }
+      task.freshSession = true;
     }
     return enqueueTask(task, {
       trigger: 'retry', createIP, createMachineId,

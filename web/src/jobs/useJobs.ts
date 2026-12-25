@@ -82,8 +82,21 @@ export function useJobs() {
   return {
     state, refresh, goPage, setPageSize, loadPeriodStats,
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'),
-    retry: (id: string, agent?: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/retry`, agent !== undefined ? { agent } : undefined),
+    retry: (id: string, agent?: string, opts: { agentId?: string; fresh?: boolean } = {}) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/retry`, {
+      ...(agent !== undefined ? { agent } : {}),
+      ...(opts.agentId !== undefined ? { agentId: opts.agentId } : {}),
+      ...(opts.fresh ? { fresh: true } : {}),
+    }),
     listAgents: () => api('GET', '/api/scheduler/agents'),
+    listCliAgents: async () => {
+      const d = await api('GET', '/api/agents');
+      return {
+        defaultId: String(d?.default || ''),
+        agents: Array.isArray(d?.agents) ? d.agents.map((a: any) => ({
+          id: String(a?.id || ''), name: String(a?.name || ''), cmd: String(a?.cmd || ''),
+        })).filter((a: any) => a.id) : [],
+      };
+    },
     reclassify: () => api('POST', '/api/scheduler/jobs/reclassify'),
     cleanup: (opts?: { days?: number; all?: boolean; partitionId?: number }) => api('POST', '/api/scheduler/jobs/cleanup', opts || {}),
     cleanupPreview: (days?: number) => api('GET', `/api/scheduler/jobs/cleanup/preview${typeof days === 'number' ? `?days=${days}` : ''}`),

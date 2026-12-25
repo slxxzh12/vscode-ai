@@ -71,8 +71,16 @@ function localYmd(d = new Date()) {
 export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console, today = () => localYmd(),
-  runCodegen = null, aiBin = 'opencode', opencodeDataDir = null,
+  runCodegen = null, aiBin = 'opencode', resolveAgent = null, opencodeDataDir = null,
 }) {
+  const runtimeAiBin = (agentId = '') => {
+    try {
+      const r = typeof resolveAgent === 'function' ? resolveAgent(agentId) : null;
+      const bin = String((r && (r.bin || r.cmd)) || '').trim();
+      if (bin) return bin;
+    } catch { /* fallback below */ }
+    return aiBin;
+  };
   const activeId = () => registry.read().activeId;
   function pipelineNameOf(id) {
     try {
@@ -216,7 +224,7 @@ export function createWorkflowPipelineMount({
     try {
       p = runCodegen({
         task, job: { jobId }, runner: createRunner(), logPath, remaining: () => maxRun,
-        aiBin, opencodeDataDir, stateFile,
+        aiBin: runtimeAiBin(task.agentId || ''), opencodeDataDir, stateFile,
       });
     } catch (e) {
       p = Promise.reject(e);

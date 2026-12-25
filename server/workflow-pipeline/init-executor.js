@@ -13,6 +13,7 @@ import { ensureDocsAgents } from '../docs-agents.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { isClaudeAgent, isOpencodeAgent, discoverAgentSessionId } from '../agent-resume.js';
 import { resolveLangRoot } from '../workflow-store.js';
+import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
@@ -91,7 +92,7 @@ function renderTemplate(text, vars) {
 }
 
 // \u751f\u6210\u672c\u6b21\u521d\u59cb\u5316\u7684\u4e34\u65f6\u5de5\u4f5c\u6d41\u5feb\u7167\uff1a\u590d\u5236\u5de5\u4f5c\u6d41\u6b65\u9aa4\u3001\u66ff\u6362\u8def\u5f84\u5360\u4f4d\u7b26\uff0c\u5e76\u5199\u5165\u5e26\u771f\u5b9e\u8def\u5f84\u7684\u4efb\u52a1\u63d0\u793a\u8bcd\u3002
-export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDir, repos = [] } = {}) {
+export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDir, repos = [], language = '' } = {}) {
   const wfDir = path.join(destRoot, INIT_WF_NAME);
   copyTree(sourceDir, wfDir);
   const repoList = Array.isArray(repos) ? repos.filter(Boolean) : [];
@@ -115,6 +116,7 @@ export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDi
   }
   const taskPrompt = buildInitTaskPrompt({ base, docsDir, codeDir, repos: repoList });
   fs.writeFileSync(path.join(wfDir, '100_\u4efb\u52a1\u63d0\u793a\u8bcd.md'), renderTemplate(taskPrompt, vars), 'utf8');
+  writeWorkflowDirHintFile(wfDir, base || codeDir, language);
   return { dir: wfDir, parentDir: destRoot, name: INIT_WF_NAME };
 }
 
@@ -179,7 +181,7 @@ export function createInitExecutor({
   agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
   return async function runInit({
-    task, job, runner, ctx = null, aiBin = 'opencode', opencodeDataDir = null, logPath = '', remaining = () => 0,
+    task, job, runner, ctx = null, aiBin = 'opencode', agentId = '', opencodeDataDir = null, logPath = '', remaining = () => 0,
   } = {}) {
     const baseRaw = String(task?.init?.base || '').trim();
     const base = baseRaw ? path.resolve(baseRaw) : '';
@@ -214,11 +216,11 @@ export function createInitExecutor({
     }
 
     const resolveAgentCfg = () => {
-      try { return typeof resolveAgent === 'function' ? resolveAgent() : null; } catch { return null; }
+      try { return typeof resolveAgent === 'function' ? resolveAgent(agentId) : null; } catch { return null; }
     };
     const runAgent = async (prompt, { cwd, timeoutMs }) => {
       const agentCfg = resolveAgentCfg();
-      const bin = String(agentCfg?.cmd || aiBin || 'opencode').trim();
+      const bin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
       const argsTpl = resolveRunArgsTemplate(agentCfg);
       const spec = {
         bin,
@@ -391,6 +393,7 @@ export function createInitExecutor({
             docsDir,
             codeDir: effectiveCodeDir,
             repos: existingCode ? ['.'] : (repoNames.length ? repoNames : ['.']),
+            language: task?.language || '',
           });
         } catch (e) {
           const err = sanitizeErr(e?.message || e);
@@ -399,7 +402,7 @@ export function createInitExecutor({
         }
         if (wf) {
           const agentCfg = resolveAgentCfg();
-          const agentBin = String(agentCfg?.cmd || aiBin || 'opencode').trim();
+          const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
           const argsTpl = resolveRunArgsTemplate(agentCfg);
           const stateFile = path.join(scratchRoot, 'workflow-state.json');
           const sessionFile = logPath

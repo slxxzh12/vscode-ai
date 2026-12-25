@@ -9,6 +9,7 @@ import { parseEvery, parseDaily, parseWeekly, parseMonthly } from '../workflow-t
 import { parseTitleMarkers } from './trace-id.js';
 import { computeNextRun } from './schedule.js';
 import { getLocale, tLang } from '../i18n.js';
+import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 export const DESCRIPTION_FILE = '\u63cf\u8ff0.md';
 export const README_FILE = 'README.md';
@@ -335,6 +336,7 @@ export function loadDirTasks({ dir, folders = null, store, language = '', meta =
     const agent = item.agent || '';
     const rawWfDir = String((manifest.ai && manifest.ai.workflowDir) || manifest.workflowDir || '').trim();
     const wfDir = rawWfDir ? (path.isAbsolute(rawWfDir) ? rawWfDir : path.resolve(item.folder, rawWfDir)) : '';
+    if (wfDir) writeWorkflowDirHintFile(wfDir, runCwd, lang);
     const baseInput = {
       name: taskName,
       enabled: true,
@@ -514,6 +516,7 @@ export function createDirTask({ dir, name, skills = [], workflow = null, workflo
   if (wfDir && !isDir(wfDir)) return { error: 'bad-dir' };
   const agentName = normAgentName(agent);
   const lang = language || getLocale();
+  if (wfDir) writeWorkflowDirHintFile(wfDir, path.resolve(root), lang);
   const parent = path.dirname(path.resolve(root));
   const base = safeName(displayName, 'task').slice(0, 60);
   const nextRunAt = computeNextRun(schedule, now);

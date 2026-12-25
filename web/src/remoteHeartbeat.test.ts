@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { randomHeartbeatDelay, startClientHeartbeat, CLIENT_HEARTBEAT_MIN_MS, CLIENT_HEARTBEAT_MAX_MS } from './remoteHeartbeat';
 
 describe('remoteHeartbeat', () => {
-  it('randomHeartbeatDelay 落在 1-2 分钟', () => {
+  it('randomHeartbeatDelay 落在 3-5 分钟', () => {
     expect(randomHeartbeatDelay(() => 0)).toBe(CLIENT_HEARTBEAT_MIN_MS);
     expect(randomHeartbeatDelay(() => 1)).toBe(CLIENT_HEARTBEAT_MAX_MS);
-    expect(randomHeartbeatDelay(() => 0.5)).toBe(90 * 1000);
+    expect(randomHeartbeatDelay(() => 0.5)).toBe(240 * 1000);
   });
 
   it('start 立即发送并按间隔继续，stop 后不再发送', async () => {
@@ -22,7 +22,7 @@ describe('remoteHeartbeat', () => {
     hb.start();
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual(['/api/remote/heartbeat']);
-    expect(delays).toEqual([90 * 1000]);
+    expect(delays).toEqual([240 * 1000]);
 
     handles.shift()?.();
     await new Promise((r) => setTimeout(r, 0));

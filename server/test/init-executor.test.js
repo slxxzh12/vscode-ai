@@ -293,6 +293,9 @@ test('prepareInitWorkflow：复制步骤、替换占位符并写入任务提示�
   assert.ok(task.includes('B/code'));
   assert.ok(task.includes('r1'));
   assert.ok(task.includes('禁止生成任何 demo'));
+  const hintFile = path.join(wf.dir, '000_系统提示词.md');
+  assert.ok(fs.existsSync(hintFile), '初始化工作流必须带 000_ 系统提示词');
+  assert.ok(fs.readFileSync(hintFile, 'utf8').includes(wf.dir));
 });
 
 test('init-executor：发现 agent 会话后写入 log 目录的 session 文件并记录 agentId', async () => {

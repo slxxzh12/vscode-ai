@@ -18,7 +18,7 @@ import { getLocale } from '../i18n.js';
 
 export function createScheduler({
   dir, projectResolver = () => null, logger = console, runner = null, agentCmd = 'opencode',
-  agentId = '', agentRegistry = null,
+  agentId = '', resolveAgent = null, agentRegistry = null,
   opencodeDataDir = null, manifestRoot = null,
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
@@ -187,7 +187,7 @@ export function createScheduler({
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
-        aiBin: agentCmd, agentId, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
+        aiBin: agentCmd, agentId, resolveAgent, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
         tempRoot: tempRootForSchedulerDir(dir),
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });

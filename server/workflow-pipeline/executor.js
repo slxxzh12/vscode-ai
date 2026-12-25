@@ -42,7 +42,7 @@ export function createCodegenExecutor({
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
-  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, opencodeDataDir, stateFile = '' }) {
+  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, agentId = '', opencodeDataDir, stateFile = '' }) {
     const c = task.codegen || {};
     const { id, us, docsDir, codeDir } = c;
     const base = c.base || 'master';
@@ -125,7 +125,8 @@ export function createCodegenExecutor({
     const wfFolder = useSubtask ? subtaskDir : (codegenWf ? codegenWf.dir : '');
     const folderAgent = wfFolder ? String(readWorkflowMeta(wfFolder).agent || '').trim().replace(/[【】\s]/g, '') : '';
     const effectiveAgent = String(c.agent || '').trim() || folderAgent;
-    const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent() : null) || null; } catch { return null; } })();
+    const cliAgentId = String(agentId || task.agentId || '').trim();
+    const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent(cliAgentId) : null) || null; } catch { return null; } })();
     const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
     const launchAt = now();
     try {
@@ -146,7 +147,7 @@ export function createCodegenExecutor({
     // 重试（含自动重试）沿用上一次作业的 agent 会话：把旧 job 的会话 ID 种到本 job 的 session 文件，
     // run-workflow-steps 第一步即用 --session 续接，让 Agent 基于已有对话/工作区识别状态并继续修复。
     const prevJobId = String(prevItem.lastJobId || '').trim();
-    if (sessionFile && prevJobId && prevJobId !== job.jobId) {
+    if (!task.freshSession && sessionFile && prevJobId && prevJobId !== job.jobId) {
       const prevSessionFile = path.join(path.dirname(sessionFile), `${prevJobId}.session`);
       try {
         const prevSid = fs.readFileSync(prevSessionFile, 'utf8').trim();

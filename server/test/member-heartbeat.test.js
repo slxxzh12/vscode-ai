@@ -5,9 +5,9 @@ import { COLLAB_HEARTBEAT_MIN_MS, COLLAB_HEARTBEAT_MAX_MS } from '@devflow/share
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test('randomHeartbeatDelay：在 1-2 分钟内随机', () => {
-  assert.equal(COLLAB_HEARTBEAT_MIN_MS, 60 * 1000);
-  assert.equal(COLLAB_HEARTBEAT_MAX_MS, 120 * 1000);
+test('randomHeartbeatDelay：在 3-5 分钟内随机', () => {
+  assert.equal(COLLAB_HEARTBEAT_MIN_MS, 3 * 60 * 1000);
+  assert.equal(COLLAB_HEARTBEAT_MAX_MS, 5 * 60 * 1000);
   assert.equal(randomHeartbeatDelay(() => 0), COLLAB_HEARTBEAT_MIN_MS);
   assert.equal(randomHeartbeatDelay(() => 1), COLLAB_HEARTBEAT_MAX_MS);
   const d = randomHeartbeatDelay(() => 0.5);

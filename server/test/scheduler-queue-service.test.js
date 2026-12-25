@@ -78,6 +78,29 @@ test('领取 → 完成 → 失败重试生成子作业', async () => {
   await driver.close();
 });
 
+test('重试可指定 CLI Agent 并清空旧会话（fresh），未指定时保留原会话', async () => {
+  const { svc, driver } = await setup();
+  const aiTask = {
+    ...task, id: 't_ai', type: 'ai',
+    ai: { source: 'prompt', prompt: 'hi', sessionId: 'old_sid', workflowStart: 2 },
+  };
+  const { job } = await svc.enqueueTask(aiTask, { trigger: 'schedule' });
+  await svc.claim({ partitionId: job.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
+  await svc.complete(job.jobId, { status: 2, runtime: 5, workIP: 'w:1', result: { error: 'boom' } });
+  const fresh = await svc.retry(job.jobId, { createMachineId: 'm1', createIP: 'h:1', agentId: 'nga', fresh: true });
+  const snap = JSON.parse(fresh.job.paramStr);
+  assert.equal(snap.task.agentId, 'nga');
+  assert.equal(snap.task.freshSession, true);
+  assert.equal(snap.task.ai.sessionId, undefined);
+  assert.equal(snap.task.ai.workflowStart, undefined);
+  const kept = await svc.retry(job.jobId, { createMachineId: 'm1', createIP: 'h:1' });
+  const snap2 = JSON.parse(kept.job.paramStr);
+  assert.equal(snap2.task.agentId, null);
+  assert.equal(snap2.task.freshSession, undefined);
+  assert.equal(snap2.task.ai.sessionId, 'old_sid');
+  await driver.close();
+});
+
 test('取消 / 删除任务 / 清理', async () => {
   const { svc, driver } = await setup();
   const a = (await svc.enqueueTask(task, { trigger: 'schedule' })).job;
