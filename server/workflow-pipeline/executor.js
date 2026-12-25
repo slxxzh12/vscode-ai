@@ -5,7 +5,8 @@ import { runGitRaw } from '../git-log.js';
 import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
-import { discoverAgentSessionId } from '../agent-resume.js';
+import { discoverAgentSessionId, isClaudeAgent } from '../agent-resume.js';
+import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { readWorkflowMeta } from '../workflow-store.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
@@ -127,6 +128,12 @@ export function createCodegenExecutor({
     const effectiveAgent = String(c.agent || '').trim() || folderAgent;
     const cliAgentId = String(agentId || task.agentId || '').trim();
     const agentConfig = (() => { try { return (typeof resolveAgent === 'function' ? resolveAgent(cliAgentId) : null) || null; } catch { return null; } })();
+    const runAgentCfg = agentConfig || (aiBin ? { id: agentId || '', cmd: aiBin } : null);
+    const agentClaude = isClaudeAgent(runAgentCfg);
+    const agentArgsTpl = String(agentConfig?.runArgs || '').trim()
+      ? resolveAgentRunArgsTemplate(agentConfig)
+      : (agentClaude ? '-p {prompt}' : `run${effectiveAgent ? ` --agent ${effectiveAgent}` : ''} {prompt}`);
+    const agentFamily = agentRunFamily(runAgentCfg) || (agentClaude ? 'claude' : '');
     const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
     const launchAt = now();
     try {
@@ -199,7 +206,7 @@ export function createCodegenExecutor({
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
         `--cwd=${codeDir}`,
         ...(useSubtask && !workflowDelivery ? (retryNote ? [`--context=${ctxText}${retryNote}`] : []) : [`--context=${ctxText}${retryNote}`]),
-        ...(effectiveAgent ? [`--agent-args=run --agent ${effectiveAgent} {prompt}`] : []),
+        `--agent-args=${agentArgsTpl}`,
       ],
       cwd: codeDir,
       // 让 run-workflow-steps 用「已解析的 agent 可执行文件」而不是写死的 opencode，
@@ -207,6 +214,7 @@ export function createCodegenExecutor({
       env: {
         ...AGENT_ENV,
         ...(aiBin ? { DEVFLOW_CODEGEN_AGENT: String(aiBin) } : {}),
+        ...(agentFamily ? { DEVFLOW_CODEGEN_AGENT_FAMILY: agentFamily } : {}),
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),
         ...(workflowDelivery ? {

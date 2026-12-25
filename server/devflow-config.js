@@ -10,7 +10,7 @@ export const DEFAULT_AGENT = 'opencode';
 export const DEFAULT_OPENCODE_DOWNLOAD_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases/download/v20261223_135653/opencode-windows-x64_20261012.zip';
 // 内置 agent 按名称字母序排列（设置面板/新建会话都沿用该顺序）
 export const DEFAULT_AGENTS = [
-  { id: 'claudecode', name: 'ClaudeCode', cmd: 'claudecode', resume: 'claude' },
+  { id: 'claude', name: 'claude', cmd: 'claude', resume: 'claude' },
   { id: 'codeagentcli', name: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' },
   { id: 'nga', name: 'nga', cmd: 'nga', resume: 'opencode', statsCmd: 'nga stats --days {days}' },
   { id: 'opencode', name: 'OpenCode', cmd: 'opencode', statsCmd: 'opencode stats --days {days}' },

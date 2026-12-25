@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { buildSpawnSpec } from '../runner.js';
 import { updateGitDirs } from '../../git-update.js';
 import { AGENT_ENV } from '../../agent-env.js';
+import { isClaudeAgent } from '../../agent-resume.js';
+import { resolveAgentRunArgsTemplate, agentRunFamily } from '../../agent-run-args.js';
 import { writeRunContext, ensureReport, writeRunResult, stripAnsi, archiveReport } from '../report.js';
 import { readAgentResult, agentResultError } from '../../agent-result.js';
 import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES } from '@devflow/shared/scheduler';
@@ -153,11 +155,11 @@ export function createConsumer({
         const r = resolveAgent(overrideId);
         if (r) {
           const bin = String(r.bin || r.cmd || '').trim();
-          return { id: String(r.id || '').trim() || agentId, bin: bin || aiBin };
+          return { id: String(r.id || '').trim() || agentId, bin: bin || aiBin, config: r };
         }
       }
     } catch { /* fallback below */ }
-    return { id: agentId, bin: aiBin };
+    return { id: agentId, bin: aiBin, config: null };
   }
   const loops = new Map();
   const running = new Map();
@@ -205,6 +207,7 @@ export function createConsumer({
     const runtimeAgent = runtimeAgentOf(task);
     const effAiBin = runtimeAgent.bin || aiBin || 'opencode';
     const effAgentId = runtimeAgent.id || agentId || '';
+    const agentCfg = runtimeAgent.config || { id: effAgentId, cmd: effAiBin };
     const startedAt = now();
     const logFile = store.logFileFor(task.id, job.jobId);
     const run = { id: job.jobId, taskId: task.id, status: 'running', trigger: snap.trigger, startedAt, logFile };
@@ -314,7 +317,7 @@ export function createConsumer({
             const aiRes = await runner.run({
               runId: job.jobId,
               spec: buildSpawnSpec({ type: 'ai', language: task.language, ai: { source: 'prompt' } }, {
-                cwd, aiPrompt: prompt, aiBin: effAiBin, opencodeDataDir,
+                cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
                 runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
               }),
               logPath,
@@ -374,14 +377,15 @@ export function createConsumer({
         // 一次性 AI 任务：只带「引导词 + 提示词目录指针」。
         // 先执行引导词（若配置），再按共享提示词目录从前到后执行；不拷贝共享提示词。
         const wfDir = String(task.ai.workflowDir);
-        writeWorkflowDirHintFile(wfDir, cwd, task.language || '');
+        const projectCwd = String(task.ai.workflowProjectCwd || '').trim() || cwd;
+        writeWorkflowDirHintFile(wfDir, projectCwd, task.language || '');
         const guide = task.ai.guide ? String(task.ai.prompt || '').trim() : '';
         let gateOk = true;
         if (guide) {
           const bootFile = writePromptFile(ctx.promptPath, promptWithOutput(guide, ctx, task.language));
           const bootRes = await runner.run({
             runId: job.jobId,
-            spec: buildSpawnSpec(task, { cwd, aiPrompt: guide, aiBin: effAiBin, opencodeDataDir, runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: bootFile, jsonFormat: true }),
+            spec: buildSpawnSpec(task, { cwd, aiPrompt: guide, aiBin: effAiBin, agent: agentCfg, opencodeDataDir, runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: bootFile, jsonFormat: true }),
             logPath,
             timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
             onData: captureSessionId,
@@ -399,6 +403,15 @@ export function createConsumer({
           }
         }
         if (gateOk) {
+          const wfClaude = isClaudeAgent(agentCfg);
+          const wfFamily = agentRunFamily(agentCfg) || (wfClaude ? 'claude' : '');
+          let wfArgsTpl;
+          if (String(agentCfg.runArgs || '').trim()) wfArgsTpl = resolveAgentRunArgsTemplate(agentCfg);
+          else if (wfClaude) wfArgsTpl = '-p {prompt}';
+          else {
+            const profile = task.ai && task.ai.agent ? String(task.ai.agent).trim() : '';
+            wfArgsTpl = `run${profile ? ` --agent ${profile}` : ''} --format json {prompt}`;
+          }
           const wfEnv = {
             ...AGENT_ENV,
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
@@ -406,7 +419,8 @@ export function createConsumer({
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
             ...(ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
             DEVFLOW_CODEGEN_AGENT: effAiBin,
-            DEVFLOW_CODEGEN_ARGS: `run${task.ai && task.ai.agent ? ` --agent ${String(task.ai.agent).trim()}` : ''} --format json {prompt}`,
+            DEVFLOW_CODEGEN_ARGS: wfArgsTpl,
+            ...(wfFamily ? { DEVFLOW_CODEGEN_AGENT_FAMILY: wfFamily } : {}),
           };
           const wfStatePath = path.join(ctx.outputDir, 'workflow-state.json');
           const wfPromptLog = path.join(ctx.outputDir, 'prompts.json');
@@ -458,7 +472,7 @@ export function createConsumer({
         const aiRes = await runner.run({
           runId: job.jobId,
           spec: buildSpawnSpec(task, {
-            cwd, aiPrompt: prompt, aiBin: effAiBin, opencodeDataDir,
+            cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
             runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
           }),
           logPath,
@@ -518,7 +532,7 @@ export function createConsumer({
             ai: { ...(task.ai || {}), source: 'prompt', prompt: '', sessionId: sid, guide: false },
           };
           const spec = buildSpawnSpec(inquiryTask, {
-            cwd, aiPrompt: inquiryText, aiBin: effAiBin, opencodeDataDir,
+            cwd, aiPrompt: inquiryText, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
             runContextPath: ctx.contextPath, jobCallback: callback, jsonFormat: true,
           });
           await runner.run({

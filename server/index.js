@@ -1128,6 +1128,7 @@ function buildWorkspace({ paths, port }) {
       id, name, draft, projectId: sessionProjects.read()[id] || null,
       isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
       resolveInfo: resolveAgentSessionInfoForUrl,
+      nameFor: (rec) => { try { return channels?.sessionNameFor?.(rec.id) || String(name || '') || ''; } catch { return String(name || '') || ''; } },
     });
   }
   setInterval(() => sessionLedger.flushAll(), 10000).unref?.();
@@ -1419,11 +1420,12 @@ function buildWorkspace({ paths, port }) {
       if (!fs.existsSync(wfPath)) return { ok: false, error: 'workflow-dir-missing', jobs };
       writeWorkflowDirHintFile(wfPath, cwd, getLocale());
       const label = String(workflowId).replace(/^\d+_/, '');
-      // 用 runCwd 指定执行目录，不占用任务 cwd（cwd 会作为 manifest 目录，重复会被判 dir-taken）
+      // Client 执行服务端下发的命令/工作流时，任务工作目录直接指定为正在执行的任务目录（解压出的工作流目录）：
+      // 随附脚本与提示词都在 cwd 内，Agent 访问不会被外部目录权限拦截；原项目目录仍保留在任务字段与提示词中。
       const input = {
         name: `${t('sched.type.workflow')} · ${label}`,
-        type: 'ai', once: true, enabled: false, runCwd: cwd, onlyLocal: true,
-        ai: { source: 'prompt', prompt: '', workflowDir: wfPath, workflowPublishTaskId: taskId, workflowPublishWorkflowId: workflowId },
+        type: 'ai', once: true, enabled: false, runCwd: wfPath, onlyLocal: true,
+        ai: { source: 'prompt', prompt: '', workflowDir: wfPath, workflowProjectCwd: cwd, workflowPublishTaskId: taskId, workflowPublishWorkflowId: workflowId },
         schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
       };
       const created = scheduler.store.createTask(input, {});
@@ -1883,6 +1885,8 @@ function initWorkspace(paths, port) {
     // 账本缺 agentSessionId 时现场补发现：尽量续回原对话，而不是重开新对话
     discover: (rec) => ws.discoverForRecord(rec),
     resolveInfo: (q) => ws.resolveAgentSessionInfoForUrl(q),
+    // 消息接入会话按通道生成展示名（如「微信会话 · 群聊名称」）
+    nameFor: (rec) => { try { return ws.channels?.sessionNameFor?.(rec.id) || ''; } catch { return ''; } },
   }).then((r) => {
     if (r.restored || r.skipped.length) log.info(`session restore: restored=${r.restored} skipped=${r.skipped.length}`);
   }).catch((e) => log.warn('session restore failed', (e && e.message) || e));

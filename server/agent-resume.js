@@ -26,7 +26,7 @@ function opencodeBin(agent) {
 
 // 内建 Claude 适配器：claudecode 与 codeagentcli 视为同一套（会话在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，
 // 续接用 `<cmd> --resume <id>`）。显式 resume="claude" 也启用，兼容改名的 Claude CLI。
-const CLAUDE_IDS = new Set(['claudecode', 'codeagentcli']);
+const CLAUDE_IDS = new Set(['claude', 'claudecode', 'codeagentcli']);
 const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli', 'claude']);
 export function isClaudeAgent(agent) {
   if (!agent) return false;

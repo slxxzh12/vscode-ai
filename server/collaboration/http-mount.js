@@ -207,6 +207,11 @@ export function createCollabMount({ engine, logger = console }) {
         if (r.code !== 'ok') return sendJson(res, r.code === 'not-found' ? 404 : 400, { error: r.code });
         return ok(res, r);
       }
+      if (seg[0] === 'workflows' && seg.length === 4 && seg[1] === 'pending' && seg[3] === 'run' && m === 'POST') {
+        const r = await engine.runPendingWorkflowTask(seg[2]);
+        if (!r || r.code !== 'ok') return sendJson(res, r && r.code === 'not-found' ? 404 : 400, { error: (r && r.code) || 'failed', message: (r && r.error) || null });
+        return ok(res, r);
+      }
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'tasks' && m === 'GET') {
         return ok(res, { tasks: engine.listWorkflowTasks() });
       }

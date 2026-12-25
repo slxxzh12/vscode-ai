@@ -351,6 +351,15 @@ test('resolveAgentBin：nga 与 opencode 等价，DEVFLOW_OPENCODE 覆盖对二�
   assert.equal(resolveAgentBin('claudecode', { env, exists: (p) => p === bin, appRoot: '' }), 'claudecode');
 });
 
+test('resolveAgentBin：claudecode 与 claude 互为回退（PATH 只有 claude 时命中）', () => {
+  const dir = path.join('C:', 'bin');
+  const claude = path.join(dir, 'claude.cmd');
+  const cc = path.join(dir, 'claudecode.cmd');
+  assert.equal(resolveAgentBin('claudecode', { env: { PATH: dir }, exists: (p) => p === claude, appRoot: '' }), claude);
+  // 存在同名 claudecode 命令时优先用它
+  assert.equal(resolveAgentBin('claudecode', { env: { PATH: dir }, exists: (p) => p === cc || p === claude, appRoot: '' }), cc);
+});
+
 test('resolveAgentBin：nga 与 opencode 互为回退（PATH 上只有另一个时命中它）', () => {
   const dir = path.join('C:', 'bin');
   const nga = path.join(dir, 'nga.exe');

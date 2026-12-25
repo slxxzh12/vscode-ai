@@ -16,7 +16,7 @@ test('installAgentAssets：skills/workflows/agents 装到 opencode 与 Claude，
   const opencodeRoot = tmp('df-oc-');
   const claudeRoot = tmp('df-cc-');
   const targets = defaultAgentAssetTargets({ opencodeRoot, claudeRoot });
-  assert.deepEqual(targets.map((t) => t.id), ['opencode', 'claudecode']);
+  assert.deepEqual(targets.map((t) => t.id), ['opencode', 'claude']);
 
   const r = installAgentAssets({ sourceRoot, targets });
   assert.equal(r.installed, 6);

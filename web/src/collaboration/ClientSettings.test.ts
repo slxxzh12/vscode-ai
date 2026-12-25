@@ -107,7 +107,7 @@ describe('ClientSettings', () => {
     expect(w.text()).toContain('192.168.54.142:22222');
     const askChk = w.find('.modaldlg .autochk input');
     expect(askChk.exists()).toBe(true);
-    expect((askChk.element as HTMLInputElement).checked).toBe(true);
+    expect((askChk.element as HTMLInputElement).checked).toBe(false);
     w.unmount();
   });
 
@@ -128,9 +128,14 @@ describe('ClientSettings', () => {
       workflows: [{ id: '100_流程', label: '流程' }],
     }];
     const rejected: string[] = [];
+    const ran: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url);
       if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: false });
+      if (u.includes('/api/collab/workflows/pending/') && u.endsWith('/run') && init?.method === 'POST') {
+        ran.push(u);
+        return ok({ code: 'ok' });
+      }
       if (u.includes('/api/collab/workflows/pending/') && u.endsWith('/reject') && init?.method === 'POST') {
         rejected.push(u);
         tasks.length = 0;
@@ -148,6 +153,12 @@ describe('ClientSettings', () => {
     expect(sec.exists()).toBe(true);
     expect(sec.text()).toContain('待执行流程说明');
     expect(sec.text()).toContain('流程');
+    const runBtn = sec.find('[data-action="run-pending-workflow"]');
+    expect(runBtn.exists()).toBe(true);
+    expect(runBtn.text()).toBe(t('wfpend.run'));
+    await runBtn.trigger('click');
+    await flushPromises();
+    expect(ran.some((u) => u.includes('/api/collab/workflows/pending/wt1/run'))).toBe(true);
     const btn = sec.find('[data-action="reject-pending-workflow"]');
     expect(btn.exists()).toBe(true);
     expect(btn.text()).toBe(t('wfpend.reject'));

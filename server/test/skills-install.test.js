@@ -98,7 +98,7 @@ test('skillTargets 纳入配置 agent：opencode 系与 Claude 系按目录去�
   const targets = skillTargets([
     { id: 'opencode', cmd: 'opencode' },
     { id: 'nga', cmd: 'nga', resume: 'opencode' },
-    { id: 'claudecode', cmd: 'claudecode' },
+    { id: 'claude', cmd: 'claude' },
     { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' },
     { id: 'mine', cmd: 'mine', skillsDir: custom },
   ]);
@@ -106,7 +106,7 @@ test('skillTargets 纳入配置 agent：opencode 系与 Claude 系按目录去�
   assert.equal(new Set(dirs).size, dirs.length, '同一技能目录只保留一个目标');
   assert.ok(targets.some((t) => t.id === 'mine' && path.resolve(t.dir) === path.resolve(custom)));
   assert.equal(targets.filter((t) => t.id === 'opencode').length, 1);
-  assert.equal(targets.filter((t) => t.id === 'claudecode').length, 1);
+  assert.equal(targets.filter((t) => t.id === 'claude').length, 1);
 });
 
 test('skillTargets 内置 pi：PI_CODING_AGENT_DIR 生效，目录存在才被检测', () => {

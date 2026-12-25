@@ -105,10 +105,11 @@ const autoRunBusy = ref(false);
 const autoRunMsg = ref('');
 const autoRunErr = ref('');
 const askAutoOpen = ref(false);
-const askAutoChecked = ref(true);
+const askAutoChecked = ref(false);
 
 const pendingTasks = ref<PendingWorkflowTask[]>([]);
 const pendingBusy = ref('');
+const pendingAction = ref<'' | 'reject' | 'run'>('');
 const pendingErr = ref('');
 const pendingHighlight = ref(false);
 const pendingSectionRef = ref<HTMLElement | null>(null);
@@ -123,6 +124,7 @@ async function rejectPendingTask(task: PendingWorkflowTask) {
   const id = String(task.id || '');
   if (!id || pendingBusy.value) return;
   pendingBusy.value = id;
+  pendingAction.value = 'reject';
   pendingErr.value = '';
   try {
     const res = await fetch(`/api/collab/workflows/pending/${encodeURIComponent(id)}/reject`, { method: 'POST' });
@@ -131,7 +133,22 @@ async function rejectPendingTask(task: PendingWorkflowTask) {
     await loadPendingTasks();
   } catch (e) {
     pendingErr.value = t('wfpend.reject_failed', { msg: (e as Error)?.message || String(e) });
-  } finally { pendingBusy.value = ''; }
+  } finally { pendingBusy.value = ''; pendingAction.value = ''; }
+}
+async function runPendingTask(task: PendingWorkflowTask) {
+  const id = String(task.id || '');
+  if (!id || pendingBusy.value) return;
+  pendingBusy.value = id;
+  pendingAction.value = 'run';
+  pendingErr.value = '';
+  try {
+    const res = await fetch(`/api/collab/workflows/pending/${encodeURIComponent(id)}/run`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(String((data as any)?.error || `HTTP ${res.status}`));
+    await loadPendingTasks();
+  } catch (e) {
+    pendingErr.value = t('wfpend.run_failed', { msg: (e as Error)?.message || String(e) });
+  } finally { pendingBusy.value = ''; pendingAction.value = ''; }
 }
 function pendingWorkflowLabel(task: PendingWorkflowTask): string {
   const names = (task.workflows || []).map((w) => w.label || w.id).filter(Boolean);
@@ -213,7 +230,7 @@ async function join() {
     };
     joinInput.value = '';
     addOpen.value = false;
-    askAutoChecked.value = true;
+    askAutoChecked.value = false;
     askAutoOpen.value = true;
     emit('changed');
   } catch (e) { joinErr.value = (e as Error).message || String(e); }
@@ -295,12 +312,20 @@ defineExpose({ openAddClient });
               <span>{{ fmtPendingTime(task.createdAt) }}</span>
             </div>
           </div>
-          <button
-            class="mvbtn reject-btn"
-            data-action="reject-pending-workflow"
-            :disabled="pendingBusy === task.id"
-            @click="rejectPendingTask(task)"
-          >{{ pendingBusy === task.id ? $t('wfpend.rejecting') : $t('wfpend.reject') }}</button>
+          <div class="pend-actions">
+            <button
+              class="mvbtn primary"
+              data-action="run-pending-workflow"
+              :disabled="pendingBusy === task.id"
+              @click="runPendingTask(task)"
+            >{{ pendingBusy === task.id && pendingAction === 'run' ? $t('wfpend.running') : $t('wfpend.run') }}</button>
+            <button
+              class="mvbtn reject-btn"
+              data-action="reject-pending-workflow"
+              :disabled="pendingBusy === task.id"
+              @click="rejectPendingTask(task)"
+            >{{ pendingBusy === task.id && pendingAction === 'reject' ? $t('wfpend.rejecting') : $t('wfpend.reject') }}</button>
+          </div>
         </div>
       </div>
       <div v-if="pendingErr" class="err">{{ pendingErr }}</div>
@@ -366,7 +391,7 @@ defineExpose({ openAddClient });
       <template #footer>
         <div class="row modalrow">
           <button class="mvbtn" @click="addOpen = false">{{ $t('common.cancel') }}</button>
-          <button class="mvbtn primary" data-action="add-client-join" @click="join">{{ $t('collab.join_link.join') }}</button>
+          <button class="mvbtn primary add-client-big" data-action="add-client-join" @click="join">{{ $t('collab.join_link.join') }}</button>
         </div>
       </template>
     </el-dialog>
@@ -426,6 +451,7 @@ defineExpose({ openAddClient });
 .pend-list { display: flex; flex-direction: column; gap: 6px; }
 .pend-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
 .pend-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pend-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .pend-title { font-size: 12px; font-weight: 600; color: var(--tx1); white-space: pre-wrap; word-break: break-word; max-height: 54px; overflow: hidden; }
 .pend-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--tx4); }
 .reject-btn { border-color: var(--err); color: var(--err); flex: none; }
@@ -438,8 +464,8 @@ defineExpose({ openAddClient });
 .mvbtn { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
 .mvbtn:hover { border-color: var(--ac2); color: var(--ac2); }
 .mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
-.add-client-big { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 700; font-size: 14px; padding: 8px 18px; border-radius: 6px; box-shadow: 0 2px 8px color-mix(in srgb, var(--ac) 35%, transparent); }
-.add-client-big:hover { color: var(--onac); filter: brightness(1.08); }
+.add-client-big { background: #e53935; border: 1px solid #c62828; color: #fff; font-weight: 700; font-size: 16px; padding: 11px 26px; border-radius: 8px; box-shadow: 0 3px 12px rgba(229, 57, 53, .38); }
+.add-client-big:hover { color: #fff; background: #d32f2f; border-color: #b71c1c; filter: none; }
 .kv { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); flex-wrap: wrap; }
 .srvname { display: inline-flex; align-items: center; gap: 6px; }
 .online-breath { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); }

@@ -11,7 +11,8 @@ import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
 import { buildReadmePrompt, buildInitTaskPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
 import { ensureDocsAgents } from '../docs-agents.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
-import { isClaudeAgent, isOpencodeAgent, discoverAgentSessionId } from '../agent-resume.js';
+import { discoverAgentSessionId } from '../agent-resume.js';
+import { resolveAgentRunArgsTemplate, buildAgentRunArgs } from '../agent-run-args.js';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
@@ -146,22 +147,6 @@ function sanitizeErr(text) {
     .slice(0, 500);
 }
 
-function resolveRunArgsTemplate(agent) {
-  const custom = String(agent?.runArgs || '').trim();
-  if (custom) return custom;
-  if (agent && isClaudeAgent(agent)) return '-p {prompt}';
-  if (agent && isOpencodeAgent(agent)) return 'run {prompt}';
-  return 'run {prompt}';
-}
-
-function buildAgentArgs(template, prompt) {
-  const tokens = String(template || 'run {prompt}').trim().split(/\s+/).filter(Boolean);
-  const hasPrompt = tokens.some((t) => t.includes('{prompt}'));
-  const args = tokens.map((t) => (t === '{prompt}' ? prompt : t.replace(/\{prompt\}/g, prompt)));
-  if (!hasPrompt) args.push(prompt);
-  return args;
-}
-
 function dedupeUrls(list) {
   const out = [];
   const seen = new Set();
@@ -221,10 +206,10 @@ export function createInitExecutor({
     const runAgent = async (prompt, { cwd, timeoutMs }) => {
       const agentCfg = resolveAgentCfg();
       const bin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
-      const argsTpl = resolveRunArgsTemplate(agentCfg);
+      const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
       const spec = {
         bin,
-        args: buildAgentArgs(argsTpl, prompt),
+        args: buildAgentRunArgs(argsTpl, prompt),
         cwd,
         env: {
           ...AGENT_ENV,
@@ -403,7 +388,7 @@ export function createInitExecutor({
         if (wf) {
           const agentCfg = resolveAgentCfg();
           const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
-          const argsTpl = resolveRunArgsTemplate(agentCfg);
+          const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
           const stateFile = path.join(scratchRoot, 'workflow-state.json');
           const sessionFile = logPath
             ? path.join(path.dirname(logPath), `${job?.jobId || 'init'}.session`)

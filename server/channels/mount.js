@@ -44,6 +44,24 @@ export function createChannelsMount({ channels, projects = null, logger = consol
       if (p === '/api/channels/logs' && req.method === 'GET') {
         return sendJson(res, 200, { logs: channels.logs() });
       }
+      if (p === '/api/channels/simulate' && req.method === 'POST') {
+        const body = await readBody(req);
+        const channel = String(body?.channel || '').trim();
+        const text = String(body?.text || '').trim();
+        if (!channel) return sendJson(res, 400, { error: 'channel required' });
+        if (!text) return sendJson(res, 400, { error: 'text required' });
+        const userId = String(body?.userId || `sim-${channel}-user`).trim();
+        const conversationId = String(body?.conversationId || `sim-${channel}-conv`).trim();
+        const t0 = Date.now();
+        const forward = body?.forward !== false;
+        const r = await channels.simulateIncoming(channel, {
+          userId,
+          conversationId,
+          text,
+          extra: { msgId: `sim-${channel}-${t0}-${Math.random().toString(36).slice(2, 8)}`, simulated: true },
+        }, { forward });
+        return sendJson(res, 200, { ok: true, forward: r?.forward !== false, replies: Array.isArray(r?.replies) ? r.replies : [], elapsedMs: Date.now() - t0 });
+      }
       return sendJson(res, 404, { error: 'not found' });
     } catch (e) {
       logger?.error?.('channels http', e);

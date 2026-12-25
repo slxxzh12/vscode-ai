@@ -3,6 +3,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { wrapCmdBin } from '../win-spawn.js';
 import { AGENT_ENV } from '../agent-env.js';
+import { isClaudeAgent } from '../agent-resume.js';
+import { resolveAgentRunArgsTemplate, buildAgentRunArgs, isClaudeSessionId } from '../agent-run-args.js';
 import { tLang } from '../i18n.js';
 
 export function resolveCwd(task, projectRoot, fallback) {
@@ -14,7 +16,7 @@ export function stripFrontmatter(s) {
   return String(s ?? '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
-export function buildSpawnSpec(task, { cwd, aiBin = 'opencode', aiPrompt = null, opencodeDataDir = null, runContextPath = null, jobCallback = null, promptFilePath = null, jsonFormat = false } = {}) {
+export function buildSpawnSpec(task, { cwd, aiBin = 'opencode', aiPrompt = null, opencodeDataDir = null, runContextPath = null, jobCallback = null, promptFilePath = null, jsonFormat = false, agent = null } = {}) {
   const jsonArgs = jsonFormat ? ['--format', 'json'] : [];
   const ocEnv = {
     ...AGENT_ENV,
@@ -34,9 +36,41 @@ export function buildSpawnSpec(task, { cwd, aiBin = 'opencode', aiPrompt = null,
     return withContext({ bin: '/bin/sh', args: ['-c', task.command], cwd });
   }
   if (task.type === 'ai') {
+    // Claude 系（claudecode/codeagentcli）：不支持 opencode 的 `run --file/--format/--session`，
+    // 改用配置的 runArgs 或默认 `-p {prompt}`（非交互），续会话用 `--resume <id>`。
+    const agentCfg = agent || (aiBin ? { cmd: aiBin } : null);
+    if (isClaudeAgent(agentCfg)) {
+      let prompt = '';
+      if (task.ai && task.ai.source === 'command' && task.ai.commandName) {
+        prompt = String(aiPrompt || task.ai.commandName).replace(/\.md$/i, '');
+      } else if (task.ai && task.ai.source === 'file' && task.filePath) {
+        const msg = String(task.ai.prompt || '').trim();
+        prompt = `${msg}\n\nFile: ${task.filePath}`.trim();
+      } else if (task.ai && task.ai.source === 'prompt' && promptFilePath) {
+        try { prompt = fs.readFileSync(promptFilePath, 'utf8'); } catch { prompt = String(aiPrompt ?? ''); }
+      } else {
+        prompt = stripFrontmatter(aiPrompt ?? '');
+      }
+      let args = buildAgentRunArgs(resolveAgentRunArgsTemplate(agentCfg), prompt);
+      // 非交互运行需放开权限，并把 prompt/结果文件所在目录加入授权（agent-result.json 在 cwd 之外的运行目录）。
+      const pre = [];
+      if (!args.includes('--permission-mode')) pre.push('--permission-mode', 'bypassPermissions');
+      const addDirs = [];
+      if (promptFilePath) addDirs.push(path.dirname(promptFilePath));
+      if (task.ai && task.ai.source === 'file' && task.filePath) addDirs.push(path.dirname(task.filePath));
+      for (const d of Array.from(new Set(addDirs))) {
+        if (!args.includes(d)) pre.push('--add-dir', d);
+      }
+      if (pre.length) args = [...pre, ...args];
+      const rawSid = task.ai && task.ai.sessionId ? String(task.ai.sessionId) : '';
+      // Claude 只接受 UUID 会话；跨 Agent 家族复用的历史 id（如 opencode 的 ses_...）直接忽略，避免启动即失败。
+      const sid = isClaudeSessionId(rawSid) ? rawSid : '';
+      if (sid && !args.includes('--resume')) args = ['--resume', sid, ...args];
+      return withContext({ bin: aiBin, args, cwd, env: ocEnv });
+    }
     // 指定 agent（如代码生成用 developer）：opencode run --agent <name>
-    const agent = task.ai && task.ai.agent ? String(task.ai.agent) : '';
-    const agentArgs = agent ? ['--agent', agent] : [];
+    const agentProfile = task.ai && task.ai.agent ? String(task.ai.agent) : '';
+    const agentArgs = agentProfile ? ['--agent', agentProfile] : [];
     // 续接已存在的 agent 会话：opencode / nga 均使用 run --session <id>
     const sid = task.ai && task.ai.sessionId ? String(task.ai.sessionId) : '';
     const sessionArgs = sid ? ['--session', sid] : [];

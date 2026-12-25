@@ -2170,6 +2170,28 @@ export class CollabEngine {
     }
     return this.listPendingWorkflowTasks();
   }
+  // 未开启自动执行时，手动立即执行某条待执行工作流任务（只跑这一条，不改全局自动执行开关）
+  async runPendingWorkflowTask(taskId) {
+    const id = String(taskId || '');
+    if (!id) return { code: 'not-found' };
+    const hit = (this._pendingWorkflowTasks || []).find((t) => t.id === id) || null;
+    if (!hit) return { code: 'not-found' };
+    const g = this.store.findGroup(hit.groupId);
+    if (!g) return { code: 'no-group' };
+    const hub = (g.members || []).find((m) => m.machineId === g.hubId) || this._knownProfile(g.hubId);
+    if (!hub) return { code: 'no-hub' };
+    let res;
+    try { res = await this._post(hub.host, hub.port, this._sign(CollabPeer.WORKFLOW_PULL, { groupId: g.id })); }
+    catch (e) { return { code: 'unreachable', error: String((e && e.message) || e) }; }
+    if (!res || !res.ok) return { code: 'unreachable', error: (res && res.error) || '' };
+    const tasks = Array.isArray(res.data && res.data.tasks) ? res.data.tasks : [];
+    const task = tasks.find((t) => t && String(t.id) === id) || null;
+    if (!task) return { code: 'not-found' };
+    this._pendingWorkflowTasks = (this._pendingWorkflowTasks || []).filter((t) => t.id !== id);
+    const r = await this._pullAndRunWorkflowTask(g, task);
+    if (r && r.code === 'ok') return { code: 'ok', taskId: id, ...r };
+    return r || { code: 'failed' };
+  }
   async rejectWorkflowTask(taskId) {
     const id = String(taskId || '');
     if (!id) return { code: 'not-found' };

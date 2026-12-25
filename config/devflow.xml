@@ -27,13 +27,13 @@
     - statsCmd="命令模板"：本机用量采集命令，{days} 替换为天数；缺省回退 <cmd> stats --days {days}。
     - runArgs="参数模板"：非交互执行（初始化等）的参数模板，{prompt} 替换为提示词；缺省 opencode 系为 "run {prompt}"、Claude 系为 "-p {prompt}"。
     示例（真值按本机 CLI 填写，勿写密钥）：
-      <agent id="claudecode" name="ClaudeCode" cmd="claudecode" statsCmd="claudecode stats --days {days}" resumeCmd="claudecode --resume {id}" resumeDiscover="<列出最近会话 id 的命令>" />
+      <agent id="claude" name="claude" cmd="claude" statsCmd="claude stats --days {days}" resumeCmd="claude --resume {id}" resumeDiscover="<列出最近会话 id 的命令>" />
       <agent id="nga" name="nga" cmd="nga" resume="opencode" />
     注意：resumeCmd 不含 {id}（如 --continue）时，同目录多会话会都接到「最近一次」，易串台。
     详见 docs/learn/agent续会话配置.md。
   -->
-  <agents default="nga">
-    <agent id="claudecode" name="ClaudeCode" cmd="claudecode" resume="claude" />
+  <agents default="claude">
+    <agent id="claude" name="claude" cmd="claude" resume="claude" />
     <agent id="codeagentcli" name="codeagentcli" cmd="codeagentcli" resume="claude" />
     <agent id="nga" name="nga" cmd="nga" resume="opencode" statsCmd="nga stats --days {days}" />
     <agent id="opencode" name="OpenCode" cmd="opencode" statsCmd="opencode stats --days {days}" />

@@ -12,6 +12,7 @@
 //      DEVFLOW_CODEGEN_IDLE_MS、DEVFLOW_CODEGEN_MAX_RETRIES、DEVFLOW_CODEGEN_RESULT_WAIT_MS。
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { readWorkflowsDir } from './workflow-store.js';
 import { tLang } from './i18n.js';
@@ -19,6 +20,7 @@ import { readAgentResult, agentResultError } from './agent-result.js';
 import { wrapCmdBin } from './win-spawn.js';
 import { resolveAgentBin } from './collaboration/agent-stats.js';
 import { withAgentEnv } from './agent-env.js';
+import { WORKFLOW_HINT_FILE } from './workflow-guard.js';
 
 export const DEFAULT_IDLE_CONTINUE_MS = 5 * 60 * 1000;
 // 0 表示不限制自动续跑次数（由任务总超时兜底，避免任务因空闲重试耗尽而失败）
@@ -49,10 +51,22 @@ export function extractSessionId(text) {
   return '';
 }
 
-function withSession(args, session) {
-  if (!session || args.includes('--session')) return args;
+function withSession(args, session, flag = '--session') {
+  if (!session) return args;
+  if (args.includes(flag)) return args;
+  if (flag === '--resume' && args.includes('--session-id')) return args;
   const out = args.slice();
-  out.splice(1, 0, '--session', session);
+  // Claude 系（--resume）把全局选项放在 runArgs 之前，避免 `-p` 吃掉会话参数
+  if (flag === '--resume') out.unshift(flag, session);
+  else out.splice(1, 0, flag, session);
+  return out;
+}
+
+function withNewSessionId(args, session) {
+  if (!session || args.includes('--session-id') || args.includes('--resume')) return args;
+  const out = args.slice();
+  // Claude 系全局选项放在 runArgs 之前（如 `--session-id <id> -p <prompt>`）
+  out.unshift('--session-id', session);
   return out;
 }
 
@@ -73,7 +87,6 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
     || all.find((w) => String(w.id).includes(workflow) || String(w.label).includes(workflow));
   if (!wf) return [];
   const workflowDir = path.resolve(wf.dir || path.join(dir, wf.id || workflow));
-  const steps = [];
   const untilLabels = new Set();
   if (until) {
     untilLabels.add(until);
@@ -83,16 +96,38 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
       untilLabels.add('400_commit_code.md');
     }
   }
+  const raw = [];
   for (const st of wf.stages || []) {
     const label = st.label || st.id;
     if (until && (untilLabels.has(label) || untilLabels.has(String(label).toLowerCase()) || untilLabels.has(String(st.id || '').toLowerCase()))) break;
     for (const p of st.prompts || []) {
       if (!p || !p.trim()) continue;
-      const prompt = context ? `${context}\n\n---\n\n${p}` : p;
-      steps.push({ id: String(st.id || ''), stage: label, prompt, workflowDir });
+      raw.push({ id: String(st.id || ''), stage: label, text: p });
     }
   }
-  return steps;
+  // 000_系统提示词 是自动生成的目录提示，不是可执行任务；单列为一步会让 Claude 等
+  // agentic CLI 在「没有任务」时自行翻仓库找活干。这里把它合并进紧随其后的首个真实步骤。
+  const isHintStep = (s) => String(s.id || '').split('/').pop() === WORKFLOW_HINT_FILE;
+  const merged = [];
+  let pendingHint = '';
+  for (const s of raw) {
+    if (isHintStep(s)) {
+      pendingHint = pendingHint ? `${pendingHint}\n\n${s.text}` : s.text;
+      continue;
+    }
+    const hinted = !!pendingHint;
+    const text = hinted ? `${pendingHint}\n\n---\n\n${s.text}` : s.text;
+    pendingHint = '';
+    merged.push({ ...s, text, hinted });
+  }
+  if (!merged.length && pendingHint) merged.push({ id: WORKFLOW_HINT_FILE, stage: '系统提示词', text: pendingHint, hinted: false });
+  return merged.map((s) => ({
+    id: s.id,
+    stage: s.stage,
+    prompt: context ? `${context}\n\n---\n\n${s.text}` : s.text,
+    workflowDir,
+    ...(s.hinted ? { hinted: true } : {}),
+  }));
 }
 
 function killTree(child) {
@@ -113,7 +148,7 @@ export function runAgentStep({
   agent, args, cwd, label = '',
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
   out = process.stdout, err = process.stderr, now = Date.now, onData = null,
-  sessionFile = '', retryArgs = null, resultPath = '', heartbeatMs = 0,
+  sessionFile = '', retryArgs = null, resultPath = '', heartbeatMs = 0, sessionFlag = '--session',
 } = {}) {
   return new Promise((resolve) => {
     let restarts = 0;
@@ -125,7 +160,7 @@ export function runAgentStep({
       if (sessionFile) {
         try {
           const sid = String(fs.readFileSync(sessionFile, 'utf8') || '').trim();
-          if (sid) spawnArgs = withSession(spawnArgs, sid);
+          if (sid) spawnArgs = withSession(spawnArgs, sid, sessionFlag);
         } catch { /* ignore */ }
       }
       let child;
@@ -249,6 +284,9 @@ if (isMain) {
   const language = arg('language');
   const agent = arg('agent') || process.env.DEVFLOW_CODEGEN_AGENT || 'opencode';
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
+  const agentFamily = String(arg('agent-family') || process.env.DEVFLOW_CODEGEN_AGENT_FAMILY || '').trim().toLowerCase();
+  const claudeFamily = agentFamily === 'claude';
+  const sessionFlag = claudeFamily ? '--resume' : '--session';
   let session = arg('session');
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
   const agentResultPath = arg('agent-result') || process.env.DEVFLOW_AGENT_RESULT_PATH || '';
@@ -271,6 +309,22 @@ if (isMain) {
     try { return String(fs.readFileSync(sessionFile, 'utf8') || '').trim(); } catch { return ''; }
   };
   if (!session) session = readSessionFile();
+  if (claudeFamily && session && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(session).trim())) {
+    session = '';
+  }
+  // Claude 系（claudecode/codeagentcli）：新会话需用 `--session-id <uuid>` 指定会话 ID，
+  // 续会话用 `--resume <uuid>`；这里先生成并落盘，保证后续步骤/续跑能精确接续同一会话。
+  let claudeSessionFresh = false;
+  if (claudeFamily && !session) {
+    session = randomUUID();
+    claudeSessionFresh = true;
+    try {
+      if (sessionFile) {
+        fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+        fs.writeFileSync(sessionFile, session, 'utf8');
+      }
+    } catch { /* ignore */ }
+  }
 
   const state = {
     workflow,
@@ -289,7 +343,7 @@ if (isMain) {
   const withResultContract = (text) => (resultContract ? `${text}\n\n---\n\n${resultContract}` : text);
   const workflowDir = String((steps[0] && steps[0].workflowDir) || path.resolve(dir, workflow));
   const dirHint = tLang(language, 'workflow.dirHint', { dir: workflowDir, cwd });
-  const hasHintStep = steps.some((s) => /^000_.*\.md$/i.test(String(s.id || '').split('/').pop()));
+  const hasHintStep = steps.some((s) => s.hinted || String(s.id || '').split('/').pop() === WORKFLOW_HINT_FILE);
   const withDirHint = (i, text) => (i === start && !hasHintStep ? `${dirHint}\n\n${text}` : text);
   if (promptLogFile) {
     try {
@@ -309,6 +363,23 @@ if (isMain) {
   (async () => {
     console.log(`[run-workflow] ${workflow} · ${steps.length} 个步骤，从第 ${start + 1} 步开始，agent=${agent}`);
     const baseArgs = argsTpl.split(/\s+/).filter(Boolean);
+    // Claude 系非交互执行：默认权限会拦截 Write/Bash 与 cwd 外的文件访问（工作流目录、agent-result.json
+    // 都在 cwd 之外），需要放开权限并把这两个目录加入授权列表。
+    const claudeAddDirs = [];
+    if (claudeFamily) {
+      if (dir) claudeAddDirs.push(path.resolve(dir));
+      if (agentResultPath) claudeAddDirs.push(path.resolve(path.dirname(agentResultPath)));
+    }
+    const withClaudeArgs = (args) => {
+      if (!claudeFamily) return args;
+      const out = args.slice();
+      const pre = [];
+      if (!out.includes('--permission-mode')) pre.push('--permission-mode', 'bypassPermissions');
+      for (const d of Array.from(new Set(claudeAddDirs))) {
+        if (!out.includes(d)) pre.push('--add-dir', d);
+      }
+      return pre.length ? [...pre, ...out] : out;
+    };
     let sessionBuf = '';
     for (let i = start; i < steps.length; i += 1) {
       const step = steps[i];
@@ -322,10 +393,18 @@ if (isMain) {
       writeState(stateFile, state);
       console.log(`[run-workflow] (${i + 1}/${steps.length}) ${step.stage}`);
       if (agentResultPath) { try { fs.rmSync(agentResultPath, { force: true }); } catch { /* ignore */ } }
-      const makeArgs = (promptText) => withSession(
-        baseArgs.map((a) => (a === '{prompt}' ? promptText : a.replace(/\{prompt\}/g, promptText))),
-        session,
-      );
+      const makeArgs = (promptText) => {
+        let mapped = baseArgs.map((a) => (a === '{prompt}' ? promptText : a.replace(/\{prompt\}/g, promptText)));
+        if (session) {
+          if (claudeFamily && claudeSessionFresh) {
+            claudeSessionFresh = false;
+            mapped = withNewSessionId(mapped, session);
+          } else {
+            mapped = withSession(mapped, session, sessionFlag);
+          }
+        }
+        return withClaudeArgs(mapped);
+      };
       const onData = (chunk) => {
         if (session) return;
         const fsid = readSessionFile();
@@ -349,7 +428,7 @@ if (isMain) {
       const retryArgs = makeArgs(withResultContract(continuePrompt));
       const r = await runAgentStep({
         agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
-        resultPath: agentResultPath, heartbeatMs,
+        resultPath: agentResultPath, heartbeatMs, sessionFlag,
       });
       if (r.error) {
         state.status = 'failed';
@@ -388,7 +467,7 @@ if (isMain) {
           const askRes = await runAgentStep({
             agent, args: askArgs, retryArgs: askArgs, cwd,
             label: `第 ${i + 1} 步结果续跑`, idleMs, maxRestarts, sessionFile, onData,
-            resultPath: agentResultPath, heartbeatMs,
+            resultPath: agentResultPath, heartbeatMs, sessionFlag,
           });
           if (askRes.error) {
             state.status = 'failed';

@@ -86,18 +86,39 @@ test('重试可指定 CLI Agent 并清空旧会话（fresh），未指定时保�
   };
   const { job } = await svc.enqueueTask(aiTask, { trigger: 'schedule' });
   await svc.claim({ partitionId: job.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
-  await svc.complete(job.jobId, { status: 2, runtime: 5, workIP: 'w:1', result: { error: 'boom' } });
+  await svc.complete(job.jobId, { status: 2, runtime: 5, workIP: 'w:1', result: { error: 'boom', sessionId: 'old_sid' } });
   const fresh = await svc.retry(job.jobId, { createMachineId: 'm1', createIP: 'h:1', agentId: 'nga', fresh: true });
   const snap = JSON.parse(fresh.job.paramStr);
   assert.equal(snap.task.agentId, 'nga');
   assert.equal(snap.task.freshSession, true);
-  assert.equal(snap.task.ai.sessionId, undefined);
+  assert.equal(snap.task.ai.sessionId, undefined, 'fresh 重试不复用历史会话');
   assert.equal(snap.task.ai.workflowStart, undefined);
   const kept = await svc.retry(job.jobId, { createMachineId: 'm1', createIP: 'h:1' });
   const snap2 = JSON.parse(kept.job.paramStr);
   assert.equal(snap2.task.agentId, null);
   assert.equal(snap2.task.freshSession, undefined);
   assert.equal(snap2.task.ai.sessionId, 'old_sid');
+  await driver.close();
+});
+
+test('重试服务端下发工作流任务：工作目录切换为任务目录，原项目目录保留', async () => {
+  const { svc, driver } = await setup();
+  const wfTask = {
+    ...task, id: 't_wf', type: 'ai', runCwd: 'C:/proj',
+    ai: {
+      source: 'prompt', prompt: '', workflowDir: 'C:/tasks/t1/100_wf',
+      workflowPublishTaskId: 'pub-1', workflowPublishWorkflowId: '100_wf',
+    },
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
+  };
+  const { job } = await svc.enqueueTask(wfTask, { trigger: 'manual' });
+  await svc.claim({ partitionId: job.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
+  await svc.complete(job.jobId, { status: 2, runtime: 5, workIP: 'w:1', result: { error: 'boom' } });
+  const retry = await svc.retry(job.jobId, { createMachineId: 'm1', createIP: 'h:1', agentId: 'codeagentcli', fresh: true });
+  const snap = JSON.parse(retry.job.paramStr);
+  assert.equal(snap.task.runCwd, 'C:/tasks/t1/100_wf');
+  assert.equal(snap.task.ai.workflowProjectCwd, 'C:/proj');
+  assert.equal(snap.task.agentId, 'codeagentcli');
   await driver.close();
 });
 

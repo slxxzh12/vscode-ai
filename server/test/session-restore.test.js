@@ -34,6 +34,25 @@ test('恢复：复用 id/cwd/name、预填回滚、agent 注入续会话命令',
   assert.equal(instances[1].pty.writes.includes('opencode\r'), true);                   // s_b 无 id：退化重开 agent
 });
 
+test('恢复：opencode 历史会话不存在时不注入 --session；nameFor 覆盖展示名', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const recs = [rec('s_nga', { agentId: 'nga', agentCmd: 'nga', name: '钉钉会话 · c1', agentSessionId: 'ses_gone' })];
+  const updates = [];
+  const ledger = { read: () => ({ sessions: recs }), readLog: () => null, upsert: (e) => updates.push(e) };
+  const res = await restoreSessions({
+    ledger, sessionManager: sm, agents: [{ id: 'nga', name: 'nga', cmd: 'nga', resume: 'opencode' }],
+    resumeDelayMs: 0, resolveInfo: async () => null,
+    nameFor: (r) => (r.id === 's_nga' ? '微信会话 · 研发群' : ''),
+  });
+  assert.equal(res.restored, 1);
+  assert.equal(sm.get('s_nga').name, '微信会话 · 研发群');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(!instances[0].pty.writes.some((w) => String(w).includes('--session ses_gone')), '不应续接已不存在的 opencode 会话');
+  assert.ok(instances[0].pty.writes.some((w) => String(w) === 'nga\r'), '退化为原命令重开');
+  assert.ok(updates.some((u) => u.id === 's_nga' && u.name === '微信会话 · 研发群'));
+});
+
 test('恢复：默认最多自动恢复 5 个（按 updatedAt 取最新），其余标记 exited', async () => {
   const instances = [];
   const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });

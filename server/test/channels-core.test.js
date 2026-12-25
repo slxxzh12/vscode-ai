@@ -41,7 +41,7 @@ class FakeSessionManager extends EventEmitter {
         const endTok = `DFREPLYEND${id}`;
         const marker = `DF_DONE:${id}:0`;
         setTimeout(() => this.emit('data', s, `${startTok}\r\n中间过程\r\n`), 5);
-        setTimeout(() => this.emit('data', s, `最终答案内容\r\n${endTok}\r\n${marker}\r\n`), 15);
+        setTimeout(() => this.emit('data', s, `${JSON.stringify({ status: 'ok', reply: '最终答案内容' })}\r\n${endTok}\r\n${marker}\r\n`), 15);
       }
     }
     return true;
@@ -127,6 +127,21 @@ test('channels store：保存脱敏、访问模式、绑定、任务来源', () 
   assert.equal(s.effectiveChannel('dingtalk').enabled, false);
 });
 
+test('channels core：会话名称按通道与群聊名称展示（微信）', () => {
+  const dir = tmp();
+  const core = createChannels({ dir, root: tmp(), logger: { info() {}, warn() {} } });
+  core.store.setConversationSession('weixin:wr1', {
+    channel: 'weixin', conversationId: 'wr1', name: '研发群', projectId: 'p1', cwd: tmp(),
+    sessionId: 's_wx', agentId: 'opencode', agentCmd: 'opencode',
+  });
+  assert.equal(core.sessionNameFor('s_wx'), '微信会话 · 研发群');
+  core.store.setConversationSession('weixin:wr2', {
+    channel: 'weixin', conversationId: 'wr2', projectId: 'p1', cwd: tmp(), sessionId: 's_wx2',
+  });
+  assert.equal(core.sessionNameFor('s_wx2'), '微信会话 · wr2');
+  assert.equal(core.sessionNameFor('s_none'), '');
+});
+
 test('channels store：通道顺序为钉钉、WeLink、自定义', () => {
   const s = createChannelStore({ dir: tmp() });
   const ids = s.publicConfig().channels.map((c) => c.id);
@@ -199,18 +214,17 @@ test('channels core：插件收消息、白名单、绑定、收到回执并在�
   assert.match(globalThis.__chSent[0].text, /未授权/);
   globalThis.__chSent.length = 0;
 
-  // 已授权 + 已绑定 → 创建 PTY 会话，先回执，完成后回最终结果
+  // 已授权 + 已绑定 → 创建 PTY 会话，完成后只回最终抽取内容
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好', extra: { msgId: 'm1', sessionWebhook: 'http://x' } });
   assert.equal(sm.writes.length >= 1, true);
   assert.ok(sm.writes.some((w) => w.data.includes('--prompt') && w.data.includes('你好')));
   assert.ok(sm.writes.some((w) => w.data.includes('DF_DONE:')));
   await wait(80);
-  assert.equal(globalThis.__chSent.length, 2);
-  assert.ok(globalThis.__chSent[0].text.includes('已收到'));
-  assert.ok(globalThis.__chSent[1].text.includes('最终答案内容'));
-  assert.ok(!globalThis.__chSent[1].text.includes('DF_DONE'));
-  assert.equal(globalThis.__chSent[1].conversationId, 'c1');
-  assert.deepEqual(globalThis.__chSent[1].extra, { msgId: 'm1', sessionWebhook: 'http://x' });
+  assert.equal(globalThis.__chSent.length, 1);
+  assert.equal(globalThis.__chSent[0].text, '最终答案内容');
+  assert.ok(!globalThis.__chSent[0].text.includes('DF_DONE'));
+  assert.equal(globalThis.__chSent[0].conversationId, 'c1');
+  assert.deepEqual(globalThis.__chSent[0].extra, { msgId: 'm1', sessionWebhook: 'http://x' });
   const sess = sm.get('s1');
   assert.equal(sess.kind, 'agent');
   assert.ok(sess.env.DEVFLOW_CHANNEL_TOKEN);
@@ -218,6 +232,41 @@ test('channels core：插件收消息、白名单、绑定、收到回执并在�
 
   await core.stop();
   assert.equal(core.status().channels.custom.running, false);
+});
+
+test('channels core：Claude 系 Agent（codeagentcli）启动命令带 --session-id（与 claudecode 一致）', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  delete globalThis.__chOnMessage;
+  const sm = new FakeSessionManager();
+  const origCreate = sm.create.bind(sm);
+  sm.create = async (opts = {}) => {
+    const s = await origCreate(opts);
+    if (opts.kind === 'agent' && opts.agentId === 'codeagentcli') s.agentSessionId = '11111111-1111-4111-8111-111111111111';
+    return s;
+  };
+  const codeagent = { id: 'codeagentcli', name: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    resolveAgent: () => codeagent, listAgents: () => [codeagent],
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1', conversationId: '' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
+  const launch = sm.writes.find((w) => String(w.data).startsWith('codeagentcli'));
+  assert.ok(launch, '应使用 codeagentcli 启动会话');
+  assert.ok(launch.data.includes('codeagentcli --session-id 11111111-1111-4111-8111-111111111111'), '启动命令带 --session-id');
+  await core.stop();
 });
 
 test('channels core：/task 入队、任务完成回发结果，/project 切换绑定', async () => {
@@ -387,6 +436,23 @@ test('channels core：重启后按持久化会话恢复，恢复失败自动重�
   assert.ok(sm1.writes.some((w) => w.id === 's_old' && w.data.includes('恢复一下')));
   await core1.stop();
 
+  // 恢复返回了兜底 shell 会话：不能复用，必须重建 agent 会话
+  const smShell = new FakeSessionManager();
+  const coreShell = makeCore(smShell, async (id) => {
+    const s = { id, alive: true, kind: 'shell', cwd: projectRoot };
+    smShell.sessions.set(id, s);
+    return { ok: true, session: s };
+  });
+  coreShell.store.setConversationSession('custom:c1', convRec('s_shell'));
+  globalThis.__chSent = [];
+  await coreShell.updateConfig(cfg);
+  await coreShell.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '重建 shell' });
+  assert.notEqual(coreShell.store.getConversationSession('custom:c1').sessionId, 's_shell');
+  assert.ok(smShell.writes.some((w) => w.data.includes('opencode')));
+  assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));
+  await coreShell.stop();
+
   // 恢复失败：重建新会话并提示
   const sm2 = new FakeSessionManager();
   const core2 = makeCore(sm2, async () => ({ ok: false, reason: 'missing' }));
@@ -397,12 +463,12 @@ test('channels core：重启后按持久化会话恢复，恢复失败自动重�
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '重建一下' });
   assert.equal(sm2.n, 1);
   assert.equal(core2.store.getConversationSession('custom:c1').sessionId, 's1');
-  assert.ok(globalThis.__chSent.some((m) => m.text.includes('原会话无法恢复')));
+  assert.ok(!globalThis.__chSent.some((m) => m.text.includes('原会话无法恢复')));
   assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));
   await core2.stop();
 });
 
-test('channels core：回执后按节流发送过程进度，完成回最终结果', async () => {
+test('channels core：不发送回执与过程进度，只回抽取后的最终结果', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -423,11 +489,8 @@ test('channels core：回执后按节流发送过程进度，完成回最终结�
   });
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '写点东西' });
-  assert.equal(globalThis.__chSent.length, 3);
-  assert.match(globalThis.__chSent[0].text, /已收到/);
-  assert.match(globalThis.__chSent[1].text, /执行进度/);
-  assert.match(globalThis.__chSent[1].text, /中间过程/);
-  assert.match(globalThis.__chSent[2].text, /最终答案内容/);
+  assert.equal(globalThis.__chSent.length, 1);
+  assert.equal(globalThis.__chSent[0].text, '最终答案内容');
   assert.ok(!globalThis.__chSent.some((m) => m.text.includes('DF_DONE')));
   await core.stop();
 });
@@ -634,7 +697,8 @@ test('channels core：回复解析按标记提取并剔除 TUI 噪声', async ()
     if (m) {
       const mid = m[1];
       setTimeout(() => {
-        this.emit('data', s, `\x1b[20;6HDFREPLYSTART${mid}\r\n\x1b[38;2;238;238;238m答案第一行\x1b[29;4H⬝⬝⬝⬝\r\n答案第二行\r\nDFREPLYEND${mid}\r\nDF_DONE\x1b[29;4H⬝⬝⬝⬝\x1b[20;13H:${mid}:0\x1b[0m`);
+        const body = JSON.stringify({ status: 'ok', reply: '答案第一行\n答案第二行' });
+        this.emit('data', s, `\x1b[20;6HDFREPLYSTART${mid}\r\n\x1b[38;2;238;238;238m${body}\x1b[29;4H⬝⬝⬝⬝\r\nDFREPLYEND${mid}\r\nDF_DONE\x1b[29;4H⬝⬝⬝⬝\x1b[20;13H:${mid}:0\x1b[0m`);
       }, 10);
     }
     return true;
@@ -657,5 +721,152 @@ test('channels core：回复解析按标记提取并剔除 TUI 噪声', async ()
   assert.ok(!last.text.includes('DF_DONE'));
   assert.ok(!last.text.includes('DFREPLY'));
   assert.ok(!last.text.includes('⬝'));
+  await core.stop();
+});
+
+test('channels core：TUI 吞掉完成标记尾字符或路径反斜杠时仍能快速解析发送', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  sm.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    if (m) {
+      const mid = m[1];
+      setTimeout(() => {
+        const body = '{"status":"ok","reply":"路径 D:\\root\\victoria"}';
+        this.emit('data', s, `DFREPLYSTART${mid}\r\n${body}\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid.slice(0, -1)}:0\r\n`);
+      }, 10);
+    }
+    return true;
+  };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 5000, turnReplyIdleMs: 5000,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  const t0 = Date.now();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '路径' });
+  assert.ok(Date.now() - t0 < 1000, '完成标记容错后应立即结束当前轮次');
+  assert.equal(globalThis.__chSent.at(-1).text, '路径 D:\\root\\victoria');
+  await core.stop();
+});
+
+test('channels core：完成标记缺失但已见回答开始标记时，短静默兜底返回最终结果', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  sm.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    if (m) {
+      const mid = m[1];
+      setTimeout(() => {
+        this.emit('data', s, `提示示例 {"status":"ok","reply":"给用户的最终回复"} DFREPLYSTART${mid}\r\n{"status":"ok","reply":"真实答案"}\r\n`);
+      }, 10);
+    }
+    return true;
+  };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 5000, turnReplyIdleMs: 80,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  const t0 = Date.now();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '问题' });
+  assert.ok(Date.now() - t0 < 1500, '应走短静默兜底而不是 5s 空闲超时');
+  assert.equal(globalThis.__chSent.at(-1).text, '真实答案');
+  await core.stop();
+});
+
+test('channels core：默认工作目录/默认 Agent 与群目录覆盖，JSON 回复抽取', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const defDir = tmp();
+  const grpDir = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }, { id: 'a2', name: 'Beta', cmd: 'agent-two' }];
+  const projects = { listProjects: () => [] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    resolveAgent: () => agents[0], listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    workDir: defDir,
+    defaultAgent: 'a2',
+    conversations: [{ channel: 'custom', conversationId: 'c2', workDir: grpDir }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '默认群' });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c2', text: '指定群' });
+  assert.equal(sm.get('s1').cwd, defDir);
+  assert.equal(sm.get('s2').cwd, grpDir);
+  assert.equal(sm.get('s1').agentId, 'a2');
+  assert.equal(sm.get('s2').agentId, 'a2');
+  assert.equal(core.publicConfig().workDir, defDir);
+  assert.equal(core.publicConfig().defaultAgent, 'a2');
+  assert.equal(core.publicConfig().conversations.length, 1);
+  assert.equal(core.store.conversationWorkDir('custom', 'c2'), grpDir);
+  assert.equal(core.store.conversationWorkDir('custom', 'c1'), '');
+
+  // 工作目录不存在时给出明确提示
+  await core.updateConfig({ workDir: path.join(defDir, 'not-exists') });
+  globalThis.__chSent = [];
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '错误目录' });
+  assert.match(globalThis.__chSent.at(-1).text, /工作目录不存在/);
+
+  // JSON 解析失败/失败状态走兜底失败文案，不泄露原始输出
+  const sm3 = new FakeSessionManager();
+  sm3.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    if (m) {
+      const mid = m[1];
+      setTimeout(() => this.emit('data', s, `DFREPLYSTART${mid}\r\nnot-json 日志\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`), 10);
+    }
+    return true;
+  };
+  const core3 = createChannels({
+    dir: tmp(), root, sessionManager: sm3, scheduler: fakeScheduler(), projects: { listProjects: () => [] },
+    resolveAgent: () => agents[0], listAgents: () => agents, getDefaultProjectId: () => '',
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core3.updateConfig({ accessMode: 'all', workDir: defDir, custom: { enabled: true, pluginPath: 'plugin.js', config: {} } });
+  await core3.start();
+  globalThis.__chSent = [];
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c9', text: '坏 json' });
+  const failOut = globalThis.__chSent.at(-1).text;
+  assert.ok(!failOut.includes('not-json'));
+  assert.ok(failOut.includes('处理失败'));
+  await core3.stop();
   await core.stop();
 });

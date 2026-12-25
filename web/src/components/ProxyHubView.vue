@@ -1,8 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { t } from '../i18n';
-import { useNginx } from '../tools/nginx/useNginx';
 import NginxTool from '../tools/nginx/NginxTool.vue';
 import StaticSitesView from '../tools/nginx/StaticSitesView.vue';
 import AiSiteView from '../tools/ai-site/AiSiteView.vue';
@@ -64,54 +61,10 @@ watch(pendingProxyTab, (v) => {
   clearPendingProxyTab();
 }, { immediate: true });
 
-const nginxApi = useNginx();
-const importInput = ref<HTMLInputElement | null>(null);
-
-async function onExportConfig() {
-  try {
-    const name = await nginxApi.exportRules();
-    ElMessage.success(t('nginx.export_ok', { name }));
-  } catch (e) {
-    ElMessage.error(t('nginx.export_failed', { msg: (e as Error)?.message || String(e) }));
-  }
-}
-
-function pickImportConfig() {
-  if (importInput.value) importInput.value.value = '';
-  importInput.value?.click();
-}
-
-async function onImportConfigFile(ev: Event) {
-  const input = ev.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  try {
-    const text = await file.text();
-    let data: any;
-    try { data = JSON.parse(text); } catch { throw new Error(t('nginx.import_invalid')); }
-    const items = Array.isArray(data) ? data : data?.items;
-    if (!Array.isArray(items)) throw new Error(t('nginx.import_invalid'));
-    try {
-      await ElMessageBox.confirm(t('nginx.import_confirm'), t('nginx.import_config'), { type: 'warning' });
-    } catch { return; }
-    const res = await nginxApi.importRules(data);
-    ElMessage.success(t('nginx.import_ok', { count: res.count }));
-  } catch (e) {
-    ElMessage.error(t('nginx.import_failed', { msg: (e as Error)?.message || String(e) }));
-  } finally {
-    input.value = '';
-  }
-}
 </script>
 
 <template>
   <div class="hub">
-    <div class="hubactions">
-      <el-button size="small" @click="onExportConfig">{{ $t('nginx.export_config') }}</el-button>
-      <el-button size="small" @click="pickImportConfig">{{ $t('nginx.import_config') }}</el-button>
-      <!-- Hidden native file input: no Element Plus control fits a one-shot file picker here -->
-      <input ref="importInput" type="file" accept=".json,application/json" style="display: none" @change="onImportConfigFile" />
-    </div>
     <el-tabs :model-value="tab" class="hubtabs" @tab-change="(n: string | number) => setTab(n as ProxyTab)">
       <el-tab-pane :label="$t('proxy.tabs.master')" name="master"><AgentClusterView /></el-tab-pane>
       <el-tab-pane :label="$t('proxy.tabs.auth')" name="auth">
@@ -131,9 +84,8 @@ async function onImportConfigFile(ev: Event) {
 
 <style scoped>
 .hub { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.hubactions { position: absolute; top: 6px; right: 12px; z-index: 5; display: flex; gap: 6px; }
 .hubtabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.hubtabs :deep(.el-tabs__header) { margin: 0; padding: 4px 10px 0; flex: none; padding-right: 200px; }
+.hubtabs :deep(.el-tabs__header) { margin: 0; padding: 4px 10px 0; flex: none; }
 .hubtabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
 .hubtabs :deep(.el-tab-pane) { height: 100%; }
 .authtab { height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; box-sizing: border-box; }

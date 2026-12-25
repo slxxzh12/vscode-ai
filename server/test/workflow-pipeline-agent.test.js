@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createCodegenExecutor } from '../workflow-pipeline/executor.js';
 import { createStateStore } from '../workflow-pipeline/state.js';
 
-async function runWith(folderMeta, codegenAgent) {
+async function runWith(folderMeta, codegenAgent, resolveAgent = null, aiBin = undefined) {
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exa-docs-'));
   const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exa-code-'));
   const us = 'US000099-20260101-a';
@@ -29,30 +29,40 @@ async function runWith(folderMeta, codegenAgent) {
       pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
     },
     merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
+    ...(resolveAgent ? { resolveAgent } : {}),
   });
   const r = await exec({
     task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false, agent: codegenAgent, subtaskDir } },
     job: { jobId: 'j_agent' },
     runner: { run: async (o) => { captured = o.spec; return { exitCode: 0 }; } },
     logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+    ...(aiBin !== undefined ? { aiBin } : {}),
   });
   assert.equal(r.ok, true);
-  return captured.args.find((a) => a.startsWith('--agent-args=')) || '';
+  return { arg: captured.args.find((a) => a.startsWith('--agent-args=')) || '', env: captured.env };
 }
 
 test('codegen 流水线配置的 agent 覆盖工作流文件夹 .workflow.json 的 agent', async () => {
-  const arg = await runWith({ agent: 'gitee_developer' }, 'developer');
+  const { arg } = await runWith({ agent: 'gitee_developer' }, 'developer');
   assert.equal(arg, '--agent-args=run --agent developer {prompt}');
 });
 
 test('codegen 流水线未配置 agent 时使用工作流文件夹 .workflow.json 的 agent', async () => {
-  const arg = await runWith({ agent: 'gitee_developer' }, '');
+  const { arg } = await runWith({ agent: 'gitee_developer' }, '');
   assert.equal(arg, '--agent-args=run --agent gitee_developer {prompt}');
 });
 
 test('codegen 工作流文件夹未配置 agent 时沿用流水线配置（默认 developer）', async () => {
   const withEmpty = await runWith({}, 'developer');
-  assert.equal(withEmpty, '--agent-args=run --agent developer {prompt}');
+  assert.equal(withEmpty.arg, '--agent-args=run --agent developer {prompt}');
   const noFile = await runWith(null, 'developer');
-  assert.equal(noFile, '--agent-args=run --agent developer {prompt}');
+  assert.equal(noFile.arg, '--agent-args=run --agent developer {prompt}');
+});
+
+test('codegen 默认 agent 为 claudecode/codeagentcli 时使用 -p 模板并标记 claude family', async () => {
+  const claude = { id: 'claudecode', cmd: 'claudecode', resume: 'claude', runArgs: '' };
+  const r = await runWith({ agent: 'developer' }, 'developer', () => claude, 'claudecode');
+  assert.equal(r.arg, '--agent-args=-p {prompt}');
+  assert.equal(r.env.DEVFLOW_CODEGEN_AGENT, 'claudecode');
+  assert.equal(r.env.DEVFLOW_CODEGEN_AGENT_FAMILY, 'claude');
 });

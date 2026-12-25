@@ -137,6 +137,40 @@ test('buildSpawnSpec：AI prompt 任务使用临时 prompt.md 启动', () => {
   assert.deepEqual(spec.args.slice(2), ['--file', 'C:/data/tasks/t/r/prompt.md']);
 });
 
+test('buildSpawnSpec：Claude 系（claudecode/codeagentcli）用 -p {prompt}，续会话用 --resume，不用 opencode 的 run/--format', () => {
+  const claude = { id: 'claudecode', cmd: 'claudecode', resume: 'claude', runArgs: '' };
+  const spec = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt' } },
+    { cwd: 'C:/p', aiBin: 'claudecode', agent: claude, aiPrompt: 'hello', jsonFormat: true },
+  );
+  assert.equal(spec.bin, 'claudecode');
+  assert.deepEqual(spec.args, ['--permission-mode', 'bypassPermissions', '-p', 'hello']);
+
+  const resumed = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt', sessionId: '11111111-1111-4111-8111-111111111111' } },
+    { cwd: 'C:/p', aiBin: 'codeagentcli', agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, aiPrompt: 'hi' },
+  );
+  assert.deepEqual(resumed.args, ['--resume', '11111111-1111-4111-8111-111111111111', '--permission-mode', 'bypassPermissions', '-p', 'hi']);
+
+  const fromFile = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt' } },
+    { cwd: 'C:/p', aiBin: 'claudecode', agent: claude, aiPrompt: 'raw', promptFilePath: 'C:/tmp/p.md' },
+  );
+  assert.deepEqual(fromFile.args, ['--permission-mode', 'bypassPermissions', '--add-dir', 'C:/tmp', '-p', 'raw']);
+
+  const custom = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt' } },
+    { cwd: 'C:/p', aiBin: 'codeagentcli', agent: { id: 'codeagentcli', cmd: 'codeagentcli', runArgs: '--print {prompt} --yes' }, aiPrompt: 'hi' },
+  );
+  assert.deepEqual(custom.args, ['--permission-mode', 'bypassPermissions', '--print', 'hi', '--yes']);
+
+  const foreignSid = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt', sessionId: 'ses_old_opencode' } },
+    { cwd: 'C:/p', aiBin: 'claudecode', agent: claude, aiPrompt: 'hi' },
+  );
+  assert.deepEqual(foreignSid.args, ['--permission-mode', 'bypassPermissions', '-p', 'hi'], '跨家族 sessionId 不传给 Claude，避免启动即失败');
+});
+
 test('buildSpawnSpec：AI 任务带 sessionId 时追加 --session 续接会话', () => {
   const spec = buildSpawnSpec(
     { type: 'ai', ai: { source: 'prompt', sessionId: 'ses_x' } },

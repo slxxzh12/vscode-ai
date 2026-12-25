@@ -48,8 +48,8 @@ export function skillTargets(agents = []) {
       dir: path.join(opencodeRoot, 'skills'),
     },
     {
-      id: 'claudecode',
-      label: 'Claude Code',
+      id: 'claude',
+      label: 'Claude',
       toolDir: claudeRoot,
       dir: path.join(claudeRoot, 'skills'),
     },

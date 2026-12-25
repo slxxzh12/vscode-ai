@@ -380,3 +380,44 @@ test('未开启自动执行：查询待执行列表并提示新任务，拒绝�
     assert.equal(prompts().length, 1, '已拒绝的任务不再提示');
   } finally { await h.stop(); }
 });
+
+test('未开启自动执行：可对单条待执行任务立即执行，不改变全局自动执行开关', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A, B] = h.nodes;
+    const dir = tmpDir('df-wfp-runone-');
+    A.workflowsTimerDir = path.join(dir, 'a', 'workflows_timer');
+    B.workflowsTimerDir = path.join(dir, 'b', 'workflows_timer');
+    A.setWorkflowCwdResolver(() => path.join(dir, 'a'));
+    B.setWorkflowCwdResolver(() => path.join(dir, 'b'));
+    A.verifyAccessToken = (tk) => tk === 'good';
+    A.ensureGroup();
+    const joined = await B.joinByLink({ host: '127.0.0.1', port: 39991, token: 'good' });
+    assert.equal(joined.code, 'joined');
+    A.peers = { get: (id) => (id === B.pub.machineId ? { receivedAt: Date.now() } : null), list: () => ({}) };
+    const runsB = [];
+    B.setWorkflowExecutor(async ({ taskId, workflowIds }) => {
+      runsB.push({ taskId, workflowIds });
+      return { ok: true, jobs: workflowIds.map((id) => ({ workflowId: id, schedulerTaskId: 'b-run-' + id })) };
+    });
+
+    const pub = await A.publishWorkflowZip({ zip: wfZip([{ name: '100_手动执行/100_x.md', data: 'x' }]), fileName: 'runone.zip', content: '手动执行内容' });
+    assert.equal(pub.code, 'ok');
+    const taskId = pub.task.id;
+
+    await B.pollWorkflowTasks();
+    assert.equal(B.isWorkflowAutoRun(), false);
+    assert.equal(B.listPendingWorkflowTasks().length, 1);
+    assert.equal(runsB.length, 0);
+
+    const r = await B.runPendingWorkflowTask(taskId);
+    assert.equal(r.code, 'ok');
+    assert.equal(B.isWorkflowAutoRun(), false, '立即执行不应打开全局自动执行开关');
+    assert.equal(runsB.length, 1);
+    assert.equal(runsB[0].taskId, taskId);
+    assert.deepEqual(runsB[0].workflowIds, ['100_手动执行']);
+    assert.equal(B.listPendingWorkflowTasks().length, 0);
+    assert.ok(fs.existsSync(path.join(dir, 'b', 'share_workflow', taskId, 'runone.zip')));
+    assert.equal(A.store.findWorkflowTask(taskId).targets.find((t) => t.machineId === B.pub.machineId).status, 'running');
+  } finally { await h.stop(); }
+});

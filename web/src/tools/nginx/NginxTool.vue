@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { t } from '../../i18n';
 import { useNginx, emptyRule, deepseekFlashRule, type NginxRule } from './useNginx';
 import NginxRuleCard from './NginxRuleCard.vue';
@@ -10,6 +10,7 @@ const api = useNginx();
 const draft = ref<{ key: string; rule: NginxRule } | null>(null);
 const highlightId = ref('');
 const msg = ref('');
+const importInput = ref<HTMLInputElement | null>(null);
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const proxyRules = computed(() => api.rules.value.filter((r) => !r.staticDir));
@@ -43,6 +44,42 @@ async function deepseekNew() {
     highlightId.value = saved.id || '';
   } catch (e) { msg.value = nginxErrText(e); }
 }
+
+async function onExportConfig() {
+  try {
+    const name = await api.exportRules();
+    ElMessage.success(t('nginx.export_ok', { name }));
+  } catch (e) {
+    ElMessage.error(t('nginx.export_failed', { msg: (e as Error)?.message || String(e) }));
+  }
+}
+
+function pickImportConfig() {
+  if (importInput.value) importInput.value.value = '';
+  importInput.value?.click();
+}
+
+async function onImportConfigFile(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    let data: any;
+    try { data = JSON.parse(text); } catch { throw new Error(t('nginx.import_invalid')); }
+    const items = Array.isArray(data) ? data : data?.items;
+    if (!Array.isArray(items)) throw new Error(t('nginx.import_invalid'));
+    try {
+      await ElMessageBox.confirm(t('nginx.import_confirm'), t('nginx.import_config'), { type: 'warning' });
+    } catch { return; }
+    const res = await api.importRules(data);
+    ElMessage.success(t('nginx.import_ok', { count: res.count }));
+  } catch (e) {
+    ElMessage.error(t('nginx.import_failed', { msg: (e as Error)?.message || String(e) }));
+  } finally {
+    input.value = '';
+  }
+}
 </script>
 
 <template>
@@ -50,6 +87,10 @@ async function deepseekNew() {
     <div class="ngnewrow">
       <button class="ngbtn ngnew" @click="blankNew">{{ $t('nginx.new') }}</button>
       <button class="ngbtn" @click="deepseekNew">{{ $t('nginx.sample_deepseek') }}</button>
+      <button class="ngbtn" @click="onExportConfig">{{ $t('nginx.export_config') }}</button>
+      <button class="ngbtn" @click="pickImportConfig">{{ $t('nginx.import_config') }}</button>
+      <!-- Hidden native file input: no Element Plus control fits a one-shot file picker here -->
+      <input ref="importInput" type="file" accept=".json,application/json" style="display: none" @change="onImportConfigFile" />
       <span v-if="msg" class="ngmsg">{{ msg }}</span>
     </div>
 

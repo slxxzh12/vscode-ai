@@ -39,6 +39,23 @@ test('buildSteps：工作流内文件夹的 SKILL.md 也按顺序纳入执行', 
   }
 });
 
+test('buildSteps：000_系统提示词 合并进首个真实步骤，不单独成步', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-hint-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '000_系统提示词.md'), 'HINT_ONLY');
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'REAL_TASK');
+  try {
+    const steps = buildSteps(root, '100_demo');
+    assert.equal(steps.length, 1);
+    assert.match(steps[0].prompt, /HINT_ONLY/);
+    assert.match(steps[0].prompt, /REAL_TASK/);
+    assert.equal(steps[0].hinted, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('extractSessionId：只认 JSON 事件行，忽略正文/测试源码片段', () => {
   assert.equal(extractSessionId('{"type":"text","sessionID":"ses_a"}\n'), 'ses_a');
   assert.equal(extractSessionId('{"sessionId":"ses_b"}'), 'ses_b');
@@ -96,6 +113,69 @@ test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', ()
     assert.equal(state.completedThrough, 1);
     assert.equal(state.sessionId, 'ses_first');
     assert.equal(state.status, 'done');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('run-workflow-steps：Claude family 首步用 --session-id，后续步骤用 --resume（不用 --session）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-claude-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'STEP_A');
+  fs.writeFileSync(path.join(wfDir, '200_B.md'), 'STEP_B');
+  const logFile = path.join(root, 'calls.jsonl');
+  const stateFile = path.join(root, 'state.json');
+  const agentScript = path.join(root, 'fake-agent.cjs');
+  fs.writeFileSync(agentScript, `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    const flag = args.find((a) => a === '--session' || a === '--resume' || a === '--session-id') || '';
+    const idx = flag ? args.indexOf(flag) : -1;
+    const session = idx >= 0 ? args[idx + 1] : '';
+    const prompt = args[args.length - 1];
+    fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ flag, idx, session, prompt, args }) + '\\n');
+  `);
+  const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  // 用包装脚本当 Agent 可执行文件，模拟真实 CLI 把全局参数放在 runArgs 之前
+  const isWin = process.platform === 'win32';
+  const agentBin = path.join(root, isWin ? 'fake-agent.cmd' : 'fake-agent');
+  if (isWin) fs.writeFileSync(agentBin, `@echo off\r\n"${process.execPath}" "${agentScript}" %*`, 'utf8');
+  else {
+    fs.writeFileSync(agentBin, `#!/bin/sh\nexec "${process.execPath}" "${agentScript}" "$@"\n`, 'utf8');
+    fs.chmodSync(agentBin, 0o755);
+  }
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
+  delete childEnv.DEVFLOW_CODEGEN_AGENT_FAMILY;
+  const r = spawnSync(process.execPath, [
+    script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`, `--state=${stateFile}`,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...childEnv,
+      DEVFLOW_CODEGEN_AGENT: agentBin,
+      DEVFLOW_CODEGEN_ARGS: '-p {prompt}',
+      DEVFLOW_CODEGEN_AGENT_FAMILY: 'claude',
+      DEVFLOW_CODEGEN_IDLE_MS: '60000',
+    },
+  });
+  try {
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const calls = fs.readFileSync(logFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].flag, '--session-id');
+    assert.ok(calls[0].idx >= 0 && calls[0].idx < calls[0].args.indexOf('-p'), '会话参数放在 -p 之前');
+    assert.equal(calls[0].args.indexOf('-p'), calls[0].idx + 2, '-p 后紧跟提示词');
+    assert.ok(calls[0].session);
+    assert.ok(calls[0].args.includes('--permission-mode'));
+    assert.ok(calls[0].args.includes('bypassPermissions'));
+    assert.ok(calls[0].args.includes('--add-dir'));
+    assert.equal(calls[1].flag, '--resume');
+    assert.ok(calls[1].idx >= 0 && calls[1].idx < calls[1].args.indexOf('-p'), '会话参数放在 -p 之前');
+    assert.equal(calls[1].args.indexOf('-p'), calls[1].idx + 2, '-p 后紧跟提示词');
+    assert.equal(calls[1].session, calls[0].session);
+    assert.ok(!calls.some((c) => c.flag === '--session'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

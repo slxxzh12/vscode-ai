@@ -2,6 +2,8 @@ import { ref, type Ref } from 'vue';
 
 export interface ChannelWhitelistItem { channel: string; userId: string; conversationId: string }
 export interface ChannelBindingItem { channel: string; userId: string; projectId: string }
+export interface ChannelConversationItem { channel: string; conversationId: string; workDir: string }
+export interface ChannelConversationSession { key: string; channel: string; conversationId: string; cwd: string; agentId: string; updatedAt: number }
 export interface ChannelLogItem { ts: number; channel: string; level: string; text: string }
 export interface ChannelPluginInfo { path: string; file: string; exists: boolean; error: string | null }
 export interface ChannelStatusItem {
@@ -38,11 +40,17 @@ export interface ChannelsConfig {
   accessMode: 'whitelist' | 'all';
   whitelist: ChannelWhitelistItem[];
   bindings: ChannelBindingItem[];
+  conversations: ChannelConversationItem[];
+  workDir: string;
+  defaultAgent: string;
+  conversationSessions?: ChannelConversationSession[];
   channels: ChannelConfigItem[];
   status: { started: boolean; channels: Record<string, ChannelStatusItem> };
   logs: ChannelLogItem[];
 }
 export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }
+export interface ChannelSimReplies { text: string; ts?: number }
+export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; elapsedMs: number }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -62,6 +70,7 @@ export interface ChannelsApi {
   stop: () => Promise<ChannelsConfig>;
   reload: () => Promise<ChannelsConfig>;
   loadProjects: () => Promise<void>;
+  simulate: (payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) => Promise<ChannelSimulateResult>;
 }
 
 export function useChannels(): ChannelsApi {
@@ -97,5 +106,8 @@ export function useChannels(): ChannelsApi {
     config.value = j as ChannelsConfig;
     return config.value;
   }
-  return { config, projects, load, save, start, stop, reload, loadProjects };
+  async function simulate(payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) {
+    return jfetch('/api/channels/simulate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSimulateResult>;
+  }
+  return { config, projects, load, save, start, stop, reload, loadProjects, simulate };
 }

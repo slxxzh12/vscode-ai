@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const ACCESS_MODES = new Set(['whitelist', 'all']);
-const BASE_KEYS = new Set(['accessMode', 'whitelist', 'bindings', 'channels']);
+const BASE_KEYS = new Set(['accessMode', 'whitelist', 'bindings', 'conversations', 'workDir', 'defaultAgent', 'channels']);
 const clean = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const requireCjs = createRequire(import.meta.url);
 
@@ -58,7 +58,7 @@ function loadChannelDefs(root, logger = console) {
       logger?.warn?.('channel plugin load failed', file, (e && e.message) || e);
     }
   }
-  const order = ['dingtalk', 'welink', 'custom'];
+  const order = ['dingtalk', 'weixin', 'welink', 'custom'];
   const rank = (id) => {
     const i = order.indexOf(String(id || '').toLowerCase());
     return i === -1 ? order.length : i;
@@ -162,10 +162,18 @@ function normalizeConfig(raw, defs, defaultChannelId) {
     userId: clean(x && x.userId),
     projectId: clean(x && x.projectId, 200),
   })).filter((x) => x.userId && x.projectId).slice(0, 1000);
+  const conversations = (Array.isArray(r.conversations) ? r.conversations : []).map((x) => ({
+    channel: clean(x && x.channel, 64) || defaultCh,
+    conversationId: clean(x && x.conversationId, 300),
+    workDir: clean(x && x.workDir, 2000),
+  })).filter((x) => x.conversationId && x.workDir).slice(0, 1000);
   return {
     accessMode: ACCESS_MODES.has(r.accessMode) ? r.accessMode : 'all',
     whitelist,
     bindings,
+    conversations,
+    workDir: clean(r.workDir, 2000),
+    defaultAgent: clean(r.defaultAgent, 120),
     channels,
   };
 }
@@ -273,6 +281,9 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
       accessMode: cfg.accessMode,
       whitelist: cfg.whitelist,
       bindings: cfg.bindings,
+      conversations: cfg.conversations,
+      workDir: cfg.workDir,
+      defaultAgent: cfg.defaultAgent,
       channels,
       updatedAt: Date.now(),
     };
@@ -285,6 +296,9 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     if (p.accessMode !== undefined) next.accessMode = ACCESS_MODES.has(p.accessMode) ? p.accessMode : next.accessMode;
     if (p.whitelist !== undefined) next.whitelist = p.whitelist;
     if (p.bindings !== undefined) next.bindings = p.bindings;
+    if (p.conversations !== undefined) next.conversations = p.conversations;
+    if (p.workDir !== undefined) next.workDir = p.workDir;
+    if (p.defaultAgent !== undefined) next.defaultAgent = p.defaultAgent;
     if (p.channels !== undefined) {
       const list = Array.isArray(p.channels)
         ? p.channels
@@ -321,6 +335,14 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     const uid = clean(userId);
     const hit = cfg.bindings.find((b) => b.channel === channel && b.userId === uid && b.projectId);
     return hit ? hit.projectId : '';
+  }
+
+  function conversationWorkDir(channel, conversationId) {
+    const ch = clean(channel, 64);
+    const cid = clean(conversationId, 300);
+    if (!ch || !cid) return '';
+    const hit = cfg.conversations.find((c) => c.channel === ch && c.conversationId === cid && c.workDir);
+    return hit ? hit.workDir : '';
   }
 
   function setBinding({ channel, userId, projectId }) {
@@ -438,6 +460,9 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     isAllowed,
     findBinding,
     setBinding,
+    workDir: () => cfg.workDir || '',
+    defaultAgent: () => cfg.defaultAgent || '',
+    conversationWorkDir,
     recordTaskOrigin,
     getTaskOrigin,
     deleteTaskOrigin,
@@ -495,6 +520,7 @@ function normalizeConversationSession(raw) {
     key,
     channel,
     conversationId,
+    name: clean(r.name, 300),
     projectId: clean(r.projectId, 200),
     cwd: clean(r.cwd, 2000),
     sessionId,
@@ -505,6 +531,7 @@ function normalizeConversationSession(raw) {
   };
   if (clean(r.lastWorkflowJobId, 200)) out.lastWorkflowJobId = clean(r.lastWorkflowJobId, 200);
   if (clean(r.lastDoneToken, 200)) out.lastDoneToken = clean(r.lastDoneToken, 200);
+  if (r.agentPinned === true) out.agentPinned = true;
   return out;
 }
 

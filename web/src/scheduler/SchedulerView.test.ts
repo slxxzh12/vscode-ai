@@ -17,10 +17,18 @@ beforeEach(() => {
   }));
 });
 
+async function mountTasks() {
+  const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
+  await flushPromises();
+  // 任务队列已调整为第一页签；旧用例按定时任务页断言，先切到「定时任务」页签
+  await w.findAll('.main-tabs button')[1].trigger('click');
+  await flushPromises();
+  return w;
+}
+
 describe('SchedulerView', () => {
   it('顶部显示总成功/总失败，点任务进入详情', async () => {
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
-    await flushPromises();
+    const w = await mountTasks();
     expect(w.find('.sum-success .num').text()).toBe('2');
     expect(w.find('.sum-failed .num').text()).toBe('1');
     await w.find('.row').trigger('click');
@@ -37,7 +45,7 @@ describe('SchedulerView', () => {
       if (url === '/api/scheduler/scan-skills') return ok({ skills: [] });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     expect(w.find('.blank').exists()).toBe(true);
     expect(w.find('.blank-title').exists()).toBe(true);
@@ -50,7 +58,7 @@ describe('SchedulerView', () => {
 
   it('编辑任务时可选类型：普通命令 / AI 命令 / 更新文档', async () => {
     // 用 beforeEach 的 t1（shell）任务：新建任务已精简、不再显示类型选择，编辑时才展示。
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.findAll('.row .acts button')[4].trigger('click'); // edit
     await flushPromises();
@@ -74,7 +82,7 @@ describe('SchedulerView', () => {
     const events: any[] = [];
     const listener = (e: Event) => events.push((e as CustomEvent).detail);
     window.addEventListener('df-open-folder', listener);
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.findAll('.row .acts button')[4].trigger('click');
     await flushPromises();
@@ -111,7 +119,7 @@ describe('SchedulerView', () => {
       if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.find('.create-ai').trigger('click');
     await flushPromises();
@@ -158,7 +166,7 @@ describe('SchedulerView', () => {
       if (url === '/api/scheduler/dir-task') return ok({ task: { id: 't1' }, folder: 'C:/proj/发布任务', parentDir: 'C:/proj' });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.find('.create-ai').trigger('click');
     await flushPromises();
@@ -202,7 +210,7 @@ describe('SchedulerView', () => {
       if (url === '/api/scheduler/task-dirs') return ok({ dir: 'C:/tasks', added: true, folders: [timerName], found: 1, created: 1, updated: 0, tasks: [] });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.find('.add-task-dir').trigger('click');
     await flushPromises();
@@ -243,7 +251,7 @@ describe('SchedulerView', () => {
       ] });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.find('.create-ai').trigger('click');
     await flushPromises();
@@ -269,7 +277,7 @@ describe('SchedulerView', () => {
       });
       return ok({});
     }));
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     await w.findAll('.row .acts button')[4].trigger('click');
     await flushPromises();
@@ -285,7 +293,7 @@ describe('SchedulerView', () => {
 
   it('URL 意图带 hideInput 时隐藏聊天左侧输入区', async () => {
     requestSchedulerPrompt('hello', false, true);
-    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } } });
+    const w = await mountTasks();
     await flushPromises();
     expect(w.find('.chat-body').classes()).toContain('hide-left');
     expect(w.find('.chat-left').exists()).toBe(true);
@@ -293,17 +301,17 @@ describe('SchedulerView', () => {
     w.unmount();
   });
 
-  it('可在定时任务与任务队列两个页签之间切换', async () => {
+  it('可在任务队列、定时任务与统计页签之间切换（任务队列为第一页签）', async () => {
     const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
     await flushPromises();
-    expect(w.find('.body').exists()).toBe(true);
+    expect(w.find('.jobs-view').exists()).toBe(true);
     await w.findAll('.main-tabs button')[1].trigger('click');
     await flushPromises();
-    expect(w.find('.jobs-view').exists()).toBe(true);
+    expect(w.find('.body').exists()).toBe(true);
     await w.findAll('.main-tabs button')[2].trigger('click');
     await flushPromises();
     expect(w.find('.jobs-stats').exists()).toBe(true);
     await w.findAll('.main-tabs button')[0].trigger('click');
-    expect(w.find('.body').exists()).toBe(true);
+    expect(w.find('.jobs-view').exists()).toBe(true);
   });
 });

@@ -61,7 +61,6 @@ onMounted(async () => {
   void jobs.loadPeriodStats();
   void loadWorkers();
   void loadConfig();
-  void loadAgentProfiles();
   if (props.initialJobId) {
     if (props.selectOnly) await selectJobById(props.initialJobId);
     else openJobById(props.initialJobId);
@@ -136,18 +135,11 @@ function openDetail(row: Job) {
 }
 const retryOpen = ref(false);
 const retryTarget = ref<Job | null>(null);
-const retryAgent = ref('');
 const retryCliAgent = ref('');
 const retryBusy = ref(false);
 const retryErr = ref('');
-const agentProfiles = ref<string[]>([]);
 const cliAgents = ref<{ id: string; name?: string; cmd?: string }[]>([]);
 const defaultCliAgent = ref('');
-function jobAgentOf(job: Job | null): string {
-  if (!job) return '';
-  const p = paramOf(job);
-  return String(p.task?.ai?.agent || p.task?.codegen?.agent || '').trim();
-}
 function jobCliAgentOf(job: Job | null): string {
   if (!job) return '';
   return String(paramOf(job).task?.agentId || '').trim();
@@ -164,26 +156,12 @@ async function loadCliAgents() {
     defaultCliAgent.value = r.defaultId;
   } catch { cliAgents.value = []; defaultCliAgent.value = ''; }
 }
-const retryAgentOptions = computed(() => {
-  const list = [...agentProfiles.value];
-  const cur = retryAgent.value.trim();
-  if (cur && !list.some((a) => a.toLowerCase() === cur.toLowerCase())) list.push(cur);
-  return list;
-});
-async function loadAgentProfiles() {
-  try {
-    const r = await jobs.listAgents() as { agents?: string[] };
-    agentProfiles.value = Array.isArray(r?.agents) ? r.agents.map(String) : [];
-  } catch { agentProfiles.value = []; }
-}
 function openRetry(row: Job) {
   retryTarget.value = row;
-  retryAgent.value = jobAgentOf(row);
   retryCliAgent.value = jobCliAgentOf(row);
   retryErr.value = '';
   retryBusy.value = false;
   retryOpen.value = true;
-  void loadAgentProfiles();
   void loadCliAgents();
 }
 async function confirmRetry() {
@@ -191,7 +169,7 @@ async function confirmRetry() {
   retryBusy.value = true;
   retryErr.value = '';
   try {
-    await jobs.retry(retryTarget.value.jobId, retryAgent.value.trim(), {
+    await jobs.retry(retryTarget.value.jobId, undefined, {
       agentId: retryCliAgent.value.trim(), fresh: true,
     });
     retryOpen.value = false;
@@ -814,13 +792,6 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <div class="jm-body">
           <div class="jm-row"><span class="jm-label">jobId</span><span class="jm-value jid">{{ retryTarget?.jobId }}</span></div>
           <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.name') }}</span><span class="jm-value">{{ retryTarget ? taskNameOf(retryTarget) : '' }}</span></div>
-          <div class="retry-agent-row">
-            <label class="jm-label">{{ $t('jobs.retry.agent') }}</label>
-            <el-select v-model="retryAgent" size="small" clearable filterable allow-create default-first-option :placeholder="$t('jobs.retry.agent_default')" class="retry-agent-select">
-              <el-option value="" :label="$t('jobs.retry.agent_default')" />
-              <el-option v-for="a in retryAgentOptions" :key="a" :value="a" :label="a" />
-            </el-select>
-          </div>
           <div class="retry-agent-row">
             <label class="jm-label">{{ $t('jobs.retry.cli_agent') }}</label>
             <el-select v-model="retryCliAgent" size="small" filterable default-first-option :placeholder="$t('jobs.retry.agent_default')" class="retry-agent-select">

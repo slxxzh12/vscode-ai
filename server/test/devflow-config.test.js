@@ -76,7 +76,7 @@ test('ensureConfigFile 缺失时生成默认，二次不覆盖', () => {
 
 test('默认 Agent 列表不再包含 pi 与 codeagent 且按名称字母序', () => {
   const names = DEFAULT_AGENTS.map((a) => a.name);
-  assert.deepEqual(names, ['ClaudeCode', 'codeagentcli', 'nga', 'OpenCode']);
+  assert.deepEqual(names, ['claude', 'codeagentcli', 'nga', 'OpenCode']);
   assert.ok(!DEFAULT_AGENTS.some((a) => a.id === 'pi'));
   assert.ok(!DEFAULT_AGENTS.some((a) => a.id === 'codeagent'));
 });
@@ -85,7 +85,7 @@ test('ensureBuiltinAgents 把缺失的内置 agent 追加到 <agents>，保留�
   const f = tmpFile();
   fs.writeFileSync(f, SAMPLE, 'utf8');
   const added = ensureBuiltinAgents(f);
-  assert.ok(added.includes('claudecode'), '补上 claudecode');
+  assert.ok(added.includes('claude'), '补上 claude');
   assert.ok(added.includes('codeagentcli'), '补上 codeagentcli');
   assert.ok(!added.includes('pi'), '不再补 pi');
   const xml = fs.readFileSync(f, 'utf8');
@@ -121,7 +121,7 @@ test('resolveActiveConfigFile 对已存在的活动配置补齐内置 agent 并�
     fs.writeFileSync(path.join(dir, 'devflow.xml'), seed, 'utf8');
     const file = resolveActiveConfigFile(base, port);
     const c = parseDevflowConfig(fs.readFileSync(file, 'utf8'));
-    assert.ok(c.agents.list.some((a) => a.id === 'claudecode'));
+    assert.ok(c.agents.list.some((a) => a.id === 'claude'));
     assert.ok(!c.agents.list.some((a) => a.id === 'pi'));
   } finally {
     if (prev === undefined) delete process.env.DEVFLOW_DATA_HOME;

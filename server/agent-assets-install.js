@@ -23,7 +23,7 @@ export function defaultAgentAssetTargets({
 } = {}) {
   const out = [];
   if (isDir(opencodeRoot)) out.push({ id: 'opencode', label: 'opencode', root: opencodeRoot, map: OPENCODE_ASSET_MAP });
-  if (isDir(claudeRoot)) out.push({ id: 'claudecode', label: 'Claude Code', root: claudeRoot, map: CLAUDE_ASSET_MAP });
+  if (isDir(claudeRoot)) out.push({ id: 'claude', label: 'Claude', root: claudeRoot, map: CLAUDE_ASSET_MAP });
   return out;
 }
 

@@ -814,7 +814,7 @@ function loadCfg() {
       }
     }
     if (typeof c.agentId === 'string' && agents.value.some((a) => a.id === c.agentId)) agentId.value = c.agentId;
-    else if (c.engine === 'opencode' || c.engine === 'claudecode') agentId.value = c.engine;   // 兼容旧配置
+    else if (c.engine === 'opencode' || c.engine === 'claudecode' || c.engine === 'claude') agentId.value = c.engine === 'claudecode' ? 'claude' : c.engine;   // 兼容旧配置
     if (typeof c.newAgentId === 'string') lastNewAgentId.value = c.newAgentId;
     if (typeof c.wf === 'string') wfKind.value = c.wf;
   } catch { /* ignore */ }
@@ -2442,7 +2442,7 @@ onBeforeUnmount(() => {
             <div v-for="a in agents" :key="a.id" class="agentrow">
               <input v-model="a.name" class="ainput aname" :placeholder="$t('term.name')" />
               <input v-model="a.cmd" class="ainput acmd" :placeholder="$t('term.agent_cmd_placeholder')" />
-              <button class="ghostcfg setbtn" :class="{ on: a.id === agentId }" :disabled="a.id === agentId" @click="setDefaultAgent(a.id)">{{ a.id === agentId ? $t('term.is_default') : $t('term.set_default') }}</button>
+              <button class="ghostcfg setbtn" :class="{ on: a.id === defaultAgentId }" :disabled="a.id === defaultAgentId" @click="setDefaultAgent(a.id)">{{ a.id === defaultAgentId ? $t('term.is_default') : $t('term.set_default') }}</button>
               <button class="ghostcfg delbtn" :disabled="agents.length <= 1" @click="removeAgent(a.id)">{{ $t('term.delete') }}</button>
             </div>
             <div class="cfghint">{{ $t('term.agent_hint') }}</div>

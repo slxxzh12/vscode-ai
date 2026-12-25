@@ -107,7 +107,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       : hashPartition(topic, task.id, count);
     const resolvedTraceId = traceId || task.traceId || traceIdFromTitle(task.name) || crypto.randomUUID();
     let effectiveTask = task;
-    if (task.type === 'ai' && !(task.ai && task.ai.sessionId)) {
+    if (task.type === 'ai' && !(task.ai && task.ai.sessionId) && task.freshSession !== true) {
       const sid = await previousSessionForTrace(resolvedTraceId);
       if (sid) effectiveTask = { ...task, ai: { ...(task.ai || {}), sessionId: sid } };
     }
@@ -268,6 +268,13 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
         task.codegen = cg;
       }
       task.freshSession = true;
+    }
+    // 服务端下发的命令/工作流任务：工作目录固定为正在执行的任务目录（解压出的工作流目录），
+    // 原项目目录保留到 workflowProjectCwd 供代码扫描等流程使用。
+    if (task.ai && typeof task.ai === 'object' && task.ai.workflowPublishTaskId && task.ai.workflowDir) {
+      const ai = { ...task.ai };
+      if (!ai.workflowProjectCwd && task.runCwd) ai.workflowProjectCwd = task.runCwd;
+      task = { ...task, ai, runCwd: String(ai.workflowDir) };
     }
     return enqueueTask(task, {
       trigger: 'retry', createIP, createMachineId,

@@ -16,7 +16,7 @@ export function agentSkillsDir(agent) {
   if (id === 'opencode' || cmd === 'opencode') {
     return process.env.DEVFLOW_COLLAB_SKILLS || path.join(opencodeConfigDir(), 'skills');
   }
-  if (id === 'claudecode' || cmd === 'claudecode') {
+  if (id === 'claude' || id === 'claudecode' || cmd === 'claude' || cmd === 'claudecode' || String(agent?.resume || '').toLowerCase() === 'claude') {
     return path.join(os.homedir(), '.claude', 'skills');
   }
   if (id === 'pi' || cmd === 'pi' || String(agent?.resume || '').toLowerCase() === 'pi') {

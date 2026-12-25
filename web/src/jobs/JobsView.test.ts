@@ -234,7 +234,7 @@ describe('JobsView', () => {
         return ok({ jobs: [{
           jobId: 'j_fail', status: 2, partitionId: 0, createTime: 70, lastUpdateTime: 70,
           methodName: 'ai',
-          paramStr: JSON.stringify({ task: { name: '失败任务', type: 'ai', ai: { agent: 'developer' } } }),
+          paramStr: JSON.stringify({ task: { name: '失败任务', type: 'ai', agentId: 'nga', ai: { agent: 'developer' } } }),
         }], summary: { queued: 0, running: 0, pending: 0, success: 0, failed: 1, total: 1 }, partitions: [], partitionCount: 16 });
       }
       if (url === '/api/scheduler/agents') return ok({ agents: ['developer', 'document'] });
@@ -256,12 +256,13 @@ describe('JobsView', () => {
     await flushPromises();
     const modal = w.find('[data-section="job-retry-modal"]');
     expect(modal.exists()).toBe(true);
+    expect(modal.findAll('.retry-agent-row')).toHaveLength(1);
     const confirm = modal.findAll('.acts button').find((b) => b.text().includes('Retry'));
     expect(confirm).toBeTruthy();
     await confirm!.trigger('click');
     await flushPromises();
     expect(retryBodies.length).toBeGreaterThan(0);
-    expect(JSON.parse(retryBodies[0])).toEqual({ agent: 'developer', agentId: '', fresh: true });
+    expect(JSON.parse(retryBodies[0])).toEqual({ agentId: 'nga', fresh: true });
   }, 60000);
 
   it('文档仓初始化作业记录会话后可点击标题跳转到 agent 会话', async () => {

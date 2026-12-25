@@ -43,6 +43,7 @@ export function createChannels({
   restoreDelayMs = 1600,
   restoreReadyTimeoutMs = RESTORE_BOOT_MS,
   turnIdleMs = 180000,
+  turnReplyIdleMs = 5000,
   turnMaxMs = 30 * 60 * 1000,
   progressIntervalMs = 5000,
   progressMaxPerTurn = 10,
@@ -199,6 +200,10 @@ export function createChannels({
     const cfg = store.publicConfig();
     return {
       ...cfg,
+      conversationSessions: store.listConversationSessions().map((s) => ({
+        key: s.key, channel: s.channel, conversationId: s.conversationId,
+        cwd: s.cwd, agentId: s.agentId, updatedAt: s.updatedAt,
+      })),
       status: status(),
       logs: logs.slice(-80),
     };
@@ -237,8 +242,18 @@ export function createChannels({
   async function sendRaw(channel, msg, text) {
     const parts = splitMessageText(text, CHAT_MAX_LEN);
     if (!parts.length) return;
+    const sink = typeof msg?._replySink === 'function' ? msg._replySink : null;
+    if (sink) {
+      for (const part of parts) {
+        try { sink(part); } catch { /* ignore */ }
+      }
+      if (msg._noForward) return;
+    }
     const adapter = adapters.get(channel);
-    if (!adapter) { addLog(channel, 'warn', 'channel adapter not running, reply skipped'); return; }
+    if (!adapter) {
+      if (!sink) addLog(channel, 'warn', 'channel adapter not running, reply skipped');
+      return;
+    }
     for (const part of parts) {
       try {
         await adapter.send({
@@ -269,7 +284,31 @@ export function createChannels({
     } catch { return null; }
   }
 
-  function resolveProject(channel, userId) {
+  function dirExists(dir) {
+    try {
+      const d = String(dir || '').trim();
+      return !!d && fs.existsSync(d) && fs.statSync(d).isDirectory();
+    } catch { return false; }
+  }
+
+  function workDirProject(root) {
+    const dir = String(root || '').trim();
+    const name = path.basename(dir) || dir;
+    return { id: name, name, root: dir, configured: true };
+  }
+
+  function resolveProject(channel, userId, msg = {}) {
+    const cid = String((msg && (msg.conversationId || msg.userId)) || '').trim();
+    const convDir = cid ? store.conversationWorkDir(channel, cid) : '';
+    if (convDir) {
+      if (!dirExists(convDir)) return { error: 'workdir-missing', root: convDir };
+      return workDirProject(convDir);
+    }
+    const globalDir = store.workDir();
+    if (globalDir) {
+      if (!dirExists(globalDir)) return { error: 'workdir-missing', root: globalDir };
+      return workDirProject(globalDir);
+    }
     let pid = store.findBinding(channel, userId);
     if (!pid && typeof getDefaultProjectId === 'function') {
       try { pid = String(getDefaultProjectId() || '').trim(); } catch { pid = ''; }
@@ -301,8 +340,9 @@ export function createChannels({
     if (!scheduler || !scheduler.store || !scheduler.engine || !scheduler.queue) {
       return { error: 'scheduler-unavailable' };
     }
-    const project = resolveProject(origin.channel, origin.userId);
+    const project = resolveProject(origin.channel, origin.userId, origin);
     if (!project) return { error: 'no-project' };
+    if (project.error) return { error: project.error };
     const taskName = String(name || '').trim() || String(prompt || '').trim().split(/\r?\n/)[0].slice(0, 40) || t('channels.bot.task_default_name');
     const input = {
       name: taskName,
@@ -396,8 +436,48 @@ export function createChannels({
     return ch && cid ? `${ch}:${cid}` : '';
   }
 
-  function conversationTitle(conversationId) {
-    return t('channels.bot.conversation_session_name', { conversationId: String(conversationId || '').trim() || '-' });
+  function channelLabel(channel) {
+    const id = String(channel || '').trim().toLowerCase();
+    if (!id) return '';
+    const key = `channels.session_label.${id}`;
+    const v = t(key);
+    return v && v !== key ? v : id;
+  }
+
+  // 会话展示用的「群聊/对话名称」：优先取平台消息里的名称字段，取不到回退 conversationId。
+  function conversationDisplayName(msg) {
+    const m = msg && typeof msg === 'object' ? msg : {};
+    const ex = m.extra && typeof m.extra === 'object' ? m.extra : {};
+    const raw = ex.raw && typeof ex.raw === 'object' ? ex.raw : {};
+    const chat = raw.chat && typeof raw.chat === 'object' ? raw.chat : {};
+    const candidates = [
+      m.conversationName, m.chatName, ex.chatName, ex.conversationName, ex.chatname,
+      raw.chatname, raw.chat_name, raw.chatName, raw.groupname, raw.group_name, raw.conversationName,
+      chat.name, chat.chatname, chat.chatName, raw.name, raw.title,
+    ];
+    for (const c of candidates) {
+      const s = String(c == null ? '' : c).trim();
+      if (s) return s;
+    }
+    return String(m.conversationId || m.userId || '').trim() || '-';
+  }
+
+  function conversationTitle(channel, msg) {
+    return t('channels.bot.conversation_session_name', {
+      channel: channelLabel(channel),
+      conversationId: conversationDisplayName(msg),
+    });
+  }
+
+  function sessionNameFor(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return '';
+    const rec = store.listConversationSessions().find((s) => s && s.sessionId === sid);
+    if (!rec) return '';
+    return t('channels.bot.conversation_session_name', {
+      channel: channelLabel(rec.channel),
+      conversationId: String(rec.name || rec.conversationId || '').trim() || '-',
+    });
   }
 
   function agentFromRecord(rec) {
@@ -410,12 +490,22 @@ export function createChannels({
   }
 
   function agentForProject(project) {
-    return agentFromRecord(project ? store.getProjectSession(project.id) : null) || defaultAgentInfo();
+    if (project && !project.configured) {
+      const hit = agentFromRecord(store.getProjectSession(project.id));
+      if (hit) return hit;
+    }
+    return defaultAgentInfo();
   }
 
   function agentForConversation(project, channel, msg) {
-    return agentFromRecord(store.getConversationSession(conversationKey(channel, msg)))
-      || agentForProject(project);
+    const rec = store.getConversationSession(conversationKey(channel, msg));
+    if (rec && rec.agentPinned) {
+      const hit = agentFromRecord(rec);
+      if (hit) return hit;
+    }
+    const configured = agentById(store.defaultAgent());
+    if (configured) return configured;
+    return agentFromRecord(rec) || agentForProject(project);
   }
 
   function findAgent(query) {
@@ -442,11 +532,15 @@ export function createChannels({
     const session = await sessionManager.create({
       ...(forcedId ? { id: forcedId } : {}),
       projectId: project.id, cwd: project.root,
-      name: sessionName || conversationTitle(msg.conversationId),
+      name: sessionName || conversationTitle(channel, msg),
       kind: 'agent', agentId: agent.id, agentCmd: agent.cmd, env, background: true,
+      cols: 160, rows: 40,
     });
     const baseAgent = { ...agent, cmd: agent.cmd ? String(agent.cmd) : 'opencode' };
-    const launch = buildLaunchCommand({ agent: baseAgent, prompt: initialPrompt || '' }) || baseAgent.cmd;
+    // Claude 系：创建会话时服务端已生成 agentSessionId（与 claudecode/codeagentcli 同一套），
+    // 启动命令必须带上 `--session-id <id>`，后续才能 `--resume <id>` 恢复。
+    const agentSessionId = String(session?.agentSessionId || '').trim();
+    const launch = buildLaunchCommand({ agent: baseAgent, agentSessionId, prompt: initialPrompt || '' }) || baseAgent.cmd;
     readyAtBySession.set(session.id, Date.now() + 100 + launchDelayMs);
     setTimeout(() => {
       try { sessionManager.write(session.id, `${launch}\r`); } catch { /* ignore */ }
@@ -456,9 +550,21 @@ export function createChannels({
 
   async function ensureConversationSession(project, channel, msg, { agent: forcedAgent = null, initialPrompt = '' } = {}) {
     const key = conversationKey(channel, msg);
-    const title = conversationTitle(msg.conversationId);
-    const rec = key ? store.getConversationSession(key) : null;
+    const title = conversationTitle(channel, msg);
+    let rec = key ? store.getConversationSession(key) : null;
     const hadSession = !!(rec && rec.sessionId);
+    const prevPinned = rec && rec.agentPinned === true;
+    const desiredAgent = forcedAgent || agentForConversation(project, channel, msg);
+    const norm = (p) => { const s = path.resolve(String(p || '')); return process.platform === 'win32' ? s.toLowerCase() : s; };
+    if (rec && rec.sessionId) {
+      const cwdChanged = !!rec.cwd && !!project && !!project.root && norm(rec.cwd) !== norm(project.root);
+      const agentChanged = !!rec.agentId && !!desiredAgent && String(rec.agentId) !== String(desiredAgent.id);
+      if (cwdChanged || agentChanged) {
+        try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
+        if (key) store.clearConversationSession(key);
+        rec = null;
+      }
+    }
     if (rec && rec.sessionId) {
       let live = sessionManager && typeof sessionManager.get === 'function' ? sessionManager.get(rec.sessionId) : null;
       let restoredNow = false;
@@ -474,8 +580,21 @@ export function createChannels({
           } catch (e) { addLog(channel, 'warn', `restore session failed: ${errText(e)}`); }
         }
       }
+      // 账本缺少记录时 restoreSessionById 会兜底创建 shell 会话；通道会话必须是 agent 会话，
+      // 否则提示词会被写进裸 PowerShell、永远等不到回答
+      if (live && live.kind === 'shell') {
+        try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
+        live = null;
+        restoredNow = false;
+      }
       if (live && live.alive !== false) {
-        const useAgent = agentById(rec.agentId) || agentForConversation(project, channel, msg);
+        const useAgent = desiredAgent || agentById(rec.agentId) || agentForProject(project);
+        // 复用已存在会话时刷新展示名（群里首次带上群名或通道变化时更新记录与会话标题）
+        const displayName = conversationDisplayName(msg);
+        if (key && displayName && rec.name !== displayName) {
+          try { store.setConversationSession(key, { name: displayName }); } catch { /* ignore */ }
+        }
+        if (live.name !== title) live.name = title;
         const restoredAt = Number(live.restoredAt) || 0;
         const age = restoredAt ? Date.now() - restoredAt : Infinity;
         const needsReady = !!(restoredNow || (live.restored && !readySessions.has(rec.sessionId) && age < restoreReadyTimeoutMs));
@@ -492,7 +611,7 @@ export function createChannels({
         };
       }
     }
-    const agent = forcedAgent || agentForConversation(project, channel, msg);
+    const agent = desiredAgent;
     const promptInjected = !!(initialPrompt && agentSupportsPromptArg(agent));
     let session = null;
     if (sessionManager) {
@@ -503,8 +622,10 @@ export function createChannels({
     if (!session) throw new Error('session-manager-unavailable');
     const saved = key ? store.setConversationSession(key, {
       key, channel, conversationId: String(msg.conversationId || ''),
+      name: conversationDisplayName(msg),
       projectId: project.id, cwd: project.root, sessionId: session.id,
       agentId: agent.id, agentCmd: agent.cmd, createdAt: rec?.createdAt || Date.now(),
+      ...(forcedAgent || prevPinned ? { agentPinned: true } : {}),
       lastDoneToken: '',
     }) : null;
     if (promptInjected) readySessions.add(session.id);
@@ -518,7 +639,7 @@ export function createChannels({
 
   async function switchConversationAgent(project, channel, msg, agent) {
     const key = conversationKey(channel, msg);
-    const title = conversationTitle(msg.conversationId);
+    const title = conversationTitle(channel, msg);
     const rec = key ? store.getConversationSession(key) : null;
     if (!rec) {
       const r = await ensureConversationSession(project, channel, msg, { agent });
@@ -534,8 +655,10 @@ export function createChannels({
     readySessions.delete(session.id);
     const saved = key ? store.setConversationSession(key, {
       key, channel, conversationId: String(msg.conversationId || ''),
+      name: conversationDisplayName(msg),
       projectId: project.id, cwd: project.root, sessionId: session.id,
       agentId: agent.id, agentCmd: agent.cmd, createdAt: rec.createdAt || Date.now(),
+      agentPinned: true,
       lastDoneToken: '',
       ...(rec.lastWorkflowJobId ? { lastWorkflowJobId: rec.lastWorkflowJobId } : {}),
     }) : null;
@@ -548,11 +671,13 @@ export function createChannels({
 
   function normalizeIncoming(raw) {
     const m = raw && typeof raw === 'object' ? raw : {};
+    const sink = typeof m._replySink === 'function' ? m._replySink : null;
     return {
       userId: String(m.userId || m.senderId || m.senderStaffId || '').trim(),
       conversationId: String(m.conversationId || m.chatId || m.userId || '').trim(),
       text: String(m.text ?? m.content ?? '').trim(),
       extra: m.extra && typeof m.extra === 'object' ? m.extra : {},
+      ...(sink ? { _replySink: sink, _noForward: m._noForward === true } : {}),
     };
   }
 
@@ -854,6 +979,7 @@ export function createChannels({
     const s = stripTuiNoise(stripAnsi(String(raw || '')));
     const m = String(marker || '');
     const id = m.split(':')[1] || '';
+    const idPrefix = id.slice(0, 5);
     const mIdx = m ? s.indexOf(m) : -1;
     const head = mIdx >= 0 ? s.slice(0, mIdx) : s;
     let out = '';
@@ -864,6 +990,16 @@ export function createChannels({
       if (si >= 0) {
         const ei = head.indexOf(endTok, si + startTok.length);
         out = ei > si ? head.slice(si + startTok.length, ei) : head.slice(si + startTok.length);
+      } else if (idPrefix) {
+        // TUI 重绘可能吞掉标记里的若干字符：按 id 前缀做宽松定位
+        const startRe = new RegExp(`DFREPLYSTART\\s*${idPrefix}[0-9a-f]*`, 'i');
+        const endRe = new RegExp(`DFREPLYEND\\s*${idPrefix}[0-9a-f]*`, 'i');
+        const ms = startRe.exec(head);
+        if (ms) {
+          const rest = head.slice(ms.index + ms[0].length);
+          const me = endRe.exec(rest);
+          out = me ? rest.slice(0, me.index) : rest;
+        }
       }
     }
     if (!out) {
@@ -883,6 +1019,89 @@ export function createChannels({
 
   function cleanReply(raw, prompt, marker) {
     return sanitizeVisible(raw, prompt, marker);
+  }
+
+  // TUI 渲染会把长行自动换行/重绘，可能把 JSON 字符串里的换行、反斜杠转坏；
+  // 先按原样解析，失败再修复字符串内的非法/多余转义（不放宽引号与括号结构）。
+  function repairJsonStrings(text, keepCommonEscapes = true) {
+    let out = '';
+    let inStr = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (!inStr) {
+        if (ch === '"') inStr = true;
+        out += ch;
+        continue;
+      }
+      if (ch === '"') { inStr = false; out += ch; continue; }
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { out += '\\r'; continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+      if (ch === '\\') {
+        const nxt = text[i + 1];
+        if (nxt === undefined) { out += '\\\\'; continue; }
+        if (nxt === '"' || nxt === '\\' || nxt === '/') { out += '\\' + nxt; i += 1; continue; }
+        if (keepCommonEscapes && (nxt === 'n' || nxt === 't' || nxt === 'b' || nxt === 'f')) { out += '\\' + nxt; i += 1; continue; }
+        if (keepCommonEscapes && nxt === 'u') {
+          const hex = text.slice(i + 2, i + 6);
+          if (/^[0-9a-fA-F]{4}$/.test(hex)) { out += '\\u' + hex; i += 5; continue; }
+        }
+        // 非法的 JSON 转义（如 Windows 路径 D:\victoria 里的 \v）按字面反斜杠保留
+        out += '\\\\';
+        continue;
+      }
+      out += ch;
+    }
+    return out;
+  }
+
+  function isUsableReplyObj(o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
+    if (!('reply' in o || 'status' in o)) return false;
+    if (typeof o.reply === 'string' && o.reply.trim() === t('channels.bot.reply_placeholder')) return false;
+    return true;
+  }
+
+  function parseReplyCandidate(sub) {
+    for (const txt of [sub, repairJsonStrings(sub, true), repairJsonStrings(sub, false)]) {
+      try {
+        const o = JSON.parse(txt);
+        if (isUsableReplyObj(o)) return o;
+      } catch { /* next */ }
+    }
+    return null;
+  }
+
+  function extractReplyJson(text) {
+    const s = String(text || '');
+    const candidates = [];
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] !== '{') continue;
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      for (let j = i; j < s.length; j++) {
+        const ch = s[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') { inStr = true; continue; }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            const o = parseReplyCandidate(s.slice(i, j + 1));
+            if (o) candidates.push(o);
+            i = j;
+            break;
+          }
+        }
+      }
+    }
+    return candidates.length ? candidates[candidates.length - 1] : null;
   }
 
   // 同一会话串行执行（避免并发写坏 PTY）；不同群/会话互不阻塞
@@ -914,6 +1133,7 @@ export function createChannels({
     if (firstTurn) parts.push(t('channels.bot.prompt_header', { channel, project: project.id, tool }));
     parts.push(String(text).replace(/\r/g, ' ').replace(/\n+/g, ' '));
     const [m0, mid, m2] = marker.split(':');
+    parts.push(t('channels.bot.reply_format'));
     parts.push(t('channels.bot.prompt_marker', { a: `${m0}:`, b: mid, c: `:${m2}` }));
     return parts.join(' ');
   }
@@ -928,8 +1148,6 @@ export function createChannels({
     const agent = ensured.agent;
     const turnKey = ensured.key || project.id;
     promptedProjects.add(turnKey);
-    await reply(channel, msg, t('channels.bot.ack', { project: project.id, agent: agent.id || '' }));
-    if (ensured.rebuilt) await reply(channel, msg, t('channels.bot.session_rebuilt', { project: project.id }));
     let resolveDone;
     const done = new Promise((r) => { resolveDone = r; });
     let resolveReady;
@@ -962,8 +1180,21 @@ export function createChannels({
         }
       }
       try { await turn.progressChain; } catch { /* ignore */ }
-      const cleaned = cleanReply(turn.raw, prompt, marker) || extraText;
-      const out = cleaned && cleaned.trim() ? cleaned.trim() : t('channels.bot.reply_empty');
+      const cleaned = cleanReply(turn.raw, prompt, marker);
+      const parsed = extraText ? null : extractReplyJson(cleaned);
+      let out;
+      if (extraText) {
+        out = extraText;
+      } else if (parsed) {
+        const replyText = String(parsed.reply == null ? '' : parsed.reply).trim();
+        const status = String(parsed.status || '').trim().toLowerCase();
+        if (replyText) out = replyText;
+        else if (status === 'failed') out = t('channels.bot.reply_failed');
+        else out = t('channels.bot.reply_empty');
+      } else {
+        if (cleaned && cleaned.trim()) addLog(channel, 'warn', `reply json parse failed: ${cleaned.slice(0, 300)}`);
+        out = t('channels.bot.reply_failed');
+      }
       try { await sendRaw(channel, msg, out); } finally { resolveDone(); }
     };
     turn.stop = () => finish(t('channels.bot.stop_req'));
@@ -985,9 +1216,15 @@ export function createChannels({
         .catch(() => {});
     };
     const idPart = marker.split(':')[1];
-    const idEsc = idPart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const doneRe = new RegExp(`DF_DONE:\\s*${idEsc}\\s*:0`);
-    const startTok = `DFREPLYSTART${idPart}`;
+    // id 取前 5 位做前缀匹配：TUI 重绘/换行可能吞掉标记末尾字符，前缀通常仍完整
+    const idPrefix = idPart.slice(0, 5);
+    const donePrefixRe = new RegExp(`DF_DONE[:：]${idPrefix}`);
+    const startPrefixRe = new RegExp(`DFREPLYSTART${idPrefix}`, 'i');
+    const armIdle = (ms) => {
+      if (turn.idleTimer) clearTimeout(turn.idleTimer);
+      turn.idleTimer = setTimeout(() => { void finish(); }, ms);
+      turn.idleTimer.unref?.();
+    };
     const onData = (session, chunk) => {
       if (!session || session.id !== sessionId || turn.done) return;
       const s = String(chunk || '');
@@ -995,6 +1232,7 @@ export function createChannels({
       if (turn.raw.length > 512 * 1024) turn.raw = turn.raw.slice(-256 * 1024);
       const tailRaw = turn.raw.length > DONE_TAIL_CHARS ? turn.raw.slice(-DONE_TAIL_CHARS) : turn.raw;
       const cleanNow = stripTuiNoise(stripAnsi(tailRaw));
+      const compactNow = cleanNow.replace(/\s+/g, '');
       if (!turn.ready && ensured.restored) {
         if (ensured.readyToken) {
           if (cleanNow.includes(ensured.readyToken)) markReady();
@@ -1002,23 +1240,21 @@ export function createChannels({
           markReady();
         }
       }
-      if (!turn.sawStart && cleanNow.includes(startTok)) turn.sawStart = true;
-      if (cleanNow.includes('DF_DONE') && doneRe.test(cleanNow)) {
+      if (!turn.sawStart && startPrefixRe.test(compactNow)) turn.sawStart = true;
+      if (compactNow.includes('DF_DONE') && donePrefixRe.test(compactNow)) {
         turn.sawMarker = true;
         void finish();
         return;
       }
-      if (turn.idleTimer) clearTimeout(turn.idleTimer);
-      turn.idleTimer = setTimeout(() => { void finish(); }, turnIdleMs);
-      turn.idleTimer.unref?.();
-      maybeProgress();
+      // 已看到回答开始标记，说明最终答案已开始输出；之后输出静默一小段时间即可兜底结束，
+      // 不必等到 180s 空闲超时，也不依赖 TUI 完整渲染完成标记
+      armIdle(turn.sawStart ? turnReplyIdleMs : turnIdleMs);
     };
     sessionManager.on?.('data', onData);
     turn.cleanup = () => sessionManager.off?.('data', onData);
     turn.maxTimer = setTimeout(() => { void finish(t('channels.bot.reply_timeout')); }, turnMaxMs);
     turn.maxTimer.unref?.();
-    turn.idleTimer = setTimeout(() => { void finish(); }, turnIdleMs);
-    turn.idleTimer.unref?.();
+    armIdle(turnIdleMs);
     try {
       if (ensured.promptInjected) {
         // 初始提示词已随启动命令带入，由 Agent TUI 就绪后自动提交
@@ -1066,9 +1302,14 @@ export function createChannels({
       return;
     }
     const cmd = parseSlashCommand(msg.text);
-    const project = resolveProject(channel, msg.userId);
+    const project = resolveProject(channel, msg.userId, msg);
     if (cmd) {
-      try { await handleCommand(channel, msg, cmd, project); } catch (e) { await reply(channel, msg, t('channels.bot.cmd_failed', { msg: errText(e) })); }
+      const cmdProject = project && !project.error ? project : null;
+      try { await handleCommand(channel, msg, cmd, cmdProject); } catch (e) { await reply(channel, msg, t('channels.bot.cmd_failed', { msg: errText(e) })); }
+      return;
+    }
+    if (project && project.error === 'workdir-missing') {
+      await reply(channel, msg, t('channels.bot.workdir_missing', { dir: project.root }));
       return;
     }
     if (!project) { await reply(channel, msg, t('channels.bot.need_bind')); return; }
@@ -1080,6 +1321,21 @@ export function createChannels({
 
   async function handleIncomingQueued(channel, rawMsg) {
     return handleIncoming(channel, rawMsg);
+  }
+
+  // 模拟用户发消息：走完整消息处理链路，但截获回复而不真正发送到平台
+  async function simulateIncoming(channel, rawMsg = {}, opts = {}) {
+    const ch = String(channel || '').trim();
+    if (!ch) throw new Error('channel required');
+    const replies = [];
+    const forward = opts.forward !== false;
+    const raw = {
+      ...(rawMsg && typeof rawMsg === 'object' ? rawMsg : {}),
+      _replySink: (text) => { replies.push({ text: String(text ?? ''), ts: Date.now() }); },
+      _noForward: !forward,
+    };
+    await handleIncoming(ch, raw);
+    return { replies, forward };
   }
 
   async function handleSchedulerEvent(evt, payload) {
@@ -1118,7 +1374,9 @@ export function createChannels({
     verifyToken,
     recordTaskOrigin,
     handleIncoming: handleIncomingQueued,
+    simulateIncoming,
     handleSchedulerEvent,
+    sessionNameFor,
     logs: () => logs.slice(-200),
   };
   return api;

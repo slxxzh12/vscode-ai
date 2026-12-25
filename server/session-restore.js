@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { buildResumeCommand } from './agent-resume.js';
+import { buildResumeCommand, isOpencodeAgent } from './agent-resume.js';
 
 // 账本 updatedAt 只在创建/退出/发现 agent 会话时更新；用户持续聊天时不变。
 // 因此“最近使用过哪个会话”以会话日志 mtime 为准（10s 定时刷盘），再退回账本时间。
@@ -17,7 +17,7 @@ export async function restoreRecord({
   ledger, sessionManager, agents = [], logger = console,
   rec, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
-  isAgentSessionIdTaken = () => false, discover = null,
+  isAgentSessionIdTaken = () => false, discover = null, nameFor = null,
 } = {}) {
   if (!rec || !rec.id) throw new Error('bad-record');
   if (rec.kind === 'workflow') throw new Error('workflow-skip');
@@ -25,9 +25,14 @@ export async function restoreRecord({
     try { mkdir(rec.cwd); } catch { throw new Error('cwd-missing'); }
     if (!exists(rec.cwd)) throw new Error('cwd-missing');
   }
+  let named = '';
+  if (typeof nameFor === 'function') {
+    try { named = String(nameFor(rec) || '').trim(); } catch { named = ''; }
+  }
+  const finalName = named || rec.name;
   const replay = ledger.readLog(rec.id);
   const session = await sessionManager.create({
-    id: rec.id, name: rec.name, projectId: rec.projectId, cwd: rec.cwd,
+    id: rec.id, name: finalName, projectId: rec.projectId, cwd: rec.cwd,
     kind: rec.kind, agentId: rec.agentId, agentCmd: rec.agentCmd,
     agentSessionId: rec.agentSessionId || null,
     cols: rec.cols, rows: rec.rows, createdAt: rec.createdAt,
@@ -36,6 +41,9 @@ export async function restoreRecord({
   });
   sessionManager.markRestored(session.id);
   session.restoredAt = Date.now();
+  if (named && named !== rec.name) {
+    try { ledger.upsert?.({ ...rec, name: named, updatedAt: Date.now() }); } catch { /* ignore */ }
+  }
   const agent = rec.kind === 'agent' ? (agents.find((a) => a.id === rec.agentId) || null) : null;
   // 账本没记下 agentSessionId（发现失败/未及时发现）时现场补一次发现，尽量续回原对话而非重开
   let agentSessionId = typeof rec.agentSessionId === 'string' ? rec.agentSessionId : '';
@@ -66,6 +74,7 @@ export async function restoreSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   isAgentSessionIdTaken = () => false, findOwner = null, discover = null, resolveInfo = null,
+  nameFor = null,
   id, name = '', projectId = null, draft = null, rec: providedRec = null,
 } = {}) {
   if (!id) return { ok: false, reason: 'bad-session' };
@@ -75,13 +84,15 @@ export async function restoreSession({
   let rec = providedRec || rows.find((r) => r.id === id) || (draft ? { ...draft, id } : null);
   // 旧账本记录可能没有 env（历史 normalize 丢弃）；恢复 agent 会话时补上 agent 数据目录等环境，
   // 否则新开 PTY 里 `nga/opencode --session` 会找不到会话。
-  if (rec && rec.kind === 'agent' && !rec.env && rec.agentSessionId && typeof resolveInfo === 'function') {
+  if (rec && rec.kind === 'agent' && rec.agentSessionId && typeof resolveInfo === 'function') {
     const agentObj = (agents || []).find((a) => a && a.id === rec.agentId) || null;
     if (agentObj) {
       try {
         const info = await resolveInfo({ agent: agentObj, agentSessionId: rec.agentSessionId });
-        if (info && info.env) rec = { ...rec, env: info.env };
+        if (info && info.env && !rec.env) rec = { ...rec, env: info.env };
         if (info && !rec.cwd && info.cwd) rec = { ...rec, cwd: info.cwd };
+        // opencode/nga 的历史会话已不存在（被清理/压缩）：不再 --session 续接，避免恢复后立刻报 Session not found
+        if (!info && isOpencodeAgent(agentObj)) rec = { ...rec, agentSessionId: null };
       } catch { /* best-effort */ }
     }
   }
@@ -100,7 +111,7 @@ export async function restoreSession({
   }
   try {
     const { session, resumed } = await restoreRecord({
-      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, mkdir, isAgentSessionIdTaken, discover,
+      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, mkdir, isAgentSessionIdTaken, discover, nameFor,
     });
     return { ok: true, session, redirected: false, resumed };
   } catch (e) {
@@ -175,7 +186,7 @@ export const MAX_AUTO_RESTORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export async function restoreSessions({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
-  discover = null, resolveInfo = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
+  discover = null, resolveInfo = null, nameFor = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
   projectId = '', now = Date.now,
 } = {}) {
   const raw = ledger.read().sessions || [];
@@ -219,7 +230,7 @@ export async function restoreSessions({
     try {
       const r = await restoreSession({
         ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
-        isAgentSessionIdTaken, discover, resolveInfo, id: rec.id, rec,
+        isAgentSessionIdTaken, discover, resolveInfo, nameFor, id: rec.id, rec,
       });
       if (!r.ok) throw new Error(r.reason || 'restore-failed');
       result.restored += 1;

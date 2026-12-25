@@ -42,7 +42,7 @@ function openTaskFolder(path: string) {
   showEditor.value = false;
 }
 const detailTask = ref<TaskView | null>(null);
-const mainTab = ref<'tasks' | 'jobs' | 'stats'>('tasks');
+const mainTab = ref<'tasks' | 'jobs' | 'stats'>('jobs');
 const navTaskId = ref('');
 const navJobId = ref('');
 const navSelectOnly = ref(false);
@@ -815,8 +815,8 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="main-tabs">
-      <button :class="{ on: mainTab === 'tasks' }" @click="mainTab = 'tasks'">{{ $t('sched.tab.tasks') }}</button>
       <button :class="{ on: mainTab === 'jobs' }" @click="mainTab = 'jobs'">{{ $t('sched.tab.jobs') }}</button>
+      <button :class="{ on: mainTab === 'tasks' }" @click="mainTab = 'tasks'">{{ $t('sched.tab.tasks') }}</button>
       <button :class="{ on: mainTab === 'stats' }" @click="mainTab = 'stats'">{{ $t('sched.tab.stats') }}</button>
     </div>
 

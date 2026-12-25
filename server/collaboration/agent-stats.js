@@ -21,12 +21,17 @@ function baseName(cmd) {
 // 改名的 opencode（如 nga）与 opencode 是同一个 CLI：解析可执行文件时视为等价、互为回退，
 // DEVFLOW_OPENCODE 覆盖与包内 opencode/、env/ 查找对它们一视同仁。
 const OPENCODE_EQUIVALENTS = ['opencode', 'nga'];
+// Claude 系 CLI：claudecode/codeagentcli 是项目内惯用别名，npm 包的命令名是 claude；
+// 解析可执行文件时互为回退（保留原写法作为首选，便于改名/自定义）。
+const CLAUDE_EQUIVALENTS = ['claudecode', 'codeagentcli', 'claude'];
 
 // 待查找的命令名：自身在前，同族等价名在后（保留原写法作为首选）
 function binCandidates(name) {
   const base = baseName(name);
-  if (!OPENCODE_EQUIVALENTS.includes(base)) return [name];
-  return [name, ...OPENCODE_EQUIVALENTS.filter((n) => n !== base)];
+  const group = OPENCODE_EQUIVALENTS.includes(base) ? OPENCODE_EQUIVALENTS
+    : (CLAUDE_EQUIVALENTS.includes(base) ? CLAUDE_EQUIVALENTS : null);
+  if (!group) return [name];
+  return [name, ...group.filter((n) => n !== base)];
 }
 
 // 在给定目录里找可执行文件（Windows 无扩展名时补 PATHEXT 常见后缀）
@@ -116,7 +121,7 @@ export function parseStatsCmd(template, days, { env = process.env, exists = fs.e
 // —— Claude 系（claudecode / codeagentcli）：不走 CLI，直接解析本机会话日志 ——
 // 参考 claude 的统计方式：会话日志在 ~/.claude/projects/<cwd转义>/<uuid>.jsonl，每行一条消息事件，
 // 助手消息带 message.usage.{input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens}。
-const CLAUDE_CMDS = new Set(['claudecode', 'codeagentcli']);
+const CLAUDE_CMDS = new Set(['claude', 'claudecode', 'codeagentcli']);
 
 export function isClaudeFamily(cmd) {
   return CLAUDE_CMDS.has(baseName(cmd));
