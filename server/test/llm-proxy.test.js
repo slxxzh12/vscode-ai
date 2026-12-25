@@ -199,6 +199,56 @@ test('onUpstream 可自定义上游请求头并拿到 upstreamKey', async (t) =>
   assert.equal(seen.authorization, 'Custom UPKEY');
 });
 
+test('流式请求同样执行请求转换，并支持 onStreamResponse / onStreamChunk 与 ctx.target 重定向', async (t) => {
+  let seen = {};
+  let seenBody = '';
+  const upstream = http.createServer((req, res) => {
+    seen = { headers: req.headers, url: req.url };
+    req.on('data', (c) => { seenBody += c; });
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: 1\n\n');
+      res.end('data: 2\n\n');
+    });
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => upstream.close());
+  const upPort = upstream.address().port;
+  const baseURL = 'http://127.0.0.1:1/v1';   // 被 onUpstream 的 ctx.target 覆盖
+  const auth = { verify: (tok) => (tok === 'valid-token' ? { employeeId: 'e' } : null) };
+  const plugins = [{
+    name: 'stream-all',
+    onRequest(ctx) {
+      ctx.headers['x-req-hook'] = 'yes';
+      if (ctx.json) ctx.setJson({ ...ctx.json, marker: 'changed' });
+    },
+    onUpstream(ctx) {
+      ctx.headers['x-up-hook'] = ctx.upstreamKey;
+      ctx.target = `http://127.0.0.1:${upPort}/redirected/chat`;
+    },
+    onStreamResponse(ctx) {
+      ctx.headers['x-stream-hook'] = 'yes';
+    },
+    onStreamChunk(ctx) {
+      ctx.chunk = Buffer.from(ctx.chunk.toString('utf8').replace('1', 'ONE'), 'utf8');
+    },
+  }];
+  const front = await startProxy({ auth, getProvider: () => ({ baseURL, apiKey: 'UPKEY' }), isEnabled: () => true, cache: createCache(), plugins });
+  t.after(() => front.close());
+  const url = `http://127.0.0.1:${front.address().port}/chat`;
+  const r = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer valid-token', 'content-type': 'application/json' }, body: '{"model":"m","stream":true}' });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-stream-hook'), 'yes');
+  const text = await r.text();
+  assert.match(text, /ONE/);
+  assert.match(text, /data: 2/);
+  assert.equal(seen.url, '/redirected/chat');
+  assert.equal(seen.headers['x-req-hook'], 'yes');
+  assert.equal(seen.headers['x-up-hook'], 'UPKEY');
+  assert.equal(JSON.parse(seenBody).marker, 'changed');
+  assert.equal(JSON.parse(seenBody).stream, true);
+});
+
 test('onRequest 可改写 providerId 实现按内容路由', async (t) => {
   const hits = [];
   const mk = (name) => http.createServer((req, res) => {

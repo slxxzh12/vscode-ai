@@ -47,6 +47,9 @@ describe('ProxyView 客户端接入 Token', () => {
     expect(rows[0].text()).toContain(t('usage.online'));
     expect(rows[1].find('.tok-dot').classes()).not.toContain('on');
     expect(rows[1].text()).toContain(t('usage.offline'));
+    const dl = rows[0].find('a.dlbtn-sm');
+    expect(dl.exists()).toBe(true);
+    expect(dl.attributes('href')).toBe('/api/llm-admin/opencode-bundle?token=t1');
     w.unmount();
   });
 });

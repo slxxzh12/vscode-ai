@@ -13,7 +13,7 @@ export function signJwt(payload, secret, { now = Date.now() } = {}) {
   return `${h}.${b}.${sig}`;
 }
 
-export function verifyJwt(token, secret, { now = Date.now() } = {}) {
+export function verifyJwt(token, secret, { now = Date.now(), ignoreExp = false } = {}) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) throw jwtErr('bad-token');
   const [h, b, s] = parts;
@@ -23,6 +23,6 @@ export function verifyJwt(token, secret, { now = Date.now() } = {}) {
   if (a.length !== e.length || !crypto.timingSafeEqual(a, e)) throw jwtErr('bad-signature');
   let payload;
   try { payload = JSON.parse(fromB64url(b).toString('utf8')); } catch { throw jwtErr('bad-payload'); }
-  if (typeof payload.exp === 'number' && Math.floor(now / 1000) >= payload.exp) throw jwtErr('expired');
+  if (!ignoreExp && typeof payload.exp === 'number' && Math.floor(now / 1000) >= payload.exp) throw jwtErr('expired');
   return payload;
 }

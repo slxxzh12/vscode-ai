@@ -471,7 +471,8 @@ export function createAuth({
     const raw = String(token || '').trim();
     if (!raw) return null;
     let payload;
-    try { payload = verifyJwt(raw, secret, { now: at }); } catch { return null; }
+    // 有效期以服务端 store 中的 user/token 记录为准（支持网页续期后旧 JWT 不更换仍有效）
+    try { payload = verifyJwt(raw, secret, { now: at, ignoreExp: true }); } catch { return null; }
     if (!payload || typeof payload !== 'object' || !payload.jti) return null;
     const rec = tokens.find((t) => t.jti === payload.jti);
     if (!rec || rec.revoked) return null;

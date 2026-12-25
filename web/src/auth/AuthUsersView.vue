@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
 import { useAuth, type AuthToken, type AuthUser } from './useAuth';
 import { useAuthUsers } from './useAuthUsers';
 
-const props = defineProps<{ embedded?: boolean; inviteBase?: string }>();
+const props = defineProps<{ embedded?: boolean; inviteBase?: string; serverModeEnabled?: boolean | null }>();
 
 const api = useAuth();
 const { users, loading, migratedNotice, load } = useAuthUsers();
+const serverModeOn = ref(props.serverModeEnabled === true);
+const serverModeKnown = ref(typeof props.serverModeEnabled === 'boolean');
+async function loadServerMode() {
+  try {
+    const r = await fetch('/api/server-mode/state').then((x) => x.json());
+    serverModeOn.value = !!r?.enabled;
+  } catch { /* ignore */ } finally {
+    serverModeKnown.value = true;
+  }
+}
+watch(() => props.serverModeEnabled, (v) => {
+  if (typeof v !== 'boolean') return;
+  serverModeOn.value = v;
+  serverModeKnown.value = true;
+});
+function requireServerMode(): boolean {
+  if (serverModeOn.value) return true;
+  ElMessage.warning(t('auth.server_mode_required'));
+  return false;
+}
 const q = ref('');
 const page = ref(1);
 const pageSize = 20;
@@ -55,6 +75,7 @@ async function loadGroups() {
   groupOptions.value = ensureDefaultGroup(Array.isArray(res?.groups) ? res!.groups : []);
 }
 async function addGroupHandler() {
+  if (!requireServerMode()) return;
   const name = newGroup.value.trim();
   if (!name) return;
   const existing = groupOptions.value.find((g) => sameGroup(g, name));
@@ -149,6 +170,7 @@ async function reload() {
 let onlineTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void reload();
+  void loadServerMode();
   onlineTimer = setInterval(() => { void load().catch(() => { /* ignore */ }); }, 30000);
 });
 onBeforeUnmount(() => {
@@ -157,6 +179,7 @@ onBeforeUnmount(() => {
 });
 
 async function openAdd() {
+  if (!requireServerMode()) return;
   await loadGroups();
   editingId.value = '';
   form.value = { employeeId: '', name: '', enabled: true, expiresAt: defaultDateStr(), groups: ensureDefaultGroup([]) };
@@ -164,6 +187,7 @@ async function openAdd() {
   formOpen.value = true;
 }
 async function openEdit(row: AuthUser) {
+  if (!requireServerMode()) return;
   await loadGroups();
   editingId.value = row.id;
   const groups = ensureDefaultGroup(Array.isArray(row.groups) ? [...row.groups] : []);
@@ -199,6 +223,7 @@ async function copyInviteLink() {
 }
 
 async function submitForm() {
+  if (!requireServerMode()) return;
   const f = form.value;
   const employeeId = f.employeeId.trim();
   if (!employeeId) {
@@ -242,7 +267,30 @@ async function submitForm() {
   }
 }
 
+async function extendExpiry(row: AuthUser) {
+  if (!requireServerMode()) return;
+  const base = Math.max(Date.now(), Number(row.exp) * 1000 || 0);
+  const d = new Date(base);
+  d.setMonth(d.getMonth() + 3);
+  const expiresAt = d.getTime();
+  try {
+    await ElMessageBox.confirm(
+      t('auth.extend_confirm', { date: d.toLocaleString() }),
+      row.employeeId,
+      { type: 'warning' },
+    );
+  } catch { return; }
+  try {
+    await api.update(row.id, { expiresAt });
+    ElMessage.success(t('auth.extended'));
+    await reload();
+  } catch (e: any) {
+    ElMessage.error(errText(e));
+  }
+}
+
 async function toggleEnabled(row: AuthUser, value: boolean) {
+  if (!requireServerMode()) return;
   try {
     await api.update(row.id, { enabled: value });
     await reload();
@@ -252,6 +300,7 @@ async function toggleEnabled(row: AuthUser, value: boolean) {
 }
 
 async function toggleRevoke(row: AuthUser) {
+  if (!requireServerMode()) return;
   const revoked = !row.revoked;
   try {
     await ElMessageBox.confirm(
@@ -270,6 +319,7 @@ async function toggleRevoke(row: AuthUser) {
 }
 
 async function reissue(row: AuthUser) {
+  if (!requireServerMode()) return;
   try {
     await ElMessageBox.confirm(t('auth.reissue_confirm'), row.employeeId, { type: 'warning' });
   } catch { return; }
@@ -284,6 +334,7 @@ async function reissue(row: AuthUser) {
 }
 
 async function viewToken(row: AuthUser, title = '') {
+  if (!requireServerMode()) return;
   try {
     const res = await api.tokens(row.id);
     const active = (res.tokens || []).find((x: AuthToken) => !x.revoked);
@@ -304,6 +355,7 @@ function opencodeBundleUrl(row: AuthUser): string {
 }
 
 async function remove(row: AuthUser) {
+  if (!requireServerMode()) return;
   try {
     await ElMessageBox.confirm(t('auth.delete_confirm'), row.employeeId, { type: 'warning' });
   } catch { return; }
@@ -317,6 +369,7 @@ async function remove(row: AuthUser) {
 }
 
 async function rotateSecret() {
+  if (!requireServerMode()) return;
   try {
     await ElMessageBox.confirm(t('auth.rotate_confirm_msg'), t('auth.rotate_confirm_title'), { type: 'warning' });
   } catch { return; }
@@ -334,11 +387,13 @@ const secretInput = ref('');
 const secretBusy = ref(false);
 
 function openSetSecret() {
+  if (!requireServerMode()) return;
   secretInput.value = '';
   secretOpen.value = true;
 }
 
 async function submitSecret() {
+  if (!requireServerMode()) return;
   const value = secretInput.value.trim();
   if (value && value.length < 24) {
     ElMessage.warning(t('auth.secret_too_short'));
@@ -371,6 +426,16 @@ async function submitSecret() {
       :title="$t('auth.migrated_notice')"
       class="notice"
       @close="migratedNotice = false"
+    />
+
+    <el-alert
+      v-if="serverModeKnown && !serverModeOn"
+      type="warning"
+      show-icon
+      :closable="false"
+      :title="$t('auth.server_mode_required')"
+      class="notice"
+      data-section="auth-server-mode-required"
     />
 
     <div class="toolbar">
@@ -451,6 +516,9 @@ async function submitSecret() {
             <div class="actions">
               <el-button link size="small" type="primary" data-action="edit-auth-user" @click="openEdit(row)">
                 {{ $t('auth.action.edit') }}
+              </el-button>
+              <el-button v-if="row.exp > 0" link size="small" type="primary" data-action="extend-auth-user" @click="extendExpiry(row)">
+                {{ $t('auth.action.extend') }}
               </el-button>
               <el-switch
                 :model-value="row.enabled"

@@ -53,7 +53,6 @@ import { needsSelectedAgentSession, needsAgentStart, canReuseAgentSession, isRet
 import { copyText } from '../clipboard';
 import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
 import { oscColorReply, termTheme } from '../terminalTheme';
-import { isSlashCommandInput, isOpencodeLikeAgent, nextTerminalLine } from '../terminalInput';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
 import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
@@ -84,8 +83,6 @@ const { theme, isDark } = useTheme();
 const hostRef = ref<HTMLDivElement | null>(null);
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
-let typedLine = '';
-let typedLineSid = '';
 let webgl: WebglAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let repaintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -993,16 +990,10 @@ watch(pendingAgentPrompt, async (v) => {
 });
 watch(agentCliReady, (ready) => { if (ready) flushQueuedAgentPrompt(); });
 function sendTerminalLine(text: string, sid: string | null = null) {
-  typedLine = '';
   const send = (data: string) => (sid ? props.terminal.input(data, sid) : props.terminal.input(data));
   const stillActive = () => !!sid || !!props.terminal.state.activeSessionId;
   send(text);
   setTimeout(() => { if (stillActive()) send('\r'); }, 150);
-  const targetSid = sid || props.terminal.state.activeSessionId || '';
-  const targetSession = targetSid ? props.terminal.state.sessions.find((s) => s.id === targetSid) : activeSession();
-  if (isSlashCommandInput(text) && isOpencodeLikeAgent(agentDefForSession(targetSession))) {
-    setTimeout(() => { if (stillActive()) send('\r'); }, 420);
-  }
 }
 function sendAgentText(text: string) {
   if (!agentSid.value || !agentActive()) return;
@@ -1599,9 +1590,16 @@ function compactContext() {
   resetAutoCompact();
   sendToActive('/compact');   // opencode TUI 的上下文压缩命令
 }
-// 取消：给当前会话发 /undo，撤销 Agent 上一步操作
-function undoContext() {
-  sendToActive('/undo');
+// 暂停任务：向当前 Agent 会话连发 ESC 打断当前执行（TUI 用 ESC 中止，不依赖 /undo）
+function pauseTask() {
+  const sid = props.terminal.state.activeSessionId;
+  if (!sid || !activeIsAgent.value) return;
+  [0, 150, 300].forEach((delay) => {
+    setTimeout(() => {
+      if (props.terminal.state.activeSessionId !== sid) return;
+      props.terminal.input('\x1b', sid);
+    }, delay);
+  });
 }
 // 清空上下文：给当前会话发 /clear（opencode 里是 /new 的别名，清空当前会话上下文并开始新会话）
 function endTask() {
@@ -1781,21 +1779,6 @@ function init() {
   });
   resizeObserver.observe(hostRef.value!);
   dataSub = term.onData((d: string) => {
-    const sid = props.terminal.state.activeSessionId || '';
-    if (sid !== typedLineSid) { typedLine = ''; typedLineSid = sid; }
-    // 终端里手动输入 /xxx 命令时，Agent TUI 的斜杠命令联想会吃掉第一次回车（只补全不执行）；
-    // 首次回车后补发一次回车确认执行（若首次已执行，TUI 会忽略空回车）。
-    if ((d === '\r' || d === '\n') && isSlashCommandInput(typedLine) && activeSession()?.kind === 'agent'
-      && isOpencodeLikeAgent(agentDefForSession(activeSession()))) {
-      typedLine = '';
-      props.terminal.input(d);
-      setTimeout(() => {
-        if (sid && props.terminal.state.activeSessionId !== sid) return;
-        props.terminal.input('\r');
-      }, 240);
-      return;
-    }
-    typedLine = nextTerminalLine(typedLine, d);
     props.terminal.input(d);
   });
   selSub = term.onSelectionChange(onTermSelectionChange);
@@ -2795,7 +2778,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="activeIsAgent" class="cagentacts">
             <button class="cact compact" :title="$t('term.compact_hint')" @click="compactContext">{{ $t('term.compact') }}</button>
-            <button class="cact cancel" :title="$t('term.undo_hint')" @click="undoContext">{{ $t('term.cancel_exec') }}</button>
+            <button class="cact cancel" :title="$t('term.pause_hint')" @click="pauseTask">{{ $t('term.cancel_exec') }}</button>
             <button class="cact endtask" :title="$t('term.end_task_hint')" @click="endTask">{{ $t('term.end_task') }}</button>
           </div>
           <button class="csend" @click="onSendClick">{{ countdown !== null ? $t('term.send_countdown', { n: countdown }) : $t('common.send') }}</button>

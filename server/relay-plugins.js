@@ -79,6 +79,20 @@ export async function runResponsePlugins(plugins, ctx, logger = console) {
   return ctx;
 }
 
+export async function runStreamResponsePlugins(plugins, ctx, logger = console) {
+  for (const p of plugins) await runHook('onStreamResponse', p, ctx, logger);
+  return ctx;
+}
+
+export async function runStreamChunkPlugins(plugins, ctx, logger = console) {
+  for (const p of plugins) await runHook('onStreamChunk', p, ctx, logger);
+  return ctx;
+}
+
+export function hasPluginHook(plugins, hook) {
+  return Array.isArray(plugins) && plugins.some((p) => p && typeof p[hook] === 'function');
+}
+
 export function pluginCacheKeyOverride(plugins, ctx, logger = console) {
   for (const p of plugins) {
     if (typeof p.onCacheKey !== 'function' || !applies(p, ctx)) continue;
@@ -114,20 +128,32 @@ export function seedPlugins(destDir, templateDir) {
 }
 
 export const EXAMPLE_PLUGIN = `// DevFlow relay plugin (starter).
-// Copy/edit this file, then click "Reload plugins" in the Relay panel.
+// Copy/edit this file, or edit demo_plugins/llm_proxy/default.mjs, then click "Reload plugins" in the Relay panel.
+// Request hooks (onRequest/onUpstream) run for both streaming and non-streaming requests.
 export default {
   name: 'my-plugin',
   priority: 100,
+  match(ctx) { return true; },
   onRequest(ctx) {
-    // Example: add a header on the way upstream.
+    // Example: add headers, rewrite path/query/providerId, or modify JSON body.
     ctx.headers['x-relay-by'] = 'devflow';
+  },
+  onUpstream(ctx) {
+    // ctx.upstreamKey is available here; ctx.target can be replaced with a full URL.
+    // if (ctx.json) ctx.setJson({ ...ctx.json, stream: ctx.json.stream });
   },
   // onCacheKey(ctx) {
   //   // return null to bypass cache, or { ttlMs: 60000 } to override TTL.
   //   return { ttlMs: 60000 };
   // },
   // onResponse(ctx) {
-  //   // Runs for non-streaming responses only.
+  //   // Non-streaming responses only: mutate ctx.status / ctx.headers / ctx.body.
+  // },
+  // onStreamResponse(ctx) {
+  //   // Streaming responses: called before piping; mutate ctx.status / ctx.headers.
+  // },
+  // onStreamChunk(ctx) {
+  //   // Streaming responses: called for every chunk; ctx.chunk is a Buffer (return/modify it).
   // },
 };
 `;

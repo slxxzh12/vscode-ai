@@ -86,6 +86,17 @@ test('store：verify 拒绝签名错误、未登记 jti、撤销 token、停用�
   assert.equal(auth.verify(expired.jwt), null);
 });
 
+test('store：网页续期用户有效期后，旧 JWT Token 无需更换仍有效', () => {
+  const auth = mkAuth();
+  const { user, token } = withToken(auth, 'E1001', { expiresAt: Date.now() + 86400000 });
+  assert.ok(auth.verify(token.jwt));
+  const nextExp = Date.now() + 90 * 86400000;
+  auth.updateUser(user.id, { expiresAt: nextExp });
+  const v = auth.verify(token.jwt);
+  assert.equal(v.employeeId, 'E1001');
+  assert.ok(auth.getToken(token.id).exp >= Math.floor(nextExp / 1000) - 1);
+});
+
 test('store：recordUse 累加 uses/lastRunAt；轮换 secret 后旧 token 失效并可选重签', () => {
   const auth = mkAuth();
   const { user, token } = withToken(auth, 'E1001', { expiresAt: Date.now() + 86400000 });

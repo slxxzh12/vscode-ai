@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   fetchMock = vi.fn((u: string, opt?: RequestInit) => {
     const s = String(u);
+    if (s === '/api/server-mode/state') return okJson({ enabled: true });
     if (s === '/api/auth/users' && opt?.method === 'POST') {
       return okJson({ ok: true, user: USER, token: { id: 't1', employeeId: 'E1001', jti: 'j', iat: 1, exp: USER.exp, revoked: false, jwt: 'a.b.c', lastUsedAt: 0, uses: 0 } });
     }
@@ -104,6 +105,7 @@ describe('AuthUsersView', () => {
     let groups = ['研发部', '测试组'];
     fetchMock.mockImplementation((u: string, opt?: RequestInit) => {
       const s = String(u);
+      if (s === '/api/server-mode/state') return okJson({ enabled: true });
       if (s === '/api/auth/groups' && opt?.method === 'POST') {
         const name = JSON.parse(String(opt.body)).name;
         if (!groups.some((g) => g.toLowerCase() === String(name).toLowerCase())) groups = [...groups, name];
@@ -146,6 +148,27 @@ describe('AuthUsersView', () => {
     const postUser = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/auth/users' && (c[1] as RequestInit)?.method === 'POST');
     expect(postUser).toBeTruthy();
     expect(JSON.parse(String((postUser![1] as RequestInit).body)).groups.sort()).toEqual([DEF, '新分组', '测试组'].sort());
+    w.unmount();
+  });
+
+  it('Server 模式未开启时提示必须开启，并阻止新增用户', async () => {
+    fetchMock.mockImplementation((u: string, opt?: RequestInit) => {
+      const s = String(u);
+      if (s === '/api/server-mode/state') return okJson({ enabled: false });
+      if (s === '/api/auth/users' && opt?.method === 'POST') return okJson({ ok: true });
+      if (s === '/api/auth/users') return okJson({ users: [USER], migrated: false });
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const notice = w.find('[data-section="auth-server-mode-required"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toContain(t('auth.server_mode_required'));
+    await w.find('[data-action="add-auth-user"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-field="employee-id"]').exists()).toBe(false);
+    const post = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/auth/users' && (c[1] as RequestInit)?.method === 'POST');
+    expect(post).toBeFalsy();
     w.unmount();
   });
 });

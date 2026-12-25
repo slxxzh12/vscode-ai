@@ -116,6 +116,13 @@ test('channels store：保存脱敏、访问模式、绑定、任务来源', () 
   assert.equal(s.effectiveChannel('dingtalk').enabled, false);
 });
 
+test('channels store：通道顺序为钉钉、WeLink、自定义', () => {
+  const s = createChannelStore({ dir: tmp() });
+  const ids = s.publicConfig().channels.map((c) => c.id);
+  const expected = ['dingtalk', 'welink', 'custom'].filter((id) => ids.includes(id));
+  assert.deepEqual(ids.filter((id) => expected.includes(id)), expected);
+});
+
 test('channels store：从 env ini 的 [dingtalk] 块读取配置并自动启用；无配置默认不启用', () => {
   const dir = tmp();
   const noCfg = createChannelStore({ dir, envFile: path.join(dir, 'missing.ini') });

@@ -58,6 +58,12 @@ function loadChannelDefs(root, logger = console) {
       logger?.warn?.('channel plugin load failed', file, (e && e.message) || e);
     }
   }
+  const order = ['dingtalk', 'welink', 'custom'];
+  const rank = (id) => {
+    const i = order.indexOf(String(id || '').toLowerCase());
+    return i === -1 ? order.length : i;
+  };
+  defs.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
   return defs;
 }
 

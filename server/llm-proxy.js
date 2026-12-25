@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { runRequestPlugins, runUpstreamPlugins, runResponsePlugins, pluginCacheKeyOverride } from './relay-plugins.js';
+import { runRequestPlugins, runUpstreamPlugins, runResponsePlugins, runStreamResponsePlugins, runStreamChunkPlugins, pluginCacheKeyOverride, hasPluginHook } from './relay-plugins.js';
 import { createKeyPool } from './llm-keypool.js';
 
 const REQUEST_LIMIT = 32 * 1024 * 1024;
@@ -83,14 +83,46 @@ function upstreamRequest(target, method, headers, onResponse) {
   }, onResponse);
 }
 
-function pipeUpstream(res, target, method, headers, body, onStatus) {
+function pipeUpstream(res, target, method, headers, body, onStatus, streamOpt = null) {
+  const plugins = Array.isArray(streamOpt?.plugins) ? streamOpt.plugins : [];
+  const baseCtx = streamOpt?.baseCtx || null;
+  const logger = streamOpt?.logger || console;
   const preq = upstreamRequest(target, method, headers, (pres) => {
-    const status = pres.statusCode || 502;
-    onStatus?.(status);
-    res.writeHead(status, pres.headers);
-    pres.pipe(res);
+    const origStatus = pres.statusCode || 502;
+    let status = origStatus;
+    let outHeaders = pres.headers;
+    const ctx = baseCtx ? { ...baseCtx, status, headers: { ...(pres.headers || {}) }, stream: true } : null;
+    const hasStreamResponse = !!ctx && hasPluginHook(plugins, 'onStreamResponse');
+    const hasStreamChunk = !!ctx && hasPluginHook(plugins, 'onStreamChunk');
+    const start = hasStreamResponse
+      ? runStreamResponsePlugins(plugins, ctx, logger).then(() => {
+        if (Number.isFinite(Number(ctx.status)) && Number(ctx.status) > 0) status = Number(ctx.status);
+        if (ctx.headers && typeof ctx.headers === 'object') outHeaders = ctx.headers;
+      })
+      : Promise.resolve();
+    start.then(() => {
+      onStatus?.(origStatus);
+      res.writeHead(status, outHeaders);
+      if (!hasStreamChunk) { pres.pipe(res); return; }
+      let chain = Promise.resolve();
+      let closed = false;
+      const fail = () => { closed = true; try { pres.destroy(); } catch { /* ignore */ } try { res.destroy(); } catch { /* ignore */ } };
+      pres.on('data', (chunk) => {
+        chain = chain.then(async () => {
+          if (closed) return;
+          const cctx = { ...ctx, chunk: Buffer.from(chunk), done: false };
+          await runStreamChunkPlugins(plugins, cctx, logger);
+          if (closed) return;
+          const out = cctx.chunk;
+          if (out !== undefined && out !== null && out !== '') res.write(Buffer.isBuffer(out) ? out : Buffer.from(String(out)));
+        }).catch(fail);
+      });
+      pres.on('end', () => { chain.then(() => { if (!closed) res.end(); }).catch(fail); });
+      pres.on('error', fail);
+      res.on('close', () => { closed = true; try { pres.destroy(); } catch { /* ignore */ } });
+    }).catch(() => { try { pres.destroy(); } catch { /* ignore */ } deny(res, 502, 'plugin error'); });
   });
-  preq.on('error', () => deny(res, 502, 'upstream error'));
+  preq.on('error', () => { if (!res.headersSent) deny(res, 502, 'upstream error'); else { try { res.destroy(); } catch { /* ignore */ } } });
   if (body && body.length) preq.end(body); else preq.end();
 }
 
@@ -170,6 +202,7 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
       user,
     };
     try { ctx.json = JSON.parse(body.toString('utf8')); } catch { ctx.json = undefined; }
+    ctx.setJson = (value) => { ctx.json = value; ctx.body = Buffer.from(JSON.stringify(value), 'utf8'); };
     const initial = getProvider(providerId);
     if (initial) ctx.provider = { id: providerId, name: initial.name, baseURL: initial.baseURL, hasKey: !!initial.apiKey };
 
@@ -192,7 +225,10 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     };
     ctx.upstreamKey = upstreamKey || '';
     ctx.target = target.href;
-    const hasUpstreamHook = activePlugins.some((p) => typeof p.onUpstream === 'function');
+    const preUpstreamTarget = target.href;
+    const preUpstreamPath = ctx.path;
+    const preUpstreamQuery = ctx.query;
+    const hasUpstreamHook = hasPluginHook(activePlugins, 'onUpstream');
     if (hasUpstreamHook) {
       try {
         await runUpstreamPlugins(activePlugins, ctx, logger);
@@ -202,11 +238,17 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     } else {
       ctx.headers = injectUpstreamAuth(ctx.headers, upstreamKey);
     }
+    if (typeof ctx.body === 'string') ctx.body = Buffer.from(ctx.body, 'utf8');
+    if (typeof ctx.target === 'string' && ctx.target && ctx.target !== preUpstreamTarget) {
+      try { target = new URL(ctx.target); } catch { return deny(res, 502, 'bad upstream'); }
+    } else if (ctx.path !== preUpstreamPath || ctx.query !== preUpstreamQuery) {
+      try { target = resolveTarget(provider.baseURL, ctx.path, ctx.query); } catch { return deny(res, 502, 'bad upstream'); }
+    }
     const headers = ctx.headers || {};
     if (Buffer.isBuffer(ctx.body) && ctx.body.length) headers['content-length'] = String(ctx.body.length);
 
     if (isStreaming(ctx) || !activeCache) {
-      return pipeUpstream(res, target, ctx.method, headers, ctx.body, coolIfError);
+      return pipeUpstream(res, target, ctx.method, headers, ctx.body, coolIfError, { plugins: activePlugins, baseCtx: ctx, logger });
     }
 
     let key = activeCache.keyFor(ctx.providerId, ctx.method, ctx.body);

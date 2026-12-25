@@ -29,12 +29,31 @@ const INSTALL_BAT = [
   'set "DEST=%USERPROFILE%\\.config\\opencode"',
   'if not exist "%DEST%" mkdir "%DEST%"',
   'if exist "%DEST%\\opencode.json" copy /Y "%DEST%\\opencode.json" "%DEST%\\opencode.json.bak" >nul',
+  'if exist "%DEST%\\opencode.jsonc" copy /Y "%DEST%\\opencode.jsonc" "%DEST%\\opencode.jsonc.bak" >nul',
+  'if exist "%DEST%\\opencode.jsonc" del /Q "%DEST%\\opencode.jsonc"',
   'copy /Y "%~dp0opencode.json" "%DEST%\\opencode.json" >nul',
   'echo DevFlow opencode.json installed:',
   'echo   %DEST%\\opencode.json',
   'pause',
   '',
 ].join('\r\n');
+
+function opencodeBundleZip(config) {
+  return buildZip([
+    { name: 'opencode.json', data: Buffer.from(config, 'utf8') },
+    { name: 'Install.bat', data: Buffer.from(INSTALL_BAT, 'utf8') },
+  ]);
+}
+
+function sendOpencodeZip(res, config) {
+  const zip = opencodeBundleZip(config);
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': 'attachment; filename="devflow-opencode.zip"',
+    'Content-Length': zip.length,
+  });
+  return res.end(zip);
+}
 
 function pickModels(available, asked) {
   if (!asked.length) return available;
@@ -185,7 +204,20 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const hasSecret = !!(auth && auth.hasSecret && auth.hasSecret());
         return sendJson(res, 200, { vault: s, enabled: relayEnabled(), hasSecret, host, port, defaultProvider: lp.defaultProvider, providers: lp.providers });
       }
-      if (seg[0] === 'plugins' && !seg[1] && method === 'GET') return sendJson(res, 200, { entries, dir: pluginsDir, template: EXAMPLE_PLUGIN });
+      if (seg[0] === 'plugins' && !seg[1] && method === 'GET') {
+        const defaultDir = defaultPluginsDir || '';
+        const defaultFile = defaultDir ? path.join(defaultDir, 'default.mjs') : '';
+        let defaultTemplate = '';
+        if (defaultFile) { try { defaultTemplate = fs.readFileSync(defaultFile, 'utf8'); } catch { defaultTemplate = ''; } }
+        return sendJson(res, 200, {
+          entries,
+          dir: pluginsDir,
+          defaultDir,
+          defaultFile,
+          template: EXAMPLE_PLUGIN,
+          defaultTemplate,
+        });
+      }
       if (seg[0] === 'plugins' && seg[1] === 'reveal' && method === 'POST') {
         if (!pluginsDir) return sendJson(res, 400, { error: 'no-plugins-dir' });
         fs.mkdirSync(pluginsDir, { recursive: true });
@@ -258,6 +290,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
         const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
+        if (url.searchParams.get('download') === '1') return sendOpencodeZip(res, config);
         return sendJson(res, 200, { config });
       }
       if (seg[0] === 'opencode-bundle' && method === 'GET') {
@@ -267,16 +300,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
         const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
-        const zip = buildZip([
-          { name: 'opencode.json', data: Buffer.from(config, 'utf8') },
-          { name: 'Install.bat', data: Buffer.from(INSTALL_BAT, 'utf8') },
-        ]);
-        res.writeHead(200, {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': 'attachment; filename="devflow-opencode.zip"',
-          'Content-Length': zip.length,
-        });
-        return res.end(zip);
+        return sendOpencodeZip(res, config);
       }
       if (seg[0] === 'test-example' && method === 'GET') {
         const tokenId = url.searchParams.get('token') || '';

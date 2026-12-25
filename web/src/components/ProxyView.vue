@@ -15,6 +15,8 @@ const authUsers = ref<AuthUser[]>([]);
 const pluginList = ref<LlmPluginEntry[]>([]);
 const pluginDir = ref('');
 const pluginTemplate = ref('');
+const pluginDefaultFile = ref('');
+const pluginDefaultTemplate = ref('');
 const exampleCopied = ref(false);
 let exampleTimer: ReturnType<typeof setTimeout> | null = null;
 const err = ref('');
@@ -26,34 +28,45 @@ const configText = ref('');
 const copied = ref(false);
 const applyMsg = ref('');
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
+const userTokenMap = computed(() => {
+  const m = new Map<string, LlmToken>();
+  for (const tk of tokens.value) if (tk.employeeId && !m.has(tk.employeeId)) m.set(tk.employeeId, tk);
+  return m;
+});
+const userRows = computed(() => authUsers.value.map((u) => ({ user: u, token: userTokenMap.value.get(u.employeeId) || null })));
 
-// —— 中转接口说明/curl 示例（取默认 provider 生成）——
-const defProvider = computed(() => {
-  const list = st.value?.providers || [];
-  return list.find((p) => p.id === st.value?.defaultProvider) || list[0] || null;
-});
-const relayBase = computed(() => {
-  const p = defProvider.value;
-  if (!p) return '';
+// —— 中转接口说明/curl 示例（每个已配置 provider 的每个模型都生成一条）——
+interface TestCurlItem { key: string; label: string; url: string; curl: string }
+function providerRelayBase(p: { id: string; baseURL: string }): string {
   let bp = '';
-  try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { /* ignore */ }
+  try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { bp = ''; }
   return `http://${st.value?.host}:${st.value?.port}/api/llm/${encodeURIComponent(p.id)}${bp}`;
+}
+const testCurls = computed<TestCurlItem[]>(() => {
+  const out: TestCurlItem[] = [];
+  for (const p of st.value?.providers || []) {
+    const base = providerRelayBase(p);
+    const models = Array.isArray(p.models) && p.models.length ? p.models : ['<model>'];
+    for (const model of models) {
+      const url = `${base}/chat/completions`;
+      out.push({
+        key: `${p.id}::${model}`,
+        label: `${p.id} · ${model}`,
+        url,
+        curl: `curl "${url}" -H "Content-Type: application/json" -H "Authorization: Bearer <JWT>" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}]}'`,
+      });
+    }
+  }
+  return out;
 });
-const proxyCurl = computed(() => {
-  const p = defProvider.value;
-  if (!p) return '';
-  const model = (p.models && p.models[0]) || '<model>';
-  return `curl "${relayBase.value}/chat/completions" -H "Content-Type: application/json" -H "Authorization: Bearer <JWT>" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}]}'`;
-});
-const curlCopied = ref(false);
+const copiedCurlKey = ref('');
 let curlTimer: ReturnType<typeof setTimeout> | null = null;
-async function copyCurl() {
-  if (!proxyCurl.value) return;
+async function copyCurl(item: TestCurlItem) {
   try {
-    await navigator.clipboard.writeText(proxyCurl.value);
-    curlCopied.value = true;
+    await navigator.clipboard.writeText(item.curl);
+    copiedCurlKey.value = item.key;
     if (curlTimer) clearTimeout(curlTimer);
-    curlTimer = setTimeout(() => { curlCopied.value = false; }, 1500);
+    curlTimer = setTimeout(() => { copiedCurlKey.value = ''; }, 1500);
   } catch { /* ignore */ }
 }
 
@@ -85,6 +98,8 @@ async function refresh() {
     pluginList.value = pl.entries;
     pluginDir.value = pl.dir || '';
     pluginTemplate.value = pl.template || '';
+    pluginDefaultFile.value = pl.defaultFile || '';
+    pluginDefaultTemplate.value = pl.defaultTemplate || '';
   } catch (e: any) {
     err.value = t('llm.failed', { msg: e?.message || e });
   }
@@ -113,10 +128,11 @@ async function run(fn: () => Promise<unknown>) {
 const reloadPlugins = () => run(() => api.reloadPlugins());
 const openPluginsDir = () => run(() => api.revealPlugins());
 const createExample = () => run(() => api.createPluginExample());
+const shownPluginTemplate = computed(() => pluginDefaultTemplate.value || pluginTemplate.value);
 async function copyExample() {
-  if (!pluginTemplate.value) return;
+  if (!shownPluginTemplate.value) return;
   try {
-    await navigator.clipboard.writeText(pluginTemplate.value);
+    await navigator.clipboard.writeText(shownPluginTemplate.value);
     exampleCopied.value = true;
     if (exampleTimer) clearTimeout(exampleTimer);
     exampleTimer = setTimeout(() => { exampleCopied.value = false; }, 1500);
@@ -153,6 +169,9 @@ function bundleUrl(tk: LlmToken) {
   const q = new URLSearchParams({ token: tk.id });
   for (const sel of selectedProviders()) for (const m of sel.models) { q.append('pid', sel.id); q.append('model', m); }
   return `/api/llm-admin/opencode-bundle?${q.toString()}`;
+}
+function opencodeJsonUrl(tk: LlmToken) {
+  return `/api/llm-admin/opencode-bundle?token=${encodeURIComponent(tk.id)}`;
 }
 // 把当前 token + 选中模型的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
 async function applyConfig(tk: LlmToken) {
@@ -234,21 +253,6 @@ async function copyConfig() {
     </section>
 
     <section class="card">
-      <div class="ch">{{ $t('llm.proxy.title') }}
-        <span class="badge" :class="{ ok: st?.enabled }">{{ st?.enabled ? $t('llm.proxy.on') : $t('llm.proxy.off') }}</span>
-      </div>
-      <div class="muted">{{ $t('llm.proxy.listen', { host: st?.host, port: st?.port }) }}</div>
-      <div class="warn">{{ $t('llm.proxy.warn') }}</div>
-      <div class="muted">{{ $t('llm.proxy.endpoint') }}</div>
-      <pre class="cfg">{{ relayBase }}/chat/completions</pre>
-      <div class="row">
-        <span class="muted">{{ $t('llm.proxy.curl_hint') }}</span>
-        <button class="ghost" @click="copyCurl">{{ curlCopied ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
-      </div>
-      <pre class="cfg">{{ proxyCurl }}</pre>
-    </section>
-
-    <section class="card">
       <div class="ch">{{ $t('llm.plugins.title') }}
         <span class="row">
           <button class="ghost" @click="reloadPlugins">{{ $t('llm.plugins.reload') }}</button>
@@ -256,6 +260,7 @@ async function copyConfig() {
           <button class="ghost" @click="openPluginsDir">{{ $t('llm.plugins.open') }}</button>
         </span>
       </div>
+      <div v-if="pluginDefaultFile" class="muted" data-field="default-plugin-file">{{ $t('llm.plugins.default_file', { file: pluginDefaultFile }) }}</div>
       <div class="muted">{{ $t('llm.plugins.dir', { dir: pluginDir }) }}</div>
       <div class="muted">{{ $t('llm.plugins.hint') }}</div>
       <div v-if="!pluginList.length" class="muted">{{ $t('llm.plugins.empty') }}</div>
@@ -268,27 +273,47 @@ async function copyConfig() {
         <summary>{{ $t('llm.plugins.example.title') }}
           <button class="ghost" @click.prevent="copyExample">{{ exampleCopied ? $t('llm.plugins.example.copied') : $t('llm.plugins.example.copy') }}</button>
         </summary>
-        <pre class="cfg">{{ pluginTemplate }}</pre>
+        <pre class="cfg">{{ shownPluginTemplate }}</pre>
       </details>
     </section>
 
     <section class="card">
       <div class="ch">{{ $t('llm.token.title') }}</div>
       <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
-      <div v-if="!tokens.length" class="muted">{{ $t('llm.token.none') }}</div>
-      <div v-for="tk in tokens" :key="tk.id" class="tok">
-        <div class="trow trow-click" @click="toggleToken(tk)">
-          <span class="tok-dot" :class="{ on: tokenOnline(tk) }" :title="tokenStateTitle(tk)" :aria-label="tokenOnline(tk) ? $t('usage.online') : $t('usage.offline')" />
-          <b>{{ tk.employeeId }}</b>
-          <span class="tokstate" :class="{ on: tokenOnline(tk) }">{{ tokenOnline(tk) ? $t('usage.online') : $t('usage.offline') }}</span>
-          <span class="muted">{{ tk.exp > 0 ? new Date(tk.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}{{ tk.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
-        </div>
-        <div v-if="expanded === tk.id" class="tok-body">
+      <div class="muted">{{ $t('llm.token.managed_hint') }}</div>
+      <div class="muted" data-field="relay-endpoint">{{ $t('llm.proxy.endpoint') }}</div>
+      <div v-if="testCurls.length" class="testcurls">
+        <div v-for="item in testCurls" :key="item.key" class="testcurl">
           <div class="row">
-            <button @click="genConfig(tk)">{{ $t('llm.config.generate') }}</button>
+            <b class="tlabel">{{ item.label }}</b>
+            <a class="urllink" :href="item.url" target="_blank" rel="noopener">{{ item.url }}</a>
+            <button class="ghost" data-action="copy-test-curl" @click="copyCurl(item)">{{ copiedCurlKey === item.key ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
+          </div>
+          <pre class="cfg">{{ item.curl }}</pre>
+        </div>
+      </div>
+      <div v-else class="muted">{{ $t('llm.test.need_selection') }}</div>
+      <div v-if="!userRows.length" class="muted">{{ $t('llm.token.none') }}</div>
+      <div v-for="row in userRows" :key="row.user.id" class="tok">
+        <div class="trow" :class="{ 'trow-click': !!row.token }" @click="row.token && toggleToken(row.token)">
+          <span class="tok-dot" :class="{ on: row.token && tokenOnline(row.token) }" :title="row.token ? tokenStateTitle(row.token) : $t('llm.token.no_token')" :aria-label="row.token && tokenOnline(row.token) ? $t('usage.online') : $t('usage.offline')" />
+          <b>{{ row.user.employeeId }}</b>
+          <span v-if="row.user.name || row.user.username" class="muted">{{ row.user.name || row.user.username }}</span>
+          <span v-if="!row.user.enabled" class="warn">{{ $t('llm.token.disabled') }}</span>
+          <template v-if="row.token">
+            <span class="tokstate" :class="{ on: tokenOnline(row.token) }">{{ tokenOnline(row.token) ? $t('usage.online') : $t('usage.offline') }}</span>
+            <span class="muted">{{ row.token.exp > 0 ? new Date(row.token.exp * 1000).toLocaleDateString() : $t('auth.never_expire') }}{{ row.token.revoked ? ' · ' + $t('llm.token.revoked') : '' }}</span>
+            <a class="dlbtn dlbtn-sm" :href="opencodeJsonUrl(row.token)" download @click.stop>{{ $t('llm.config.download_json') }}</a>
+          </template>
+          <span v-else class="tokstate">{{ $t('llm.token.no_token') }}</span>
+        </div>
+        <div v-if="row.token && expanded === row.token.id" class="tok-body">
+          <div class="row">
+            <button @click="genConfig(row.token)">{{ $t('llm.config.generate') }}</button>
             <button :disabled="!configText" @click="copyConfig">{{ copied ? $t('llm.config.copied') : $t('llm.config.copy') }}</button>
-            <a class="dlbtn" :href="bundleUrl(tk)" download>{{ $t('llm.config.download') }}</a>
-            <button class="ghost" @click="applyConfig(tk)">{{ $t('llm.config.apply_local') }}</button>
+            <a class="dlbtn" :href="opencodeJsonUrl(row.token)" download>{{ $t('llm.config.download_json') }}</a>
+            <a class="dlbtn" :href="bundleUrl(row.token)" download>{{ $t('llm.config.download') }}</a>
+            <button class="ghost" @click="applyConfig(row.token)">{{ $t('llm.config.apply_local') }}</button>
             <button class="ghost" @click="rowKeys = allModelKeys()">{{ $t('llm.config.all') }}</button>
             <button class="ghost" @click="rowKeys = []">{{ $t('llm.config.none') }}</button>
           </div>
@@ -307,10 +332,10 @@ async function copyConfig() {
           <div v-if="examples" class="tests">
             <div class="tlabel">{{ $t('llm.test.non_stream') }}</div>
             <pre class="cfg">{{ examples.nonStream }}</pre>
-            <button class="ghost" :disabled="testing" @click="runTest(tk, false)">{{ $t('llm.test.run') }}</button>
+            <button class="ghost" :disabled="testing" @click="runTest(row.token, false)">{{ $t('llm.test.run') }}</button>
             <div class="tlabel">{{ $t('llm.test.stream') }}</div>
             <pre class="cfg">{{ examples.stream }}</pre>
-            <button class="ghost" :disabled="testing" @click="runTest(tk, true)">{{ $t('llm.test.run') }}</button>
+            <button class="ghost" :disabled="testing" @click="runTest(row.token, true)">{{ $t('llm.test.run') }}</button>
             <div v-if="testing || testStatus !== null" class="tlabel">{{ $t('llm.test.response') }} <span v-if="testStatus !== null">· HTTP {{ testStatus }}</span></div>
             <pre v-if="testing || testOut" class="cfg">{{ testOut }}<span v-if="testing" class="cursor">▊</span></pre>
           </div>
@@ -333,9 +358,11 @@ async function copyConfig() {
 button { background: var(--ac); color: var(--onac); border: 1px solid var(--ac); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-family: inherit; }
 button.ghost { background: var(--bg5); color: var(--tx2); border-color: var(--bd); }
 button:disabled { opacity: .5; cursor: default; }
-.badge { font-size: 11px; color: var(--tx3); border: 1px solid var(--bd); border-radius: 10px; padding: 1px 8px; }
-.badge.ok { color: var(--ac2); border-color: var(--ac2); }
 .muted { color: var(--tx4); font-size: 12px; }
+.testcurls { display: flex; flex-direction: column; gap: 8px; }
+.testcurl { display: flex; flex-direction: column; gap: 4px; }
+.urllink { color: var(--ac2); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.urllink:hover { text-decoration: underline; }
 .warn { color: var(--warn); font-size: 12px; }
 .err { color: var(--err); font-size: 12px; }
 .prow, .trow { display: flex; gap: 8px; align-items: center; font-size: 12px; }
@@ -361,6 +388,7 @@ button:disabled { opacity: .5; cursor: default; }
 .tlabel { color: var(--tx3); font-size: 12px; margin-top: 4px; }
 .cursor { color: var(--ac); }
 .dlbtn { display: inline-flex; align-items: center; background: var(--ac); color: var(--onac); border: 1px solid var(--ac); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-family: inherit; text-decoration: none; font-size: 13px; }
+.dlbtn-sm { flex: none; padding: 2px 8px; font-size: 11px; margin-left: auto; }
 .cfg { background: var(--bg1); border: 1px solid var(--bd); border-radius: 4px; padding: 8px; font-size: 12px; overflow: auto; max-height: 320px; white-space: pre-wrap; }
 .ex summary { cursor: pointer; color: var(--tx2); font-size: 12px; display: flex; gap: 8px; align-items: center; }
 .ex .cfg { margin-top: 8px; }

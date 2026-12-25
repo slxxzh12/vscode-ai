@@ -155,6 +155,11 @@ function closeTab(name: string | number) {
     <el-tabs v-model="mainTab" type="border-card" class="aitabs" @tab-remove="closeTab">
       <el-tab-pane name="main" :closable="false" :label="$t('ai_site.title')">
         <div class="aibody">
+    <div class="accessbar" data-field="access-url">
+      <span>{{ $t('nginx.access_url') }}: <a class="urllink" :href="accessUrl()" target="_blank" rel="noopener" :title="accessUrl()"><code>{{ accessUrl() }}</code></a></span>
+      <el-button size="small" @click="copyAccess">{{ $t('nginx.copy') }}</el-button>
+      <el-button size="small" @click="openSite">{{ $t('static_site.open') }}</el-button>
+    </div>
     <el-card shadow="never" class="aicard config">
       <template #header>
         <div class="head">
@@ -202,14 +207,6 @@ function closeTab(name: string | number) {
           <el-button type="primary" size="small" :loading="busy" @click="doSave">{{ $t('nginx.saved') }}</el-button>
           <span v-if="msg" class="msg">{{ msg }}</span>
         </div>
-
-        <el-form-item :label="$t('nginx.access_url')">
-          <div class="urlrow">
-            <a class="urllink" :href="accessUrl()" target="_blank" rel="noopener" :title="accessUrl()">{{ accessUrl() }}</a>
-            <el-button size="small" @click="copyAccess">{{ $t('nginx.copy') }}</el-button>
-            <el-button size="small" @click="openSite">{{ $t('static_site.open') }}</el-button>
-          </div>
-        </el-form-item>
       </el-form>
     </el-card>
 
@@ -298,10 +295,11 @@ function closeTab(name: string | number) {
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 12px; }
 .actions { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
 .msg { color: var(--err); font-size: 12px; }
-.urlrow { display: flex; gap: 8px; align-items: center; width: 100%; max-width: 460px; }
-.urlrow .urllink { flex: 1; min-width: 0; display: block; padding: 5px 11px; border: 1px solid var(--bd); border-radius: 4px; background: var(--bg2); color: var(--ac2); font-size: 13px; line-height: 1.5; text-decoration: none; overflow-wrap: anywhere; }
-.urlrow .urllink:hover { border-color: var(--ac2); text-decoration: underline; }
-.urlrow .el-button + .el-button { margin-left: 0; }
+.accessbar { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
+.accessbar .urllink { color: inherit; text-decoration: none; }
+.accessbar .urllink:hover code { color: var(--ac2); border-color: var(--ac2); }
+.accessbar code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--tx3); background: var(--bg2); border: 1px solid var(--bd); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }
+.accessbar .el-button + .el-button { margin-left: 0; }
 .adduser { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .newuser { width: 180px; }
 .expwrap { display: inline-flex; }

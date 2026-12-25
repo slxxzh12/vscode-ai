@@ -32,7 +32,7 @@ export function useLlm() {
     vaultPassphrase: (oldP: string, newP: string) => post('/api/llm-admin/vault/passphrase', { old: oldP, new: newP }),
     vaultReset: () => post<{ ok: boolean; vault: { initialized: boolean; unlocked: boolean } }>('/api/llm-admin/vault/reset', {}),
     setEnabled: (enabled: boolean) => post<{ enabled: boolean }>('/api/llm-admin/enabled', { enabled }),
-    plugins: () => json<{ entries: LlmPluginEntry[]; dir: string | null; template: string }>('/api/llm-admin/plugins'),
+    plugins: () => json<{ entries: LlmPluginEntry[]; dir: string | null; defaultDir?: string | null; defaultFile?: string | null; template: string; defaultTemplate?: string }>('/api/llm-admin/plugins'),
     createPluginExample: () => post<{ entries: LlmPluginEntry[]; file: string }>('/api/llm-admin/plugins/example', {}),
     revealPlugins: () => post<{ ok: boolean }>('/api/llm-admin/plugins/reveal', {}),
     reloadPlugins: () => post<{ entries: LlmPluginEntry[] }>('/api/llm-admin/plugins/reload', {}),

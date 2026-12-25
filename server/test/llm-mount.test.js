@@ -32,7 +32,7 @@ function jpost(server, url, obj) {
 }
 function jget(server, url) {
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: server.address().port, path: url }, (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => resolve({ status: res.statusCode, body: b })); }).on('error', reject);
+    http.get({ host: '127.0.0.1', port: server.address().port, path: url }, (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b })); }).on('error', reject);
   });
 }
 
@@ -97,19 +97,24 @@ test('重置密钥库：锁定态也可重置并回到未初始化', async (t) =
 test('插件目录列表与重载接口', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfpl-'));
   fs.writeFileSync(path.join(dir, 'p.mjs'), 'export default { name: "p", priority: 5 };');
+  const defaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfpldef-'));
+  fs.writeFileSync(path.join(defaultDir, 'default.mjs'), 'export default { name: "d", priority: 1 };');
   const vault = tmpVault();
   vault.init('pw');
-  const mount = createLlmMount({ vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234, pluginsDir: dir });
+  const mount = createLlmMount({ vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234, pluginsDir: dir, defaultPluginsDir: defaultDir });
   await mount.ready;
   const server = http.createServer((req, res) => { const url = new URL(req.url, 'http://x'); mount(req, res, url); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const list = JSON.parse((await jget(server, '/api/llm-admin/plugins')).body);
   assert.equal(list.dir, dir);
-  assert.deepEqual(list.entries.map((e) => e.name), ['p']);
+  assert.equal(list.defaultDir, defaultDir);
+  assert.equal(list.defaultFile, path.join(defaultDir, 'default.mjs'));
+  assert.match(list.defaultTemplate, /name: "d"/);
+  assert.deepEqual(list.entries.map((e) => e.name), ['p', 'd']);
   const r = await jpost(server, '/api/llm-admin/plugins/reload', {});
   assert.equal(r.status, 200);
-  assert.deepEqual(JSON.parse(r.body).entries.map((e) => e.name), ['p']);
+  assert.deepEqual(JSON.parse(r.body).entries.map((e) => e.name), ['p', 'd']);
 });
 
 test('未解锁时重载插件也可用、列表可读', async (t) => {
@@ -230,6 +235,19 @@ test('opencode-config 使用统一 token，支持 pid/model 过滤（多 provide
   // 兼容用户 id 作为 token 引用
   const byUser = JSON.parse((await jget(server, `/api/llm-admin/opencode-config?token=${encodeURIComponent(tok.employeeId)}&pid=corp`)).body);
   assert.ok(JSON.parse(byUser.config).provider['devflow-corp']);
+
+  // 直接下载 opencode.json 实际返回 zip（含 opencode.json 与 Install.bat，双击 bat 覆盖配置）
+  const dl = await getBuffer(server, `/api/llm-admin/opencode-config?token=${tok.id}&download=1`);
+  assert.equal(dl.status, 200);
+  assert.match(dl.headers['content-type'] || '', /application\/zip/);
+  assert.match(dl.headers['content-disposition'] || '', /attachment; filename="devflow-opencode\.zip"/);
+  const dlEntries = readZip(dl.body);
+  assert.deepEqual(dlEntries.map((e) => e.name).sort(), ['Install.bat', 'opencode.json']);
+  const dlConfig = JSON.parse(dlEntries.find((e) => e.name === 'opencode.json').data.toString('utf8'));
+  assert.deepEqual(Object.keys(dlConfig.provider['devflow-corp'].models).sort(), ['a', 'b', 'c']);
+  assert.deepEqual(Object.keys(dlConfig.provider['devflow-glm'].models).sort(), ['g1', 'g2']);
+  const dlBat = dlEntries.find((e) => e.name === 'Install.bat').data.toString('utf8');
+  assert.match(dlBat, /copy \/Y "%DEST%\\opencode\.json"/);
 });
 
 test('opencode-apply 把 devflow-* 写入本机 opencode.json，保留其它 provider 与 model', async (t) => {

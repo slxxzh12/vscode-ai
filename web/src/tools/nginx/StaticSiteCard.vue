@@ -39,7 +39,7 @@ const nameText = computed({
   set: (v: string) => { form.value = { ...form.value, name: v }; },
 });
 const sitePrefixOf = computed(() => {
-  const s = String(props.rule.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const s = String(form.value.sitePrefix || props.rule.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   return s ? `/${s}` : '';
 });
 const sharedSite = computed(() => props.api.site?.value || null);
@@ -59,8 +59,6 @@ const dirText = computed({
   },
 });
 const accessUrl = computed(() => {
-  const r = props.rule;
-  if (!r.id) return '';
   const site = sharedSite.value;
   const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
   const port = Number(site?.listenPort) || 22300;
@@ -136,18 +134,6 @@ async function toggle() {
 async function copyUrl() { if (accessUrl.value) { await copyText(accessUrl.value); msg.value = t('nginx.copied'); } }
 function openSite() { if (accessUrl.value) window.open(accessUrl.value, '_blank', 'noopener'); }
 
-function uiLink(): string {
-  const u = new URL(location.href);
-  if (id.value) u.searchParams.set('rule', id.value); else u.searchParams.delete('rule');
-  u.hash = '#proxy/static';
-  return u.toString();
-}
-async function copyLink() {
-  if (!id.value) return;
-  await copyText(uiLink());
-  msg.value = t('nginx.copied');
-}
-
 function statusText() {
   const s = activeStatus.value;
   if (!s) return '';
@@ -168,6 +154,11 @@ function statusText() {
     </div>
 
     <div class="sscard-body">
+      <div class="ssurl ssurl-top" data-field="access-url">
+        <span>{{ $t('nginx.access_url') }}: <a class="ssurllink" :href="accessUrl" target="_blank" rel="noopener" :title="$t('static_site.open')"><code>{{ accessUrl }}</code></a></span>
+        <button class="ssbtn" @click="copyUrl">{{ $t('nginx.copy') }}</button>
+        <button class="ssbtn" @click="openSite">{{ $t('static_site.open') }}</button>
+      </div>
       <div class="ssrow">
         <label>{{ $t('nginx.name') }}<input v-model="nameText" class="ssin" data-field="name" /></label>
         <label>{{ $t('static_site.prefix') }}<input v-model="form.sitePrefix" class="ssin" data-field="site-prefix" :placeholder="$t('static_site.prefix_ph')" /></label>
@@ -192,13 +183,6 @@ function statusText() {
         <span v-if="msg" class="ssmsg">{{ msg }}</span>
       </div>
 
-      <div v-if="id" class="ssurl">
-        <span>{{ $t('nginx.access_url') }}: <a class="ssurllink" :href="accessUrl" target="_blank" rel="noopener" :title="$t('static_site.open')"><code>{{ accessUrl }}</code></a></span>
-        <button class="ssbtn" @click="copyUrl">{{ $t('nginx.copy') }}</button>
-        <button class="ssbtn" @click="openSite">{{ $t('static_site.open') }}</button>
-        <button class="ssbtn" @click="copyLink">{{ $t('nginx.copy_link') }}</button>
-        <span v-if="activeStatus" class="ssstat" :class="activeStatus.status">{{ statusText() }}</span>
-      </div>
     </div>
   </section>
 </template>
@@ -228,6 +212,7 @@ function statusText() {
 .ssbtn.start { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 600; font-size: 14px; padding: 8px 22px; border-radius: 8px; }
 .ssbtn.start:hover { background: #15803d; border-color: #15803d; }
 .ssactions, .ssurl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ssurl-top { padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
 .ssurl code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--tx3); background: var(--bg2); border: 1px solid var(--bd); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }
 .ssstat.running { color: #2ecc71; }
 .ssstat.error { color: #e74c3c; }

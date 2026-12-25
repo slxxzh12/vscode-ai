@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
+import { copyText } from '../clipboard';
 import { useCollab } from './useCollab';
-import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import WorkflowPublishTasks from './WorkflowPublishTasks.vue';
 
 interface RemoteState {
@@ -16,9 +16,12 @@ interface RemoteState {
   local?: boolean;
   address?: string | null;
   users?: number;
+  webEnabled?: boolean;
+  accessToken?: string;
   needRestart?: boolean;
 }
 
+const emit = defineEmits<{ (e: 'server-mode-change', enabled: boolean): void }>();
 const collab = useCollab();
 const remote = ref<RemoteState>({ enabled: false });
 const remoteMsg = ref('');
@@ -55,13 +58,20 @@ const countdownText = computed(() => {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 });
 
+const remoteAllowWebChecked = ref(false);
+const remoteTokenCopied = ref(false);
+let tokenCopyTimer: ReturnType<typeof setTimeout> | null = null;
 async function loadRemote() {
-  try { remote.value = (await fetch('/api/remote/state').then((r) => r.json())) || { enabled: false }; } catch { /* ignore */ }
+  try {
+    remote.value = (await fetch('/api/remote/state').then((r) => r.json())) || { enabled: false };
+    if (!remote.value.enabled) remoteAllowWebChecked.value = false;
+  } catch { /* ignore */ }
 }
 async function loadServerMode() {
   try {
     serverMode.value = (await fetch('/api/server-mode/state').then((r) => r.json())) || { enabled: false };
     if (!serverNameInput.value && serverMode.value.name) serverNameInput.value = serverMode.value.name;
+    emit('server-mode-change', !!serverMode.value.enabled);
   } catch { /* ignore */ }
 }
 async function saveServerName() {
@@ -94,6 +104,7 @@ async function enableServerMode() {
     };
     if (serverMode.value.name && !serverNameInput.value) serverNameInput.value = serverMode.value.name;
     serverModeMsg.value = t('master_mode.server_enabled_msg');
+    emit('server-mode-change', !!serverMode.value.enabled);
     try { await collab.refresh(); } catch { /* ignore */ }
   } catch (e) { serverModeErr.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { serverBusy.value = false; }
@@ -109,6 +120,7 @@ async function disableServerMode() {
     const r = await fetch('/api/server-mode/disable', { method: 'POST' }).then((x) => x.json());
     serverMode.value = { ...serverMode.value, enabled: false, needRestart: !!r.needRestart };
     serverModeMsg.value = t('master_mode.server_disabled_msg');
+    emit('server-mode-change', false);
     try { await collab.refresh(); } catch { /* ignore */ }
   } catch (e) { serverModeErr.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { serverBusy.value = false; }
@@ -134,7 +146,7 @@ const invitePort = computed(() => {
   try { return location.port || 22222; } catch { return 22222; }
 });
 const inviteBase = computed(() => `http://${inviteHost.value}:${invitePort.value}`);
-const linkHint = computed(() => `${inviteBase.value}/?access=<JWT>`);
+const linkHint = computed(() => `${inviteBase.value}/`);
 const noUsers = computed(() => !!remote.value.enabled && !Number(remote.value.users || 0));
 const isHub = computed(() => {
   const snap = collab.state.value;
@@ -144,18 +156,53 @@ const isHub = computed(() => {
   return groups.some((g) => g && g.hubId === me);
 });
 
+const remoteConfirmOpen = ref(false);
+const remoteConfirmText = ref('');
+const remoteConfirmErr = ref('');
+const remotePhraseCopied = ref(false);
+const remoteConfirmPhrase = computed(() => t('remote.confirm_phrase'));
+const remoteTtlHours = ref(0.5);
+const remoteTtlOptions = computed(() => [
+  { value: 0.5, label: t('remote.ttl_30m') },
+  { value: 1, label: t('remote.ttl_1h') },
+  { value: 2, label: t('remote.ttl_2h') },
+  { value: 4, label: t('remote.ttl_4h') },
+]);
+function openRemoteConfirm() {
+  remoteConfirmText.value = '';
+  remoteConfirmErr.value = '';
+  remotePhraseCopied.value = false;
+  remoteTtlHours.value = 0.5;
+  remoteConfirmOpen.value = true;
+}
+async function copyRemotePhrase() {
+  try {
+    await copyText(remoteConfirmPhrase.value);
+    remotePhraseCopied.value = true;
+  } catch { /* ignore */ }
+}
+async function confirmEnableRemote() {
+  if (remoteConfirmText.value.trim() !== remoteConfirmPhrase.value) {
+    remoteConfirmErr.value = t('remote.confirm_mismatch');
+    return;
+  }
+  remoteConfirmOpen.value = false;
+  await enableRemote();
+}
 async function enableRemote() {
   busy.value = true; remoteErr.value = ''; remoteMsg.value = '';
   try {
     const r = await fetch('/api/remote/enable', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hours: remoteTtlHours.value }),
     }).then((x) => x.json());
     remote.value = {
       ...remote.value,
-      enabled: !!r.enabled, expiresAt: r.expiresAt || 0, maxHours: r.maxHours || 8,
+      enabled: !!r.enabled, expiresAt: r.expiresAt || 0, maxHours: r.maxHours || 4,
+      webEnabled: !!r.webEnabled, accessToken: r.accessToken || '',
       host: r.host || remote.value.host, port: r.port || remote.value.port,
       address: r.address || remote.value.address, needRestart: !!r.needRestart,
     };
+    remoteAllowWebChecked.value = false;
     nowTs.value = Date.now();
     remoteMsg.value = t('master_mode.enabled_msg');
     try { await collab.refresh(); } catch { /* ignore */ }
@@ -171,15 +218,42 @@ async function disableRemote() {
   busy.value = true; remoteErr.value = ''; remoteMsg.value = '';
   try {
     const r = await fetch('/api/remote/disable', { method: 'POST' }).then((x) => x.json());
-    remote.value = { ...remote.value, enabled: false, needRestart: !!r.needRestart };
+    remote.value = { ...remote.value, enabled: false, webEnabled: false, accessToken: '', needRestart: !!r.needRestart };
     remoteMsg.value = t('master_mode.disabled_msg');
     try { await collab.refresh(); } catch { /* ignore */ }
   } catch (e) { remoteErr.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
   finally { busy.value = false; }
 }
+async function setRemoteWeb(enabled: boolean) {
+  busy.value = true; remoteErr.value = ''; remoteMsg.value = '';
+  try {
+    const r = await fetch('/api/remote/web', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+    }).then((x) => x.json());
+    if (!r || r.error) throw new Error(String((r && r.error) || 'failed'));
+    remote.value = { ...remote.value, webEnabled: !!r.webEnabled, accessToken: r.accessToken || remote.value.accessToken || '' };
+    if (enabled) remoteAllowWebChecked.value = false;
+    remoteMsg.value = enabled ? t('master_mode.web_enabled_msg') : t('master_mode.web_disabled_msg');
+  } catch (e) { remoteErr.value = t('remote.failed', { msg: (e as Error)?.message || String(e) }); }
+  finally { busy.value = false; }
+}
+function allowRemoteWeb() {
+  if (!remote.value.enabled || !remoteAllowWebChecked.value) return;
+  void setRemoteWeb(true);
+}
+function disableRemoteWeb() { void setRemoteWeb(false); }
+async function copyRemoteToken() {
+  if (!remote.value.accessToken) return;
+  try {
+    await copyText(remote.value.accessToken);
+    remoteTokenCopied.value = true;
+    if (tokenCopyTimer) clearTimeout(tokenCopyTimer);
+    tokenCopyTimer = setTimeout(() => { remoteTokenCopied.value = false; }, 1500);
+  } catch { /* ignore */ }
+}
 
 function onRemoteSwitch(v: boolean | string | number) {
-  if (v) void enableRemote();
+  if (v) openRemoteConfirm();
   else void disableRemote();
 }
 
@@ -320,6 +394,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   if (stateTimer) { clearInterval(stateTimer); stateTimer = null; }
+  if (tokenCopyTimer) { clearTimeout(tokenCopyTimer); tokenCopyTimer = null; }
 });
 </script>
 
@@ -330,7 +405,6 @@ onBeforeUnmount(() => {
     <div class="boxes">
     <fieldset class="groupbox serverbox">
       <legend>{{ $t('master_mode.server_settings_title') }}</legend>
-      <AuthSettingsHint />
       <section class="card">
         <div class="ch">
           <span>{{ $t('master_mode.server_mode_title') }}</span>
@@ -383,13 +457,31 @@ onBeforeUnmount(() => {
             <span class="countdown">{{ countdownText }}</span>
           </div>
           <div class="kv">
-            <span class="kl">{{ $t('master_mode.address') }}</span>
-            <code>{{ inviteBase }}</code>
+            <span class="kl">{{ $t('master_mode.user_access_title') }}</span>
+            <a class="accessurl" :href="linkHint" target="_blank" rel="noopener" data-field="remote-access-url">{{ linkHint }}</a>
           </div>
           <div class="kv">
-            <span class="kl">{{ $t('master_mode.link_format') }}</span>
-            <code>{{ linkHint }}</code>
+            <span class="kl">{{ $t('master_mode.access_token') }}</span>
+            <code class="tokenval" data-field="remote-access-token">{{ remote.accessToken || '-' }}</code>
+            <button class="mini" data-action="copy-remote-token" @click="copyRemoteToken">{{ remoteTokenCopied ? $t('master_mode.copied') : $t('master_mode.copy_token') }}</button>
           </div>
+          <div class="kv">
+            <span class="kl">{{ $t('master_mode.web_allow_title') }}</span>
+            <span class="badge" :class="{ ok: remote.webEnabled }" data-field="remote-web-status">{{ remote.webEnabled ? $t('master_mode.web_allowed') : $t('master_mode.web_not_allowed') }}</span>
+          </div>
+          <template v-if="remote.webEnabled">
+            <div class="hint">{{ $t('master_mode.web_enabled_msg') }}</div>
+            <div class="row">
+              <button class="mini" data-action="disable-remote-web" :disabled="busy" @click="disableRemoteWeb">{{ $t('master_mode.web_disable_btn') }}</button>
+            </div>
+          </template>
+          <template v-else>
+            <div class="hint">{{ $t('master_mode.web_allow_hint') }}</div>
+            <div class="row">
+              <el-checkbox v-model="remoteAllowWebChecked" :disabled="busy" data-field="remote-web-checkbox">{{ $t('master_mode.web_allow_checkbox') }}</el-checkbox>
+              <el-button size="small" type="primary" :disabled="busy || !remoteAllowWebChecked" data-action="allow-remote-web" @click="allowRemoteWeb">{{ $t('master_mode.web_allow_btn') }}</el-button>
+            </div>
+          </template>
         </template>
         <div v-if="noUsers" class="warn">{{ $t('master_mode.no_users') }}</div>
         <div v-if="remote.needRestart" class="warn">
@@ -398,6 +490,38 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="remoteErr" class="err">{{ remoteErr }}</div>
       </section>
+
+      <el-dialog v-model="remoteConfirmOpen" :title="$t('remote.warn_title')" width="520px" append-to-body data-dialog="remote-enable-confirm">
+        <div class="rcwarn">{{ $t('remote.warn_body') }}</div>
+        <div class="rcphrase">
+          <span>{{ $t('remote.ttl') }}</span>
+          <el-select v-model="remoteTtlHours" size="small" style="width: 150px" data-field="remote-ttl-select">
+            <el-option v-for="o in remoteTtlOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </div>
+        <div class="rcphrase">
+          <span>{{ $t('remote.confirm_hint') }}</span>
+          <code data-field="remote-confirm-phrase">{{ remoteConfirmPhrase }}</code>
+          <button class="mini" type="button" data-action="copy-remote-confirm-phrase" @click="copyRemotePhrase">{{ remotePhraseCopied ? $t('remote.copy_phrase_done') : $t('remote.copy_phrase') }}</button>
+        </div>
+        <el-input
+          v-model="remoteConfirmText"
+          data-field="remote-confirm-input"
+          :placeholder="$t('remote.confirm_placeholder')"
+          @keyup.enter="confirmEnableRemote"
+        />
+        <div v-if="remoteConfirmErr" class="err">{{ remoteConfirmErr }}</div>
+        <template #footer>
+          <el-button size="small" @click="remoteConfirmOpen = false">{{ $t('common.cancel') }}</el-button>
+          <el-button
+            size="small"
+            type="danger"
+            data-action="confirm-enable-remote"
+            :disabled="remoteConfirmText.trim() !== remoteConfirmPhrase"
+            @click="confirmEnableRemote"
+          >{{ $t('master_mode.enable') }}</el-button>
+        </template>
+      </el-dialog>
 
       <section v-if="isHub" class="card">
         <div class="wfpub-title">{{ $t('wfpub.publish_title') }}</div>
@@ -523,4 +647,10 @@ onBeforeUnmount(() => {
 .modalrow { justify-content: flex-end; margin-top: 4px; }
 .err { color: var(--err); font-size: 12px; }
 .warn { color: #e0a800; font-size: 12px; }
+.rcwarn { color: #e0a800; font-size: 13px; line-height: 1.6; margin-bottom: 10px; }
+.rcphrase { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--tx2); }
+.rcphrase code { background: var(--bg1); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; color: var(--tx1); }
+.accessurl { color: var(--ac2); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.accessurl:hover { text-decoration: underline; }
+.tokenval { max-width: 100%; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: var(--bg1); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; color: var(--tx2); }
 </style>
