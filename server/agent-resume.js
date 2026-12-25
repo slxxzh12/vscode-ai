@@ -190,7 +190,8 @@ export function newAgentSessionId() {
 // 单引号安全包裹一个命令行参数（PowerShell 用 '' 转义单引号，POSIX 用 '\''）。
 export function quoteShellArg(text, platform = process.platform) {
   const s = String(text ?? '').replace(/\r?\n/g, ' ').trim();
-  if (platform === 'win32') return `'${s.replace(/'/g, "''")}'`;
+  // Windows PowerShell 5.1 把参数传给原生程序时会吞掉双引号，对 JSON 提示词需先转义成 \"
+  if (platform === 'win32') return `'${s.replace(/'/g, "''").replace(/"/g, '\\"')}'`;
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 

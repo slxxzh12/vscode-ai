@@ -980,7 +980,13 @@ export function createChannels({
     const m = String(marker || '');
     const id = m.split(':')[1] || '';
     const idPrefix = id.slice(0, 5);
-    const mIdx = m ? s.indexOf(m) : -1;
+    // TUI/思考过程里也会引用完成标记，取最后一次出现，避免截到思考文本
+    let mIdx = m ? s.lastIndexOf(m) : -1;
+    if (mIdx < 0 && idPrefix) {
+      const doneRe = new RegExp(`DF_DONE[:：]\\s*${idPrefix}[0-9a-f]*\\s*[:：]?\\s*0`, 'g');
+      let hit; while ((hit = doneRe.exec(s))) mIdx = hit.index;
+      if (mIdx < 0) mIdx = s.lastIndexOf('DF_DONE');
+    }
     const head = mIdx >= 0 ? s.slice(0, mIdx) : s;
     let out = '';
     if (id) {
@@ -992,11 +998,12 @@ export function createChannels({
         out = ei > si ? head.slice(si + startTok.length, ei) : head.slice(si + startTok.length);
       } else if (idPrefix) {
         // TUI 重绘可能吞掉标记里的若干字符：按 id 前缀做宽松定位
-        const startRe = new RegExp(`DFREPLYSTART\\s*${idPrefix}[0-9a-f]*`, 'i');
+        const startRe = new RegExp(`DFREPLYSTART\\s*${idPrefix}[0-9a-f]*`, 'gi');
+        let lastStart = null;
+        let ms; while ((ms = startRe.exec(head))) lastStart = ms;
         const endRe = new RegExp(`DFREPLYEND\\s*${idPrefix}[0-9a-f]*`, 'i');
-        const ms = startRe.exec(head);
-        if (ms) {
-          const rest = head.slice(ms.index + ms[0].length);
+        if (lastStart) {
+          const rest = head.slice(lastStart.index + lastStart[0].length);
           const me = endRe.exec(rest);
           out = me ? rest.slice(0, me.index) : rest;
         }
@@ -1242,9 +1249,13 @@ export function createChannels({
       }
       if (!turn.sawStart && startPrefixRe.test(compactNow)) turn.sawStart = true;
       if (compactNow.includes('DF_DONE') && donePrefixRe.test(compactNow)) {
-        turn.sawMarker = true;
-        void finish();
-        return;
+        // Claude 的思考过程可能先引用完成标记文本；必须同时解析到最终 JSON 才算完成
+        const cleanedNow = cleanReply(turn.raw, prompt, marker);
+        if (extractReplyJson(cleanedNow)) {
+          turn.sawMarker = true;
+          void finish();
+          return;
+        }
       }
       // 已看到回答开始标记，说明最终答案已开始输出；之后输出静默一小段时间即可兜底结束，
       // 不必等到 180s 空闲超时，也不依赖 TUI 完整渲染完成标记

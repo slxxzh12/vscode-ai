@@ -13,6 +13,7 @@ import { setLocale } from '../i18n.js';
 
 setLocale('zh-CN');
 process.env.DEVFLOW_DINGTALK_CONFIG_FILE = path.join(os.tmpdir(), `df-no-dingtalk-${process.pid}.ini`);
+process.env.DEVFLOW_WEIXIN_CONFIG_FILE = path.join(os.tmpdir(), `df-no-weixin-${process.pid}.ini`);
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'channels-'));
 
@@ -34,7 +35,7 @@ class FakeSessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return false;
     if (String(data).includes('DF_DONE:')) {
-      const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+      const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
       if (m) {
         const id = m[1];
         const startTok = `DFREPLYSTART${id}`;
@@ -693,7 +694,7 @@ test('channels core：回复解析按标记提取并剔除 TUI 噪声', async ()
     this.writes.push({ id, data: String(data) });
     const s = this.sessions.get(id);
     if (!s) return false;
-    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
     if (m) {
       const mid = m[1];
       setTimeout(() => {
@@ -735,7 +736,7 @@ test('channels core：TUI 吞掉完成标记尾字符或路径反斜杠时仍能
     this.writes.push({ id, data: String(data) });
     const s = this.sessions.get(id);
     if (!s) return false;
-    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
     if (m) {
       const mid = m[1];
       setTimeout(() => {
@@ -774,7 +775,7 @@ test('channels core：完成标记缺失但已见回答开始标记时，短静�
     this.writes.push({ id, data: String(data) });
     const s = this.sessions.get(id);
     if (!s) return false;
-    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
     if (m) {
       const mid = m[1];
       setTimeout(() => {
@@ -798,6 +799,73 @@ test('channels core：完成标记缺失但已见回答开始标记时，短静�
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '问题' });
   assert.ok(Date.now() - t0 < 1500, '应走短静默兜底而不是 5s 空闲超时');
   assert.equal(globalThis.__chSent.at(-1).text, '真实答案');
+  await core.stop();
+});
+
+test('channels core：思考过程引用完成标记时不提前结束，等到最终 JSON 再回复', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  sm.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
+    if (m) {
+      const mid = m[1];
+      setTimeout(() => {
+        this.emit('data', s, `思考：先输出 DFREPLYSTART${mid}，再输出 DFREPLYEND${mid}，最后 DF_DONE:${mid}:0\r\n`);
+      }, 10);
+      setTimeout(() => {
+        this.emit('data', s, `DFREPLYSTART${mid}\r\n{"status":"ok","reply":"最终答案"}\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`);
+      }, 80);
+    }
+    return true;
+  };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 1000,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '问题' });
+  assert.equal(globalThis.__chSent.at(-1).text, '最终答案');
+  await core.stop();
+});
+
+test('channels core：模拟用户请求可截获回复，并按开关决定是否转发真实通道', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  const r1 = await core.simulateIncoming('custom', { userId: 'u1', conversationId: 'sim-1', text: '你好' }, { forward: false });
+  assert.ok(r1.replies.length >= 1);
+  assert.equal(r1.replies.at(-1).text, '最终答案内容');
+  assert.equal(globalThis.__chSent.length, 0, 'forward=false 不应真正发送到通道');
+  const r2 = await core.simulateIncoming('custom', { userId: 'u1', conversationId: 'sim-2', text: '你好' }, { forward: true });
+  assert.equal(r2.replies.at(-1).text, '最终答案内容');
+  assert.ok(globalThis.__chSent.some((m) => m.text === '最终答案内容'), 'forward=true 应同时发送到通道');
   await core.stop();
 });
 
@@ -848,7 +916,7 @@ test('channels core：默认工作目录/默认 Agent 与群目录覆盖，JSON 
     this.writes.push({ id, data: String(data) });
     const s = this.sessions.get(id);
     if (!s) return false;
-    const m = String(data).match(/"DF_DONE:"、"([^"]+)"、":0"/);
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
     if (m) {
       const mid = m[1];
       setTimeout(() => this.emit('data', s, `DFREPLYSTART${mid}\r\nnot-json 日志\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`), 10);

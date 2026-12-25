@@ -124,6 +124,7 @@ test('初始提示词参数：opencode 用 --prompt、Claude 用位置参数并�
   assert.equal(agentSupportsPromptArg(nga), true);
   assert.equal(agentSupportsPromptArg({ id: 'x', cmd: 'x' }), false);
   assert.equal(quoteShellArg("a'b\nc", 'win32'), "'a''b c'");
+  assert.equal(quoteShellArg('{"status":"ok"}', 'win32'), "'{\\\"status\\\":\\\"ok\\\"}'");
   assert.equal(quoteShellArg("a'b", 'linux'), "'a'\\''b'");
   assert.equal(promptArgFor(nga, 'hi', 'linux'), " --prompt 'hi'");
   assert.equal(promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', 'linux'), " 'hi'");
