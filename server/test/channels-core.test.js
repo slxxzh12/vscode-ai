@@ -113,6 +113,14 @@ test('channels store：保存脱敏、访问模式、绑定、任务来源', () 
   assert.equal(createChannelStore({ dir }).getProjectSession('p1').agentId, 'a1');
   s.clearProjectSession('p1');
   assert.equal(s.getProjectSession('p1'), null);
+  // 会话按「通道 + 群/会话 ID」持久化
+  assert.equal(s.getConversationSession('custom:c1'), null);
+  const cs = s.setConversationSession('custom:c1', { channel: 'custom', conversationId: 'c1', projectId: 'p1', cwd: '/tmp/p1', sessionId: 'cs1', agentId: 'a1', agentCmd: 'a1' });
+  assert.equal(cs.key, 'custom:c1');
+  assert.equal(cs.sessionId, 'cs1');
+  assert.equal(createChannelStore({ dir }).getConversationSession('custom:c1').sessionId, 'cs1');
+  s.clearConversationSession('custom:c1');
+  assert.equal(s.getConversationSession('custom:c1'), null);
   assert.equal(s.effectiveChannel('dingtalk').enabled, false);
 });
 
@@ -258,7 +266,7 @@ test('channels core：/task 入队、任务完成回发结果，/project 切换�
   await core.stop();
 });
 
-test('channels core：同一项目全局一个会话、多人共用并持久化', async () => {
+test('channels core：不同群各自拉起会话（标题带群 ID）、同一群复用并持久化', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -277,10 +285,18 @@ test('channels core：同一项目全局一个会话、多人共用并持久化'
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一条' });
   await globalThis.__chOnMessage({ userId: 'u2', conversationId: 'c2', text: '第二条' });
-  assert.equal(sm.n, 1);
-  const rec = core.store.getProjectSession('p1');
-  assert.equal(rec.sessionId, 's1');
-  assert.equal(rec.agentId, 'opencode');
+  assert.equal(sm.n, 2);
+  const rec1 = core.store.getConversationSession('custom:c1');
+  const rec2 = core.store.getConversationSession('custom:c2');
+  assert.equal(rec1.sessionId, 's1');
+  assert.equal(rec2.sessionId, 's2');
+  assert.equal(rec1.agentId, 'opencode');
+  assert.ok(sm.get('s1').name.includes('c1'));
+  assert.ok(sm.get('s2').name.includes('c2'));
+  // 同一群再来消息时复用同一个会话
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第三条' });
+  assert.equal(sm.n, 2);
+  assert.equal(core.store.getConversationSession('custom:c1').sessionId, 's1');
   assert.ok(fs.existsSync(path.join(dir, 'sessions.json')));
   assert.ok(sm.writes.filter((w) => w.id === 's1').length >= 4);
   await core.stop();
@@ -311,19 +327,19 @@ test('channels core：/agent 切换复用同一会话记录（同目录仍只有
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
   assert.equal(sm.n, 1);
-  assert.equal(core.store.getProjectSession('p1').agentId, 'a1');
+  assert.equal(core.store.getConversationSession('custom:c1').agentId, 'a1');
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/agent' });
   assert.match(globalThis.__chSent.at(-1).text, /a2/);
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/agent Beta' });
   assert.match(globalThis.__chSent.at(-1).text, /已切换项目 p1 的 Agent：a2/);
   await wait(150);
-  const rec = core.store.getProjectSession('p1');
+  const rec = core.store.getConversationSession('custom:c1');
   assert.equal(rec.sessionId, 's1');
   assert.equal(rec.agentId, 'a2');
   assert.ok(sm.writes.some((w) => w.id === 's1' && w.data.includes('agent-two')));
   assert.equal(sm.sessions.size, 1);
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '继续' });
-  assert.equal(core.store.getProjectSession('p1').sessionId, 's1');
+  assert.equal(core.store.getConversationSession('custom:c1').sessionId, 's1');
   assert.equal(sm.n, 2);
   await core.stop();
 });
@@ -336,7 +352,7 @@ test('channels core：重启后按持久化会话恢复，恢复失败自动重�
   const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
   const makeCore = (sm, restoreSessionById) => createChannels({
     dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
-    restoreSessionById, logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+    restoreSessionById, logger: { info() {}, warn() {} }, launchDelayMs: 0, restoreDelayMs: 0, turnIdleMs: 400,
   });
   const cfg = {
     accessMode: 'whitelist',
@@ -344,8 +360,9 @@ test('channels core：重启后按持久化会话恢复，恢复失败自动重�
     bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
     custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
   };
+  const convRec = (sessionId) => ({ channel: 'custom', conversationId: 'c1', projectId: 'p1', cwd: projectRoot, sessionId, agentId: 'opencode', agentCmd: 'opencode' });
 
-  // 恢复成功：复用 s_old
+  // 恢复成功：按「通道 + 群 ID」找回同一个会话并复用 s_old
   const sm1 = new FakeSessionManager();
   const restored = [];
   const core1 = makeCore(sm1, async (id) => {
@@ -354,26 +371,27 @@ test('channels core：重启后按持久化会话恢复，恢复失败自动重�
     sm1.sessions.set(id, s);
     return { ok: true, session: s };
   });
-  core1.store.setProjectSession('p1', { projectId: 'p1', cwd: projectRoot, sessionId: 's_old', agentId: 'opencode', agentCmd: 'opencode' });
+  core1.store.setConversationSession('custom:c1', convRec('s_old'));
   globalThis.__chSent = [];
   await core1.updateConfig(cfg);
   await core1.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '恢复一下' });
   assert.deepEqual(restored, ['s_old']);
   assert.equal(sm1.n, 0);
-  assert.equal(core1.store.getProjectSession('p1').sessionId, 's_old');
+  assert.equal(core1.store.getConversationSession('custom:c1').sessionId, 's_old');
+  assert.ok(sm1.writes.some((w) => w.id === 's_old' && w.data.includes('恢复一下')));
   await core1.stop();
 
   // 恢复失败：重建新会话并提示
   const sm2 = new FakeSessionManager();
   const core2 = makeCore(sm2, async () => ({ ok: false, reason: 'missing' }));
-  core2.store.setProjectSession('p1', { projectId: 'p1', cwd: projectRoot, sessionId: 's_gone', agentId: 'opencode', agentCmd: 'opencode' });
+  core2.store.setConversationSession('custom:c1', convRec('s_gone'));
   globalThis.__chSent = [];
   await core2.updateConfig(cfg);
   await core2.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '重建一下' });
   assert.equal(sm2.n, 1);
-  assert.equal(core2.store.getProjectSession('p1').sessionId, 's1');
+  assert.equal(core2.store.getConversationSession('custom:c1').sessionId, 's1');
   assert.ok(globalThis.__chSent.some((m) => m.text.includes('原会话无法恢复')));
   assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));
   await core2.stop();
@@ -484,7 +502,7 @@ test('channels core：同一会话可反复发送并收到对应回复', async (
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一轮' });
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第二轮' });
   assert.equal(sm.n, 1);
-  assert.equal(core.store.getProjectSession('p1').sessionId, 's1');
+  assert.equal(core.store.getConversationSession('custom:c1').sessionId, 's1');
   const finals = globalThis.__chSent.filter((m) => m.text.includes('最终答案内容'));
   assert.equal(finals.length, 2);
   assert.ok(sm.writes.filter((w) => w.id === 's1' && w.data.includes('第一轮')).length >= 1);

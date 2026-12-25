@@ -2647,6 +2647,7 @@ export const messages = {
   'channels.bot.status_failed': '失败',
   'channels.bot.task_done': '任务「{name}」执行{status}{detail}',
   'channels.bot.project_session_name': '项目会话 · {project}',
+  'channels.bot.conversation_session_name': '钉钉会话 · {conversationId}',
   'channels.bot.ack': '已收到，开始执行（项目：{project}，Agent：{agent}）…',
   'channels.bot.progress': '执行进度：\n{text}',
   'channels.bot.session_rebuilt': '原会话无法恢复，已为项目 {project} 新建会话。',

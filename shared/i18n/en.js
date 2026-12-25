@@ -2647,6 +2647,7 @@ export const messages = {
   'channels.bot.status_failed': 'failed',
   'channels.bot.task_done': 'Task "{name}" {status}{detail}',
   'channels.bot.project_session_name': 'Project session · {project}',
+  'channels.bot.conversation_session_name': 'DingTalk session · {conversationId}',
   'channels.bot.ack': 'Received, starting (project: {project}, agent: {agent})…',
   'channels.bot.progress': 'Progress:\n{text}',
   'channels.bot.session_rebuilt': 'Previous session could not be restored; created a new session for project {project}.',

@@ -186,6 +186,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
   let cfg = normalizeConfig({}, channelDefs, defaultChannelId);
   let origins = {};
   let projectSessions = {};
+  let conversationSessions = {};
 
   try {
     if (fs.existsSync(configFile)) cfg = normalizeConfig(JSON.parse(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
@@ -197,12 +198,16 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     }
   } catch { origins = {}; }
   try {
-    if (fs.existsSync(sessionsFile)) projectSessions = normalizeProjectSessions(JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))).sessions;
-  } catch (e) { projectSessions = {}; logger?.warn?.('channels sessions load failed', (e && e.message) || e); }
+    if (fs.existsSync(sessionsFile)) {
+      const loaded = normalizeSessionsFile(JSON.parse(fs.readFileSync(sessionsFile, 'utf8')));
+      projectSessions = loaded.sessions;
+      conversationSessions = loaded.conversations;
+    }
+  } catch (e) { projectSessions = {}; conversationSessions = {}; logger?.warn?.('channels sessions load failed', (e && e.message) || e); }
 
   function persistConfig() { try { atomicWrite(configFile, cfg); } catch (e) { logger?.warn?.('channels config save failed', (e && e.message) || e); } }
   function persistOrigins() { try { atomicWrite(originsFile, origins); } catch (e) { logger?.warn?.('channels origins save failed', (e && e.message) || e); } }
-  function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
+  function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions, conversations: conversationSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
 
   function defById(id) {
     const cid = clean(id, 64);
@@ -387,6 +392,40 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     return Object.values(projectSessions).map((s) => ({ ...s }));
   }
 
+  function getConversationSession(key) {
+    const id = cleanConversationKey(key);
+    if (!id) return null;
+    const hit = conversationSessions[id];
+    return hit ? { ...hit } : null;
+  }
+
+  function setConversationSession(key, patch = {}) {
+    const id = cleanConversationKey(key);
+    if (!id) return null;
+    const prev = conversationSessions[id] || {};
+    const merged = normalizeConversationSession({ ...prev, ...(patch || {}), key: id });
+    if (!merged) return null;
+    merged.createdAt = Number(prev.createdAt) || merged.createdAt;
+    merged.updatedAt = Date.now();
+    conversationSessions = { ...conversationSessions, [id]: merged };
+    persistSessions();
+    return { ...merged };
+  }
+
+  function clearConversationSession(key) {
+    const id = cleanConversationKey(key);
+    if (!id || !conversationSessions[id]) return false;
+    const next = { ...conversationSessions };
+    delete next[id];
+    conversationSessions = next;
+    persistSessions();
+    return true;
+  }
+
+  function listConversationSessions() {
+    return Object.values(conversationSessions).map((s) => ({ ...s }));
+  }
+
   return {
     raw: () => cfg,
     channelIds: () => Object.keys(cfg.channels),
@@ -407,8 +446,14 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     setProjectSession,
     clearProjectSession,
     listProjectSessions,
+    getConversationSession,
+    setConversationSession,
+    clearConversationSession,
+    listConversationSessions,
   };
 }
+
+const cleanConversationKey = (v) => clean(v, 400);
 
 function normalizeProjectSession(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -437,4 +482,39 @@ function normalizeProjectSessions(raw) {
     if (p) sessions[p.projectId] = p;
   }
   return { sessions };
+}
+
+function normalizeConversationSession(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const channel = clean(r.channel, 64);
+  const conversationId = clean(r.conversationId, 300);
+  const key = cleanConversationKey(r.key) || (channel && conversationId ? `${channel}:${conversationId}` : '');
+  const sessionId = clean(r.sessionId, 200);
+  if (!key || !sessionId) return null;
+  const out = {
+    key,
+    channel,
+    conversationId,
+    projectId: clean(r.projectId, 200),
+    cwd: clean(r.cwd, 2000),
+    sessionId,
+    agentId: clean(r.agentId, 120),
+    agentCmd: clean(r.agentCmd, 500),
+    createdAt: Number(r.createdAt) || Date.now(),
+    updatedAt: Number(r.updatedAt) || Date.now(),
+  };
+  if (clean(r.lastWorkflowJobId, 200)) out.lastWorkflowJobId = clean(r.lastWorkflowJobId, 200);
+  return out;
+}
+
+function normalizeSessionsFile(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const projectSessions = normalizeProjectSessions(src).sessions;
+  const list = src.conversations && typeof src.conversations === 'object' && !Array.isArray(src.conversations) ? src.conversations : {};
+  const conversations = {};
+  for (const [key, value] of Object.entries(list)) {
+    const c = normalizeConversationSession({ ...(value || {}), key: (value && value.key) || key });
+    if (c) conversations[c.key] = c;
+  }
+  return { sessions: projectSessions, conversations };
 }
