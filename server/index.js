@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from './session-manager.js';
 import { WorkflowRunner } from './workflow-runner.js';
+import { createWorkflowRunStore } from './workflow-run-store.js';
 import { createGateway } from './ws-gateway.js';
 import { createHttpApi, requireAuthHttp } from './http-api.js';
 import { Projects } from './projects.js';
@@ -1118,10 +1119,12 @@ function buildWorkspace({ paths, port }) {
     });
   }
   setInterval(() => sessionLedger.flushAll(), 10000).unref?.();
+  const workflowRunStore = createWorkflowRunStore({ file: path.join(paths.dir, 'workflow-runs.json'), logger: log });
   const workflowRunner = new WorkflowRunner({
     sessionManager,
     getWorkflows: (sessionId) => workflowsForSession({ workflowStore, sessionManager }, sessionId, log),
     doneMarker: (token, { runId, index }) => t('wf.done_marker', { runId, index }),
+    runStore: workflowRunStore,
     logger: log,
   });
 
@@ -1471,6 +1474,9 @@ function buildWorkspace({ paths, port }) {
       || '',
     );
     const hadSession = !!agentSessionId;
+    if (hadSession) {
+      try { agentSessionRegistry.recordSession(agentSessionId, { jobId }); } catch { /* best-effort */ }
+    }
     const existing = hadSession ? (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId) : null;
     if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId) {
       const r = await restoreSessionById(existing.id, { name: existing.name });
@@ -1560,15 +1566,45 @@ function buildWorkspace({ paths, port }) {
     if (!agentSid) return null;
     let jobId = '';
     try { jobId = String(agentSessionRegistry.find(agentSid)?.jobId || '').trim(); } catch { jobId = ''; }
-    if (!jobId) return null;
     let job = null;
-    try { job = await scheduler.queue.getJob(jobId); } catch { job = null; }
+    if (jobId) {
+      try { job = await scheduler.queue.getJob(jobId); } catch { job = null; }
+    }
+    // 运行中的调度作业可能还没把 agentSessionId+jobId 落进 registry：按运行目录的 workflow-state.json 反查。
+    if (!job && agentSid) {
+      try {
+        const rows = await scheduler.queue.listJobs({ status: [3, 4], limit: 20 });
+        for (const row of Array.isArray(rows) ? rows : []) {
+          const rid = String(row?.jobId || '').trim();
+          const tid = String(row?.taskId || '').trim();
+          if (!rid || !tid || !scheduler?.store?.runDirFor) continue;
+          const sf = path.join(scheduler.store.runDirFor(tid, rid), 'workflow-state.json');
+          if (!fs.existsSync(sf)) continue;
+          try {
+            const st = JSON.parse(fs.readFileSync(sf, 'utf8'));
+            if (String(st?.sessionId || '').trim() !== agentSid) continue;
+            const cand = await scheduler.queue.getJob(rid);
+            if (cand) { job = cand; jobId = rid; break; }
+          } catch { /* try next */ }
+        }
+      } catch { /* ignore */ }
+    }
     if (!job) return null;
     let result = {};
     try { result = JSON.parse(job.result || '{}'); } catch { result = {}; }
     let snap = {};
     try { snap = JSON.parse(job.paramStr || '{}'); } catch { snap = {}; }
-    const state = result.workflowState;
+    let state = result.workflowState;
+    // 运行中的作业结果尚未写回：优先读取运行目录里实时落盘的 workflow-state.json。
+    try {
+      const taskId = String(job.taskId || snap.task?.id || '').trim();
+      const runDir = taskId && scheduler?.store?.runDirFor ? scheduler.store.runDirFor(taskId, job.jobId) : '';
+      const stateFile = runDir ? path.join(runDir, 'workflow-state.json') : '';
+      if (stateFile && fs.existsSync(stateFile)) {
+        const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        if (st && typeof st === 'object') state = st;
+      }
+    } catch { /* fall back to job.result */ }
     if (!state || typeof state !== 'object') return null;
     const task = snap.task || {};
     const jobWf = String(result.workflowPath || task.ai?.workflowDir || task.workflowDir || task.codegen?.subtaskDir || '').trim();
@@ -1588,6 +1624,12 @@ function buildWorkspace({ paths, port }) {
       failedIndex: Number.isInteger(state.failedIndex) ? state.failedIndex : null,
       error: state.error ? String(state.error) : null,
     };
+  }
+  // 当前会话的实时工作流运行快照（优先内存中的活动运行，其次落盘的最近一次进度）。
+  function workflowRunSnapshotFor({ sessionId = '' } = {}) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return null;
+    try { return workflowRunner.snapshotForSession(sid); } catch { return null; }
   }
   // 内置「自动更新文档」任务：启动时确保存在，默认每分钟按「代码统计 → 更新文档」勾选的目录拉取最新提交。
   try {
@@ -1788,7 +1830,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -2000,11 +2042,45 @@ const server = http.createServer(async (req, res) => {
       ? (localDir ? readWorkflowsDir(localDir, log, language ? { language } : {}).filter((w) => (w.stages || []).length > 0) : [])
       : (ws ? workflowsForSession(ws, sessionId, log, language, projectId, workflowPath) : []);
     let runState = null;
+    let runSnapshot = null;
     if (!local && ws && typeof ws.workflowRunStateFor === 'function' && (sessionId || workflowPath)) {
       try { runState = await ws.workflowRunStateFor({ sessionId, workflowPath }); } catch { runState = null; }
     }
+    if (!local && ws && typeof ws.workflowRunSnapshotFor === 'function' && sessionId) {
+      try { runSnapshot = ws.workflowRunSnapshotFor({ sessionId }); } catch { runSnapshot = null; }
+    }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ workflows, ...(runState ? { runState } : {}) }));
+    res.end(JSON.stringify({
+      workflows,
+      ...(runState ? { runState } : {}),
+      ...(runSnapshot ? { runSnapshot } : {}),
+    }));
+    return;
+  }
+  // 底部工作流步骤进度：轻量轮询接口（运行中/刷新/重跑后同步最新状态）；DELETE 清除当前会话的持久化进度。
+  if (url.pathname === '/api/workflow-run-state' && (req.method === 'GET' || req.method === 'DELETE')) {
+    const sessionId = url.searchParams.get('sessionId') || '';
+    const workflowPath = url.searchParams.get('workflowPath') || '';
+    if (req.method === 'DELETE') {
+      if (ws && typeof ws.workflowRunStore?.clear === 'function' && sessionId) {
+        try { ws.workflowRunStore.clear(sessionId); } catch { /* ignore */ }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    let runState = null;
+    let runSnapshot = null;
+    if (ws) {
+      if (typeof ws.workflowRunStateFor === 'function' && (sessionId || workflowPath)) {
+        try { runState = await ws.workflowRunStateFor({ sessionId, workflowPath }); } catch { runState = null; }
+      }
+      if (typeof ws.workflowRunSnapshotFor === 'function' && sessionId) {
+        try { runSnapshot = ws.workflowRunSnapshotFor({ sessionId }); } catch { runSnapshot = null; }
+      }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ runState, runSnapshot }));
     return;
   }
   if (url.pathname === '/api/skills/status' && req.method === 'GET') {

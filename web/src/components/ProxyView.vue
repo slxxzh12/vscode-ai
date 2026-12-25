@@ -124,10 +124,6 @@ function userAddr(u: AuthUser): string {
   const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return `${h}:${port}`;
 }
-function userMeta(u: AuthUser): string {
-  return [userAddr(u), String(u.hostname || '').trim(), String(u.version || '').trim()].filter(Boolean).join(' · ');
-}
-
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void refresh();
@@ -378,12 +374,24 @@ async function copyConfig() {
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('llm.token.employee')" min-width="170">
+        <el-table-column :label="$t('llm.token.employee')" min-width="120">
           <template #default="{ row }">
-            <div class="empcell">
-              <b>{{ row.user.employeeId }}</b>
-              <span v-if="userMeta(row.user)" class="muted" :title="`${$t('auth.col.address')}: ${userAddr(row.user) || '-'} · ${$t('auth.col.hostname')}: ${row.user.hostname || '-'} · ${$t('auth.col.version')}: ${row.user.version || '-'}`">{{ userMeta(row.user) }}</span>
-            </div>
+            <b>{{ row.user.employeeId }}</b>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.hostname')" min-width="140">
+          <template #default="{ row }">
+            <span>{{ row.user.hostname || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.version')" min-width="140">
+          <template #default="{ row }">
+            <span>{{ row.user.version || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.address')" min-width="170">
+          <template #default="{ row }">
+            <span>{{ userAddr(row.user) || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('auth.col.user')" min-width="130">

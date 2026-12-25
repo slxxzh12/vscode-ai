@@ -1207,10 +1207,14 @@ function advanceStep(c: FlatChip) {
 }
 // —— 分组自动执行：run 状态与回退 ——
 interface WfRunStep { id: string; stageId: string; status: string; }
-interface WfRunSnap { runId: string; workflowId: string; groupName: string; status: string; currentIndex: number; steps: WfRunStep[]; sessionId?: string; }
+interface WfRunSnap {
+  runId: string; workflowId: string; workflowName?: string; groupName: string; status: string;
+  currentIndex: number; steps: WfRunStep[]; sessionId?: string; updatedAt?: number; errorMessage?: string | null;
+}
 // 运行快照按会话保存：切到别的页签再切回来，进度/状态仍在
 interface WfRunEntry { run: WfRunSnap | null; anchor: string; }
 const wfRuns = ref<Record<string, WfRunEntry>>({});
+const wfStarting = ref<Record<string, number>>({});
 const wfActiveSid = computed(() => props.terminal.state.activeSessionId || '');
 const wfRun = computed<WfRunSnap | null>(() => wfRuns.value[wfActiveSid.value]?.run || null);
 const wfAnchor = computed<string>(() => wfRuns.value[wfActiveSid.value]?.anchor || '');
@@ -1219,6 +1223,36 @@ function wfSetRun(sessionId: string | null | undefined, run: WfRunSnap | null, a
   if (!sid) return;
   const prev = wfRuns.value[sid];
   wfRuns.value = { ...wfRuns.value, [sid]: { run, anchor: anchor !== undefined ? anchor : (prev?.anchor || '') } };
+}
+// 标记会话正在发起新运行：期间忽略轮询/持久化快照，等 WS 的 WF_STARTED/WF_STATUS 带来新进度。
+function markWfStarting(sid: string | null | undefined) {
+  const id = sid || '';
+  if (!id) return;
+  wfStarting.value = { ...wfStarting.value, [id]: Date.now() };
+  setTimeout(() => {
+    if (!wfStarting.value[id]) return;
+    const next = { ...wfStarting.value };
+    delete next[id];
+    wfStarting.value = next;
+  }, 8000);
+}
+function clearWfStarting(sid: string | null | undefined) {
+  const id = sid || '';
+  if (!id || !(id in wfStarting.value)) return;
+  const next = { ...wfStarting.value };
+  delete next[id];
+  wfStarting.value = next;
+}
+// 应用持久化/轮询得到的运行快照：新运行启动中忽略；同会话以 updatedAt 较新者为准，避免旧快照覆盖实时 WS 进度。
+function wfApplyPersistedRun(sessionId: string | null | undefined, run: WfRunSnap | null) {
+  const sid = sessionId || '';
+  if (!sid || !run) return;
+  if (wfStarting.value[sid]) return;
+  const prev = wfRuns.value[sid]?.run || null;
+  const inAt = Number(run.updatedAt) || 0;
+  const prevAt = Number(prev?.updatedAt) || 0;
+  if (prev && inAt && prevAt && inAt < prevAt) return;
+  wfSetRun(sid, run);
 }
 function wfClearSession(sessionId: string | null | undefined) {
   const sid = sessionId || '';
@@ -1244,20 +1278,32 @@ const wfStepStatus = computed(() => {
   }
   return m;
 });
+function wfOnLiveRun(run: WfRunSnap | null, clearStarting = false) {
+  if (!run) return;
+  const sid = run.sessionId || '';
+  if (sid && clearStarting) clearWfStarting(sid);
+  const prev = sid ? (wfRuns.value[sid]?.run || null) : null;
+  const inAt = Number(run.updatedAt) || 0;
+  const prevAt = Number(prev?.updatedAt) || 0;
+  if (sid && prev && inAt && prevAt && inAt < prevAt) return;
+  wfSetRun(sid, run);
+}
 const wfUnsubs: Array<() => void> = [
-  props.terminal.on(S2C.WF_STARTED, (m: any) => { wfSetRun(m?.run?.sessionId, m?.run ?? null); }),
-  props.terminal.on(S2C.WF_STATUS, (m: any) => { wfSetRun(m?.run?.sessionId, m?.run ?? null); }),
+  props.terminal.on(S2C.WF_STARTED, (m: any) => { wfOnLiveRun(m?.run ?? null, true); }),
+  props.terminal.on(S2C.WF_STATUS, (m: any) => { wfOnLiveRun(m?.run ?? null, true); }),
   props.terminal.on(S2C.WF_FINISHED, (m: any) => { wfClearByRunId(String(m?.runId || '')); }),
 ];
 function groupRunning(anchor: string): boolean { return wfAnchor.value === anchor && wfRun.value?.status === 'running'; }
 function startGroupRun(anchor: string) {
   const sid = props.terminal.state.activeSessionId;
   if (!sid || !activeIsAgent.value) return;
+  markWfStarting(sid);
   wfSetRun(sid, null, anchor);
   props.terminal.send(C2S.WF_RUN, { workflowId: wfKind.value, groupAnchor: anchor, sessionId: sid });
 }
 function stopGroupRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
+  clearWfStarting(props.terminal.state.activeSessionId);
   wfClearSession(props.terminal.state.activeSessionId);
 }
 // 整条工作流执行：从第一个提示词跑到最后一个，每步完成自动下一步（服务端 GroupRun 判定）
@@ -1268,6 +1314,7 @@ const wfAllRunning = computed(() => {
 function startWorkflowRun() {
   const sid = props.terminal.state.activeSessionId;
   if (!sid || !activeIsAgent.value) return;
+  markWfStarting(sid);
   wfClearSession(sid);
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;   // 每次都从第一个提示词开始
@@ -1275,6 +1322,7 @@ function startWorkflowRun() {
 }
 function stopWorkflowRun() {
   if (wfRun.value) props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
+  clearWfStarting(props.terminal.state.activeSessionId);
   wfClearSession(props.terminal.state.activeSessionId);
 }
 // 从任务队列点击会话（新建 agent 或无会话）后：等工作流目录加载好与 agent 启动完成，再自动开始跑工作流。
@@ -1345,7 +1393,9 @@ function clearWorkflowRun() {
   if (wfRun.value && wfRun.value.status === 'running') {
     props.terminal.send(C2S.WF_ABORT, { runId: wfRun.value.runId });
   }
+  clearWfStarting(sid);
   wfClearSession(sid);
+  void fetch(`/api/workflow-run-state?sessionId=${encodeURIComponent(sid)}`, { method: 'DELETE' }).catch(() => { /* ignore */ });
   // 各步骤状态来自运行快照，清除后即恢复“等待”；同时把高亮阶段复位到第一步
   const first = curWf.value.stages[0];
   if (first) activeStage.value = first.id;
@@ -1480,6 +1530,11 @@ async function loadWorkflows() {
         if (pathBase) states[pathBase] = runState;
       }
       wfJobStates.value = states;
+      // 刷新/切回会话时还原最近一次工作流运行进度（运行中/暂停/失败都能接上）
+      const persisted = r.runSnapshot && typeof r.runSnapshot === 'object' ? (r.runSnapshot as WfRunSnap) : null;
+      if (sid && persisted && (!persisted.sessionId || persisted.sessionId === sid)) {
+        wfApplyPersistedRun(sid, persisted);
+      }
       const byPath = pathBase
         ? r.workflows.find((w: WfDef) => w.id === pathBase || w.label === pathBase.replace(/^\d+_/, ''))
         : null;
@@ -1501,6 +1556,36 @@ async function loadWorkflows() {
 watch(locale, () => { void loadWorkflows(); });
 watch(() => props.projectId, () => { void loadWorkflows(); });
 function onWorkflowContext() { void loadWorkflows(); }
+// 轮询当前会话的工作流进度：定时/任务队列工作流无 WS 推送，靠该接口同步第几步；
+// 同时把刷新/重连/重跑后的持久化进度对齐到页面，agent 关闭后服务端标记的失败也会同步过来。
+let wfPollTimer: ReturnType<typeof setInterval> | null = null;
+let wfSyncing = false;
+async function syncWorkflowRunState() {
+  if (wfSyncing) return;
+  const sid = props.terminal.state.activeSessionId;
+  if (!sid || !activeIsAgent.value) return;
+  wfSyncing = true;
+  try {
+    const wfPath = workflowPathFromUrl();
+    const q = [`sessionId=${encodeURIComponent(sid)}`];
+    if (wfPath) q.push(`workflowPath=${encodeURIComponent(wfPath)}`);
+    const r = await fetch(`/api/workflow-run-state?${q.join('&')}`).then((x) => x.json());
+    if (r && r.runState && typeof r.runState === 'object') {
+      const rs = r.runState as WorkflowJobRunState;
+      const pathBase = workflowBaseName(wfPath);
+      const states: Record<string, WorkflowJobRunState> = {};
+      if (rs.workflowId) states[rs.workflowId] = rs;
+      if (pathBase) states[pathBase] = rs;
+      wfJobStates.value = { ...wfJobStates.value, ...states };
+    }
+    if (r && r.runSnapshot && typeof r.runSnapshot === 'object') {
+      const snap = r.runSnapshot as WfRunSnap;
+      if (!snap.sessionId || snap.sessionId === sid) wfApplyPersistedRun(sid, snap);
+    }
+  } catch { /* ignore */ } finally {
+    wfSyncing = false;
+  }
+}
 const wfAdding = ref(false);
 async function addWorkflowDir() {
   if (wfAdding.value) return;
@@ -2260,6 +2345,7 @@ onMounted(async () => {
   cfgLoaded = true;
   loadWorkflows();
   loadComposerH();
+  wfPollTimer = setInterval(() => { void syncWorkflowRunState(); }, 3000);
 });
 onBeforeUnmount(() => {
   setComposerDraft(draftSid, composerText.value);
@@ -2272,6 +2358,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('df-fill-composer', onFillComposer);
   window.removeEventListener('df-workflow-context', onWorkflowContext);
   if (autoCompactTimer) { clearTimeout(autoCompactTimer); autoCompactTimer = null; }
+  if (wfPollTimer) { clearInterval(wfPollTimer); wfPollTimer = null; }
   stopMemoryPolling();
   if (copySelTimer) { clearTimeout(copySelTimer); copySelTimer = null; }
   if (autoCopyTimer) { clearTimeout(autoCopyTimer); autoCopyTimer = null; }

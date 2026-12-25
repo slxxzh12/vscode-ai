@@ -145,9 +145,6 @@ function addrText(u: AuthUser): string {
   const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return `${h}:${port}`;
 }
-function userMeta(u: AuthUser): string {
-  return [addrText(u), String(u.hostname || '').trim(), String(u.version || '').trim()].filter(Boolean).join(' · ');
-}
 function fmtExp(exp: number): string {
   return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
 }
@@ -474,12 +471,24 @@ async function submitSecret() {
 
     <div class="tablewrap">
       <el-table v-loading="loading" :data="paged" size="small" :empty-text="$t('auth.empty')" height="100%">
-        <el-table-column :label="$t('auth.col.employee_id')" min-width="170">
+        <el-table-column :label="$t('auth.col.employee_id')" min-width="120">
           <template #default="{ row }">
-            <div class="empcell">
-              <span class="empid">{{ row.employeeId }}</span>
-              <span v-if="userMeta(row)" class="muted" :title="`${$t('auth.col.address')}: ${addrText(row) || '-'} · ${$t('auth.col.hostname')}: ${row.hostname || '-'} · ${$t('auth.col.version')}: ${row.version || '-'}`">{{ userMeta(row) }}</span>
-            </div>
+            <span class="empid">{{ row.employeeId }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.hostname')" min-width="140">
+          <template #default="{ row }">
+            <span>{{ row.hostname || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.version')" min-width="140">
+          <template #default="{ row }">
+            <span>{{ row.version || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.address')" min-width="170">
+          <template #default="{ row }">
+            <span>{{ addrText(row) || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('auth.col.user')" min-width="150">

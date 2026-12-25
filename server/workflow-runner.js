@@ -31,7 +31,7 @@ class Run {
   snapshot() {
     return { runId: this.runId, workflowId: this.workflow.id, workflowName: this.workflow.name,
       sessionId: this.sessionId, status: this.status, currentIndex: this.currentIndex,
-      steps: this.steps, errorMessage: this.errorMessage };
+      steps: this.steps, errorMessage: this.errorMessage, updatedAt: Date.now() };
   }
   _emit() { this.runner._emit(this); }
   _current() { return this.steps[this.currentIndex]; }
@@ -116,12 +116,13 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, logger = console }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console }) {
     this.sm = sessionManager;
     this.workflows = workflows;
     this.getWorkflows = getWorkflows;
     this.stepTimeoutMs = stepTimeoutMs;
     this.heartbeatMs = heartbeatMs;
+    this.runStore = runStore || null;
     this.heartbeatText = () => t('workflow.heartbeat');
     // 完成指令里不能出现连续的 token 本身：TUI 会把输入回显到输出流，明文 token 会被自己的回显误命中而抢跑。
     // 因此把 token 拆成三段、用分隔符隔开表述，只有 Agent 真正回答时才出现连续 token（见 _token 的拼法）。
@@ -159,6 +160,14 @@ export class WorkflowRunner {
     const rid = this._sessionRun.get(sessionId);
     if (!rid) return null;
     return this.runs.get(rid) || null;
+  }
+  snapshotForSession(sessionId) {
+    const active = this.activeRunForSession(sessionId);
+    if (active) return active.snapshot();
+    try { return this.runStore?.get?.(sessionId) || null; } catch { return null; }
+  }
+  clearStoredRun(sessionId) {
+    try { this.runStore?.clear?.(sessionId); } catch { /* ignore */ }
   }
   start(workflowId, sessionId) {
     const wf = this.workflows.find((w) => w.id === workflowId);
@@ -217,12 +226,13 @@ export class WorkflowRunner {
     return run.rollback(stepId);
   }
   _emit(run) {
+    try { this.runStore?.save?.(run.snapshot()); } catch (e) { this.log.warn?.('wf run persist failed', (e && e.message) || e); }
     for (const cb of this._statusCbs) { try { cb(run); } catch (e) { this.log.error('wf status cb', e); } }
     this._maybeCleanup(run);
   }
   _maybeCleanup(run) {
-    if (run.status === 'done' || run.status === 'aborted') {
-      this._sessionRun.delete(run.sessionId);
+    if (run.status === 'done' || run.status === 'aborted' || run.status === 'failed') {
+      if (this._sessionRun.get(run.sessionId) === run.runId) this._sessionRun.delete(run.sessionId);
       this._conns.delete(run.runId);
       this.runs.delete(run.runId);
     }

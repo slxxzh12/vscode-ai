@@ -138,6 +138,7 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         if (r.recreated) summary.recreated = true;
         conn.send({ type: S2C.SESSION_CREATED, session: summary, ...(requestId ? { requestId } : {}) });
         replay(conn, r.session);
+        resumeWorkflow(conn, r.session.id);
         break;
       }
       case C2S.PING:

@@ -37,6 +37,7 @@ export class GroupRun {
       runId: this.runId, workflowId: this.workflowId, workflowName: this.workflowName,
       groupName: this.groupName, sessionId: this.sessionId, status: this.status,
       currentIndex: this.currentIndex, steps: this.steps, errorMessage: this.errorMessage,
+      updatedAt: Date.now(),
     };
   }
   _emit() { this.runner._emit(this); }
