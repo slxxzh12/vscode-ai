@@ -2689,6 +2689,7 @@ export const messages = {
   'channels.bot.reply_format': '（最终回复必须只输出一个 JSON 对象，格式：{"status":"ok","reply":"给用户的最终回复"}；失败时 status 填 "failed"；reply 只放发给用户的最终内容，不要包含过程日志、思考、调试信息或内部标记；reply 文本里不要出现多余的 \\\\ 转义字符，路径请用正斜杠 /，JSON 字符串内必要的转义按 JSON 规范书写。）',
   'channels.bot.reply_failed': '（处理失败，请稍后重试）',
   'channels.bot.continue_nudge': '（已等待 15 秒没有输出，请继续执行并按要求输出最终结果）',
+  'workflow.interrupted': '服务重启，运行已中断',
   'channels.bot.workdir_missing': '工作目录不存在：{dir}',
   'channels.bot.prompt_marker': '（回答正文开始前另起一行只输出回答开始标记：把 "DFREPLYSTART"、"{b}" 去掉引号直接拼接；回答正文结束后另起一行只输出回答结束标记：把 "DFREPLYEND"、"{b}" 去掉引号直接拼接；最后另起一行只输出完成标记：把 "{a}"、"{b}"、"{c}" 三段去掉引号直接拼接、中间不加任何字符）',
   'channels.bot.reply_empty': '（已完成，但未解析到文本回复）',

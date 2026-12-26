@@ -46,7 +46,7 @@ class Run {
     if (!session || !session.alive) { this._fail('session exited'); return; }
     let line = step.cmd;
     if (step.advance === 'auto') line = buildMarkerCmd(step.cmd, this.runId, i, session.pty.shell);
-    const ok = this.runner.sm.write(this.sessionId, line + '\r');
+    const ok = this.runner.writePrompt(this.sessionId, line);
     if (!ok) { this._fail('write failed'); return; }
     this._emit();
   }
@@ -89,7 +89,7 @@ class Run {
     this.status = 'paused';
     this._resetBuf();
     const session = this.runner.sm.get(this.sessionId);
-    if (session && session.alive) this.runner.sm.write(this.sessionId, step.cmd + '\r');
+    if (session && session.alive) this.runner.writePrompt(this.sessionId, step.cmd);
     this._emit();
   }
   advance() {
@@ -136,6 +136,17 @@ export class WorkflowRunner {
     this._sessionRun = new Map();
     this._conns = new Map();
     this._statusCbs = [];
+    // 启动时把上次服务中断遗留的 running 快照标记为失败（保留已完成步骤，避免界面永远显示运行中）
+    try {
+      const all = this.runStore && typeof this.runStore.all === 'function' ? this.runStore.all() : {};
+      for (const snap of Object.values(all || {})) {
+        if (!snap || snap.status !== 'running') continue;
+        const steps = (Array.isArray(snap.steps) ? snap.steps : []).map((s) => (
+          s && s.status === 'running' ? { ...s, status: 'error', finishedAt: Date.now() } : s
+        ));
+        this.runStore.save({ ...snap, status: 'failed', steps, errorMessage: t('workflow.interrupted'), updatedAt: Date.now() });
+      }
+    } catch { /* ignore */ }
     this._onData = (session, chunk) => {
       const rid = this._sessionRun.get(session.id);
       if (rid) this.runs.get(rid)?.onData(session, chunk);
@@ -151,6 +162,26 @@ export class WorkflowRunner {
     this.sm.on('data', this._onData);
     this.sm.on('exit', this._onExit);
     this.sm.on('removed', this._onRemoved);
+  }
+  // 向终端写入提示词并提交：Claude Code TUI 把多行文本+回车同一次写入当作粘贴（不提交），
+  // 需要先写正文、稍后单独发一次回车，否则工作流会停在第一步。
+  writePrompt(sessionId, line) {
+    const session = this.sm.get(sessionId);
+    if (!session) return false;
+    const id = String(session.agentId || '').toLowerCase();
+    const cmd = String(session.agentCmd || '').toLowerCase();
+    const isClaude = id.includes('claude') || cmd.includes('claude');
+    if (!isClaude) return this.sm.write(sessionId, line + '\r');
+    const ok = this.sm.write(sessionId, line);
+    if (!ok) return false;
+    const timer = setTimeout(() => {
+      try {
+        const cur = this.sm.get(sessionId);
+        if (cur && cur.alive !== false) this.sm.write(sessionId, '\r');
+      } catch { /* ignore */ }
+    }, 60);
+    timer.unref?.();
+    return true;
   }
   list() {
     return this.workflows.map((w) => ({ id: w.id, name: w.name, steps: w.steps }));

@@ -67,7 +67,9 @@ export class GroupRun {
       }
       line = `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
     }
-    const ok = this.runner.sm.write(this.sessionId, line + '\r');
+    const ok = step.type === 'cmd'
+      ? this.runner.sm.write(this.sessionId, line + '\r')
+      : this.runner.writePrompt(this.sessionId, line);
     if (!ok) { this._fail('write failed'); return; }
     this._armTimeout();
     this._armHeartbeat(i);
@@ -99,7 +101,7 @@ export class GroupRun {
       this._lastDataAt = at;
       const session = this.runner.sm.get(this.sessionId);
       if (!session || !session.alive) return;
-      try { this.runner.sm.write(this.sessionId, `${this._heartbeatPrompt(i)}\r`); } catch { /* ignore */ }
+      try { this.runner.writePrompt(this.sessionId, this._heartbeatPrompt(i)); } catch { /* ignore */ }
     }, tick);
     this._heartbeatTimer.unref?.();
   }

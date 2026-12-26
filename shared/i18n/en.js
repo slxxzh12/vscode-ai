@@ -2689,6 +2689,7 @@ export const messages = {
   'channels.bot.reply_format': '(Your final reply must be a single JSON object: {"status":"ok","reply":"the final reply for the user"}; use "failed" for status on failure; put only customer-facing content in reply, no process logs, reasoning, debug info or internal markers; do not include redundant \\\\ escapes in the reply text, use forward slashes / for paths, and escape JSON strings only as JSON requires.)',
   'channels.bot.reply_failed': '(Processing failed, please try again later)',
   'channels.bot.continue_nudge': '(No output for 15 seconds, please continue and finish the final result as required)',
+  'workflow.interrupted': 'Interrupted by server restart',
   'channels.bot.workdir_missing': 'Working directory does not exist: {dir}',
   'channels.bot.prompt_marker': '(Before your reply, output the reply start marker on its own line by joining "DFREPLYSTART" and "{b}" without quotes; after your reply, output the reply end marker on its own line by joining "DFREPLYEND" and "{b}" without quotes; when finished, output the completion marker on its own line by joining "{a}", "{b}" and "{c}" directly without quotes or any separator.)',
   'channels.bot.reply_empty': '(Completed, but no text reply was parsed)',
