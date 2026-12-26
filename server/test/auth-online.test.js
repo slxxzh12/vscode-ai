@@ -66,6 +66,26 @@ test('collectMemberUserInfo：汇总授权用户的 IP+端口 与黑洞版本（
   assert.equal(out['E-2'].version, 'v20261220');
 });
 
+test('collectMemberUserInfo：上报 loopback 时回退为非本地 IP', () => {
+  const now = 100000;
+  const engine = makeEngine({
+    selfEmp: 'E-SELF',
+    groups: [{
+      hubId: '192.168.2.8:22222',
+      members: [
+        { machineId: '192.168.2.8:22222', authEmployeeId: 'E-SELF', host: '127.0.0.1', port: 22222 },
+        { machineId: '192.168.2.9:33333', authEmployeeId: 'E-1', host: 'localhost', port: 33333 },
+        { machineId: '192.168.2.10:22222', authEmployeeId: 'E-2', host: '::1', port: 22222 },
+      ],
+    }],
+  });
+  engine.pub = { ...engine.pub, machineId: '192.168.2.8:22222', host: '127.0.0.1', port: 22222 };
+  const out = collectMemberUserInfo({ engine, now });
+  assert.equal(out['E-SELF'].host, '192.168.2.8');
+  assert.equal(out['E-1'].host, '192.168.2.9');
+  assert.equal(out['E-2'].host, '192.168.2.10');
+});
+
 test('collectMemberOnlineUsers：无 engine / 无身份时安全返回', () => {
   assert.deepEqual(collectMemberOnlineUsers({ engine: null }), {});
   const out = collectMemberOnlineUsers({ engine: makeEngine({ groups: [{ members: [{ machineId: 'x' }] }] }), now: 10 });

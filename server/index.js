@@ -320,7 +320,9 @@ function authUserInfoMap(now = Date.now()) {
     if (!s) continue;
     if (now - Number(s.createdAt || 0) >= REMOTE_SESSION_MS) continue;
     const online = now - Number(s.lastSeen || 0) <= REMOTE_ONLINE_WINDOW_MS;
-    const info = { online, lastSeenAt: Number(s.lastSeen) || 0, host: s.ip || '', port: 0, hostname: s.hostname || '', version: s.version || VERSION };
+    const rawIp = String(s.ip || '').trim().replace(/^::ffff:/, '');
+    const host = rawIp && rawIp !== '::1' && rawIp !== '::' && rawIp !== '0.0.0.0' && !rawIp.startsWith('127.') ? rawIp : '';
+    const info = { online, lastSeenAt: Number(s.lastSeen) || 0, host, port: 0, hostname: s.hostname || '', version: s.version || VERSION };
     if (s.userId) put(s.userId, info);
     if (s.employeeId) put(s.employeeId, info);
   }
@@ -378,7 +380,13 @@ function remoteUserOf(req) {
   try { return ws?.auth?.getUser(session.userId) || null; } catch { return null; }
 }
 function clientIpOf(req) {
-  return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  const normalize = (v) => String(v || '').trim().replace(/^::ffff:/, '');
+  const isLoop = (ip) => !ip || ip === '::1' || LOOPBACK.has(ip) || ip.startsWith('127.');
+  const sock = normalize(req.socket && req.socket.remoteAddress);
+  if (sock && !isLoop(sock)) return sock;
+  const xff = normalize(String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0]);
+  if (xff && !isLoop(xff)) return xff;
+  return sock || xff;
 }
 // 文档请求（打开/刷新页面）即使持 Cookie 也要求重新验证 JWT：登录后发一次性页面令牌随 302 带回
 const PAGE_TOKEN_MS = 60 * 1000;

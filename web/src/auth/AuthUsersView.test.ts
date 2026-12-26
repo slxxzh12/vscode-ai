@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
+import Pager from '../components/Pager.vue';
 import AuthUsersView from './AuthUsersView.vue';
 import { t } from '../i18n';
 
@@ -73,6 +74,94 @@ describe('AuthUsersView', () => {
     w.unmount();
   });
 
+  it('用户列表分页支持 50/100/200/1000 并默认按最后活跃倒序', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      ...USER,
+      id: `u${i + 1}`,
+      employeeId: `E${i + 1}`,
+      name: `User${i + 1}`,
+      username: `user${i + 1}`,
+      lastSeenAt: (i + 1) * 1000,
+      lastLoginAt: 0,
+      lastRunAt: 0,
+    }));
+    fetchMock.mockImplementation((u: string) => {
+      if (String(u) === '/api/auth/users') return okJson({ users: many, migrated: false });
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const pager = w.findComponent(Pager);
+    expect(pager.props('pageSize')).toBe(50);
+    expect(pager.props('pageSizes')).toEqual([50, 100, 200, 1000]);
+    expect(w.findAll('.el-table__body .el-table__row').length).toBe(50);
+    expect(w.findAll('.el-table__body .el-table__row')[0].find('.empid').text()).toBe('E120');
+
+    pager.vm.$emit('update:page-size', 100);
+    await flushPromises();
+    expect(w.findComponent(Pager).props('pageSize')).toBe(100);
+    expect(w.findAll('.el-table__body .el-table__row').length).toBe(100);
+
+    const table = w.findComponent({ name: 'ElTable' });
+    table.vm.$emit('sort-change', { prop: 'lastActiveAt', order: 'ascending' });
+    await flushPromises();
+    expect(w.findAll('.el-table__body .el-table__row')[0].find('.empid').text()).toBe('E1');
+    w.unmount();
+  });
+
+  it('用户列表支持按姓名搜索', async () => {
+    fetchMock.mockImplementation((u: string) => {
+      if (String(u) === '/api/auth/users') {
+        return okJson({ users: [USER, { ...USER, id: 'u2', employeeId: 'E1002', name: 'Bob', username: 'bob' }], migrated: false });
+      }
+      return okJson({ ok: true });
+    });
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('.search input').setValue('Bob');
+    await flushPromises();
+    const rows = w.findAll('.el-table__body .el-table__row');
+    expect(rows.length).toBe(1);
+    expect(rows[0].text()).toContain('E1002');
+    w.unmount();
+  });
+
+  it('导出所有用户为 CSV（不受当前分页限制）', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      ...USER,
+      id: `u${i + 1}`,
+      employeeId: `E${i + 1}`,
+      name: `User${i + 1}`,
+      username: `user${i + 1}`,
+      lastSeenAt: (i + 1) * 1000,
+    }));
+    fetchMock.mockImplementation((u: string) => {
+      if (String(u) === '/api/auth/users') return okJson({ users: many, migrated: false });
+      return okJson({ ok: true });
+    });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    let captured: Blob | null = null;
+    URL.createObjectURL = vi.fn((b: Blob) => { captured = b; return 'blob:test'; }) as any;
+    URL.revokeObjectURL = vi.fn() as any;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const w = mountC(AuthUsersView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="export-auth-users"]').trigger('click');
+    await flushPromises();
+    expect(captured).toBeTruthy();
+    const text = captured && typeof (captured as any).text === 'function' ? await (captured as any).text() : '';
+    if (text) {
+      expect(text).toContain('E1');
+      expect(text).toContain('E120');
+    }
+    expect(clickSpy).toHaveBeenCalled();
+    clickSpy.mockRestore();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    w.unmount();
+  });
+
   it('用户列表在工号旁展示 IP:端口 与黑洞版本', async () => {
     fetchMock.mockImplementation((u: string) => {
       if (String(u) === '/api/auth/users') {
@@ -136,7 +225,7 @@ describe('AuthUsersView', () => {
     await flushPromises();
     await w.find('[data-action="add-auth-user"]').trigger('click');
     await flushPromises();
-    expect(w.find('.el-select').exists()).toBe(false);
+    expect(w.find('.authdialog .el-select').exists()).toBe(false);
     expect(w.findAll('.el-checkbox').length).toBe(3);
     const defCb = w.findAll('.el-checkbox').find((x) => x.text().includes(DEF));
     expect(defCb).toBeTruthy();

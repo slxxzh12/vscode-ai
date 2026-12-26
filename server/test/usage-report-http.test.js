@@ -52,6 +52,17 @@ test('POST /api/usage/report：正确令牌 → 落库 + 触发 onReport', async
   assert.equal(A.peers.get('slave1').hostname, 'slave-pc');
 });
 
+test('POST /api/usage/report：上报 loopback 时回退为非本地 IP', async (t) => {
+  const A = await start();
+  t.after(() => A.server.close());
+  const r = await call(A.port, 'POST', '/api/usage/report', {
+    headers: { 'X-DF-Token': 'good' },
+    body: { machineId: '192.168.2.8:22222', host: '127.0.0.1', port: 22222, usage: { sessions: 1 } },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(A.peers.get('192.168.2.8:22222').remoteIp, '192.168.2.8');
+});
+
 test('POST /api/usage/report：支持 Bearer JWT，并用 JWT 工号覆盖上报工号', async (t) => {
   const A = await start({ checkToken: (tk) => (tk === 'jwt' ? { employeeId: 'E900' } : null) });
   t.after(() => A.server.close());

@@ -120,12 +120,24 @@ function isLoopbackIp(ip) {
   const s = normalizeIp(ip);
   return !s || s === '::1' || s === '0.0.0.0' || s === '::' || s === 'localhost' || /^127\./.test(s);
 }
-function remoteIpOf(req, reportedHost = '') {
-  const xff = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
-  const sock = normalizeIp(xff || String((req.socket && req.socket.remoteAddress) || ''));
+function hostFromMachineId(id) {
+  const raw = String(id || '').trim();
+  const bracket = raw.match(/^\[([^\]]+)\]:\d+$/);
+  if (bracket && !isLoopbackIp(bracket[1])) return bracket[1];
+  const plain = raw.match(/^([^:]+):\d+$/);
+  if (plain && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(plain[1]) && !isLoopbackIp(plain[1])) return plain[1];
+  return '';
+}
+function remoteIpOf(req, reportedHost = '', machineId = '') {
+  const xff = normalizeIp(String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim());
+  const sock = normalizeIp(String((req.socket && req.socket.remoteAddress) || ''));
   const host = normalizeIp(reportedHost);
-  if (isLoopbackIp(sock) && host && !isLoopbackIp(host) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) return host;
-  return sock;
+  if (xff && !isLoopbackIp(xff)) return xff;
+  if (sock && !isLoopbackIp(sock)) return sock;
+  if (host && !isLoopbackIp(host) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) return host;
+  const fromId = hostFromMachineId(machineId);
+  if (fromId) return fromId;
+  return '';
 }
 
 function verifyToken(checkToken, req) {
@@ -153,7 +165,7 @@ export function createUsageMount({ peers, reporter, checkToken, onReport, pullFr
         return sendJson(res, 400, { error: 'bad-body' });
       }
       const jwtEmployeeId = jwtEmployeeIdOf(verified);
-      const remoteIp = remoteIpOf(req, typeof body.host === 'string' ? body.host : '');
+      const remoteIp = remoteIpOf(req, typeof body.host === 'string' ? body.host : '', typeof body.machineId === 'string' ? body.machineId : '');
       const rec = peers.upsert({
         ...body.usage,
         machineId: body.machineId,

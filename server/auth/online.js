@@ -1,5 +1,28 @@
 import { COLLAB_HEARTBEAT_TIMEOUT_MS } from '@devflow/shared/collab';
 
+function isLoopbackHost(host) {
+  const s = String(host || '').trim().replace(/^\[|\]$/g, '');
+  return !s || s === '::1' || s === '::' || s === '0.0.0.0' || s === 'localhost' || /^127\./.test(s);
+}
+function hostFromMachineId(id) {
+  const raw = String(id || '').trim();
+  const bracket = raw.match(/^\[([^\]]+)\]:\d+$/);
+  if (bracket && !isLoopbackHost(bracket[1])) return bracket[1];
+  const plain = raw.match(/^([^:]+):\d+$/);
+  if (plain && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(plain[1]) && !isLoopbackHost(plain[1])) return plain[1];
+  return '';
+}
+// 上报的主机地址可能是 127.0.0.1/loopback（本机绑定地址被误当对外地址），优先回退到 machineId 里的非回环 IP。
+export function nonLoopbackHost(host, ...machineIds) {
+  const h = String(host || '').trim();
+  if (!isLoopbackHost(h)) return h;
+  for (const id of machineIds) {
+    const fallback = hostFromMachineId(id);
+    if (fallback) return fallback;
+  }
+  return '';
+}
+
 // 根据群成员身份（join 时已用 JWT 校验并写入 authEmployeeId/employeeId）、成员资料与心跳时间，
 // 汇总“授权用户 → 在线状态 / 最近在线时间 / IP+端口 / 黑洞版本”。本机（Server 自己）始终视为在线。
 export function collectMemberUserInfo({ engine, now = Date.now() } = {}) {
@@ -36,7 +59,7 @@ export function collectMemberUserInfo({ engine, now = Date.now() } = {}) {
   const selfEmp = String(pub.employeeId || '').trim();
   const selfInfo = {
     online: true, lastSeenAt: now,
-    host: pub.host, port: pub.port, hostname: pub.hostname, version: pub.version,
+    host: nonLoopbackHost(pub.host, meId), port: pub.port, hostname: pub.hostname, version: pub.version,
   };
   if (selfEmp) put(selfEmp, selfInfo);
   let heartbeats = {};
@@ -53,7 +76,7 @@ export function collectMemberUserInfo({ engine, now = Date.now() } = {}) {
       const online = isSelf || (!!at && now - at <= COLLAB_HEARTBEAT_TIMEOUT_MS);
       put(m.authEmployeeId || m.employeeId, {
         online, lastSeenAt: at,
-        host: m.host, port: m.port, hostname: m.hostname, version: m.version,
+        host: nonLoopbackHost(m.host, m.machineId), port: m.port, hostname: m.hostname, version: m.version,
       });
     }
   }

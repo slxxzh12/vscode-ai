@@ -45,6 +45,16 @@ test('setAdvertised 刷新自有群名为 工号@IP:端口', async () => {
   } finally { await h.stop(); }
 });
 
+test('setAdvertised 收到 loopback host 时改用真实网卡 IP', async () => {
+  const h = await createPairHarness({ skipSkills: true });
+  try {
+    const [A] = h.nodes;
+    A.setAdvertised({ host: '127.0.0.1', port: 22222 });
+    assert.notEqual(A.pub.host, '127.0.0.1');
+    assert.ok(!A.pub.host.startsWith('127.'));
+  } finally { await h.stop(); }
+});
+
 test('setAdvertised 收到通配 host 时改用真实网卡 IP', async () => {
   const h = await createPairHarness({ skipSkills: true });
   try {

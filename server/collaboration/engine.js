@@ -11,7 +11,7 @@ const CHAT_PULL_LIMIT = 20000;
 const IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 import { CollabStore } from './store.js';
-import { loadIdentity, toPublicProfile, detectHost } from './identity.js';
+import { loadIdentity, toPublicProfile, normalizeHost } from './identity.js';
 import { signEnvelope, verifyEnvelope, signHash, verifyHash } from './sign.js';
 import { packSkill } from './skill-packer.js';
 import { installZip } from './skill-installer.js';
@@ -1648,7 +1648,7 @@ export class CollabEngine {
   }
   // 更新本机已注册的 host/port（供 http-mount 启动后刷新公开地址）
   setAdvertised({ host, port, employeeId } = {}) {
-    if (host) this.identity.host = isWildcardHost(host) ? (detectHost() || host) : host;
+    if (host) this.identity.host = normalizeHost(host);
     if (port) this.identity.port = port;
     if (employeeId !== undefined) this.identity.employeeId = String(employeeId || '').trim();
     this.store.data.identity = { ...this.identity };

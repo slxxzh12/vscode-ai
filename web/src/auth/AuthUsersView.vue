@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
+import { toCsv, zipStamp } from '../csv';
+import Pager from '../components/Pager.vue';
 import { useAuth, type AuthToken, type AuthUser } from './useAuth';
 import { useAuthUsers } from './useAuthUsers';
 
@@ -32,7 +34,9 @@ function requireServerMode(): boolean {
 }
 const q = ref('');
 const page = ref(1);
-const pageSize = 20;
+const pageSize = ref(50);
+const sortProp = ref('lastActiveAt');
+const sortOrder = ref<'descending' | 'ascending'>('descending');
 
 const formOpen = ref(false);
 const editingId = ref('');
@@ -148,6 +152,15 @@ function addrText(u: AuthUser): string {
 function fmtExp(exp: number): string {
   return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
 }
+function lastActiveAtOf(u: AuthUser): number {
+  return Math.max(Number(u.lastSeenAt) || 0, Number(u.lastLoginAt) || 0, Number(u.lastRunAt) || 0);
+}
+function statusText(u: AuthUser): string {
+  if (u.revoked) return t('auth.status.revoked');
+  if (isExpired(u)) return t('auth.status.expired');
+  if (!u.enabled) return t('auth.status.disabled');
+  return t('auth.status.enabled');
+}
 function errText(e: any): string {
   const m = String((e && e.message) || e || '');
   const k = `auth.error.${m}`;
@@ -155,25 +168,83 @@ function errText(e: any): string {
   return v === k ? m : v;
 }
 
+function sortCompare(a: any, b: any, prop: string): number {
+  if (prop === 'lastActiveAt' || prop === 'lastLoginAt' || prop === 'exp') return (Number(a[prop]) || 0) - (Number(b[prop]) || 0);
+  if (prop === 'uses') return ((Number(a.uses) || 0) - (Number(b.uses) || 0)) || ((Number(a.lastRunAt) || 0) - (Number(b.lastRunAt) || 0));
+  if (prop === '_online') return (a.online ? 1 : 0) - (b.online ? 1 : 0);
+  if (prop === 'employeeId') return String(a.employeeId || '').localeCompare(String(b.employeeId || ''), undefined, { numeric: true });
+  return String(a[prop] || '').localeCompare(String(b[prop] || ''), 'zh-CN', { numeric: true });
+}
 const filtered = computed(() => {
   const kw = q.value.trim().toLowerCase();
-  if (!kw) return users.value;
-  return users.value.filter((u) => [u.employeeId, u.username, u.name]
-    .filter(Boolean)
-    .some((v) => String(v).toLowerCase().includes(kw)));
+  const base = !kw
+    ? users.value.slice()
+    : users.value.filter((u) => [u.employeeId, u.username, u.name]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(kw)));
+  const dir = sortOrder.value === 'ascending' ? 1 : -1;
+  const prop = sortProp.value || 'lastActiveAt';
+  return base
+    .map((u) => ({
+      ...u,
+      lastActiveAt: lastActiveAtOf(u),
+      _address: addrText(u),
+      _user: u.name || u.username || '',
+      _groups: (u.groups || []).join(', '),
+      _status: statusText(u),
+    }))
+    .sort((a, b) => dir * sortCompare(a, b, prop)
+      || String(a.employeeId || '').localeCompare(String(b.employeeId || '')));
 });
 const paged = computed(() => {
-  const start = (page.value - 1) * pageSize;
-  return filtered.value.slice(start, start + pageSize);
+  const start = (page.value - 1) * pageSize.value;
+  return filtered.value.slice(start, start + pageSize.value);
 });
+watch(q, () => { page.value = 1; });
+function onSortChange({ prop, order }: { prop?: string | null; order?: string | null }) {
+  sortProp.value = String(prop || 'lastActiveAt');
+  sortOrder.value = order === 'ascending' ? 'ascending' : 'descending';
+  page.value = 1;
+}
+function onPageSizeChange(size: number) {
+  pageSize.value = Number(size) || 50;
+  page.value = 1;
+}
 
 async function reload() {
   try {
     await load();
-    if (page.value > 1 && (page.value - 1) * pageSize >= filtered.value.length) page.value = 1;
+    if (page.value > 1 && (page.value - 1) * pageSize.value >= filtered.value.length) page.value = 1;
   } catch (e: any) {
     ElMessage.error(errText(e));
   }
+}
+
+function exportUsers() {
+  const list = filtered.value;
+  if (!list.length) {
+    ElMessage.warning(t('auth.export_empty'));
+    return;
+  }
+  const header = [
+    t('auth.col.employee_id'), t('auth.col.user'), t('auth.col.hostname'), t('auth.col.address'),
+    t('auth.col.version'), t('auth.col.groups'), t('auth.col.status'), t('auth.col.online'),
+    t('auth.col.last_active'), t('auth.col.last_login'), t('auth.col.expires'), t('auth.col.uses'),
+  ];
+  const rows = list.map((u) => [
+    u.employeeId, u.name || u.username || '', u.hostname || '', addrText(u),
+    u.version || '', (u.groups || []).join('; '), statusText(u), u.online ? t('auth.online') : t('auth.offline'),
+    fmtTime(lastActiveAtOf(u)), fmtTime(u.lastLoginAt), fmtExp(u.exp), `${u.uses} / ${fmtTime(u.lastRunAt)}`,
+  ]);
+  const blob = new Blob([toCsv(header, rows)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `auth-users-${zipStamp()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 let onlineTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -457,6 +528,9 @@ async function submitSecret() {
           class="search"
         />
         <el-button size="small" :loading="loading" data-action="refresh-auth-users" @click="reload">{{ $t('auth.refresh') }}</el-button>
+        <el-button size="small" data-action="export-auth-users" @click="exportUsers">
+          {{ $t('auth.export') }}
+        </el-button>
         <el-button size="small" type="primary" data-action="add-auth-user" @click="openAdd">
           {{ $t('auth.add') }}
         </el-button>
@@ -470,33 +544,41 @@ async function submitSecret() {
     </div>
 
     <div class="tablewrap">
-      <el-table v-loading="loading" :data="paged" size="small" :empty-text="$t('auth.empty')" height="100%">
-        <el-table-column :label="$t('auth.col.employee_id')" min-width="120">
+      <el-table
+        v-loading="loading"
+        :data="paged"
+        size="small"
+        :empty-text="$t('auth.empty')"
+        height="100%"
+        :default-sort="{ prop: 'lastActiveAt', order: 'descending' }"
+        @sort-change="onSortChange"
+      >
+        <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" min-width="120" sortable="custom">
           <template #default="{ row }">
             <span class="empid">{{ row.employeeId }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.hostname')" min-width="140">
+        <el-table-column :label="$t('auth.col.hostname')" prop="hostname" min-width="140" sortable="custom">
           <template #default="{ row }">
             <span>{{ row.hostname || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.version')" min-width="140">
+        <el-table-column :label="$t('auth.col.version')" prop="version" min-width="140" sortable="custom">
           <template #default="{ row }">
             <span>{{ row.version || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.address')" min-width="170">
+        <el-table-column :label="$t('auth.col.address')" prop="_address" min-width="170" sortable="custom">
           <template #default="{ row }">
             <span>{{ addrText(row) || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.user')" min-width="150">
+        <el-table-column :label="$t('auth.col.user')" prop="_user" min-width="150" sortable="custom">
           <template #default="{ row }">
             <span>{{ row.name || row.username || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.groups')" min-width="160">
+        <el-table-column :label="$t('auth.col.groups')" prop="_groups" min-width="160" sortable="custom">
           <template #default="{ row }">
             <template v-if="(row.groups || []).length">
               <el-tag v-for="g in row.groups" :key="g" size="small" class="grptag">{{ g }}</el-tag>
@@ -504,7 +586,7 @@ async function submitSecret() {
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.status')" width="100">
+        <el-table-column :label="$t('auth.col.status')" prop="_status" width="100" sortable="custom">
           <template #default="{ row }">
             <el-tag v-if="row.revoked" type="danger" size="small">{{ $t('auth.status.revoked') }}</el-tag>
             <el-tag v-else-if="isExpired(row)" type="warning" size="small">{{ $t('auth.status.expired') }}</el-tag>
@@ -512,7 +594,7 @@ async function submitSecret() {
             <el-tag v-else type="success" size="small">{{ $t('auth.status.enabled') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.online')" width="96">
+        <el-table-column :label="$t('auth.col.online')" prop="_online" width="96" sortable="custom">
           <template #default="{ row }">
             <span class="online-cell" :title="row.lastSeenAt ? fmtTime(row.lastSeenAt) : ''">
               <span class="online-dot" :class="{ on: !!row.online }" />
@@ -520,19 +602,24 @@ async function submitSecret() {
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.expires')" min-width="170">
+        <el-table-column :label="$t('auth.col.last_active')" prop="lastActiveAt" min-width="170" sortable="custom">
+          <template #default="{ row }">
+            <span>{{ fmtTime(row.lastActiveAt) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('auth.col.expires')" prop="exp" min-width="170" sortable="custom">
           <template #default="{ row }">
             <el-tooltip :content="fmtExp(row.exp)" placement="top">
               <span :class="{ dim: isExpired(row) }">{{ fmtExp(row.exp) }}</span>
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.last_login')" min-width="150">
+        <el-table-column :label="$t('auth.col.last_login')" prop="lastLoginAt" min-width="150" sortable="custom">
           <template #default="{ row }">
             <span class="muted">{{ fmtTime(row.lastLoginAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.uses')" min-width="120" align="center">
+        <el-table-column :label="$t('auth.col.uses')" prop="uses" min-width="120" align="center" sortable="custom">
           <template #default="{ row }">
             <span>{{ row.uses }}</span>
             <span class="muted"> / {{ fmtTime(row.lastRunAt) }}</span>
@@ -570,16 +657,14 @@ async function submitSecret() {
       </el-table>
     </div>
 
-    <div class="pager">
-      <el-pagination
-        v-model:current-page="page"
-        :page-size="pageSize"
-        :total="filtered.length"
-        small
-        background
-        layout="total, prev, pager, next"
-      />
-    </div>
+    <Pager
+      :total="filtered.length"
+      :page="page"
+      :page-size="pageSize"
+      :page-sizes="[50, 100, 200, 1000]"
+      @update:page="page = $event"
+      @update:page-size="onPageSizeChange"
+    />
 
     <el-dialog
       v-model="formOpen"
