@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflowsXml, sortWorkflows } from '@devflow/shared/workflow-xml';
+import { RENAMED_WORKFLOW_DIRS, canonicalWorkflowLabel } from './workflow-aliases.js';
 import { validateWorkflows } from './devflow-config.js';
 import { getLocale } from './i18n.js';
 
@@ -269,7 +270,7 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
     }
     return {
       id: wfName,
-      label: stripPrefix(wfName),
+      label: canonicalWorkflowLabel(stripPrefix(wfName)),
       priority: -prefixOf(wfName),
       dir: wfDir,
       ...(configuredLang ? { language: configuredLang } : {}),
@@ -298,6 +299,35 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   fs.mkdirSync(dir, { recursive: true });
   // 当前语言对应的工作流根目录（顶层语言目录存在时为其子目录，否则为 dir 本身）。
   const activeRoot = () => resolveLangRoot(dir, getLocale());
+
+  // 默认工作流改名迁移：数据目录（含语言子目录）里残留的旧名默认工作流删除并补回新名默认内容。
+  function migrateRenamedDefaults() {
+    if (!seedDir || !fs.existsSync(seedDir)) return false;
+    const seedLangDirs = new Map(listDirs(seedDir).filter(isLangDirName).map((n) => [n, path.join(seedDir, n)]));
+    const roots = [
+      { root: dir, lang: '' },
+      ...listDirs(dir).filter(isLangDirName).map((n) => ({ root: path.join(dir, n), lang: n })),
+    ];
+    let changed = false;
+    for (const { root, lang } of roots) {
+      const seedRoot = lang
+        ? (seedLangDirs.get(lang) || resolveLangRoot(seedDir, lang))
+        : (seedLangDirs.size ? '' : resolveLangRoot(seedDir, getLocale()));
+      for (const [oldName, newName] of Object.entries(RENAMED_WORKFLOW_DIRS)) {
+        const oldDir = path.join(root, oldName);
+        if (!fs.existsSync(oldDir)) continue;
+        try { fs.rmSync(oldDir, { recursive: true, force: true }); changed = true; } catch { continue; }
+        const newDir = path.join(root, newName);
+        const seedWf = seedRoot ? path.join(seedRoot, newName) : '';
+        if (seedWf && !fs.existsSync(newDir) && fs.existsSync(seedWf)) {
+          try { copyTree(seedWf, newDir); } catch (e) {
+            logger?.warn?.('workflow rename migrate copy failed', newName, (e && e.message) || e);
+          }
+        }
+      }
+    }
+    return changed;
+  }
 
   // 从包内 .opencode/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
@@ -709,6 +739,7 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     return wfs.length > 0;
   }
 
+  migrateRenamedDefaults();
   if (seed) seedFromDir();
   migrateXmlFiles();
   migrateOldLayout();

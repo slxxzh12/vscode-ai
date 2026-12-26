@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { NGINX_DEFAULT_PORT, NGINX_SAMPLE_REWRITES } from '@devflow/shared';
+import { NGINX_DEFAULT_PORT, NGINX_SAMPLE_REWRITES, resolveDefaultPorts } from '@devflow/shared';
 
 export const PROXY_MODES = ['port', 'path'];
 export const RESERVED_PREFIXES = ['/api', '/ws'];
@@ -35,7 +35,9 @@ function normalizeSitePrefix(input) {
   return segs.length ? `/${segs.join('/')}` : '';
 }
 
-export function normalizeRule(input) {
+export function normalizeRule(input, opts = {}) {
+  const defaultListenPort = Number.isInteger(opts.defaultPort) && opts.defaultPort >= 1 && opts.defaultPort <= 65535
+    ? opts.defaultPort : NGINX_DEFAULT_PORT;
   const mode = String(input?.mode || 'port');
   if (!PROXY_MODES.includes(mode)) throw err('bad-request', 'bad mode');
   const name = String(input?.name || '').trim();
@@ -154,7 +156,7 @@ export function normalizeRule(input) {
   }
 
   if (mode === 'port') {
-    const listenPort = Number(input?.listenPort ?? NGINX_DEFAULT_PORT);
+    const listenPort = Number(input?.listenPort ?? defaultListenPort);
     if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) throw err('bad-request', 'bad listen port');
     return { ...base, listenPort, pathPrefix: '', stripPrefix: true };
   }
@@ -167,12 +169,13 @@ export function normalizeRule(input) {
 }
 
 // 默认样例：把 DeepSeek 官方 API 代理到本机端口，客户端用 deepseek-flash 模型调用
-export function deepseekFlashSample() {
+export function deepseekFlashSample(defaultPort = NGINX_DEFAULT_PORT) {
+  const port = Number.isInteger(defaultPort) && defaultPort >= 1 && defaultPort <= 65535 ? defaultPort : NGINX_DEFAULT_PORT;
   return {
     name: 'deepseek-flash',
     mode: 'port',
     listenHost: '0.0.0.0',
-    listenPort: NGINX_DEFAULT_PORT,
+    listenPort: port,
     target: { protocol: 'https', host: 'api.deepseek.com', port: 443 },
     tlsInsecure: true,
     headers: [{ name: 'Authorization', value: 'Bearer ak-123456' }],
@@ -192,11 +195,29 @@ function legacyStaticPrefix(x) {
   try { return normalizeSitePrefix(parts.join('/')); } catch { return ''; }
 }
 
-export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefixTaken = () => false }) {
-  const reserved = reservedPorts.map(Number);
+export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefixTaken = () => false, portPlan = null }) {
+  const plan = portPlan && typeof portPlan === 'object' ? portPlan : resolveDefaultPorts();
+  const reserved = Array.from(new Set([
+    ...reservedPorts.map(Number),
+    plan.main, plan.llmRelay, plan.site, plan.gateway,
+  ].filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535)));
   let items = null;
   let meta = {};
   let loadedMtimeMs = 0;
+
+  // 新端口规则若未指定 listenPort：从主端口+2（proxy 偏移）起找第一个未被占用/预留的端口，
+  // 与主端口、LLM 中转、站点、网关一起保持连续，避免后续端口冲突。
+  function nextAvailablePort(list, start = plan.proxy) {
+    const used = new Set((Array.isArray(list) ? list : [])
+      .filter((x) => x && x.mode === 'port' && Number(x.listenPort) > 0)
+      .map((x) => Number(x.listenPort)));
+    const reservedSet = new Set(reserved);
+    for (let p = start; p <= 65535 && p < start + 5000; p += 1) {
+      if (reservedSet.has(p) || used.has(p)) continue;
+      return p;
+    }
+    return null;
+  }
 
   function fileMtimeMs() {
     try { return fs.statSync(file).mtimeMs; } catch { return 0; }
@@ -262,12 +283,15 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       const onlySample = rewrites.length > 0
         && rewrites.every((r) => r && NGINX_SAMPLE_REWRITES.some((s) => r.from === s.from && r.to === s.to));
       const oldPort = Number(x.listenPort) === 18090;
+      const legacySamplePort = Number(x.listenPort) === NGINX_DEFAULT_PORT;
+      const targetTaken = items.some((y) => y && y.id !== x.id && y.mode === 'port' && Number(y.listenPort) === plan.proxy);
       if (hasBad || (oldPort && !hasAllSample) || (!hasAllSample && onlySample)) {
         const custom = rewrites.filter((r) => r && r.from !== '/v1'
           && !NGINX_SAMPLE_REWRITES.some((s) => r.from === s.from && r.to === s.to));
         patch.rewrites = [...NGINX_SAMPLE_REWRITES.map((s) => ({ ...s })), ...custom];
       }
-      if (oldPort) { patch.listenPort = NGINX_DEFAULT_PORT; patch.enabled = true; }
+      const samplePort = legacySamplePort && plan.proxy !== NGINX_DEFAULT_PORT && !targetTaken;
+      if (oldPort || samplePort) { patch.listenPort = plan.proxy; patch.enabled = true; }
       if (!Object.keys(patch).length) return x;
       changed = true;
       return { ...x, ...patch, updatedAt: nowIso() };
@@ -302,7 +326,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
   // 首次（文件不存在）才写入样例；之后用户删光也不会自动加回
   if (seed.length && !fs.existsSync(file)) {
     items = seed.map((input) => {
-      const rule = normalizeRule(input);
+      const rule = normalizeRule(input, { defaultPort: plan.proxy });
       return { id: crypto.randomUUID(), ...rule, createdAt: nowIso(), updatedAt: nowIso() };
     });
     persist();
@@ -331,6 +355,17 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
 
   return {
     list() { return load().map((x) => ({ ...x })); },
+    portInfo() {
+      const list = load();
+      return {
+        main: plan.main,
+        llmRelay: plan.llmRelay,
+        proxy: plan.proxy,
+        site: plan.site,
+        gateway: plan.gateway,
+        nextRulePort: nextAvailablePort(list, plan.proxy) || plan.proxy,
+      };
+    },
     refreshFromDisk,
     get(id) {
       const it = load().find((x) => x.id === id);
@@ -338,8 +373,15 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       return it;
     },
     create(input) {
-      const rule = normalizeRule(input);
-      checkConflict(load(), rule, null);
+      const list = load();
+      const wantPort = String(input?.mode || 'port') === 'port';
+      const autoPort = wantPort && (input?.listenPort === undefined || input?.listenPort === null);
+      const assignedPort = autoPort ? nextAvailablePort(list, plan.proxy) : null;
+      const rule = normalizeRule(
+        autoPort && assignedPort ? { ...input, listenPort: assignedPort } : input,
+        { defaultPort: plan.proxy },
+      );
+      checkConflict(list, rule, null);
       const it = { id: crypto.randomUUID(), ...rule, createdAt: nowIso(), updatedAt: nowIso() };
       load().push(it);
       persist();
@@ -349,7 +391,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       const list = load();
       const i = list.findIndex((x) => x.id === id);
       if (i < 0) throw err('not-found');
-      const rule = normalizeRule({ ...list[i], ...patch });
+      const rule = normalizeRule({ ...list[i], ...patch }, { defaultPort: plan.proxy });
       checkConflict(list, rule, id);
       const it = { ...list[i], ...rule, updatedAt: nowIso() };
       list[i] = it;
@@ -371,7 +413,7 @@ export function createProxyStore({ file, reservedPorts = [], seed = [], isPrefix
       for (let i = 0; i < inputs.length; i++) {
         const raw = inputs[i] && typeof inputs[i] === 'object' ? inputs[i] : {};
         try {
-          const rule = normalizeRule(raw);
+          const rule = normalizeRule(raw, { defaultPort: plan.proxy });
           const baseId = raw.id ? String(raw.id) : '';
           const id = baseId && !ids.has(baseId) ? baseId : crypto.randomUUID();
           const item = {

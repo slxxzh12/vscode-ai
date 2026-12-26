@@ -4,7 +4,7 @@ import { DOC_SLOTS, createDocState, normalizeDocState, selectedDocDirs } from '.
 describe('docUpdate', () => {
   it('默认状态：base 预填根目录，code 留空等待回填，其它为空且不勾选', () => {
     const s = createDocState('D:\\root');
-    expect(DOC_SLOTS).toEqual(['code', 'knowledge', 'solution', 'workflow', 'experience', 'skills', 'rules']);
+    expect(DOC_SLOTS).toEqual(['code', 'knowledge', 'solution', 'verify', 'workflow', 'experience', 'skills', 'rules']);
     expect(s.base).toEqual({ path: 'D:\\root', selected: true });
     expect(s.code).toEqual({ path: '', selected: true });
     expect(s.knowledge).toEqual({ path: '', selected: false });

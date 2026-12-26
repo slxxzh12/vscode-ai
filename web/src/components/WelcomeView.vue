@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { DEFAULT_STATIC_SITE_PREFIX } from '@devflow/shared';
+import { DEFAULT_STATIC_SITE_PREFIX, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
 import { ISSUES_URL } from '../marketApps';
@@ -52,7 +52,7 @@ function fmtTime(ts: number): string {
   return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
 }
 
-const DEFAULT_SITE_PORT = 22300;
+const DEFAULT_SITE_PORT = AI_SITE_DEFAULT_PORT;
 function defaultPptUrl(): string {
   const host = location.hostname || '127.0.0.1';
   return `http://${host}:${DEFAULT_SITE_PORT}${DEFAULT_STATIC_SITE_PREFIX}/`;

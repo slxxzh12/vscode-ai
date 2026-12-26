@@ -9,6 +9,7 @@ import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
 import { buildLaunchCommand, agentSupportsPromptArg, isClaudeAgent } from '../agent-resume.js';
 import { t } from '../i18n.js';
+import { VERSION } from '../version.js';
 
 const LOG_MAX = 200;
 // TUI 进度条/边框/旋转指示器等装饰字符：它们会与模型流式输出交错出现在 PTY 原始流里，
@@ -29,6 +30,7 @@ export function createChannels({
   dir,
   root = process.cwd(),
   port = 22222,
+  version = VERSION,
   sessionManager = null,
   scheduler = null,
   projects = null,
@@ -60,6 +62,9 @@ export function createChannels({
   const logs = [];
   const adapters = new Map();
   const states = {};
+  const startupPending = new Map();
+  const startupLastTryAt = new Map();
+  const startupBusy = new Set();
   const gatewayConsumers = new Map();
   let gatewayMonitor = null;
   let gatewayDirty = false;
@@ -122,6 +127,7 @@ export function createChannels({
             implemented: true,
             gateway: true,
           };
+          void flushStartupNotice(slot);
         }
       },
     });
@@ -137,6 +143,7 @@ export function createChannels({
       states[slot].implemented = null;
       return;
     }
+    queueStartupNotice(slot);
     const hasWatch = typeof store.channelModule?.(slot)?.startWatch === 'function';
     if (hasWatch && gateway) {
       let gwInfo = null;
@@ -154,6 +161,7 @@ export function createChannels({
         ensureGatewayMonitor();
         states[slot] = { ...states[slot], running: true, error: null, implemented: true, gateway: true };
         addLog(slot, 'info', `channel gateway active (pid ${gwInfo?.pid || '?'})`);
+        void flushStartupNotice(slot);
         return;
       } catch (e) {
         addLog(slot, 'warn', `channel gateway unavailable, fallback in-process: ${errText(e)}`);
@@ -189,10 +197,12 @@ export function createChannels({
           onState: (st) => {
             if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
             states[slot] = { ...states[slot], ...(st && typeof st === 'object' ? st : {}) };
+            void flushStartupNotice(slot);
           },
         });
         adapters.set(slot, plugin);
         addLog(slot, 'info', `channel watcher started: ${plugin.name || slot}`);
+        void flushStartupNotice(slot);
         return;
       }
       await plugin.start({
@@ -203,6 +213,7 @@ export function createChannels({
       adapters.set(slot, plugin);
       states[slot].running = true;
       addLog(slot, 'info', `channel started: ${plugin.name || slot}`);
+      await flushStartupNotice(slot);
     } catch (e) {
       if (plugin) { try { await plugin.stop(); } catch { /* ignore */ } }
       adapters.delete(slot);
@@ -214,6 +225,8 @@ export function createChannels({
 
   async function stopSlot(slot) {
     if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
+    startupPending.delete(slot);
+    startupLastTryAt.delete(slot);
     const consumer = gatewayConsumers.get(slot);
     if (consumer) {
       gatewayConsumers.delete(slot);
@@ -250,8 +263,24 @@ export function createChannels({
     gatewayDirty = false;
   }
 
+  // 上次进程退出时仍处于 pending/running 的消息（如 dev 热重启打断 turn）不会再有结果，
+  // 启动时统一标记为 failed，避免界面一直显示「运行中」。
+  function recoverStaleMessages() {
+    try {
+      const items = store.listMessages({ limit: 2000 });
+      for (const m of items) {
+        if (m && (m.status === 'pending' || m.status === 'running')) {
+          try {
+            store.updateMessage(m.id, { status: 'failed', answer: t('channels.bot.interrupted'), repliedAt: Date.now() });
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
   async function start() {
     if (started) return status();
+    recoverStaleMessages();
     await reload();
     return status();
   }
@@ -288,6 +317,8 @@ export function createChannels({
         key: s.key, channel: s.channel, conversationId: s.conversationId,
         cwd: s.cwd, agentId: s.agentId, updatedAt: s.updatedAt,
       })),
+      port,
+      version,
       status: status(),
       logs: logs.slice(-80),
     };
@@ -351,6 +382,89 @@ export function createChannels({
       } catch (e) {
         addLog(channel, 'warn', `send failed: ${errText(e)}`);
       }
+    }
+  }
+
+  // 渠道启动后主动发群通知：对配置了工作目录的群逐个发，告知当前使用的 Agent、工作目录、端口与版本
+  function startupNoticeTargets(slot) {
+    const seen = new Set();
+    const out = [];
+    for (const c of store.raw().conversations || []) {
+      if (!c || c.channel !== slot) continue;
+      const cid = String(c.conversationId || '').trim();
+      if (!cid || seen.has(cid)) continue;
+      seen.add(cid);
+      out.push(cid);
+    }
+    return out;
+  }
+
+  function startupNoticeText(slot, conversationId) {
+    const rec = store.getConversationSession(`${slot}:${conversationId}`);
+    const agent = (rec && rec.agentPinned && agentFromRecord(rec))
+      || agentById(store.defaultAgent())
+      || agentFromRecord(rec)
+      || defaultAgentInfo();
+    const workDir = store.conversationWorkDir(slot, conversationId) || store.workDir() || (rec && rec.cwd) || '-';
+    return t('channels.bot.channel_started', {
+      channel: channelLabel(slot) || slot,
+      agent: (agent && agent.id) || store.defaultAgent() || '-',
+      workDir: String(workDir || '-'),
+      port: String(port),
+      version: String(version || '-'),
+    });
+  }
+
+  function queueStartupNotice(slot) {
+    startupPending.set(slot, { sent: new Set(), warned: false, attempts: 0 });
+    startupLastTryAt.delete(slot);
+  }
+
+  async function flushStartupNotice(slot) {
+    const pending = startupPending.get(slot);
+    if (!pending || startupBusy.has(slot)) return;
+    const st = states[slot];
+    if (!st || !st.running) return;
+    const adapter = adapters.get(slot);
+    if (!adapter || typeof adapter.send !== 'function') return;
+    const targets = startupNoticeTargets(slot);
+    if (!targets.length) { startupPending.delete(slot); return; }
+    const remain = targets.filter((cid) => !pending.sent.has(cid));
+    if (!remain.length) { startupPending.delete(slot); return; }
+    if (pending.attempts >= 60) {
+      startupPending.delete(slot);
+      addLog(slot, 'warn', 'startup notice skipped after retries');
+      return;
+    }
+    const now = Date.now();
+    if (now - (startupLastTryAt.get(slot) || 0) < 2000) return;
+    startupLastTryAt.set(slot, now);
+    pending.attempts += 1;
+    startupBusy.add(slot);
+    try {
+      for (const conversationId of remain) {
+        if (startupPending.get(slot) !== pending) return;
+        try {
+          await adapter.send({
+            conversationId,
+            userId: '',
+            text: startupNoticeText(slot, conversationId),
+            extra: slot === 'dingtalk' ? { conversationType: '2' } : {},
+          });
+          pending.sent.add(conversationId);
+        } catch (e) {
+          if (!pending.warned) {
+            pending.warned = true;
+            addLog(slot, 'warn', `startup notice pending: ${errText(e)}`);
+          }
+        }
+      }
+      if (startupPending.get(slot) === pending && targets.every((cid) => pending.sent.has(cid))) {
+        startupPending.delete(slot);
+        addLog(slot, 'info', `startup notice sent (${targets.length})`);
+      }
+    } finally {
+      startupBusy.delete(slot);
     }
   }
 
@@ -634,6 +748,25 @@ export function createChannels({
     return session;
   }
 
+  function normPath(p) {
+    const s = path.resolve(String(p || ''));
+    return process.platform === 'win32' ? s.toLowerCase() : s;
+  }
+
+  // 会话与当前「工作目录 / Agent」不一致时必须新建 Agent 会话，不能沿用旧会话
+  function conversationSessionMismatch(rec, live, project, desiredAgent) {
+    if (!rec || !rec.sessionId) return '';
+    const root = project && project.root ? String(project.root) : '';
+    if (!root) return 'workdir-missing';
+    if (!rec.cwd || normPath(rec.cwd) !== normPath(root)) return 'workdir-changed';
+    if (desiredAgent) {
+      if (!rec.agentId || String(rec.agentId) !== String(desiredAgent.id)) return 'agent-changed';
+      if (rec.agentCmd && desiredAgent.cmd && String(rec.agentCmd) !== String(desiredAgent.cmd)) return 'agent-changed';
+    }
+    if (live && live.cwd && normPath(live.cwd) !== normPath(root)) return 'workdir-changed';
+    return '';
+  }
+
   async function ensureConversationSession(project, channel, msg, { agent: forcedAgent = null, initialPrompt = '' } = {}) {
     const key = conversationKey(channel, msg);
     const title = conversationTitle(channel, msg);
@@ -641,21 +774,21 @@ export function createChannels({
     const hadSession = !!(rec && rec.sessionId);
     const prevPinned = rec && rec.agentPinned === true;
     const desiredAgent = forcedAgent || agentForConversation(project, channel, msg);
-    const norm = (p) => { const s = path.resolve(String(p || '')); return process.platform === 'win32' ? s.toLowerCase() : s; };
-    if (rec && rec.sessionId) {
-      const cwdChanged = !!rec.cwd && !!project && !!project.root && norm(rec.cwd) !== norm(project.root);
-      const agentChanged = !!rec.agentId && !!desiredAgent && String(rec.agentId) !== String(desiredAgent.id);
-      if (cwdChanged || agentChanged) {
-        try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
-        if (key) store.clearConversationSession(key);
-        rec = null;
-      }
+    const liveRec = rec && rec.sessionId && sessionManager && typeof sessionManager.get === 'function'
+      ? sessionManager.get(rec.sessionId)
+      : null;
+    const mismatch = conversationSessionMismatch(rec, liveRec, project, desiredAgent);
+    if (rec && rec.sessionId && mismatch) {
+      addLog(channel, 'info', `conversation session rebuilt (${mismatch}): cwd ${rec.cwd || '-'} -> ${(project && project.root) || '-'}, agent ${rec.agentId || '-'} -> ${(desiredAgent && desiredAgent.id) || '-'}`);
+      try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
+      if (key) store.clearConversationSession(key);
+      rec = null;
     }
     // 同一通道、同一工作目录、同一 Agent 复用同一个对话（不同群/会话来消息都绑定到它）
     if ((!rec || !rec.sessionId) && key) {
       const sib = store.listConversationSessions().find((it) => it && it.sessionId && it.key !== key
         && it.channel === channel
-        && (!it.cwd || norm(it.cwd) === norm(project.root))
+        && (!it.cwd || normPath(it.cwd) === normPath(project.root))
         && (!desiredAgent || !it.agentId || String(it.agentId) === String(desiredAgent.id)));
       if (sib) {
         rec = store.setConversationSession(key, {
@@ -1196,7 +1329,7 @@ export function createChannels({
     return null;
   }
 
-  function extractReplyJson(text) {
+  function collectReplyJsonCandidates(text) {
     const s = String(text || '');
     const candidates = [];
     for (let i = 0; i < s.length; i++) {
@@ -1225,7 +1358,31 @@ export function createChannels({
         }
       }
     }
+    return candidates;
+  }
+
+  function extractReplyJson(text) {
+    const candidates = collectReplyJsonCandidates(text);
     return candidates.length ? candidates[candidates.length - 1] : null;
+  }
+
+  // 只从本轮 marker id 对应的 DFREPLYSTART 之后取第一个 JSON，避免 TUI 重绘带出的上一轮旧回答覆盖本轮结果
+  function extractReplyJsonByMarker(raw, marker) {
+    const s = stripTuiNoise(stripAnsi(String(raw || '')));
+    const id = String(marker || '').split(':')[1] || '';
+    if (!id) return null;
+    const prefix = id.slice(0, 5);
+    const startRe = new RegExp(`DFREPLYSTART\\s*${prefix}[0-9a-f]*`, 'gi');
+    let last = null;
+    let m;
+    while ((m = startRe.exec(s))) last = m;
+    if (!last) return null;
+    let rest = s.slice(last.index + last[0].length);
+    const endRe = new RegExp(`DFREPLYEND\\s*${prefix}[0-9a-f]*`, 'i');
+    const em = endRe.exec(rest);
+    if (em) rest = rest.slice(0, em.index);
+    const candidates = collectReplyJsonCandidates(rest);
+    return candidates.length ? candidates[0] : null;
   }
 
   // 同一会话串行执行（避免并发写坏 PTY）；不同群/会话互不阻塞
@@ -1271,8 +1428,15 @@ export function createChannels({
 
   async function processChat(channel, msg, project, text) {
     const marker = `DF_DONE:${crypto.randomBytes(4).toString('hex')}:0`;
-    const preKey = conversationKey(channel, msg) || project.id;
-    const firstTurn = !promptedProjects.has(preKey);
+    const convKey = conversationKey(channel, msg);
+    const preKey = convKey || project.id;
+    const preRec = convKey ? store.getConversationSession(convKey) : null;
+    const preLive = preRec && preRec.sessionId && sessionManager && typeof sessionManager.get === 'function'
+      ? sessionManager.get(preRec.sessionId)
+      : null;
+    const preAgent = agentForConversation(project, channel, msg);
+    const willRebuild = !preRec || !preRec.sessionId || !!conversationSessionMismatch(preRec, preLive, project, preAgent);
+    const firstTurn = !promptedProjects.has(preKey) || willRebuild;
     const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
     const simulated = !!(msg.extra && msg.extra.simulated);
     const msgRecord = store.addMessage({
@@ -1328,7 +1492,7 @@ export function createChannels({
       }
       try { await turn.progressChain; } catch { /* ignore */ }
       const cleaned = cleanReply(turn.raw, prompt, marker);
-      const parsed = extraText ? null : (extractReplyJson(cleaned) || trailingReplyJson(turn.raw));
+      const parsed = extraText ? null : (extractReplyJsonByMarker(turn.raw, marker) || extractReplyJson(cleaned) || trailingReplyJson(turn.raw));
       let out;
       let replyStatus = extraText ? 'failed' : 'ok';
       if (extraText) {
@@ -1404,7 +1568,7 @@ export function createChannels({
         turn.hadMarker = true;
         // Claude 的思考过程可能先引用完成标记文本；必须同时解析到最终 JSON 才算完成
         const cleanedNow = cleanReply(turn.raw, prompt, marker);
-        if (extractReplyJson(cleanedNow) || trailingReplyJson(turn.raw)) {
+        if (extractReplyJsonByMarker(turn.raw, marker) || extractReplyJson(cleanedNow) || trailingReplyJson(turn.raw)) {
           turn.sawMarker = true;
           void finish();
           return;

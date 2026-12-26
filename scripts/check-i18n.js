@@ -7,8 +7,8 @@ const ROOT = path.resolve(__dirname, '..');
 const HAN = /[\u4e00-\u9fff]/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-portable', 'env', '.git']);
 const SKIP_FILE = /\.test\.|\.d\.ts$/;
-// 排除 AI 指令文本（发给模型的 prompt / 默认工作流名），不是用户可见 UI 文案
-const SKIP_PATH = /[\\/]server[\\/](?:pipeline[\\/](?:us-runner|us-config)|workflow-guard|workflow-timer-sync|workflow-pipeline[\\/](?:executor|subtask)|scheduler[\\/]ai-workflow)\.js$/;
+// 排除 AI 指令文本与文档模板（发给模型的 prompt / 默认工作流名 / 生成的 AGENTS.md 内容），不是用户可见 UI 文案
+const SKIP_PATH = /[\\/]server[\\/](?:docs-agents|pipeline[\\/](?:us-runner|us-config|doc-analyze-agent|init-agent|self-verify)|workflow-guard|workflow-timer-sync|workflow-pipeline[\\/](?:executor|subtask)|scheduler[\\/]ai-workflow)\.js$/;
 // 明确排除：日志行（不属于用户可见文案）
 const LOG_LINE = /\b(console\.|logger\.|log\.(info|warn|error|debug))\b/;
 

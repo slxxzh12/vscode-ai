@@ -22,7 +22,7 @@ export function createScheduler({
   opencodeDataDir = null, manifestRoot = null,
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
-  operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null,
+  operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, runDocAnalyze = null,
   isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null, agentProfiles = () => [],
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
@@ -187,7 +187,7 @@ export function createScheduler({
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
-        aiBin: agentCmd, agentId, resolveAgent, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit,
+        aiBin: agentCmd, agentId, resolveAgent, agentRegistry, opencodeDataDir, projectResolver, publicBaseUrl, logger, docDirs, runUsDev, runCodegen, runInit, runDocAnalyze,
         tempRoot: tempRootForSchedulerDir(dir),
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });

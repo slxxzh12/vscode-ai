@@ -130,3 +130,18 @@ test('writeManifest / removeManifest', () => {
   removeManifest(dir);
   assert.equal(fs.existsSync(file), false);
 });
+
+test('toManifest docscan keeps docscan fields and restores', () => {
+  const dir = tmpDir();
+  const task = {
+    id: 't_ds', name: 'scan', enabled: true, type: 'docscan', cwd: dir,
+    docscan: { base: path.join(dir, 'docs-repo'), mode: 'detect' },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  };
+  const m = toManifest(task, dir);
+  assert.equal(m.type, 'docscan');
+  assert.deepEqual(m.docscan, { base: path.join(dir, 'docs-repo'), mode: 'detect' });
+  const back = fromManifest(m, dir);
+  assert.equal(back.type, 'docscan');
+  assert.deepEqual(back.docscan, { base: path.join(dir, 'docs-repo'), mode: 'detect' });
+});

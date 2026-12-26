@@ -13,6 +13,58 @@ async function api(method: string, path: string, body?: unknown) {
 
 export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
 
+// 手动提交一个编码提示词：创建一次性 AI 任务并立即加入任务队列执行；cwd 冲突时回退无 cwd 重试。
+export async function submitCodingPrompt(input: { prompt: string; name?: string; cwd?: string | null }): Promise<{ task?: any; job?: any; jobId?: string; error?: string }> {
+  const prompt = String(input.prompt || '').trim();
+  if (!prompt) throw new Error('prompt-required');
+  const short = prompt.replace(/\s+/g, ' ').trim();
+  const rawName = String(input.name || '').trim();
+  const name = rawName || (short.length > 24 ? `${short.slice(0, 24)}…` : short);
+  const base = {
+    name,
+    type: 'ai',
+    ai: { source: 'prompt', prompt },
+    enabled: false,
+    once: true,
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
+  };
+  let created;
+  try {
+    created = await api('POST', '/api/scheduler/tasks', { ...base, cwd: input.cwd || null });
+  } catch (e: any) {
+    if (!String(e?.message || e).includes('dir-taken')) throw e;
+    created = await api('POST', '/api/scheduler/tasks', { ...base, cwd: null });
+  }
+  const task = created?.task;
+  if (!task?.id) return { task };
+  try {
+    const r = await api('POST', `/api/scheduler/tasks/${encodeURIComponent(task.id)}/run`);
+    return { task, job: r?.job || null, jobId: r?.job?.jobId || '' };
+  } catch (e: any) {
+    return { task, error: String(e?.message || e) };
+  }
+}
+
+export interface SelfVerifyRunResult {
+  ok?: boolean;
+  error?: string;
+  setup?: { ok?: boolean; files?: any[]; commands?: any[]; error?: string; detail?: string };
+  docs?: string[];
+  taskId?: string;
+  jobId?: string;
+  runError?: string;
+}
+
+export function runSelfVerify(input: { verifyDir: string; codeDir: string }): Promise<SelfVerifyRunResult> {
+  return api('POST', '/api/pipeline/self-verify/run', input);
+}
+
+export interface SolutionLatestResult { ok?: boolean; dir?: string; latestAt?: number; source?: string; error?: string }
+
+export function getSolutionLatest(dir: string): Promise<SolutionLatestResult> {
+  return api('GET', `/api/pipeline/solution-latest?${new URLSearchParams({ dir }).toString()}`);
+}
+
 export interface PipelineEntry { id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; config: PipelineConfig }
 export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }
 
@@ -94,6 +146,7 @@ export async function fetchCodeRepo(
 export interface InitRepoResult {
   url: string | null;
   name: string | null;
+  branch?: string | null;
   path: string | null;
   action: 'cloned' | 'pulled' | 'exists' | 'skipped' | 'failed';
   reason?: string | null;
@@ -107,7 +160,7 @@ export interface InitPhase {
   status: 'pending' | 'done' | 'fallback' | 'skipped' | 'failed';
   reason?: string | null;
   error?: string | null;
-  source?: 'agent' | 'regex' | 'none';
+  source?: 'manual' | 'agent' | 'regex' | 'ai' | 'none';
   urls?: string[];
   codeDir?: string;
   repos?: InitRepoResult[];
@@ -124,6 +177,7 @@ export interface InitJobResult {
   phases?: InitPhase[];
   warnings?: string[];
   errors?: string[];
+  gitProvider?: string;
 }
 
 export interface InitStartResult {
@@ -142,8 +196,11 @@ export interface InitStatusResult {
   error?: string;
 }
 
-export function startInit(base: string): Promise<InitStartResult> {
-  return api('POST', '/api/pipeline/init', { base });
+export function startInit(
+  base: string,
+  repos: { url: string; branch?: string }[] = [],
+): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/init', repos.length ? { base, repos } : { base });
 }
 
 export function getInitStatus(opts: { jobId?: string; base?: string }): Promise<InitStatusResult> {
@@ -151,4 +208,75 @@ export function getInitStatus(opts: { jobId?: string; base?: string }): Promise<
   if (opts.jobId) q.set('jobId', opts.jobId);
   else if (opts.base) q.set('base', opts.base);
   return api('GET', `/api/pipeline/init/status?${q.toString()}`);
+}
+
+export interface DocAnalyzeRepo {
+  url: string;
+  branch?: string | null;
+  branchSource?: string;
+  name?: string | null;
+  localPath?: string | null;
+  targetDir?: string | null;
+  exists?: boolean;
+}
+
+export interface DocAnalyzeDetectResult {
+  ok?: boolean;
+  base?: string;
+  slots?: Record<string, string>;
+  sources?: Record<string, string>;
+  missing?: string[];
+  codePath?: string;
+  repos?: DocAnalyzeRepo[];
+  warnings?: string[];
+  errors?: string[];
+  error?: string | null;
+  gitProvider?: string;
+  agentSessionId?: string;
+  agentId?: string;
+}
+
+export interface DocAnalyzeAppliedRepo {
+  url: string;
+  name?: string | null;
+  branch?: string | null;
+  path?: string | null;
+  action: 'cloned' | 'pulled' | 'exists' | 'skipped' | 'failed';
+  reason?: string | null;
+  error?: string | null;
+}
+
+export interface DocAnalyzeApplyResult {
+  ok?: boolean;
+  base?: string;
+  codePath?: string;
+  repos?: DocAnalyzeAppliedRepo[];
+  agentsMd?: { updated?: boolean; file?: string };
+  warnings?: string[];
+  errors?: string[];
+  error?: string | null;
+  gitProvider?: string;
+}
+
+export interface DocAnalyzeStatusResult {
+  jobId?: string;
+  taskId?: string | null;
+  status?: number;
+  result?: DocAnalyzeDetectResult & DocAnalyzeApplyResult;
+  error?: string;
+}
+
+export function startDocAnalyze(base: string): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/doc-analyze', { base });
+}
+
+export function applyDocAnalyze(base: string, repos: Array<{ url: string; branch?: string | null; name?: string | null; targetDir?: string | null; enabled?: boolean }>, slots?: Record<string, string>): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/doc-analyze/apply', { base, repos, slots: slots || {} });
+}
+
+export function getDocAnalyzeStatus(opts: { jobId?: string; base?: string }): Promise<DocAnalyzeStatusResult> {
+  const q = new URLSearchParams();
+  if (opts.jobId) q.set('jobId', opts.jobId);
+  else if (opts.base) q.set('base', opts.base);
+  return api('GET', `/api/pipeline/doc-analyze/status?${q.toString()}`);
 }

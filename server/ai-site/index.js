@@ -13,8 +13,8 @@ function matchPrefix(prefix, pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false } = {}) {
-  const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot });
+export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined } = {}) {
+  const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot, ...(defaultPort ? { defaultPort } : {}) });
   const authStore = auth || createAuth({ dir: path.join(path.dirname(dir), 'auth'), logger });
   const runner = createAiSiteRunner({ runsDir: path.join(dir, 'runs'), onStateChange: onRunState, ...runnerOptions });
   const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist });

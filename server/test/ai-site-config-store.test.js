@@ -14,7 +14,7 @@ test('config：默认值（不再生成独立 sessionSecret）+ 配置稳定', (
   const s = createAiSiteConfigStore({ file });
   const c = s.get();
   assert.equal(c.mode, 'path');
-  assert.equal(c.listenPort, 22300);
+  assert.equal(c.listenPort, 22225);
   assert.equal(c.pathPrefix, '/ai');
   assert.equal(c.enabled, false);
   assert.equal(c.requireAuth, true);

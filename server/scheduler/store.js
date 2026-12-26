@@ -5,7 +5,7 @@ import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManife
 import { traceIdFromTitle, parseTitleMarkers } from './trace-id.js';
 import { MAX_RUN_MS } from './limits.js';
 
-const TYPES = new Set(['shell', 'ai', 'docs', 'codegen', 'init']);
+const TYPES = new Set(['shell', 'ai', 'docs', 'codegen', 'init', 'docscan']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
 const WEEKDAYS = new Set([1, 2, 3, 4, 5, 6, 7]);
 
@@ -59,6 +59,12 @@ export function validateTask(input) {
   if (t.type === 'init') {
     const it = t.init || {};
     if (!String(it.base || '').trim()) return { error: 'init.base required' };
+  }
+  if (t.type === 'docscan') {
+    const ds = t.docscan || {};
+    if (!String(ds.base || '').trim()) return { error: 'docscan.base required' };
+    if (ds.mode !== 'detect' && ds.mode !== 'apply') return { error: 'docscan.mode must be detect|apply' };
+    if (ds.repos !== undefined && !Array.isArray(ds.repos)) return { error: 'docscan.repos must be array' };
   }
   const sc = t.schedule || {};
   if (sc.mode !== 'interval' && sc.mode !== 'daily') return { error: 'schedule.mode must be interval|daily' };
@@ -144,6 +150,7 @@ export class SchedulerStore {
       ai: input.type === 'ai' ? { ...input.ai } : undefined,
       codegen: input.type === 'codegen' ? { ...(input.codegen || {}) } : undefined,
       init: input.type === 'init' ? { ...(input.init || {}) } : undefined,
+      docscan: input.type === 'docscan' ? { ...(input.docscan || {}) } : undefined,
       workflowDir: input.workflowDir ? String(input.workflowDir) : null,
       entryFile: input.entryFile ? String(input.entryFile) : null,
       entryArgs: Array.isArray(input.entryArgs) ? input.entryArgs.map((x) => String(x)) : null,

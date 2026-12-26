@@ -194,7 +194,7 @@ function syncDetail() {
 function isAiJob(job: Job): boolean {
   const task = paramOf(job).task || {};
   const type = String(task.type || job.methodName || '');
-  return type === 'ai' || type === 'codegen' || type === 'init';
+  return type === 'ai' || type === 'codegen' || type === 'init' || type === 'docscan';
 }
 function openRow(row: Job) {
   if (isAiJob(row) || sessionIdOf(row)) { void openExecution(row); return; }

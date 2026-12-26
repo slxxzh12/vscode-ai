@@ -1,6 +1,26 @@
-// 代理相关默认端口：LLM 中转独立监听、Nginx 反向代理默认规则
-export const LLM_RELAY_DEFAULT_PORT = 22223;
-export const NGINX_DEFAULT_PORT = 22224;
+// 附加监听端口统一从主端口起连续向上分配（主端口 +1、+2、+3、+4…），
+// 避免主端口被修改后与写死的固定端口冲突。
+export const DEFAULT_MAIN_PORT = 22222;
+// 各内建服务相对主端口的偏移：LLM 中转、Nginx 反向代理、AI 网站/静态站点、通道网关
+export const PORT_OFFSETS = Object.freeze({ llmRelay: 1, proxy: 2, site: 3, gateway: 4 });
+
+export function resolveDefaultPorts(mainPort = DEFAULT_MAIN_PORT) {
+  const n = Number(mainPort);
+  const maxBase = 65535 - PORT_OFFSETS.gateway;
+  const base = Number.isInteger(n) && n >= 1 && n <= maxBase ? n : DEFAULT_MAIN_PORT;
+  return {
+    main: base,
+    llmRelay: base + PORT_OFFSETS.llmRelay,
+    proxy: base + PORT_OFFSETS.proxy,
+    site: base + PORT_OFFSETS.site,
+    gateway: base + PORT_OFFSETS.gateway,
+  };
+}
+
+// 兼容导出：默认主端口 22222 对应的默认端口
+export const LLM_RELAY_DEFAULT_PORT = resolveDefaultPorts(DEFAULT_MAIN_PORT).llmRelay;
+export const NGINX_DEFAULT_PORT = resolveDefaultPorts(DEFAULT_MAIN_PORT).proxy;
+export const AI_SITE_DEFAULT_PORT = resolveDefaultPorts(DEFAULT_MAIN_PORT).site;
 export const DEFAULT_STATIC_SITE_PREFIX = '/void';
 export const NGINX_SAMPLE_REWRITES = Object.freeze([
   Object.freeze({ from: '/rest/v1', to: '/v1' }),

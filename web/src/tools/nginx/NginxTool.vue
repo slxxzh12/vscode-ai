@@ -25,7 +25,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
 
 function blankNew() {
   msg.value = '';
-  draft.value = { key: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`, rule: emptyRule() };
+  draft.value = { key: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`, rule: emptyRule(api.defaults.value?.nextRulePort) };
 }
 function onDraftSaved(rule: NginxRule) {
   draft.value = null;
@@ -40,7 +40,7 @@ async function deepseekNew() {
   const ex = api.rules.value.find((r) => r.name === 'deepseek-flash');
   if (ex) { highlightId.value = ex.id || ''; return; }
   try {
-    const saved = await api.save(deepseekFlashRule());
+    const saved = await api.save(deepseekFlashRule(api.defaults.value?.nextRulePort));
     highlightId.value = saved.id || '';
   } catch (e) { msg.value = nginxErrText(e); }
 }

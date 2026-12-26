@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
 import { detectDocsDir, detectDocDefaults } from '../pipeline/doc-defaults.js';
 import {
-  detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, extractRepoUrls, fetchCodeRepos,
+  detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, normalizeBranch, extractRepoUrls, fetchCodeRepos, applyCodeRepos,
 } from '../pipeline/code-repo-fetch.js';
 import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
-import { buildReadmePrompt, buildInitTaskPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { buildReadmePrompt, buildReposDetectPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
 import { ensureDocsAgents } from '../docs-agents.js';
+import { providerFromUrls } from '../pipeline/us-merge.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, buildAgentRunArgs } from '../agent-run-args.js';
@@ -18,8 +19,8 @@ import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
-export const INIT_WF_NAME = '500_\u6587\u6863\u4ed3\u521d\u59cb\u5316\u5de5\u4f5c\u6d41';
-export const INIT_WF_NAME_EN = '500_Docs_Repo_Initialization_Workflow';
+export const INIT_WF_NAME = '500_\u6587\u6863\u521d\u59cb\u5316';
+export const INIT_WF_NAME_EN = '500_Docs_Initialization';
 const INIT_WF_FALLBACK_ROOT = path.join(path.dirname(SERVER_DIR), '.opencode', 'workflows');
 
 function isDir(p) {
@@ -92,7 +93,7 @@ function renderTemplate(text, vars) {
   ));
 }
 
-// \u751f\u6210\u672c\u6b21\u521d\u59cb\u5316\u7684\u4e34\u65f6\u5de5\u4f5c\u6d41\u5feb\u7167\uff1a\u590d\u5236\u5de5\u4f5c\u6d41\u6b65\u9aa4\u3001\u66ff\u6362\u8def\u5f84\u5360\u4f4d\u7b26\uff0c\u5e76\u5199\u5165\u5e26\u771f\u5b9e\u8def\u5f84\u7684\u4efb\u52a1\u63d0\u793a\u8bcd\u3002
+// 生成本次初始化的临时工作流快照：复制工作流步骤并替换路径占位符（任务提示词即工作流内的 100_ 步骤）。
 export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDir, repos = [], language = '' } = {}) {
   const wfDir = path.join(destRoot, INIT_WF_NAME);
   copyTree(sourceDir, wfDir);
@@ -107,16 +108,10 @@ export function prepareInitWorkflow({ sourceDir, destRoot, base, docsDir, codeDi
   };
   for (const name of fs.readdirSync(wfDir)) {
     if (!name.toLowerCase().endsWith('.md')) continue;
-    if (/^100_.*\.md$/i.test(name)) {
-      fs.rmSync(path.join(wfDir, name), { force: true });
-      continue;
-    }
     const file = path.join(wfDir, name);
     const text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, renderTemplate(text, vars), 'utf8');
   }
-  const taskPrompt = buildInitTaskPrompt({ base, docsDir, codeDir, repos: repoList });
-  fs.writeFileSync(path.join(wfDir, '100_\u4efb\u52a1\u63d0\u793a\u8bcd.md'), renderTemplate(taskPrompt, vars), 'utf8');
   writeWorkflowDirHintFile(wfDir, base || codeDir, language);
   return { dir: wfDir, parentDir: destRoot, name: INIT_WF_NAME };
 }
@@ -138,6 +133,48 @@ function detectExistingCode(base, codeDir) {
     } catch { /* ignore */ }
   }
   return null;
+}
+
+function hasClueDocs(base, docsDir) {
+  try {
+    if (fs.existsSync(path.join(base, 'AGENTS.md'))) return true;
+    if (fs.existsSync(path.join(base, 'profile.json'))) return true;
+    const docsPath = path.join(base, docsDir || 'docs');
+    if (!isDir(docsPath)) return false;
+    return fs.readdirSync(docsPath).length > 0;
+  } catch { return false; }
+}
+
+// 解析手动填写的代码仓列表（task.init.repos / 兼容 urls 文本），返回去重后的 [{ url, branch }]。
+function parseManualRepos(init) {
+  const list = [];
+  const rawRepos = init?.repos;
+  if (Array.isArray(rawRepos)) {
+    for (const item of rawRepos) {
+      if (!item) continue;
+      if (typeof item === 'string') list.push({ url: item, branch: '' });
+      else if (typeof item === 'object') list.push({ url: item.url, branch: item.branch || '' });
+    }
+  }
+  if (!list.length && init?.urls != null) {
+    const text = Array.isArray(init.urls) ? init.urls.map((x) => String(x == null ? '' : x)).join('\n') : String(init.urls);
+    let cur = null;
+    for (const tk of text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
+      if (validateRemoteUrl(tk)) { cur = { url: tk, branch: '' }; list.push(cur); }
+      else if (cur && !cur.branch) cur.branch = tk;
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const url = validateRemoteUrl(String(item.url == null ? '' : item.url).trim());
+    if (!url) continue;
+    const key = normalizeRemote(url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ url, branch: normalizeBranch(item.branch) || '' });
+  }
+  return out;
 }
 
 function sanitizeErr(text) {
@@ -162,7 +199,7 @@ function dedupeUrls(list) {
 }
 
 export function createInitExecutor({
-  logger = console, fetchRepos = fetchCodeRepos, resolveAgent = () => null, workflowsDir = '',
+  logger = console, fetchRepos = fetchCodeRepos, applyRepos = applyCodeRepos, resolveAgent = () => null, workflowsDir = '',
   agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
   return async function runInit({
@@ -227,9 +264,19 @@ export function createInitExecutor({
     };
 
     const docsDir = detectDocsDir(base);
+    const manualRepos = parseManualRepos(task?.init);
+    const manualBranches = new Map();
+    for (const r of manualRepos) {
+      const key = normalizeRemote(r.url);
+      if (key && r.branch && !manualBranches.has(key)) manualBranches.set(key, r.branch);
+    }
+    const manualUrls = manualRepos.map((r) => r.url);
     const readme = detectReadmeRepoUrl(base);
     let urls = [];
-    if (!readme) {
+    if (manualUrls.length) {
+      urls = manualUrls;
+      pushPhase({ id: 'readme', status: 'done', source: 'manual', urls, error: null });
+    } else if (!readme) {
       pushPhase({ id: 'readme', status: 'skipped', reason: 'no-readme', source: 'none', urls: [], error: null });
     } else {
       let agentUrls = [];
@@ -262,6 +309,31 @@ export function createInitExecutor({
       }
     }
 
+    // 仍无地址且存在已有文档时：复用 AI 文档识别能力从现有文档/结构提取代码仓地址。
+    if (!urls.length && hasClueDocs(base, docsDir)) {
+      let aiUrls = [];
+      let aiError = null;
+      try {
+        const res = await runAgent(buildReposDetectPrompt({ base, docsDir }), { cwd: base, timeoutMs: timeoutFor() });
+        if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
+          aiUrls = dedupeUrls(parseAgentRepoUrls(res.stdout));
+        } else {
+          aiError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
+          if (aiError) warnings.push(`docs-agent: ${aiError}`);
+        }
+      } catch (e) {
+        aiError = sanitizeErr(e?.message || e);
+        warnings.push(`docs-agent: ${aiError}`);
+      }
+      if (aiUrls.length) {
+        urls = aiUrls;
+        pushPhase({ id: 'readme', status: 'done', source: 'ai', urls, error: null });
+      } else if (aiError) {
+        const prev = phases.find((p) => p.id === 'readme');
+        if (prev && prev.source === 'none') pushPhase({ ...prev, error: aiError });
+      }
+    }
+
     const codeDir = path.join(base, 'code');
     let effectiveCodeDir = codeDir;
     let repoResults = [];
@@ -283,7 +355,11 @@ export function createInitExecutor({
         codeDir: effectiveCodeDir, repos: repoResults, error: null,
       });
     } else {
-      const r = await fetchRepos(base, urls, { logger });
+      const repoEntries = urls.map((u) => ({ url: u, branch: manualBranches.get(normalizeRemote(u)) || '' }));
+      const useBranch = repoEntries.some((r) => !!r.branch);
+      const r = useBranch
+        ? await applyRepos(base, repoEntries, { logger })
+        : await fetchRepos(base, urls, { logger });
       if (!r.ok) {
         const err = r.error || 'clone-failed';
         errors.push(`clone: ${err}`);
@@ -301,6 +377,7 @@ export function createInitExecutor({
           repos: repoResults.map((x) => ({
             url: x.url || null,
             name: x.name || null,
+            branch: x.branch || null,
             path: x.path || null,
             action: x.action || 'failed',
             reason: x.reason || null,
@@ -494,10 +571,11 @@ export function createInitExecutor({
     }
 
     const ok = errors.length === 0;
+    const gitProvider = providerFromUrls(urls.length ? urls : repoResults.map((x) => x && x.url).filter(Boolean));
     return {
       ok,
       error: ok ? null : errors[0],
-      result: { ok, base, phases, warnings, errors, ...sessionInfo },
+      result: { ok, base, phases, warnings, errors, ...(gitProvider ? { gitProvider } : {}), ...sessionInfo },
     };
   };
 }

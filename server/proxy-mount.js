@@ -47,7 +47,12 @@ export function createProxyMount({ store, engine, capture, logger = console, onR
 
     if (head === 'rules' && seg.length === 1) {
       if (m === 'GET') {
-        return sendJson(res, 200, { items: store.list(), status: engine.status(), site: getSiteInfo() });
+        return sendJson(res, 200, {
+          items: store.list(),
+          status: engine.status(),
+          site: getSiteInfo(),
+          defaults: typeof store.portInfo === 'function' ? store.portInfo() : null,
+        });
       }
       if (m === 'POST') {
         const item = store.create(body);

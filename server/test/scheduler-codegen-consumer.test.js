@@ -76,3 +76,27 @@ test('init 分支 runInit 失败置 FAILED', async () => {
   assert.equal(queue._last.status, S.FAILED);
   assert.equal(queue._last.result.error, 'generate: boom');
 });
+
+test('docscan branch calls runDocAnalyze and sets status by ok', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-docscan-'));
+  const store = new SchedulerStore({ dir: path.join(dir, 'sched'), logger: { warn() {}, error() {} } });
+  const job = { jobId: 'j_ds', maxRunMilliSecond: 60000, trigger: 'manual' };
+  const task = { id: 'ds_x', name: 'scan', type: 'docscan', docscan: { base: dir, mode: 'detect' }, runCwd: dir, uniqueKey: null };
+  const queue = {
+    parseParam: async () => ({ task, trigger: 'manual' }),
+    getJob: async () => ({ status: S.RUNNING }),
+    complete: async (_id, patch) => { queue._last = patch; },
+    applyCallback: async () => ({}),
+  };
+  let captured = null;
+  const consumer = createConsumer({
+    queue, store,
+    runner: { run: async () => ({ exitCode: 0 }), stop() {} },
+    worker: { hostport: '127.0.0.1:1', id: 'w' }, logger: { warn() {}, error() {} },
+    runDocAnalyze: async (args) => { captured = args; return { ok: true, result: { ok: true, base: dir, slots: { knowledge: 'k' }, repos: [] } }; },
+  });
+  await consumer.execute(job);
+  assert.ok(captured, 'should call runDocAnalyze');
+  assert.equal(queue._last.status, S.SUCCESS);
+  assert.equal(queue._last.result.slots.knowledge, 'k');
+});

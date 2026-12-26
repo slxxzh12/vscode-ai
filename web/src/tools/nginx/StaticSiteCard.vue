@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 import { ElMessageBox } from 'element-plus';
 import { translate } from '@devflow/shared/i18n';
+import { AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
@@ -61,7 +62,7 @@ const dirText = computed({
 const accessUrl = computed(() => {
   const site = sharedSite.value;
   const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
-  const port = Number(site?.listenPort) || 22300;
+  const port = Number(site?.listenPort) || AI_SITE_DEFAULT_PORT;
   return `http://${host}:${port}${sitePrefixOf.value}/`;
 });
 

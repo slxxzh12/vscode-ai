@@ -1,0 +1,343 @@
+openapi: 3.0.3
+info:
+  title: DevFlow Pipeline Doc Analyze API
+  version: 1.0.0
+  description: |
+    代码生成流水线「AI 识别目录」相关接口：发起识别任务（agent 执行默认识别工作流，输出 JSON）、
+    按用户选择入队 clone/pull 作业、查询作业状态与结构化 JSON 结果。
+    所有接口均挂在现有 `server/workflow-pipeline/mount.js`（`/api/pipeline/*`）。
+servers:
+  - url: http://127.0.0.1:<port>
+    description: 本机 DevFlow 服务（端口取 data/port.txt，dev 固定 33333）
+paths:
+  /api/pipeline/doc-analyze:
+    post:
+      summary: 发起文档目录/代码仓识别任务（docscan detect）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base]
+              properties:
+                base:
+                  type: string
+                  description: 文档仓根目录绝对路径（必须为已存在目录）
+      responses:
+        '200':
+          description: 已入队或去重返回已有作业
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueResult'
+        '400':
+          description: base 为空或不是已存在目录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '500':
+          description: 入队失败（非 bad-base）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+  /api/pipeline/doc-analyze/apply:
+    post:
+      summary: 按用户确认的选择入队 clone/pull 作业（docscan apply）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base, repos]
+              properties:
+                base:
+                  type: string
+                  description: 文档仓根目录绝对路径（必须为已存在目录）
+                slots:
+                  type: object
+                  description: 用户勾选的 7 槽位路径（可选；用于更新 AGENTS.md 目录布局，服务端仅写相对 base 的相对路径，不写绝对地址）
+                  additionalProperties:
+                    type: string
+                repos:
+                  type: array
+                  description: 用户勾选的代码仓（可为空数组：无仓库时仍更新 AGENTS.md 目录说明；服务端逐项再次校验：URL、分支、目标目录必须在 <base>/code 内）
+                  items:
+                    type: object
+                    required: [url]
+                    properties:
+                      url:
+                        type: string
+                        description: 代码仓远程地址（http(s) 或 git@host:owner/repo；拒绝含凭据 user:pass@ 的地址）
+                      branch:
+                        type: string
+                        nullable: true
+                        description: 分支名（可空=默认分支；限 [A-Za-z0-9._/-]，非 - 开头，不含 ..）
+                      name:
+                        type: string
+                        nullable: true
+                        description: 仓库目录名（可空，由 URL 推导；同名依次追加 -2、-3）
+                      targetDir:
+                        type: string
+                        nullable: true
+                        description: 目标目录（可空，默认 <base>/code/<name>；必须规范化后位于 <base>/code 内）
+                      enabled:
+                        type: boolean
+                        default: true
+                        description: false 时跳过该仓
+              example:
+                base: "<base>"
+                repos:
+                  - url: "https://<host>/<owner>/<repo>.git"
+                    branch: "main"
+                    name: "<repo>"
+                    targetDir: "<base>/code/<repo>"
+                    enabled: true
+      responses:
+        '200':
+          description: 已入队或去重返回已有作业
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueResult'
+        '400':
+          description: base 非法或 repos 不是数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '500':
+          description: 入队失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+  /api/pipeline/doc-analyze/status:
+    get:
+      summary: 查询识别/应用作业状态与 JSON 结果
+      parameters:
+        - in: query
+          name: jobId
+          schema:
+            type: string
+            pattern: '^j_[A-Za-z0-9]+$'
+          required: false
+          description: 作业 ID；与 base 至少提供一个
+        - in: query
+          name: base
+          schema:
+            type: string
+          required: false
+          description: 按 base 查询最近一次 docscan 作业（detect/apply 合并后按 createTime 倒序取最近一条）
+      responses:
+        '200':
+          description: 作业状态与结果 JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResult'
+        '400':
+          description: jobId 与 base 均缺失或 jobId 非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '404':
+          description: 未找到作业
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+components:
+  schemas:
+    EnqueueResult:
+      type: object
+      required: [ok, jobId, taskId, deduped]
+      properties:
+        ok:
+          type: boolean
+        jobId:
+          type: string
+          nullable: true
+        taskId:
+          type: string
+          description: 调度任务 ID（docscan）
+        deduped:
+          type: boolean
+          description: 同 base 同类作业已存在时为 true
+    ErrorResult:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: bad-base / bad-args / not-found / bad-repos / enqueue 错误
+    StatusResult:
+      type: object
+      required: [jobId, taskId, status, result]
+      properties:
+        jobId:
+          type: string
+        taskId:
+          type: string
+          nullable: true
+        status:
+          type: integer
+          description: 作业状态码（0 排队、1 成功、2 失败、3 调度中、4 待审）
+        result:
+          oneOf:
+            - $ref: '#/components/schemas/DetectResult'
+            - $ref: '#/components/schemas/ApplyResult'
+            - $ref: '#/components/schemas/InProgressResult'
+    InProgressResult:
+      type: object
+      description: 作业未结束或结果未生成时的占位/进度结果
+      properties:
+        ok:
+          type: boolean
+        base:
+          type: string
+        error:
+          type: string
+          nullable: true
+    DetectResult:
+      type: object
+      description: detect 模式作业结果（与 agent 写入的临时输出文件同结构；临时文件读取后立即删除）
+      required: [ok, base, slots, sources, missing, codePath, repos]
+      properties:
+        ok:
+          type: boolean
+        base:
+          type: string
+        slots:
+          $ref: '#/components/schemas/Slots'
+        sources:
+          type: object
+          description: 每个槽位来源 ai 或 default
+          additionalProperties:
+            type: string
+            enum: [ai, default]
+        missing:
+          type: array
+          items:
+            type: string
+        codePath:
+          type: string
+          description: 固定为 <base>/code
+        repos:
+          type: array
+          items:
+            $ref: '#/components/schemas/DetectedRepo'
+        warnings:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: string
+        agentSessionId:
+          type: string
+          nullable: true
+        agentId:
+          type: string
+          nullable: true
+        gitProvider:
+          type: string
+          description: 识别到的代码仓托管平台（如 gitee/github/gitlab/gitea，可选）
+    Slots:
+      type: object
+      required: [code, knowledge, solution, workflow, experience, skills, rules]
+      properties:
+        code: { type: string }
+        knowledge: { type: string }
+        solution: { type: string }
+        workflow: { type: string }
+        experience: { type: string }
+        skills: { type: string }
+        rules: { type: string }
+    DetectedRepo:
+      type: object
+      required: [url, name, targetDir]
+      properties:
+        url:
+          type: string
+        branch:
+          type: string
+          nullable: true
+        branchSource:
+          type: string
+          enum: [docs, local, default]
+        name:
+          type: string
+        localPath:
+          type: string
+          nullable: true
+        targetDir:
+          type: string
+        exists:
+          type: boolean
+    ApplyResult:
+      type: object
+      description: apply 模式作业结果（逐仓 clone/pull 与 AGENTS.md 更新结果）
+      required: [ok, base, codePath, repos]
+      properties:
+        ok:
+          type: boolean
+        base:
+          type: string
+        codePath:
+          type: string
+        repos:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppliedRepo'
+        agentsMd:
+          type: object
+          properties:
+            updated:
+              type: boolean
+            file:
+              type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: string
+        gitProvider:
+          type: string
+          description: 所选代码仓托管平台（如 gitee/github/gitlab/gitea，可选）
+    AppliedRepo:
+      type: object
+      required: [url, name, path, action]
+      properties:
+        url:
+          type: string
+        name:
+          type: string
+          nullable: true
+          description: 仓库目录名；URL 非法被跳过时为 null
+        branch:
+          type: string
+          nullable: true
+        path:
+          type: string
+          nullable: true
+          description: 目标目录（位于 <base>/code 内）；URL 非法被跳过时为 null
+        action:
+          type: string
+          enum: [cloned, pulled, exists, skipped, failed]
+        reason:
+          type: string
+          nullable: true
+          description: origin-mismatch / target-occupied 等
+        error:
+          type: string
+          nullable: true
+          description: 脱敏后的错误信息

@@ -143,7 +143,7 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
-  aiBin = 'opencode', agentId = '', resolveAgent = null, agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, tempRoot = '',
+  aiBin = 'opencode', agentId = '', resolveAgent = null, agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, runDocAnalyze = null, tempRoot = '',
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
   // 执行期解析 CLI Agent：优先任务快照里的 agentId 覆盖，其次当前配置的默认 Agent；
@@ -361,6 +361,24 @@ export function createConsumer({
           result = { exitCode: null, error: 'no-init', durationMs: now() - startedAt, reason: 'failed' };
         } else {
           const r = await runInit({
+            task, job, run, ctx, runner, aiBin: effAiBin, agentId: effAgentId, opencodeDataDir,
+            logPath, deadline, remaining, now, logger,
+          });
+          status = r && r.ok ? S.SUCCESS : S.FAILED;
+          result = {
+            exitCode: r && r.ok ? 0 : 1,
+            error: (r && r.error) || null,
+            durationMs: now() - startedAt,
+            reason: r && r.ok ? 'success' : 'failed',
+            ...((r && r.result) || {}),
+          };
+        }
+      } else if (task.type === 'docscan') {
+        if (typeof runDocAnalyze !== 'function') {
+          status = S.FAILED;
+          result = { exitCode: null, error: 'no-docscan', durationMs: now() - startedAt, reason: 'failed' };
+        } else {
+          const r = await runDocAnalyze({
             task, job, run, ctx, runner, aiBin: effAiBin, agentId: effAgentId, opencodeDataDir,
             logPath, deadline, remaining, now, logger,
           });

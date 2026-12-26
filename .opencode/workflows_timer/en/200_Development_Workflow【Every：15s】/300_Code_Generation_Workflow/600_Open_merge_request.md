@@ -1,7 +1,5 @@
 # Open a merge request
 
-1) Determine the platform from `DEVFLOW_GIT_PROVIDER` (or the `git remote -v` host): Gitee uses the Gitee API, GitHub uses `gh` CLI, GitLab uses `glab` CLI; for other/custom platforms edit this prompt or add a same-basename script in this folder (e.g. `600_Open_merge_request.js`); its path is appended to the prompt automatically.
-2) Use `DEVFLOW_PIPELINE_BASE` (default `master`) as the target branch and `feature/<submitter-username>` from `DEVFLOW_PIPELINE_BRANCH_USER` as the source branch; open a PR/MR and record its link.
-3) Read credentials only from `env/` (e.g. `env/gitee-release.ini`) or local git credential helpers; never hardcode or echo them.
-4) `DEVFLOW_PIPELINE_AUTO_MERGE` (pipeline auto-merge config, 1=on) controls whether the platform merge API is called; when off, stop at the PR/MR and wait for manual review.
-5) Echo the PR/MR link when done.
+1) Open an MR/PR for the platform: Gitee API, GitHub `gh` CLI, GitLab `glab` CLI; source branch `feature/<submitter-username>` (`DEVFLOW_PIPELINE_BRANCH_USER`), target `DEVFLOW_PIPELINE_BASE` (default `master`).
+2) Merge automatically via the platform API when `DEVFLOW_PIPELINE_AUTO_MERGE=1`; otherwise only open it and wait for review.
+3) Read credentials only from `env/` or local git credentials; never hardcode or echo them; echo the link when done.

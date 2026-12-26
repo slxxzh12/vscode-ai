@@ -110,6 +110,15 @@ export function parseRemoteUrl(raw) {
   return out;
 }
 
+// 根据代码仓地址列表推断代码托管平台（github/gitlab/gitee），无法判断返回空串。
+export function providerFromUrls(urls) {
+  for (const u of Array.isArray(urls) ? urls : []) {
+    const p = parseRemoteUrl(u).provider;
+    if (p) return p;
+  }
+  return '';
+}
+
 async function defaultCredential(cwd, host, credentialPath, { run = runProcess } = {}) {
   const input = `protocol=https\nhost=${host}\npath=${credentialPath}\n\n`;
   const r = await run(cwd, 'git', ['credential', 'fill'], { input });

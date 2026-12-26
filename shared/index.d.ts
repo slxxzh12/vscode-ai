@@ -1,5 +1,9 @@
+export declare const DEFAULT_MAIN_PORT: number;
+export declare const PORT_OFFSETS: Readonly<{ llmRelay: number; proxy: number; site: number; gateway: number }>;
+export declare function resolveDefaultPorts(mainPort?: number): { main: number; llmRelay: number; proxy: number; site: number; gateway: number };
 export declare const LLM_RELAY_DEFAULT_PORT: number;
 export declare const NGINX_DEFAULT_PORT: number;
+export declare const AI_SITE_DEFAULT_PORT: number;
 export declare const DEFAULT_STATIC_SITE_PREFIX: string;
 export declare const NGINX_SAMPLE_REWRITES: ReadonlyArray<Readonly<{ from: string; to: string }>>;
 

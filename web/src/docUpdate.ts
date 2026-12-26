@@ -1,17 +1,18 @@
-export type DocSlot = 'code' | 'knowledge' | 'solution' | 'workflow' | 'experience' | 'skills' | 'rules';
+export type DocSlot = 'code' | 'knowledge' | 'solution' | 'verify' | 'workflow' | 'experience' | 'skills' | 'rules';
 
-// 实际参与拉取/勾选的 7 个目录；文档仓根目录 base 仅用于推导，不在此列。
-export const DOC_SLOTS: DocSlot[] = ['code', 'knowledge', 'solution', 'workflow', 'experience', 'skills', 'rules'];
+// 实际参与拉取/勾选的 8 个目录；文档仓根目录 base 仅用于推导，不在此列。
+export const DOC_SLOTS: DocSlot[] = ['code', 'knowledge', 'solution', 'verify', 'workflow', 'experience', 'skills', 'rules'];
 
 export interface DocSlotState { path: string; selected: boolean }
 
 export type DocState = Record<DocSlot, DocSlotState> & { base: DocSlotState };
 
-// 三组展示：文档仓（知识库）、代码仓、.opencode（skills/rules）。
-export const DOC_GROUPS: Array<{ key: 'docs' | 'code' | 'opencode'; slots: DocSlot[] }> = [
+// 展示分组：文档仓（知识库/方案/流程/经验）、代码仓、.opencode（skills/rules）、开发自验证（单独章节）。
+export const DOC_GROUPS: Array<{ key: 'docs' | 'code' | 'opencode' | 'verify'; slots: DocSlot[] }> = [
   { key: 'docs', slots: ['knowledge', 'solution', 'workflow', 'experience'] },
   { key: 'code', slots: ['code'] },
   { key: 'opencode', slots: ['skills', 'rules'] },
+  { key: 'verify', slots: ['verify'] },
 ];
 
 // base 为文档仓根目录；code 默认留空，等待默认检测或 README 拉取回填。
@@ -21,6 +22,7 @@ export function createDocState(baseRoot = ''): DocState {
     code: { path: '', selected: true },
     knowledge: { path: '', selected: false },
     solution: { path: '', selected: false },
+    verify: { path: '', selected: false },
     workflow: { path: '', selected: false },
     experience: { path: '', selected: false },
     skills: { path: '', selected: false },

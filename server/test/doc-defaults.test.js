@@ -47,7 +47,7 @@ test('doc-defaults：create 时创建缺失的默认目录', () => {
   for (const rel of ['docs/knowledge', 'docs/version', 'docs/learn', 'docs/memory', '.opencode/skills', '.opencode/rules', 'code']) {
     assert.ok(fs.statSync(path.join(root, rel)).isDirectory());
   }
-  assert.equal(r.created.length, 7);
+  assert.equal(r.created.length, 8);
 });
 
 test('doc-defaults：create 不重复创建已存在的目录', () => {

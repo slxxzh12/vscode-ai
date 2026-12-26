@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseRemoteUrl, mergeUsBranch, readGiteeReleaseIni } from '../pipeline/us-merge.js';
+import { parseRemoteUrl, providerFromUrls, mergeUsBranch, readGiteeReleaseIni } from '../pipeline/us-merge.js';
 
 test('us-merge：解析 HTTPS 与 SSH 远端', () => {
   assert.deepEqual(
@@ -19,6 +19,14 @@ test('us-merge：解析 HTTPS 与 SSH 远端', () => {
     { host: 'gitlab.example.com', owner: 'group', repo: 'sub', provider: 'gitlab' },
   );
   assert.equal(parseRemoteUrl('https://example.com/a/b.git').provider, '');
+});
+
+test('providerFromUrls：按代码仓地址自动识别代码托管平台', () => {
+  assert.equal(providerFromUrls(['https://gitee.com/o/r.git']), 'gitee');
+  assert.equal(providerFromUrls(['git@github.com:o/r.git']), 'github');
+  assert.equal(providerFromUrls(['https://example.com/a/b.git', 'https://gitlab.example.com/g/r.git']), 'gitlab');
+  assert.equal(providerFromUrls(['https://example.com/a/b.git']), '');
+  assert.equal(providerFromUrls([]), '');
 });
 
 test('us-merge：GitHub 用 gh 创建并合并 PR', async () => {

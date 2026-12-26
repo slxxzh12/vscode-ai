@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 
 const RESERVED_PREFIXES = ['/api', '/ws'];
-export const DEFAULT_AI_SITE_PORT = 22300;
+export const DEFAULT_AI_SITE_PORT = AI_SITE_DEFAULT_PORT;
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 
@@ -13,13 +14,13 @@ function normalizePrefix(raw) {
   return s;
 }
 
-export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false, checkRoot = true, defaultPluginRoot = '' } = {}) {
+export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false, checkRoot = true, defaultPluginRoot = '', defaultPort = DEFAULT_AI_SITE_PORT } = {}) {
   const mode = 'path';
 
   const listenHost = String(input?.listenHost ?? prev.listenHost ?? '0.0.0.0').trim();
   if (!listenHost || /[\s/]/.test(listenHost)) throw err('bad-request', 'bad listen host');
 
-  const listenPort = Number(input?.listenPort ?? prev.listenPort ?? DEFAULT_AI_SITE_PORT);
+  const listenPort = Number(input?.listenPort ?? prev.listenPort ?? defaultPort);
   if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) throw err('bad-request', 'bad listen port');
 
   const requireAuth = input?.requireAuth === undefined ? (prev.requireAuth !== false) : !!input.requireAuth;
@@ -51,14 +52,20 @@ export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false,
   return { pluginRoot, pluginRootDefault, mode, listenHost, listenPort, pathPrefix, requireAuth, enabled };
 }
 
-export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, defaultPluginRoot = '' } = {}) {
+const LEGACY_DEFAULT_AI_SITE_PORT = 22300;
+
+export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, defaultPluginRoot = '', defaultPort = DEFAULT_AI_SITE_PORT } = {}) {
   let cfg = null;
 
   function load() {
     if (cfg) return cfg;
     let raw = {};
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { raw = {}; }
-    cfg = normalizeConfig(raw, {}, { isPrefixTaken, checkRoot: false, defaultPluginRoot });
+    // 旧版本默认端口写死 22300：未改过端口的旧配置迁到新的主端口+3 默认端口
+    if (raw && Number(raw.listenPort) === LEGACY_DEFAULT_AI_SITE_PORT && defaultPort !== LEGACY_DEFAULT_AI_SITE_PORT) {
+      raw = { ...raw, listenPort: defaultPort };
+    }
+    cfg = normalizeConfig(raw, {}, { isPrefixTaken, checkRoot: false, defaultPluginRoot, defaultPort });
     if (!fs.existsSync(file)) persist();
     return cfg;
   }
@@ -83,7 +90,7 @@ export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, def
   return {
     get() { return effective(); },
     save(patch) {
-      cfg = normalizeConfig({ ...load(), ...patch }, load(), { isPrefixTaken, defaultPluginRoot });
+      cfg = normalizeConfig({ ...load(), ...patch }, load(), { isPrefixTaken, defaultPluginRoot, defaultPort });
       persist();
       return effective();
     },

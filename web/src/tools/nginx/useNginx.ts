@@ -70,18 +70,18 @@ async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
   return j;
 }
 
-export function emptyRule(): NginxRule {
+export function emptyRule(port: number = NGINX_DEFAULT_PORT): NginxRule {
   return {
-    name: '', mode: 'port', enabled: true, listenHost: '0.0.0.0', listenPort: NGINX_DEFAULT_PORT,
+    name: '', mode: 'port', enabled: true, listenHost: '0.0.0.0', listenPort: port,
     pathPrefix: '', stripPrefix: true, staticDir: '', sitePrefix: '', spaFallback: false, showTree: false, target: { protocol: 'http', host: '127.0.0.1', port: 5173 },
     tlsInsecure: true, preserveHost: true, headers: [], responseHeaders: [], rewrites: [], responseReplace: [], directResponse: false, directStatus: 200, directContentType: 'application/json; charset=utf-8', directBody: '', locationReplace: [], corsPreflight: false, logRequests: false, capture: false,
   };
 }
 
 // DeepSeek 官方 API 代理样例：客户端用 deepseek-flash 模型调用，Authorization 用 ak-123456 占位
-export function deepseekFlashRule(): NginxRule {
+export function deepseekFlashRule(port: number = NGINX_DEFAULT_PORT): NginxRule {
   return {
-    name: 'deepseek-flash', mode: 'port', enabled: true, listenHost: '0.0.0.0', listenPort: NGINX_DEFAULT_PORT,
+    name: 'deepseek-flash', mode: 'port', enabled: true, listenHost: '0.0.0.0', listenPort: port,
     pathPrefix: '', stripPrefix: true,
     staticDir: '', sitePrefix: '', spaFallback: false, showTree: false,
     target: { protocol: 'https', host: 'api.deepseek.com', port: 443 },
@@ -92,10 +92,12 @@ export function deepseekFlashRule(): NginxRule {
 }
 
 export interface NginxSiteInfo { listenHost?: string; listenPort?: number; defaultStaticDir?: string }
+export interface NginxDefaults { main: number; llmRelay: number; proxy: number; site: number; gateway: number; nextRulePort: number }
 export interface NginxApi {
   rules: Ref<NginxRule[]>;
   status: Ref<Record<string, NginxStatus>>;
   site: Ref<NginxSiteInfo | null>;
+  defaults: Ref<NginxDefaults | null>;
   load: () => Promise<void>;
   save: (r: NginxRule) => Promise<NginxRule>;
   remove: (id: string) => Promise<void>;
@@ -114,6 +116,7 @@ export function useNginx(): NginxApi {
   const rules = ref<NginxRule[]>([]);
   const status = ref<Record<string, NginxStatus>>({});
   const site = ref<NginxSiteInfo | null>(null);
+  const defaults = ref<NginxDefaults | null>(null);
 
   async function load(): Promise<void> {
     try {
@@ -121,6 +124,7 @@ export function useNginx(): NginxApi {
       rules.value = Array.isArray(j.items) ? j.items : [];
       status.value = j.status || {};
       site.value = j.site && typeof j.site === 'object' ? j.site : null;
+      defaults.value = j.defaults && typeof j.defaults === 'object' ? j.defaults : null;
     } catch { /* ignore */ }
   }
 
@@ -193,5 +197,5 @@ export function useNginx(): NginxApi {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { rules, status, site, load, save, remove, start, stop, log, captures, capture, clearCaptures, exportRules, importRules, pickFolder };
+  return { rules, status, site, defaults, load, save, remove, start, stop, log, captures, capture, clearCaptures, exportRules, importRules, pickFolder };
 }

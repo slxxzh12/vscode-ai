@@ -35,6 +35,7 @@ export function defaultDocPaths(root: string): Record<DocSlot, string> {
     code: joinRoot(root, 'code'),
     knowledge: joinRoot(root, 'docs/knowledge'),
     solution: joinRoot(root, 'docs/version'),
+    verify: joinRoot(root, 'docs/verify'),
     workflow: joinRoot(root, 'docs/learn'),
     experience: joinRoot(root, 'docs/memory'),
     skills: joinRoot(root, '.opencode/skills'),

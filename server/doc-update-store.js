@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const DOC_SLOTS = ['code', 'knowledge', 'solution', 'workflow', 'experience', 'skills', 'rules'];
+export const DOC_SLOTS = ['code', 'knowledge', 'solution', 'verify', 'workflow', 'experience', 'skills', 'rules'];
 
 export function emptyDocState() {
   return {
@@ -9,6 +9,7 @@ export function emptyDocState() {
     code: { path: '', selected: false },
     knowledge: { path: '', selected: false },
     solution: { path: '', selected: false },
+    verify: { path: '', selected: false },
     workflow: { path: '', selected: false },
     experience: { path: '', selected: false },
     skills: { path: '', selected: false },

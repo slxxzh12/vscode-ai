@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createPipelineRegistry } from '../pipeline/pipeline-store.js';
 import { detectDocDefaults } from '../pipeline/doc-defaults.js';
-import { fetchCodeRepo } from '../pipeline/code-repo-fetch.js';
+import { fetchCodeRepo, validateRemoteUrl, normalizeRemote, normalizeBranch } from '../pipeline/code-repo-fetch.js';
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
 import { writeOffset, commitOffset } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
@@ -12,6 +12,9 @@ import { hashPartition } from '../scheduler/queue/partition.js';
 import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
+import { getSolutionLatest } from '../pipeline/solution-meta.js';
+import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt } from '../pipeline/self-verify.js';
+import { createTaskFromInput } from '../scheduler/task-create.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -46,6 +49,80 @@ function normBasePath(base) {
 
 function initTaskId(base) {
   return 'wpi_' + crypto.createHash('sha1').update(normBasePath(base)).digest('hex').slice(0, 16);
+}
+
+function sanitizeInitRepos(reposInput, urlsInput) {
+  const list = [];
+  if (Array.isArray(reposInput)) {
+    for (const item of reposInput) {
+      if (!item) continue;
+      if (typeof item === 'string') list.push({ url: item, branch: '' });
+      else if (typeof item === 'object') list.push({ url: item.url, branch: item.branch || '' });
+    }
+  } else if (typeof reposInput === 'string') {
+    const cur = [];
+    let last = null;
+    for (const tk of reposInput.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
+      if (validateRemoteUrl(tk)) { last = { url: tk, branch: '' }; cur.push(last); }
+      else if (last && !last.branch) last.branch = tk;
+    }
+    list.push(...cur);
+  }
+  if (urlsInput != null) {
+    const text = Array.isArray(urlsInput)
+      ? urlsInput.map((x) => String(x == null ? '' : x)).join('\n')
+      : String(urlsInput);
+    let last = null;
+    for (const tk of text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
+      if (validateRemoteUrl(tk)) { last = { url: tk, branch: '' }; list.push(last); }
+      else if (last && !last.branch) last.branch = tk;
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (out.length >= 50) break;
+    const url = validateRemoteUrl(String(item.url == null ? '' : item.url).trim());
+    if (!url) return { error: 'bad-url' };
+    const rawBranch = String(item.branch == null ? '' : item.branch).trim();
+    if (rawBranch && !normalizeBranch(rawBranch)) return { error: 'bad-branch' };
+    const key = normalizeRemote(url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ url, ...(rawBranch ? { branch: rawBranch } : {}) });
+  }
+  return { repos: out };
+}
+
+function docScanTaskId(base, mode) {
+  return 'ds_' + crypto.createHash('sha1').update(`${mode}:${normBasePath(base)}`).digest('hex').slice(0, 16);
+}
+
+function sanitizeApplyRepos(repos) {
+  if (!Array.isArray(repos)) return null;
+  const out = [];
+  for (const item of repos) {
+    if (!item || typeof item !== 'object') continue;
+    if (out.length >= 50) break;
+    out.push({
+      url: String(item.url == null ? '' : item.url),
+      branch: item.branch == null ? null : String(item.branch),
+      name: item.name == null ? null : String(item.name),
+      targetDir: item.targetDir == null ? null : String(item.targetDir),
+      enabled: item.enabled !== false,
+    });
+  }
+  return out;
+}
+
+function sanitizeApplySlots(slots) {
+  if (!slots || typeof slots !== 'object' || Array.isArray(slots)) return {};
+  const out = {};
+  for (const key of ['code', 'knowledge', 'solution', 'verify', 'workflow', 'experience', 'skills', 'rules']) {
+    const v = slots[key];
+    if (typeof v === 'string' && v.trim()) out[key] = v.trim();
+  }
+  return out;
 }
 
 function parseJobResult(job) {
@@ -240,14 +317,14 @@ export function createWorkflowPipelineMount({
     return { ok: true, continued: true, deduped: false, jobId, sessionId: prev.sessionId, start };
   }
 
-  function ensureInitTask(base) {
+  function ensureInitTask(base, repos = []) {
     const store = scheduler.store;
     const resolved = path.resolve(String(base || '').trim());
     const tid = initTaskId(resolved);
     const input = {
       name: t('pipeline.init_task_name'),
       enabled: true, once: true, type: 'init',
-      init: { base: resolved },
+      init: { base: resolved, repos: Array.isArray(repos) ? repos : [] },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
       uniqueKey: 'init:' + normBasePath(resolved),
       maxRunMilliSecond: 60 * 60 * 1000,
@@ -265,14 +342,16 @@ export function createWorkflowPipelineMount({
     } catch { return null; }
   }
 
-  async function enqueueInit(baseInput) {
+  async function enqueueInit(baseInput, reposInput, urlsInput) {
     const raw = String(baseInput || '').trim();
     if (!raw) return { error: 'bad-base' };
     const resolved = path.resolve(raw);
     let isDirBase = false;
     try { isDirBase = fs.statSync(resolved).isDirectory(); } catch { isDirBase = false; }
     if (!isDirBase) return { error: 'bad-base' };
-    const task = ensureInitTask(resolved);
+    const clean = sanitizeInitRepos(reposInput, urlsInput);
+    if (clean.error) return { error: clean.error };
+    const task = ensureInitTask(resolved, clean.repos);
     const partitionCount = await scheduler.queue.partitionCount();
     const partitionId = hashPartition(scheduler.queue.topic, `init:${normBasePath(resolved)}`, partitionCount);
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
@@ -282,6 +361,60 @@ export function createWorkflowPipelineMount({
     }
     if (enq && enq.error) return { error: enq.error };
     return { ok: true, deduped: false, jobId: enq?.job?.jobId || null, taskId: task.id };
+  }
+
+  function ensureDocScanTask(base, mode, extra = {}) {
+    const store = scheduler.store;
+    const resolved = path.resolve(String(base || '').trim());
+    const tid = docScanTaskId(resolved, mode);
+    const input = {
+      name: mode === 'apply' ? t('pipeline.docscan_apply_task_name') : t('pipeline.docscan_task_name'),
+      enabled: true, once: true, type: 'docscan',
+      docscan: { base: resolved, mode, ...extra },
+      schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+      uniqueKey: `docscan:${mode}:${normBasePath(resolved)}`,
+      maxRunMilliSecond: 60 * 60 * 1000,
+    };
+    if (store.getTask(tid)) store.updateTask(tid, input);
+    else store.ensureTask(tid, input);
+    return store.getTask(tid) || { ...input, id: tid };
+  }
+
+  async function findActiveDocScanJob(taskId) {
+    try {
+      if (!scheduler.queue || typeof scheduler.queue.listJobs !== 'function') return null;
+      const rows = await scheduler.queue.listJobs({ taskIds: [taskId], status: [0, 3, 4], limit: 20 });
+      return (rows || [])[0] || null;
+    } catch { return null; }
+  }
+
+  async function enqueueDocScan(baseInput, mode, extra = {}) {
+    const raw = String(baseInput || '').trim();
+    if (!raw) return { error: 'bad-base' };
+    const resolved = path.resolve(raw);
+    let isDirBase = false;
+    try { isDirBase = fs.statSync(resolved).isDirectory(); } catch { isDirBase = false; }
+    if (!isDirBase) return { error: 'bad-base' };
+    const task = ensureDocScanTask(resolved, mode, extra);
+    const partitionCount = await scheduler.queue.partitionCount();
+    const partitionId = hashPartition(scheduler.queue.topic, `docscan:${mode}:${normBasePath(resolved)}`, partitionCount);
+    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
+    if (enq && enq.error === 'unique-conflict') {
+      const active = await findActiveDocScanJob(task.id);
+      return { ok: true, deduped: true, jobId: active ? active.jobId : null, taskId: task.id };
+    }
+    if (enq && enq.error) return { error: enq.error };
+    return { ok: true, deduped: false, jobId: enq?.job?.jobId || null, taskId: task.id };
+  }
+
+  async function enqueueDocAnalyze(baseInput) {
+    return enqueueDocScan(baseInput, 'detect', {});
+  }
+
+  async function enqueueDocAnalyzeApply(baseInput, repos, slots) {
+    const list = sanitizeApplyRepos(repos);
+    if (!list) return { error: 'bad-repos' };
+    return enqueueDocScan(baseInput, 'apply', { repos: list, slots: sanitizeApplySlots(slots) });
   }
 
   function ensureCodegenTask(id, c) {
@@ -467,8 +600,8 @@ export function createWorkflowPipelineMount({
       }
       if (p === '/api/pipeline/init' && req.method === 'POST') {
         const body = await readBody(req);
-        const r = await enqueueInit(body?.base);
-        if (r.error) return sendJson(res, r.error === 'bad-base' ? 400 : 500, r);
+        const r = await enqueueInit(body?.base, body?.repos, body?.urls);
+        if (r.error) return sendJson(res, r.error === 'bad-base' || r.error === 'bad-url' || r.error === 'bad-branch' ? 400 : 500, r);
         return sendJson(res, 200, r);
       }
       if (p === '/api/pipeline/init/status' && req.method === 'GET') {
@@ -499,6 +632,43 @@ export function createWorkflowPipelineMount({
             }
           } catch { /* no progress file */ }
         }
+        return sendJson(res, 200, {
+          jobId: job.jobId,
+          taskId: job.taskId || null,
+          status: Number(job.status),
+          result,
+        });
+      }
+      if (p === '/api/pipeline/doc-analyze' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await enqueueDocAnalyze(body?.base);
+        if (r.error) return sendJson(res, r.error === 'bad-base' ? 400 : 500, r);
+        return sendJson(res, 200, r);
+      }
+      if (p === '/api/pipeline/doc-analyze/apply' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await enqueueDocAnalyzeApply(body?.base, body?.repos, body?.slots);
+        if (r.error) return sendJson(res, r.error === 'bad-base' || r.error === 'bad-repos' ? 400 : 500, r);
+        return sendJson(res, 200, r);
+      }
+      if (p === '/api/pipeline/doc-analyze/status' && req.method === 'GET') {
+        const jobId = String(url.searchParams.get('jobId') || '').trim();
+        const base = String(url.searchParams.get('base') || '').trim();
+        if (!jobId && !base) return sendJson(res, 400, { error: 'bad-args' });
+        let job = null;
+        if (jobId) {
+          if (!/^j_[A-Za-z0-9]+$/.test(jobId)) return sendJson(res, 400, { error: 'bad-args' });
+          try { job = scheduler.queue.getJob ? await scheduler.queue.getJob(jobId) : null; } catch { job = null; }
+        } else {
+          const resolved = path.resolve(base);
+          const ids = [docScanTaskId(resolved, 'detect'), docScanTaskId(resolved, 'apply')];
+          try {
+            const rows = scheduler.queue.listJobs ? await scheduler.queue.listJobs({ taskIds: ids, limit: 20 }) : [];
+            job = (rows || []).slice().sort((a, b) => (Number(b.createTime) || 0) - (Number(a.createTime) || 0))[0] || null;
+          } catch { job = null; }
+        }
+        if (!job) return sendJson(res, 404, { error: 'not-found' });
+        const result = parseJobResult(job);
         return sendJson(res, 200, {
           jobId: job.jobId,
           taskId: job.taskId || null,
@@ -550,6 +720,59 @@ export function createWorkflowPipelineMount({
         }
         store.write(s);
         return sendJson(res, 200, { solutionDir: s.solutionDir, items: s.items, baseline: s.baseline, revs: s.revs, lastScanAt: s.lastScanAt || 0 });
+      }
+      if (p === '/api/pipeline/solution-latest' && req.method === 'GET') {
+        const dir = String(url.searchParams.get('dir') || '').trim();
+        const r = await getSolutionLatest(dir);
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
+      if (p === '/api/pipeline/self-verify/run' && req.method === 'POST') {
+        const body = await readBody(req);
+        const verifyDir = String(body?.verifyDir || '').trim();
+        const codeDir = String(body?.codeDir || '').trim();
+        let setup;
+        try {
+          setup = await applySelfVerifySetup({ verifyDir, codeDir });
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+        }
+        if (!setup.ok) {
+          const status = String(setup.error || '').startsWith('bad-') ? 400 : 500;
+          return sendJson(res, status, { ok: false, error: setup.error || 'setup-failed', setup });
+        }
+        const docs = listVerifyDocs(verifyDir);
+        if (!docs.length) return sendJson(res, 400, { ok: false, error: 'no-verify-docs', setup });
+        const prompt = buildSelfVerifyPrompt({ verifyDir, codeDir, docs, setup });
+        const taskInput = {
+          name: t('pipeline.self_verify_task_name'),
+          type: 'ai',
+          ai: { source: 'prompt', prompt },
+          enabled: false,
+          once: true,
+          cwd: codeDir,
+          schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
+        };
+        let created = await createTaskFromInput({
+          store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input: taskInput, meta: {},
+        });
+        if (created.error === 'dir-taken') {
+          created = await createTaskFromInput({
+            store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue,
+            input: { ...taskInput, cwd: null }, meta: {},
+          });
+        }
+        if (created.error) return sendJson(res, 500, { ok: false, error: created.error, setup });
+        const taskId = created.task.id;
+        let run = null;
+        try { run = await scheduler.engine.manualRun(taskId); } catch (e) { run = { error: String((e && e.message) || e) }; }
+        return sendJson(res, 200, {
+          ok: true,
+          setup,
+          docs,
+          taskId,
+          jobId: run?.job?.jobId || '',
+          ...(run?.error ? { runError: run.error } : {}),
+        });
       }
       if (p === '/api/pipeline/watch' && req.method === 'GET') {
         const cfg = config.read();

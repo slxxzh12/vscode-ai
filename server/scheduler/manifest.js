@@ -75,6 +75,7 @@ export function toManifest(task, dir, runtime = null) {
     if (task.filePath) m.filePath = toRel(task.filePath, dir);
   }
   if (task.type === 'init') m.init = { ...(task.init || {}) };
+  if (task.type === 'docscan') m.docscan = { ...(task.docscan || {}) };
   m.runtime = pickRuntime(runtime);
   return m;
 }
@@ -105,6 +106,7 @@ export function fromManifest(obj, dir) {
     if (obj.filePath) task.filePath = toAbs(obj.filePath, dir);
   }
   if (obj.type === 'init') task.init = { ...(obj.init || {}) };
+  if (obj.type === 'docscan') task.docscan = { ...(obj.docscan || {}) };
   return task;
 }
 

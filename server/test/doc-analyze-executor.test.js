@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  createDocAnalyzeExecutor, findDocScanWorkflowDir, prepareDocScanWorkflow, DOC_SCAN_WF_NAME,
+} from '../workflow-pipeline/doc-analyze-executor.js';
+
+function tmp(prefix = 'df-docscan-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeWorkflow(root) {
+  const dir = path.join(root, 'workflows_timer', DOC_SCAN_WF_NAME);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '100_任务提示词.md'), '# task {{base}} {{outFile}}\n', 'utf8');
+  fs.writeFileSync(path.join(dir, '200_分析目录与文档.md'), 'analyze {{base}} docs={{docsPath}}\n', 'utf8');
+  fs.writeFileSync(path.join(dir, '300_输出JSON.md'), 'write {{outFile}}\n', 'utf8');
+  return dir;
+}
+
+test('findDocScanWorkflowDir prefers workflowsDir/code_pipeline_scan and falls back to seed', () => {
+  const dir = tmp();
+  makeWorkflow(dir);
+  const hit = findDocScanWorkflowDir({ workflowsDir: path.join(dir, 'workflows_timer') });
+  assert.equal(path.basename(hit), DOC_SCAN_WF_NAME);
+  assert.ok(hit.startsWith(path.join(dir, 'workflows_timer')));
+  const fallback = findDocScanWorkflowDir({ workflowsDir: '' });
+  assert.ok(fallback.endsWith(path.join(DOC_SCAN_WF_NAME)));
+});
+
+test('prepareDocScanWorkflow copies steps and renders placeholders', () => {
+  const dir = tmp();
+  const src = makeWorkflow(dir);
+  const base = path.join(dir, 'base');
+  fs.mkdirSync(base, { recursive: true });
+  const outFile = path.join(dir, 'out', 'doc-analyze.json');
+  const wf = prepareDocScanWorkflow({ sourceDir: src, destRoot: path.join(dir, 'scratch'), base, docsDir: 'docs', outFile });
+  const p100 = fs.readFileSync(path.join(wf.dir, '100_任务提示词.md'), 'utf8');
+  const p200 = fs.readFileSync(path.join(wf.dir, '200_分析目录与文档.md'), 'utf8');
+  const p300 = fs.readFileSync(path.join(wf.dir, '300_输出JSON.md'), 'utf8');
+  assert.ok(p100.includes(base) && p100.includes(outFile));
+  assert.ok(p200.includes(base) && !p200.includes('{{docsPath}}'));
+  assert.ok(p300.includes(outFile) && !p300.includes('{{outFile}}'));
+});
+
+test('detect: runs workflow via runner, validates JSON output and falls back missing slots', async () => {
+  const dir = tmp();
+  makeWorkflow(dir);
+  const base = path.join(dir, 'base');
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  const outputDir = path.join(dir, 'out');
+  fs.mkdirSync(outputDir, { recursive: true });
+  const outFile = path.join(base, '.devflow-doc-analyze-j_test.json');
+  const seen = {};
+  const runner = {
+    run: async ({ spec, runId }) => {
+      seen.spec = spec;
+      seen.runId = runId;
+      fs.writeFileSync(outFile, JSON.stringify({
+        slots: { knowledge: 'docs/knowledge', solution: null, workflow: null, experience: null, skills: null, rules: null, code: null },
+        repos: [{ url: 'https://example.com/a/repo.git', branch: 'dev', name: 'repo' }],
+      }), 'utf8');
+      return { exitCode: 0, stdout: '', timedOut: false };
+    },
+  };
+  const exec = createDocAnalyzeExecutor({
+    logger: null,
+    workflowsDir: path.join(dir, 'workflows_timer'),
+    resolveAgent: () => ({ cmd: 'opencode' }),
+  });
+  const r = await exec({
+    task: { docscan: { base, mode: 'detect' } },
+    job: { jobId: 'j_test' }, runner, ctx: { outputDir }, logPath: path.join(dir, 'logs', 'x.log'),
+    remaining: () => 1000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.ok, true);
+  assert.equal(r.result.slots.knowledge, path.join(base, 'docs', 'knowledge'));
+  assert.equal(r.result.sources.knowledge, 'ai');
+  assert.equal(r.result.sources.solution, 'default');
+  assert.ok(fs.statSync(path.join(base, 'docs', 'version')).isDirectory());
+  assert.equal(r.result.codePath, path.join(base, 'code'));
+  assert.equal(r.result.repos.length, 1);
+  assert.equal(r.result.repos[0].branch, 'dev');
+  assert.ok(seen.spec.args.includes(`--dir=${path.join(outputDir, 'workflows')}`));
+  assert.ok(seen.spec.args.includes(`--workflow=${DOC_SCAN_WF_NAME}`));
+  assert.equal(fs.existsSync(outFile), false, 'temp output file should be removed after reading');
+});
+
+test('detect: missing JSON output fails with bad-json and creates no default dirs', async () => {
+  const dir = tmp();
+  makeWorkflow(dir);
+  const base = path.join(dir, 'base');
+  fs.mkdirSync(base, { recursive: true });
+  const outputDir = path.join(dir, 'out');
+  const runner = { run: async () => ({ exitCode: 0, stdout: 'no json here', timedOut: false }) };
+  const exec = createDocAnalyzeExecutor({ logger: null, workflowsDir: path.join(dir, 'workflows_timer') });
+  const r = await exec({ task: { docscan: { base, mode: 'detect' } }, job: { jobId: 'j2' }, runner, ctx: { outputDir } });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'bad-json');
+  assert.equal(fs.existsSync(path.join(base, 'docs')), false);
+});
+
+test('apply: clones via applyRepos, updates AGENTS.md layout with relative paths', async () => {
+  const base = tmp('df-docscan-apply-');
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  let captured = null;
+  const applyRepos = async (b, repos) => {
+    captured = { b, repos };
+    return {
+      ok: true,
+      codeDir: path.join(b, 'code'),
+      results: [{ url: repos[0].url, name: 'repo', branch: 'main', path: path.join(b, 'code', 'repo'), action: 'cloned', reason: null, error: null }],
+    };
+  };
+  const exec = createDocAnalyzeExecutor({ logger: null, applyRepos });
+  const slots = {
+    knowledge: path.join(base, 'docs', 'knowledge'),
+    code: path.join(base, 'code'),
+  };
+  const r = await exec({
+    task: { docscan: { base, mode: 'apply', repos: [{ url: 'https://example.com/a/repo.git', branch: 'main' }], slots } },
+    job: { jobId: 'ja' }, runner: { run: async () => ({ exitCode: 0 }) },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.ok, true);
+  assert.equal(r.result.agentsMd.updated, true);
+  assert.equal(captured.repos.length, 1);
+  const text = fs.readFileSync(path.join(base, 'AGENTS.md'), 'utf8');
+  assert.ok(text.includes('code/repo'));
+  assert.ok(text.includes('main'));
+  assert.ok(text.includes('docs/knowledge'));
+  assert.equal(text.includes(base), false, 'AGENTS.md must not contain absolute base path');
+});
+
+test('apply: repo failures mark result failed but still update AGENTS.md', async () => {
+  const base = tmp('df-docscan-apply2-');
+  const applyRepos = async (b) => ({
+    ok: true,
+    codeDir: path.join(b, 'code'),
+    results: [{ url: 'https://example.com/a/repo.git', name: 'repo', branch: null, path: path.join(b, 'code', 'repo'), action: 'failed', reason: null, error: 'clone-failed' }],
+  });
+  const exec = createDocAnalyzeExecutor({ logger: null, applyRepos });
+  const r = await exec({ task: { docscan: { base, mode: 'apply', repos: [], slots: {} } }, job: { jobId: 'jb' }, runner: { run: async () => ({ exitCode: 0 }) } });
+  assert.equal(r.ok, false);
+  assert.equal(r.result.ok, false);
+  assert.equal(r.result.errors.length, 1);
+  assert.equal(r.result.agentsMd.updated, true);
+});

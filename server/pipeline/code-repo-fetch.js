@@ -31,9 +31,28 @@ export function normalizeRemote(url) {
   if (!s) return '';
   s = s.replace(/^git@([^:]+):/, '$1/');
   s = s.replace(/^[a-z]+:\/\//, '');
-  s = s.replace(/^[^@/]+@/, '');                            // 去掉 https 内嵌 userinfo
+  s = s.replace(/^[^@/]+@/, '');                            // 去 https 里嵌入 userinfo
   s = s.replace(/\/+$/, '').replace(/\.git$/, '');
   return s;
+}
+
+const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
+export function normalizeBranch(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s || s.startsWith('-') || s.length > 120) return '';
+  if (!BRANCH_RE.test(s) || s.includes('..')) return '';
+  return s;
+}
+
+export async function getRepoGitInfo(dir, { git = runGit } = {}) {
+  if (!isDir(dir)) return { isRepo: false, origin: '', branch: '' };
+  const inside = await isGitRepo(dir, git);
+  if (!inside) return { isRepo: false, origin: '', branch: '' };
+  const origin = await gitOrigin(dir, git);
+  const b = await git(['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeoutMs: 15000 });
+  let branch = b.code === 0 ? b.stdout.trim() : '';
+  if (branch === 'HEAD') branch = '';
+  return { isRepo: true, origin, branch: normalizeBranch(branch) };
 }
 
 function isSameRemote(a, b) {
@@ -386,4 +405,123 @@ export async function fetchCodeRepos(baseInput, urls, { logger, timeoutMs = DEFA
   }
 
   return { ok: true, codeDir, results, legacyCodeRepo };
+}
+
+// 按用户确认的仓库列表（可选分支/目标目录）clone/pull：
+// 目标目录必须位于 <base>/code 内；同源已有仓库按所选分支 fetch/checkout/pull；
+// 非同源或占用目录跳过不覆盖；单仓失败继续其它仓。
+export async function applyCodeRepos(baseInput, repos, { logger, timeoutMs = DEFAULT_TIMEOUT, git = runGit } = {}) {
+  const raw = String(baseInput == null ? '' : baseInput).trim();
+  if (!raw) return fail('bad-base');
+  const base = path.resolve(raw);
+  if (!isDir(base)) return fail('bad-base');
+  const codeRoot = path.join(base, 'code');
+  if (fs.existsSync(codeRoot) && !isDir(codeRoot)) return fail('not-a-repo', { path: codeRoot });
+  try { fs.mkdirSync(codeRoot, { recursive: true }); } catch (e) {
+    return fail('not-a-repo', { path: codeRoot, message: (e && e.message) || String(e) });
+  }
+
+  const results = [];
+  const seen = new Set();
+  const usedNames = new Set();
+  const list = Array.isArray(repos) ? repos : [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.enabled === false) continue;
+    const rawUrl = String(item.url == null ? '' : item.url).trim();
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(rawUrl)) {
+      results.push({ url: rawUrl, name: null, branch: null, path: null, action: 'skipped', reason: 'bad-url', error: null });
+      continue;
+    }
+    const url = validateRemoteUrl(rawUrl);
+    if (!url) {
+      results.push({ url: rawUrl, name: null, branch: null, path: null, action: 'skipped', reason: 'bad-url', error: null });
+      continue;
+    }
+    const key = normalizeRemote(url);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const branch = normalizeBranch(item.branch);
+    const baseName = deriveRepoName(url);
+    const rawName = String(item.name == null ? '' : item.name).trim();
+    const candidateName = /^[A-Za-z0-9._-]+$/.test(rawName) && rawName !== '.' && rawName !== '..' ? rawName.slice(0, 80) : baseName;
+    let name = candidateName;
+    for (let i = 2; usedNames.has(name.toLowerCase()); i++) name = `${candidateName}-${i}`;
+    usedNames.add(name.toLowerCase());
+
+    const defaultTarget = path.join(codeRoot, name);
+    let target = defaultTarget;
+    const rawTarget = String(item.targetDir == null ? '' : item.targetDir).trim();
+    if (rawTarget) {
+      const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(base, rawTarget);
+      const rel = path.relative(codeRoot, resolved);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) target = resolved;
+    }
+
+    const entry = (action, extra = {}) => ({
+      url, name, branch: branch || null, path: target, action, reason: null, error: null, ...extra,
+    });
+
+    if (fs.existsSync(target)) {
+      if (!isDir(target)) {
+        results.push(entry('skipped', { reason: 'target-occupied' }));
+        continue;
+      }
+      const targetIsRepo = await isGitRepo(target, git);
+      if (!targetIsRepo && !isEmptyDir(target)) {
+        results.push(entry('skipped', { reason: 'target-occupied' }));
+        continue;
+      }
+      if (targetIsRepo) {
+        const origin = await gitOrigin(target, git);
+        if (!isSameRemote(origin, url)) {
+          results.push(entry('skipped', { reason: 'origin-mismatch', originMismatch: true, origin: origin || null }));
+          continue;
+        }
+        let ok = true;
+        let errMsg = '';
+        if (branch) {
+          const fetched = await git(['fetch', 'origin', branch], { cwd: target, timeoutMs });
+          if (fetched.code !== 0) { ok = false; errMsg = sanitize(fetched.stderr); }
+          if (ok) {
+            const co = await git(['checkout', branch], { cwd: target, timeoutMs });
+            if (co.code !== 0) { ok = false; errMsg = sanitize(co.stderr); }
+          }
+        }
+        if (ok) {
+          const pulled = await git(branch ? ['pull', '--ff-only', 'origin', branch] : ['pull', '--ff-only'], { cwd: target, timeoutMs });
+          if (pulled.code !== 0) {
+            const msg = sanitize(pulled.stderr).toLowerCase();
+            if (!branch && /no tracking|couldn't find remote ref|not currently on a branch|no such remote/.test(msg)) {
+              results.push(entry('exists'));
+              continue;
+            }
+            ok = false; errMsg = sanitize(pulled.stderr);
+          }
+        }
+        if (ok) {
+          logger?.info?.(`code repo pulled: ${target}`);
+          results.push(entry('pulled'));
+        } else {
+          results.push(entry('failed', { error: errMsg || 'pull-failed' }));
+        }
+        continue;
+      }
+    }
+
+    try { fs.mkdirSync(path.dirname(target), { recursive: true }); } catch { /* clone 会报错 */ }
+    const args = ['clone'];
+    if (branch) args.push('-b', branch);
+    args.push('--', url, target);
+    const cloned = await git(args, { timeoutMs });
+    if (cloned.code !== 0) {
+      results.push(entry('failed', { error: sanitize(cloned.stderr) || 'clone-failed' }));
+      continue;
+    }
+    logger?.info?.(`code repo cloned: ${target}`);
+    results.push(entry('cloned'));
+  }
+
+  return { ok: true, codeDir: codeRoot, results };
 }

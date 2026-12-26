@@ -280,6 +280,106 @@ test('POST /api/pipeline/init 入队 init 任务；非法 base 返回 400', asyn
   assert.equal(bad2.code, 400);
 });
 
+test('POST /api/pipeline/init 支持手动填写多个代码仓地址与分支；非法 URL/分支返回 400', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init-repos-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler, state } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', {
+    base,
+    repos: [
+      { url: 'https://github.com/a/one.git', branch: 'master' },
+      { url: 'https://github.com/a/two.git', branch: 'develop' },
+    ],
+  }), res);
+  assert.equal(res.code, 200);
+  assert.equal(state.enqueued.length, 1);
+  assert.deepEqual(state.enqueued[0].task.init.repos, [
+    { url: 'https://github.com/a/one.git', branch: 'master' },
+    { url: 'https://github.com/a/two.git', branch: 'develop' },
+  ]);
+
+  const badUrl = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', { base, repos: [{ url: 'file:///tmp/x' }] }), badUrl);
+  assert.equal(badUrl.code, 400);
+  assert.equal(badUrl.body.error, 'bad-url');
+
+  const badBranch = fakeRes();
+  await mount(req('POST', '/api/pipeline/init', { base, repos: [{ url: 'https://github.com/a/one.git', branch: 'bad..branch' }] }), badBranch);
+  assert.equal(badBranch.code, 400);
+  assert.equal(badBranch.body.error, 'bad-branch');
+});
+
+test('POST /api/pipeline/self-verify/run：按配置设置代码仓并创建执行验证的 AI 任务', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-selfverify-'));
+  const verifyDir = path.join(dir, 'docs', 'verify');
+  const codeDir = path.join(dir, 'code');
+  fs.mkdirSync(verifyDir, { recursive: true });
+  fs.mkdirSync(codeDir, { recursive: true });
+  fs.writeFileSync(path.join(verifyDir, '01-验证.md'), '# 验证\n', 'utf8');
+  fs.writeFileSync(path.join(verifyDir, 'verify.config.json'), JSON.stringify({
+    setup: { files: [{ to: 'config/test.json', content: '{"mode":"test"}' }] },
+  }), 'utf8');
+  const createdTasks = [];
+  const runs = [];
+  const scheduler = {
+    store: {
+      dir: path.join(dir, 'sched'),
+      createTask: (input) => { const task = { id: 't_sv1', ...input }; createdTasks.push(task); return { task }; },
+      promptTextOf: () => '',
+    },
+    queue: { recordPrompt: async () => {} },
+    engine: {
+      reschedule() {}, notifyTasksChanged() {},
+      manualRun: async (id) => { runs.push(id); return { job: { jobId: 'j_sv1' } }; },
+    },
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/self-verify/run', { verifyDir, codeDir }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.taskId, 't_sv1');
+  assert.equal(res.body.jobId, 'j_sv1');
+  assert.deepEqual(res.body.docs, ['01-验证.md']);
+  assert.equal(fs.readFileSync(path.join(codeDir, 'config', 'test.json'), 'utf8'), '{"mode":"test"}');
+  assert.equal(createdTasks[0].type, 'ai');
+  assert.equal(createdTasks[0].cwd, codeDir);
+  assert.ok(createdTasks[0].ai.prompt.includes('01-验证.md'));
+  assert.deepEqual(runs, ['t_sv1']);
+
+  const bad = fakeRes();
+  await mount(req('POST', '/api/pipeline/self-verify/run', { verifyDir: path.join(dir, 'nope'), codeDir }), bad);
+  assert.equal(bad.code, 400);
+
+  const empty = path.join(dir, 'empty-verify');
+  fs.mkdirSync(empty, { recursive: true });
+  const noDocs = fakeRes();
+  await mount(req('POST', '/api/pipeline/self-verify/run', { verifyDir: empty, codeDir }), noDocs);
+  assert.equal(noDocs.code, 400);
+  assert.equal(noDocs.body.error, 'no-verify-docs');
+});
+
+test('GET /api/pipeline/solution-latest 返回方案仓最新更新文档时间；非法目录 400', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-sol-latest-'));
+  const sol = path.join(dir, 'docs', 'version');
+  fs.mkdirSync(sol, { recursive: true });
+  const file = path.join(sol, 'a.md');
+  fs.writeFileSync(file, 'x', 'utf8');
+  const { scheduler } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('GET', '/api/pipeline/solution-latest?dir=' + encodeURIComponent(sol)), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.ok(Number(res.body.latestAt) > 0);
+  const bad = fakeRes();
+  await mount(req('GET', '/api/pipeline/solution-latest?dir'), bad);
+  assert.equal(bad.code, 400);
+});
+
 test('POST /api/pipeline/init 同 base 活跃作业去重；GET status 返回阶段并支持按 base 查询', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init2-'));
   const base = path.join(dir, 'docs-base');
@@ -366,4 +466,83 @@ test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', 
   await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us: 'US_DUP', head: '' }), res);
   assert.equal(res.code, 200);
   assert.equal(res.body.deduped, true);
+});
+
+test('POST /api/pipeline/doc-analyze enqueues docscan detect; bad base returns 400', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler, state } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze', { base }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.jobId, 'j_init1');
+  assert.equal(res.body.deduped, false);
+  const task = state.enqueued[0].task;
+  assert.equal(task.type, 'docscan');
+  assert.equal(task.docscan.mode, 'detect');
+  assert.equal(task.docscan.base, path.resolve(base));
+  assert.ok(task.uniqueKey.startsWith('docscan:detect:'));
+  const bad = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze', {}), bad);
+  assert.equal(bad.code, 400);
+  assert.equal(bad.body.error, 'bad-base');
+});
+
+test('POST /api/pipeline/doc-analyze/apply validates repos and enqueues apply with sanitized slots', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-apply-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler, state } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const bad = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze/apply', { base, repos: 'nope' }), bad);
+  assert.equal(bad.code, 400);
+  assert.equal(bad.body.error, 'bad-repos');
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze/apply', {
+    base,
+    repos: [{ url: 'https://example.com/a/r.git', branch: 'main', name: 'r', targetDir: path.join(base, 'code', 'r'), enabled: true }],
+    slots: { knowledge: path.join(base, 'docs', 'knowledge'), junk: 'x' },
+  }), res);
+  assert.equal(res.code, 200);
+  const task = state.enqueued[0].task;
+  assert.equal(task.type, 'docscan');
+  assert.equal(task.docscan.mode, 'apply');
+  assert.equal(task.docscan.repos.length, 1);
+  assert.equal(task.docscan.repos[0].branch, 'main');
+  assert.deepEqual(Object.keys(task.docscan.slots), ['knowledge']);
+});
+
+test('GET /api/pipeline/doc-analyze/status returns job result and handles errors', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-status-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const job = { jobId: 'j_ds1', taskId: 'ds_x', status: 1, result: JSON.stringify({ ok: true, slots: { knowledge: 'k' } }) };
+  const { scheduler } = initScheduler(dir, {
+    listJobs: async () => [{ jobId: 'j_ds1', status: 1, createTime: 5 }],
+    getJob: async (id) => (id === 'j_ds1' ? job : null),
+  });
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const byId = fakeRes();
+  await mount(req('GET', '/api/pipeline/doc-analyze/status?jobId=j_ds1'), byId);
+  assert.equal(byId.code, 200);
+  assert.equal(byId.body.jobId, 'j_ds1');
+  assert.equal(byId.body.status, 1);
+  assert.equal(byId.body.result.slots.knowledge, 'k');
+  const byBase = fakeRes();
+  await mount(req('GET', '/api/pipeline/doc-analyze/status?base=' + encodeURIComponent(base)), byBase);
+  assert.equal(byBase.code, 200);
+  assert.equal(byBase.body.jobId, 'j_ds1');
+  const noArgs = fakeRes();
+  await mount(req('GET', '/api/pipeline/doc-analyze/status'), noArgs);
+  assert.equal(noArgs.code, 400);
+  const badId = fakeRes();
+  await mount(req('GET', '/api/pipeline/doc-analyze/status?jobId=bad'), badId);
+  assert.equal(badId.code, 400);
+  const nf = fakeRes();
+  await mount(req('GET', '/api/pipeline/doc-analyze/status?jobId=j_nope'), nf);
+  assert.equal(nf.code, 404);
 });

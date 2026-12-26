@@ -11,7 +11,7 @@ setLocale('zh-CN');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = path.join(ROOT, '.opencode', 'workflows');
-const DEV_STAGES = ['基础环境检查', '编码实现', '自验证', '提交代码', 'Push分支', '发起合并'];
+const DEV_STAGES = ['基础环境检查', '编码实现', '编译打包', '自验证', '提交代码', 'Push分支', '发起合并'];
 
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));
@@ -21,7 +21,7 @@ function seedWorkflows() {
 
 test('seed 配置：工作流默认顺序 常用 > 需求 > 开发 > 问题定位 > 测试 > 文档 > 文档仓初始化', () => {
   const workflows = seedWorkflows();
-  assert.deepEqual(workflows.map((w) => w.label), ['void常用工作流', '需求工作流', '开发工作流', '问题定位工作流', '测试工作流', '文档工作流', '文档仓初始化工作流']);
+  assert.deepEqual(workflows.map((w) => w.label), ['void常用工作流', '需求工作流', '开发工作流', '问题定位工作流', '测试工作流', '文档工作流', '文档初始化']);
 });
 
 test('seed 配置：开发工作流覆盖 基础环境检查→读取→编码→自验证→提交→Push→合并', () => {
@@ -59,6 +59,21 @@ test('seed 配置：开发工作流包含 提交/Push/合并 阶段且提示词�
   assert.ok(push.includes('push'), 'Push 阶段提示词缺少 push');
   const merge = dev.stages.find((s) => s.label === '发起合并').prompts.join('\n');
   assert.ok(merge.includes('MR') && merge.includes('PR'), '合并阶段提示词缺少 MR/PR');
+});
+
+test('默认工作流改名迁移：数据目录旧名「文档仓初始化工作流」合并为新「文档初始化」', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfrename-'));
+  const langRoot = path.join(dir, 'zh-CN');
+  fs.mkdirSync(path.join(langRoot, '500_文档仓初始化工作流'), { recursive: true });
+  fs.writeFileSync(path.join(langRoot, '500_文档仓初始化工作流', '100_任务提示词.md'), 'old\n', 'utf8');
+  fs.writeFileSync(path.join(dir, '.layout'), '2\n', 'utf8');
+  const store = createWorkflowStore({ dir, seedDir: SEED, logger: { warn() {} } });
+  const names = fs.readdirSync(langRoot);
+  assert.equal(names.includes('500_文档仓初始化工作流'), false, '旧名目录应被移除');
+  assert.ok(names.includes('500_文档初始化'), '应补回新名默认工作流');
+  const list = store.readAll({ language: 'zh-CN' });
+  assert.equal(list.filter((w) => w.label === '文档初始化').length, 1);
+  assert.equal(list.filter((w) => w.label === '文档仓初始化工作流').length, 0);
 });
 
 test('overwriteAllFromSeed：同名覆盖、补齐包内工作流、保留本地额外工作流', () => {

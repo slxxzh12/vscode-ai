@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { createChannelStore } from '../store.js';
 import { loadChannelPlugin } from '../plugin.js';
 import { createInbox } from './queue.js';
+import { resolveDefaultPorts } from '@devflow/shared';
 
 function parseArgs(argv) {
   const out = {};
@@ -27,10 +28,10 @@ const DIR = String(args.dir || process.env.DEVFLOW_CHANNELS_DIR || '').trim();
 const ROOT = String(args.root || process.env.DEVFLOW_APP_ROOT || process.cwd()).trim();
 const SERVER_PORT = Number(args.port || process.env.DEVFLOW_PORT || 0) || 0;
 
-// 网关本地 HTTP 端口：固定落在 23000-23999 段，按 DevFlow 端口末三位错开，绑不上就依次重试下一个。
+// 网关本地 HTTP 端口：从主端口连续向上排（主端口+4，避让 LLM 中转/代理/站点），绑不上就依次重试下一个。
 function candidatePorts() {
   if (!SERVER_PORT) return [0];
-  const start = 23000 + (SERVER_PORT % 1000);
+  const start = resolveDefaultPorts(SERVER_PORT).gateway;
   const out = [];
   for (let i = 0; i < 20; i++) {
     const p = start + i;
@@ -382,7 +383,7 @@ if (!server) {
   server = await listenOnce(0);
   port = server.address().port;
 }
-if (SERVER_PORT && port >= 23000 && port < 24000) addLog('gateway', 'info', `gateway port picked ${port} (server port ${SERVER_PORT})`);
+if (SERVER_PORT && port > SERVER_PORT && port <= SERVER_PORT + 100) addLog('gateway', 'info', `gateway port picked ${port} (server port ${SERVER_PORT})`);
 
 writeInfo({ pid: process.pid, port, token, startedAt, dir: DIR, root: ROOT });
 addLog('gateway', 'info', `gateway listening pid=${process.pid} port=${port}`);

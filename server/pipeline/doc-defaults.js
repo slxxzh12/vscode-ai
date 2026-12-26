@@ -54,6 +54,7 @@ export function detectDocDefaults(root, { create = false } = {}) {
   const candidates = {
     knowledge: [inDocs('knowledge')],
     solution: [inDocs('version')],
+    verify: [inDocs('verify')],
     workflow: [inDocs('learn'), inDocs('workflows'), ...WORKFLOW_EXTRA],
     experience: [inDocs('memory')],
     skills: SKILLS_CANDIDATES,
@@ -62,6 +63,7 @@ export function detectDocDefaults(root, { create = false } = {}) {
   const fallback = {
     knowledge: inDocs('knowledge'),
     solution: inDocs('version'),
+    verify: inDocs('verify'),
     workflow: inDocs('learn'),
     experience: inDocs('memory'),
     skills: '.opencode/skills',

@@ -6,7 +6,7 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo } from '../pipeline';
 import { detectDocDefaults, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
@@ -62,7 +62,113 @@ let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 const docState = ref<DocState>(createDocState(''));
 const docsGroupSlots = DOC_GROUPS[0].slots;
 const opencodeGroupSlots = DOC_GROUPS[2].slots;
+const allDocSlots = DOC_SLOTS;
 const codeLayout = ref<'auto' | 'subdir' | 'root'>('auto');
+const codeRepoUrls = ref('');
+const manualPrompt = ref('');
+const manualSubmitting = ref(false);
+const manualTaskError = ref('');
+const manualTaskHint = ref('');
+const manualTaskId = ref('');
+const manualJobId = ref('');
+const verifyRunning = ref(false);
+const verifyError = ref('');
+const verifyHint = ref('');
+const verifyTaskId = ref('');
+const verifyJobId = ref('');
+async function startSelfVerify() {
+  const verifyDir = String(docState.value.verify?.path || '').trim();
+  const codeDir = String(docState.value.code?.path || '').trim();
+  if (!verifyDir || !codeDir) {
+    verifyError.value = t('codestat.docs.self_verify_need_dirs');
+    return;
+  }
+  if (verifyRunning.value) return;
+  verifyRunning.value = true;
+  verifyError.value = '';
+  verifyHint.value = '';
+  verifyTaskId.value = '';
+  verifyJobId.value = '';
+  try {
+    await persistDocState();
+    const r = await runSelfVerify({ verifyDir, codeDir });
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) verifyTaskId.value = String(r.taskId);
+    if (r.jobId) verifyJobId.value = String(r.jobId);
+    if (r.runError) throw new Error(r.runError);
+    verifyHint.value = t('codestat.docs.self_verify_done', { job: r.jobId || '-' });
+  } catch (e: any) {
+    verifyError.value = t('codestat.docs.self_verify_failed', { msg: String(e?.message || e) });
+  } finally {
+    verifyRunning.value = false;
+  }
+}
+function openVerifyTask() {
+  if (!verifyTaskId.value && !verifyJobId.value) return;
+  requestSchedulerOpen({
+    ...(verifyTaskId.value ? { taskId: verifyTaskId.value } : {}),
+    ...(verifyJobId.value ? { jobId: verifyJobId.value } : {}),
+  });
+}
+async function submitManualPrompt() {
+  const prompt = String(manualPrompt.value || '').trim();
+  if (!prompt || manualSubmitting.value) return;
+  manualSubmitting.value = true;
+  manualTaskError.value = '';
+  manualTaskHint.value = '';
+  manualTaskId.value = '';
+  manualJobId.value = '';
+  try {
+    const codeDir = String(docState.value.code?.path || '').trim()
+      || String(pipelines.value.find((p) => p.id === activePipelineId.value)?.codeDir || '').trim()
+      || String(docState.value.base?.path || '').trim();
+    const short = prompt.replace(/\s+/g, ' ').trim();
+    const name = t('pipeline.submit_task_name', { text: short.length > 24 ? `${short.slice(0, 24)}…` : short });
+    const r = await submitCodingPrompt({ prompt, name, cwd: codeDir || null });
+    if (r.task?.id) manualTaskId.value = String(r.task.id);
+    if (r.jobId) manualJobId.value = String(r.jobId);
+    if (r.error) throw new Error(r.error);
+    manualPrompt.value = '';
+    manualTaskHint.value = t('pipeline.submit_task_done', { job: r.jobId || '-' });
+  } catch (e: any) {
+    manualTaskError.value = t('pipeline.submit_task_failed', { msg: String(e?.message || e) });
+  } finally {
+    manualSubmitting.value = false;
+  }
+}
+function openManualTask() {
+  if (!manualTaskId.value && !manualJobId.value) return;
+  requestSchedulerOpen({
+    ...(manualTaskId.value ? { taskId: manualTaskId.value } : {}),
+    ...(manualJobId.value ? { jobId: manualJobId.value } : {}),
+  });
+}
+const solutionLatestAt = ref(0);
+let solutionLatestGen = 0;
+let solutionLatestTimer: ReturnType<typeof setTimeout> | undefined;
+function formatSolutionLatest(ms: number): string {
+  if (!ms) return t('pipeline.solution_latest_none');
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+const solutionLatestText = computed(() => formatSolutionLatest(solutionLatestAt.value));
+async function loadSolutionLatest() {
+  const dir = String(docState.value.solution?.path || '').trim();
+  const gen = ++solutionLatestGen;
+  if (!dir) { solutionLatestAt.value = 0; return; }
+  try {
+    const r = await getSolutionLatest(dir);
+    if (gen !== solutionLatestGen) return;
+    solutionLatestAt.value = Number(r?.latestAt) || 0;
+  } catch {
+    if (gen === solutionLatestGen) solutionLatestAt.value = 0;
+  }
+}
+watch(() => docState.value.solution?.path, () => {
+  clearTimeout(solutionLatestTimer);
+  solutionLatestTimer = setTimeout(() => { void loadSolutionLatest(); }, 400);
+}, { flush: 'post' });
 const codeFetching = ref(false);
 const codeFetchHint = ref('');
 const codeFetchError = ref('');
@@ -122,7 +228,7 @@ function initPhaseDetail(p: InitPhase): string {
   }
   if (p.id === 'readme') {
     const n = Array.isArray(p.urls) ? p.urls.length : 0;
-    const srcKey = p.source === 'agent' || p.source === 'regex' ? 'codestat.docs.init_source.' + p.source : '';
+    const srcKey = ['manual', 'agent', 'regex', 'ai'].includes(String(p.source || '')) ? 'codestat.docs.init_source.' + p.source : '';
     return n ? t('codestat.docs.init_summary_readme', { count: n, source: srcKey ? t(srcKey) : '' }) : '';
   }
   if (p.id === 'clone') {
@@ -238,6 +344,7 @@ async function finalizeInit(final: InitJobResult | null, persist: boolean) {
   const warns = Array.isArray(final?.warnings) ? final.warnings : [];
   initErrors.value = errs;
   initWarnings.value = warns;
+  await applyDetectedGitProvider(final?.gitProvider);
   docInitHint.value = errs.length ? t('codestat.docs.init_job_failed', { count: errs.length }) : t('codestat.docs.init_job_done');
   if (errs.length) docError.value = errs.join('; ');
   if (warns.length && !errs.length) codeFetchHint.value = warns.join('; ');
@@ -302,7 +409,22 @@ async function restoreInit(baseInput?: string) {
     }
   }
 }
-// 智能初始化：agent 读取 README 全部代码仓地址 → clone/pull 到 <base>/code → 文档目录初始化 → 初始化工作流按代码仓生成知识库与 .opencode 配置。
+// 解析界面输入：每项为代码仓 URL，URL 后可跟分支（如 `url master`）；支持换行/空格/逗号分隔多项。
+function parseInitRepoInput(text: string): { url: string; branch?: string }[] {
+  const tokens = String(text || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+  const out: { url: string; branch?: string }[] = [];
+  let cur: { url: string; branch?: string } | null = null;
+  for (const tk of tokens) {
+    if (/^(https?:\/\/|git@)/i.test(tk)) {
+      cur = { url: tk };
+      out.push(cur);
+    } else if (cur && !cur.branch) {
+      cur.branch = tk;
+    }
+  }
+  return out;
+}
+// 智能初始化：手动填写的代码仓地址（或读 README / AI 从文档识别）→ clone/pull 到 <base>/code → 文档目录初始化 → 初始化工作流按代码仓补足知识库与 .opencode 配置。
 async function runSmartInit(baseInput?: string) {
   const raw = String(baseInput ?? docState.value.base.path ?? '').trim();
   const root = normalizeDocRoot(raw);
@@ -325,7 +447,8 @@ async function runSmartInit(baseInput?: string) {
   initPhases.value = defaultInitPhases();
   let jobId = '';
   try {
-    const r = await startInit(root);
+    const repos = parseInitRepoInput(codeRepoUrls.value);
+    const r = await startInit(root, repos);
     if (r.error) throw new Error(r.error);
     if (r.taskId) initTaskId.value = String(r.taskId);
     jobId = String(r.jobId || '');
@@ -349,6 +472,207 @@ async function runSmartInit(baseInput?: string) {
       codeFetching.value = false;
       docInitRunning.value = false;
     }
+  }
+}
+
+// —— AI 识别目录 / 代码仓（docscan detect + apply）——
+type AiSlotRow = { checked: boolean; path: string; source: 'ai' | 'default' };
+type AiRepoRow = { enabled: boolean; url: string; branch: string; localPath: string; targetDir: string; name: string };
+function emptyAiSlots(): Record<string, AiSlotRow> {
+  const out: Record<string, AiSlotRow> = {};
+  for (const s of DOC_SLOTS) out[s] = { checked: false, path: '', source: 'default' };
+  return out;
+}
+const aiAnalyzeRunning = ref(false);
+const aiAnalyzeJobId = ref('');
+const aiAnalyzeTaskId = ref('');
+const aiAnalyzeBase = ref('');
+const aiDialogOpen = ref(false);
+const aiSlots = ref<Record<string, AiSlotRow>>(emptyAiSlots());
+const aiRepos = ref<AiRepoRow[]>([]);
+const aiApplyRunning = ref(false);
+const aiApplyResult = ref<DocAnalyzeApplyResult | null>(null);
+const appliedSlots = ref<Record<string, string>>({});
+const appliedRepos = ref<DocAnalyzeAppliedRepo[]>([]);
+let aiGen = 0;
+const appliedSlotRows = computed(() => Object.entries(appliedSlots.value).map(([slot, path]) => ({
+  slot, label: t('codestat.docs.' + slot), path,
+})));
+function aiActionLabel(action: string): string {
+  const key = 'codestat.docs.ai_analyze_action_' + action;
+  const s = t(key);
+  return s === key ? action : s;
+}
+function aiErrText(code: string): string {
+  const c = String(code || '').trim();
+  if (c === 'no-workflow') return t('codestat.docs.ai_analyze_err_no_workflow');
+  if (c === 'agent-failed') return t('codestat.docs.ai_analyze_err_agent_failed');
+  if (c === 'timeout') return t('codestat.docs.ai_analyze_err_timeout');
+  if (c === 'bad-json') return t('codestat.docs.ai_analyze_err_bad_json');
+  return t('codestat.docs.ai_analyze_err_generic', { msg: c });
+}
+async function pollDocAnalyze(jobId: string, gen: number): Promise<(DocAnalyzeDetectResult & DocAnalyzeApplyResult) | null> {
+  for (;;) {
+    if (gen !== aiGen) return null;
+    const s = await getDocAnalyzeStatus({ jobId });
+    const st = Number(s.status);
+    if (st !== 0 && st !== 3 && st !== 4) return (s.result || {}) as (DocAnalyzeDetectResult & DocAnalyzeApplyResult);
+    await sleep(1500);
+  }
+}
+function openAiDialog(res: DocAnalyzeDetectResult) {
+  const slots = emptyAiSlots();
+  for (const s of DOC_SLOTS) {
+    const p = String(res.slots?.[s] || '');
+    slots[s] = { checked: !!p, path: p, source: res.sources?.[s] === 'ai' ? 'ai' : 'default' };
+  }
+  aiSlots.value = slots;
+  aiRepos.value = (Array.isArray(res.repos) ? res.repos : []).map((r) => ({
+    enabled: true,
+    url: String(r.url || ''),
+    branch: String(r.branch || ''),
+    localPath: String(r.localPath || ''),
+    targetDir: String(r.targetDir || ''),
+    name: String(r.name || ''),
+  }));
+  aiApplyResult.value = null;
+  aiDialogOpen.value = true;
+}
+function closeAiDialog() { aiDialogOpen.value = false; }
+function openAiTask() {
+  if (!aiAnalyzeJobId.value && !aiAnalyzeTaskId.value) return;
+  requestSchedulerOpen({
+    ...(aiAnalyzeTaskId.value ? { taskId: aiAnalyzeTaskId.value } : {}),
+    ...(aiAnalyzeJobId.value ? { jobId: aiAnalyzeJobId.value } : {}),
+  });
+}
+async function enableWatchAfterAnalyze() {
+  try {
+    const r = await fetch('/api/pipeline/watch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+    watchOn.value = !!j.running;
+    watchPending.value = Number(j.pending || 0);
+    watchLastScan.value = Number(j.lastScanAt || 0);
+    if (j.config) {
+      autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge;
+      gateCheck.value = j.config.gateCheck === true; gitProvider.value = j.config.gitProvider || 'auto';
+      detectStartDate.value = j.config.detectStartDate || '';
+      lastDetectStartDate = detectStartDate.value;
+    }
+    docHint.value = t('codestat.docs.ai_analyze_watch_started');
+  } catch (e: any) {
+    docError.value = t('codestat.docs.ai_analyze_watch_failed', { msg: e?.message || String(e) });
+  }
+}
+async function runDocAnalyze() {
+  const root = normalizeDocRoot(docState.value.base.path.trim());
+  if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
+  if (aiAnalyzeRunning.value || aiApplyRunning.value) return;
+  if (docState.value.base.path !== root) docState.value.base.path = root;
+  aiGen += 1; const gen = aiGen;
+  aiAnalyzeRunning.value = true;
+  docError.value = '';
+  docHint.value = '';
+  aiAnalyzeBase.value = root;
+  aiAnalyzeJobId.value = '';
+  aiAnalyzeTaskId.value = '';
+  try {
+    await persistDocState();
+    const r = await startDocAnalyze(root);
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) aiAnalyzeTaskId.value = String(r.taskId);
+    let jobId = String(r.jobId || '');
+    if (!jobId && r.deduped) {
+      const st = await getDocAnalyzeStatus({ base: root });
+      jobId = String(st.jobId || '');
+      if (st.taskId) aiAnalyzeTaskId.value = String(st.taskId);
+    }
+    if (!jobId) throw new Error('no-job');
+    aiAnalyzeJobId.value = jobId;
+    const result = await pollDocAnalyze(jobId, gen);
+    if (!result || gen !== aiGen) return;
+    if (!result.ok) {
+      docError.value = aiErrText(result.error || (result.errors && result.errors[0]) || 'agent-failed');
+      return;
+    }
+    await applyDetectedGitProvider(result.gitProvider);
+    openAiDialog(result);
+    docHint.value = t('codestat.docs.ai_analyze_done');
+  } catch (e: any) {
+    if (gen === aiGen) docError.value = aiErrText(e?.message || String(e));
+  } finally {
+    if (gen === aiGen) aiAnalyzeRunning.value = false;
+  }
+}
+async function confirmAiDialog() {
+  if (aiApplyRunning.value) return;
+  const root = normalizeDocRoot(docState.value.base.path.trim() || aiAnalyzeBase.value);
+  if (!root) { aiDialogOpen.value = false; return; }
+  aiGen += 1; const gen = aiGen;
+  const slotsPayload: Record<string, string> = {};
+  for (const s of DOC_SLOTS) {
+    const row = aiSlots.value[s];
+    if (row && row.checked && row.path) {
+      slotsPayload[s] = row.path;
+      docState.value[s].path = row.path;
+      docState.value[s].selected = true;
+    }
+  }
+  appliedSlots.value = { ...slotsPayload };
+  appliedRepos.value = [];
+  aiApplyResult.value = null;
+  aiDialogOpen.value = false;
+  await persistDocState();
+  const repos = aiRepos.value
+    .filter((r) => r.enabled && r.url.trim())
+    .map((r) => ({
+      url: r.url.trim(),
+      branch: r.branch.trim() || null,
+      name: r.name || null,
+      targetDir: r.targetDir.trim() || null,
+      enabled: true,
+    }));
+  aiApplyRunning.value = true;
+  aiAnalyzeRunning.value = true;
+  docError.value = '';
+  docHint.value = '';
+  try {
+    const r = await applyDocAnalyze(root, repos, slotsPayload);
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) aiAnalyzeTaskId.value = String(r.taskId);
+    let jobId = String(r.jobId || '');
+    if (!jobId && r.deduped) {
+      const st = await getDocAnalyzeStatus({ base: root });
+      jobId = String(st.jobId || '');
+      if (st.taskId) aiAnalyzeTaskId.value = String(st.taskId);
+    }
+    if (!jobId) throw new Error('no-job');
+    aiAnalyzeJobId.value = jobId;
+    const result = await pollDocAnalyze(jobId, gen) as DocAnalyzeApplyResult | null;
+    if (!result || gen !== aiGen) return;
+    aiApplyResult.value = result;
+    appliedRepos.value = Array.isArray(result.repos) ? result.repos : [];
+    await applyDetectedGitProvider(result.gitProvider);
+    if (result.codePath && !docState.value.code.path.trim()) {
+      docState.value.code.path = result.codePath;
+      docState.value.code.selected = true;
+      await persistDocState();
+    }
+    const errs = Array.isArray(result.errors) ? result.errors : [];
+    if (result.ok === false || errs.length) {
+      docError.value = t('codestat.docs.ai_analyze_apply_failed') + (errs[0] || result.error ? ': ' + (errs[0] || result.error) : '');
+    } else {
+      docHint.value = t('codestat.docs.ai_analyze_apply_done');
+    }
+    await enableWatchAfterAnalyze();
+  } catch (e: any) {
+    if (gen === aiGen) docError.value = aiErrText(e?.message || String(e));
+  } finally {
+    if (gen === aiGen) { aiApplyRunning.value = false; aiAnalyzeRunning.value = false; }
   }
 }
 
@@ -429,6 +753,18 @@ async function saveGitProvider() {
     gitProvider.value = 'auto';
     docError.value = t('pipeline.config_failed');
   }
+}
+// 根据检测到的代码仓地址自动选择代码托管平台；仅在当前为自动识别（未手动指定）时生效。
+async function applyDetectedGitProvider(p?: string) {
+  const v = String(p || '').trim().toLowerCase();
+  if (!['gitee', 'github', 'gitlab'].includes(v)) return;
+  if (gitProvider.value && gitProvider.value !== 'auto') return;
+  if (gitProvider.value === v) return;
+  gitProvider.value = v;
+  try {
+    const cfg = await savePipelineConfig({ gitProvider: v });
+    if (cfg.gitProvider) gitProvider.value = cfg.gitProvider;
+  } catch { /* keep local selection */ }
 }
 async function loadWatch() {
   try {
@@ -692,6 +1028,7 @@ onMounted(async () => {
   if (!serverHas && localRaw) void persistDocState();   // 老的本机选择迁移到服务端，供定时任务使用
   const restoreBase = normalizeDocRoot(docState.value.base.path);
   if (restoreBase) void restoreInit(restoreBase);
+  void loadSolutionLatest();
   try {
     const a = JSON.parse(localStorage.getItem(recentKey) || '[]');
     recents.value = Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 20) : [];
@@ -718,7 +1055,7 @@ watch(dirs, () => {
   autoSaveTimer = setTimeout(persistDirs, 400);
 }, { deep: true });
 
-onBeforeUnmount(() => { clearTimeout(autoSaveTimer); clearTimeout(docSaveTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
+onBeforeUnmount(() => { clearTimeout(autoSaveTimer); clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
 
 function addDir() { pickIndex.value = -1; pickPath.value = ''; pickError.value = ''; pickOpen.value = true; }
 function removeDir(i: number) {
@@ -873,13 +1210,11 @@ function remember(p: string) {
           </select>
         </div>
         <div class="dochint">{{ $t('pipeline.git_provider_hint') }}</div>
-        <div class="docrow branchrow">
-          <label class="docchk"><span>{{ $t('pipeline.detect_start') }}</span></label>
-          <input class="docinput" type="date" v-model="detectStartDate" @change="saveDetectStartDate" />
-        </div>
-        <div class="dochint">{{ $t('pipeline.detect_start_hint') }}</div>
         <div class="docdefaults">
           <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
+          <button class="pick" :disabled="aiAnalyzeRunning || aiApplyRunning || docInitRunning || !docState.base.path.trim()" @click="runDocAnalyze">
+            {{ (aiAnalyzeRunning || aiApplyRunning) ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze') }}
+          </button>
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
         </div>
         <div class="docgroup">
@@ -900,6 +1235,16 @@ function remember(p: string) {
               <button class="pick" @click="pickDocDir(s)">{{ $t('top.choose') }}</button>
             </div>
             <div class="dochint slotdesc">{{ $t('codestat.docs.desc.' + s) }}</div>
+            <template v-if="s === 'solution'">
+              <div class="docrow branchrow">
+                <label class="docchk"><span>{{ $t('pipeline.detect_start') }}</span></label>
+                <input class="docinput" type="date" v-model="detectStartDate" @change="saveDetectStartDate" />
+              </div>
+              <div class="dochint">{{ $t('pipeline.detect_start_hint') }}</div>
+              <div class="dochint solutionlatest">
+                {{ $t('pipeline.solution_latest') }}：{{ solutionLatestText }}
+              </div>
+            </template>
           </template>
         </div>
         <div class="docgroup">
@@ -924,6 +1269,17 @@ function remember(p: string) {
               {{ (codeFetching || docInitRunning) ? $t('codestat.docs.code_fetching') : $t('codestat.docs.code_fetch') }}
             </button>
           </div>
+          <div class="docrow repourlsrow">
+            <label class="docchk"><span>{{ $t('codestat.docs.repo_urls') }}</span></label>
+            <textarea
+              class="docinput repourls"
+              rows="2"
+              v-model="codeRepoUrls"
+              :placeholder="$t('codestat.docs.repo_urls_ph')"
+              :disabled="codeFetching"
+            ></textarea>
+          </div>
+          <div class="dochint">{{ $t('codestat.docs.repo_urls_hint') }}</div>
           <div class="dochint">{{ $t('codestat.docs.code_hint') }}</div>
           <div v-if="codeFetchError" class="docerr">{{ codeFetchError }}</div>
           <div v-if="codeFetchHint" class="docdone">{{ codeFetchHint }}</div>
@@ -941,6 +1297,32 @@ function remember(p: string) {
             </div>
             <div class="dochint slotdesc">{{ $t('codestat.docs.desc.' + s) }}</div>
           </template>
+        </div>
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('codestat.docs.group_verify') }}</div>
+          <div class="docrow">
+            <label class="docchk">
+              <input type="checkbox" v-model="docState.verify.selected" />
+              <span>{{ $t('codestat.docs.verify') }}</span>
+            </label>
+            <input class="docinput" v-model="docState.verify.path" :placeholder="$t('codestat.docs.placeholder')" />
+            <button class="pick" @click="pickDocDir('verify')">{{ $t('top.choose') }}</button>
+          </div>
+          <div class="dochint slotdesc">{{ $t('codestat.docs.desc.verify') }}</div>
+          <div class="docrow">
+            <button
+              type="button"
+              class="pick"
+              :disabled="verifyRunning || !docState.verify.path.trim() || !docState.code.path.trim()"
+              @click="startSelfVerify"
+            >{{ verifyRunning ? $t('codestat.docs.self_verify_running') : $t('codestat.docs.self_verify_start') }}</button>
+            <button v-if="verifyTaskId || verifyJobId" type="button" class="initprogress-link" @click="openVerifyTask">
+              {{ $t('codestat.docs.self_verify_view') }}
+            </button>
+          </div>
+          <div class="dochint">{{ $t('codestat.docs.self_verify_hint') }}</div>
+          <div v-if="verifyHint" class="docdone">{{ verifyHint }}</div>
+          <div v-if="verifyError" class="docerr">{{ verifyError }}</div>
         </div>
         <div v-if="initPhases.length || initJobId" class="initprogress" role="status" aria-live="polite">
           <div class="initprogress-title">
@@ -969,6 +1351,27 @@ function remember(p: string) {
           <template v-if="watchPending"> · {{ $t('codestat.docs.watch_pending', { count: watchPending }) }}</template>
           <template v-if="watchLastScan"> · {{ $t('codestat.docs.watch_last', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</template>
         </div>
+        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span>{{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}</span>
+            <button v-if="aiAnalyzeJobId || aiAnalyzeTaskId" type="button" class="initprogress-link" @click="openAiTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+        </div>
+        <div v-if="appliedSlotRows.length || appliedRepos.length || aiApplyRunning" class="doc-applied" role="status" aria-live="polite">
+          <div class="initprogress-title"><span>{{ $t('codestat.docs.ai_analyze_applied') }}</span></div>
+          <div v-for="r in appliedSlotRows" :key="r.slot" class="appliedrow">
+            <span class="appliedlabel">{{ r.label }}</span>
+            <span class="appliedpath" :title="r.path">{{ r.path }}</span>
+          </div>
+          <div v-if="aiApplyRunning" class="dochint">{{ $t('codestat.docs.ai_analyze_apply_running') }}</div>
+          <div v-for="(r, i) in appliedRepos" :key="i" class="appliedrow">
+            <span class="appliedlabel">{{ aiActionLabel(r.action) }}</span>
+            <span class="appliedpath" :title="(r.path || '')">{{ (r.branch || $t('codestat.docs.ai_analyze_branch_ph')) }} · {{ r.path || '' }}</span>
+            <span v-if="r.reason || r.error" class="docerr">{{ r.reason || r.error }}</span>
+          </div>
+        </div>
         <div v-if="docError" class="docerr">{{ docError }}</div>
         <div v-if="docInitHint" class="docdone">{{ docInitHint }}</div>
         <div v-if="docHint" class="docdone">{{ docHint }}</div>
@@ -982,6 +1385,30 @@ function remember(p: string) {
       </div>
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
+        <div class="submit-task" :aria-label="$t('pipeline.submit_task')">
+          <div class="submit-task-title">{{ $t('pipeline.submit_task') }}</div>
+          <textarea
+            class="docinput submit-prompt"
+            rows="3"
+            v-model="manualPrompt"
+            :placeholder="$t('pipeline.submit_task_ph')"
+            :disabled="manualSubmitting"
+          ></textarea>
+          <div class="submit-task-row">
+            <button
+              type="button"
+              class="submit-task-btn"
+              :disabled="manualSubmitting || !manualPrompt.trim()"
+              @click="submitManualPrompt"
+            >{{ manualSubmitting ? $t('pipeline.submit_task_running') : $t('pipeline.submit_task_btn') }}</button>
+            <button v-if="manualTaskId || manualJobId" type="button" class="initprogress-link" @click="openManualTask">
+              {{ $t('pipeline.submit_task_view') }}
+            </button>
+          </div>
+          <div class="dochint">{{ $t('pipeline.submit_task_hint') }}</div>
+          <div v-if="manualTaskHint" class="docdone">{{ manualTaskHint }}</div>
+          <div v-if="manualTaskError" class="docerr">{{ manualTaskError }}</div>
+        </div>
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
@@ -990,6 +1417,44 @@ function remember(p: string) {
       <SchedulerView :terminal="terminal" :project-root="projectRoot || ''" :project-id="projectId ?? null" :on-open-session="onOpenSession" />
     </section>
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
+
+    <el-dialog v-model="aiDialogOpen" :title="$t('codestat.docs.ai_analyze_title')" width="min(920px, 92vw)" append-to-body>
+      <div class="aidlg">
+        <div class="aisec-title">{{ $t('codestat.docs.ai_analyze_slots') }}</div>
+        <div class="dochint">{{ $t('codestat.docs.ai_analyze_slots_hint') }}</div>
+        <div v-for="s in allDocSlots" :key="s" class="ai-slot-row">
+          <el-checkbox v-model="aiSlots[s].checked" />
+          <span class="ai-slot-name">{{ $t('codestat.docs.' + s) }}</span>
+          <span class="ai-slot-path" :title="aiSlots[s].path">{{ aiSlots[s].path }}</span>
+          <el-tag size="small" :type="aiSlots[s].source === 'ai' ? 'success' : 'info'">
+            {{ aiSlots[s].source === 'ai' ? $t('codestat.docs.ai_analyze_source_ai') : $t('codestat.docs.ai_analyze_source_default') }}
+          </el-tag>
+        </div>
+        <div class="aisec-title">{{ $t('codestat.docs.ai_analyze_repos') }}</div>
+        <div v-if="!aiRepos.length" class="dochint">{{ $t('codestat.docs.ai_analyze_repos_empty') }}</div>
+        <el-table v-else :data="aiRepos" size="small" border>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_enabled')" width="60">
+            <template #default="{ row }"><el-checkbox v-model="row.enabled" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_url')" min-width="220">
+            <template #default="{ row }">{{ row.url }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_branch')" width="130">
+            <template #default="{ row }"><el-input v-model="row.branch" size="small" :placeholder="$t('codestat.docs.ai_analyze_branch_ph')" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_local')" min-width="150">
+            <template #default="{ row }"><el-input v-model="row.localPath" size="small" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_target')" min-width="170">
+            <template #default="{ row }"><el-input v-model="row.targetDir" size="small" /></template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="closeAiDialog">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="aiApplyRunning" @click="confirmAiDialog">{{ $t('codestat.docs.ai_analyze_confirm') }}</el-button>
+      </template>
+    </el-dialog>
 
     <GroupManager :open="groupOpen" @close="groupOpen = false" />
 
@@ -1068,6 +1533,9 @@ function remember(p: string) {
 .docgroup-title { font-size: 12px; font-weight: 700; color: var(--tx1); }
 .docselect { flex: 0 0 auto; min-width: 140px; }
 .coderow .docchk { min-width: 90px; }
+.repourlsrow { align-items: flex-start; }
+.repourlsrow .docchk { min-width: 118px; padding-top: 6px; }
+.repourls { resize: vertical; min-height: 52px; font-family: inherit; line-height: 1.5; }
 .docchk { display: inline-flex; align-items: center; gap: 6px; min-width: 118px; color: var(--tx2); font-size: 12px; cursor: pointer; }
 .autodev { min-width: 0; font-size: 13px; }
 .autodev.dim { opacity: .55; }
@@ -1082,6 +1550,14 @@ function remember(p: string) {
 .bigbtn.watching:hover:not(:disabled) { border-color: #15803d; color: #fff; }
 .branchrow .docchk { min-width: 90px; }
 .docdone { color: var(--tx3); font-size: 12px; line-height: 1.6; }
+.solutionlatest { color: var(--tx2); font-weight: 600; }
+.submit-task { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--bd2); }
+.submit-task-title { font-size: 14px; font-weight: 600; color: var(--tx1); }
+.submit-prompt { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; font-family: inherit; line-height: 1.5; }
+.submit-task-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.submit-task-btn { padding: 6px 14px; font-size: 12px; font-weight: 600; border: 1px solid var(--ac2, #3b82f6); border-radius: 6px; background: var(--bg4); color: var(--tx1); cursor: pointer; }
+.submit-task-btn:hover:not(:disabled) { border-color: var(--ac); color: var(--ac2); }
+.submit-task-btn:disabled { opacity: .55; cursor: default; }
 .docerr { color: var(--err); font-size: 12px; }
 .initprogress { border: 1px solid var(--bd2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg1); }
 .initprogress-title { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tx2); margin-bottom: 6px; }
@@ -1118,9 +1594,18 @@ function remember(p: string) {
 .ok { background: var(--ac); color: var(--onac); border: none; border-radius: 4px; padding: 6px 20px; font-weight: 600; cursor: pointer; }
 .docgrid { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 520px); gap: 16px; align-items: start; }
 .docmain { min-width: 0; }
-.docaside { position: sticky; top: 12px; max-height: calc(100vh - 180px); overflow: auto; min-width: 0; margin: 12px 12px 12px 0; padding: 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
+.docaside { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 12px; max-height: calc(100vh - 180px); overflow: auto; min-width: 0; margin: 12px 12px 12px 0; padding: 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
 @media (max-width: 1180px) {
   .docgrid { grid-template-columns: minmax(0, 1fr); }
   .docaside { position: static; max-height: none; overflow: visible; margin: 0 12px 12px; }
 }
+.doc-applied { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
+.appliedrow { display: flex; align-items: baseline; gap: 8px; font-size: 12px; padding: 2px 0; min-width: 0; }
+.appliedlabel { flex: none; color: var(--tx3); min-width: 64px; }
+.appliedpath { color: var(--tx1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aidlg { display: flex; flex-direction: column; gap: 4px; max-height: 66vh; overflow: auto; }
+.aisec-title { font-weight: 600; font-size: 13px; margin-top: 8px; }
+.ai-slot-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
+.ai-slot-name { flex: none; min-width: 92px; font-size: 12px; color: var(--tx3); }
+.ai-slot-path { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

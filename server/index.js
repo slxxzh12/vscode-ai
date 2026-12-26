@@ -24,6 +24,7 @@ import { createPipelineRegistry } from './pipeline/pipeline-store.js';
 import { createStateStore } from './workflow-pipeline/state.js';
 import { createCodegenExecutor } from './workflow-pipeline/executor.js';
 import { createInitExecutor } from './workflow-pipeline/init-executor.js';
+import { createDocAnalyzeExecutor } from './workflow-pipeline/doc-analyze-executor.js';
 import { createWorkflowPipelineMount } from './workflow-pipeline/mount.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
 import { buildDocsAgentsSection } from './docs-agents.js';
@@ -68,7 +69,7 @@ import { loadRemoteAccess, saveRemoteAccess, isRemoteEnabled, isRemoteWebAllowed
 import { loadServerMode, saveServerMode, loadServerName, saveServerName } from './server-mode.js';
 import { CollabS2C } from '@devflow/shared/collab';
 import { SchedulerS2C } from '@devflow/shared/scheduler';
-import { S2C } from '@devflow/shared';
+import { S2C, resolveDefaultPorts } from '@devflow/shared';
 import { createScheduler } from './scheduler/index.js';
 import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
@@ -95,7 +96,7 @@ import { createVault } from './llm-vault.js';
 import { createUsageStore, normalizeUsage } from './usage-store.js';
 import { collectMemberOnlineUsers, collectMemberUserInfo } from './auth/online.js';
 import { createLlmMount } from './llm-mount.js';
-import { createLlmRelayServer, DEFAULT_LLM_RELAY_PORT } from './llm-relay-server.js';
+import { createLlmRelayServer } from './llm-relay-server.js';
 import { detectEmployeeId, resolveRelayModel, opencodeConfigDir } from './llm-config.js';
 import { listAgentProfiles, agentProfileDirs } from './agent-profiles.js';
 import { createWorkflowExtraDirs } from './workflow-extra-dirs.js';
@@ -120,7 +121,7 @@ import { createProxyEngine } from './proxy-engine.js';
 import { createProxyMount } from './proxy-mount.js';
 import { createReportMount } from './report-mount.js';
 import { createStaticUploadMount } from './static-upload-mount.js';
-import { createAiSite, DEFAULT_AI_SITE_PORT } from './ai-site/index.js';
+import { createAiSite } from './ai-site/index.js';
 import { createChannels } from './channels/core.js';
 import { createChannelsMount } from './channels/mount.js';
 import { createAuth, createAuthMount } from './auth/index.js';
@@ -152,7 +153,9 @@ const PORT = resolvePort();
 const PORT_SOURCE = validPort(process.env.DEVFLOW_PORT) ? 'env' : (readPortFile() ? 'file' : 'default');
 setLocale(BOOT_CFG.server.language);
 const NODE = instanceName();
-const LLM_RELAY_PORT = validPort(process.env.DEVFLOW_LLM_PORT) || DEFAULT_LLM_RELAY_PORT;
+// 所有内建附加端口从主端口连续向上排：主端口+1 LLM 中转、+2 反向代理、+3 站点、+4 通道网关
+const DEFAULT_PORTS = resolveDefaultPorts(PORT);
+const LLM_RELAY_PORT = validPort(process.env.DEVFLOW_LLM_PORT) || DEFAULT_PORTS.llmRelay;
 let llmRelayMount = null;
 const llmRelay = createLlmRelayServer({ getMount: () => llmRelayMount, host: HOST, port: LLM_RELAY_PORT, logger: log });
 
@@ -804,6 +807,12 @@ function buildWorkspace({ paths, port }) {
     workflowsDir: paths.workflowsDir,
     agentRegistry: agentSessionRegistry,
   });
+  const runDocAnalyze = createDocAnalyzeExecutor({
+    logger: log,
+    resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
+    workflowsDir: paths.workflowsTimerDir,
+    agentRegistry: agentSessionRegistry,
+  });
   const composerPrefs = createComposerPrefs({ file: paths.composerPrefsFile, logger: log });
   const sessionProjects = createSessionProjects({ file: paths.sessionProjectsFile, logger: log });
   const windowState = createWindowState({ file: paths.windowStateFile, logger: log });
@@ -1323,6 +1332,7 @@ function buildWorkspace({ paths, port }) {
     docDirs: () => selectedDocDirs(docUpdateStore.read()),
     runCodegen,
     runInit,
+    runDocAnalyze,
     onJobEvent: (evt, payload) => {
       broadcastSched(evt === 'run-end' ? SchedulerS2C.SCHED_RUN_END : SchedulerS2C.SCHED_RUN_START, payload);
       try { void channels?.handleSchedulerEvent(evt, payload); } catch { /* ignore */ }
@@ -1411,7 +1421,7 @@ function buildWorkspace({ paths, port }) {
     prepareAgentCreate,
     logger: log,
   });
-  const channelsMount = createChannelsMount({ channels, projects, logger: log });
+  const channelsMount = createChannelsMount({ channels, projects, root: APP_DIR, logger: log });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
   engine.setWorkflowCwdResolver(() => {
     try {
@@ -1719,7 +1729,10 @@ function buildWorkspace({ paths, port }) {
   let aiSite = null;
   const prefixOverlap = (a, b) => !!a && !!b && (a === b || String(a).startsWith(String(b) + '/') || String(b).startsWith(String(a) + '/'));
   const proxyStore = createProxyStore({
-    file: path.join(paths.proxyDir, 'rules.json'), reservedPorts: [port, LLM_RELAY_PORT, DEFAULT_AI_SITE_PORT], seed: [deepseekFlashSample()],
+    file: path.join(paths.proxyDir, 'rules.json'),
+    reservedPorts: [port, LLM_RELAY_PORT, DEFAULT_PORTS.site, DEFAULT_PORTS.gateway],
+    seed: [deepseekFlashSample(DEFAULT_PORTS.proxy)],
+    portPlan: DEFAULT_PORTS,
     isPrefixTaken: (prefix) => prefixOverlap(prefix, aiSite?.configStore?.get?.().pathPrefix),
   });
   const defaultPptRoot = path.join(APP_DIR, 'demo_ppt');
@@ -1771,6 +1784,7 @@ function buildWorkspace({ paths, port }) {
   aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
+    defaultPort: DEFAULT_PORTS.site,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
     webDist: path.join(APP_DIR, 'web', 'dist'),
     logger: log,

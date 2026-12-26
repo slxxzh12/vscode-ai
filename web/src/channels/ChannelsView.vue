@@ -30,6 +30,11 @@ let msgTimer: any = null;
 
 const status = computed(() => api.config.value?.status);
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
+const instanceInfo = computed(() => {
+  const c = api.config.value;
+  if (!c || !c.port) return '';
+  return t('channels.instance_info', { port: c.port, version: c.version || '-' });
+});
 function renderMd(text: string): string {
   return renderRemoteMarkdown(String(text ?? ''));
 }
@@ -231,7 +236,7 @@ function syncForm() {
 
 onMounted(async () => {
   try { await Promise.all([api.load(), loadAgents(), loadProjects(), refreshMessages()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
-  msgTimer = setInterval(() => { void refreshMessages(); }, 5000);
+  msgTimer = setInterval(() => { void refreshMessages(); void api.loadStatus(); }, 5000);
 });
 onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } });
 watch(activeChannelId, (id) => {
@@ -342,6 +347,22 @@ function statusTag(s: any) {
   if (s.error) return { text: `${t('channels.status.error')}: ${s.error}`, type: 'danger' as const };
   return { text: t('channels.status.stopped'), type: 'info' as const };
 }
+const CHANNEL_TAB_COLORS: Record<string, string> = {
+  dingtalk: '#1677ff',
+  weixin: '#07c160',
+  welink: '#7c3aed',
+  js: '#f59e0b',
+  custom: '#64748b',
+};
+function channelTabColor(id: string): string {
+  return CHANNEL_TAB_COLORS[String(id || '').toLowerCase()] || '#64748b';
+}
+function channelDotClass(id: string): string {
+  const s = (status.value as any)?.channels?.[id];
+  if (s?.running) return 'running';
+  if (s?.error) return 'error';
+  return '';
+}
 
 function pickText(value: any, key?: string): string {
   if (key) return t(key);
@@ -409,7 +430,7 @@ function ifaceCheckText(c: any): string {
 <template>
   <div class="channels-view">
     <div class="cv-head">
-      <div class="cv-title">{{ $t('channels.title') }}</div>
+      <div class="cv-title">{{ $t('channels.title') }}<span v-if="instanceInfo" class="cv-instance">{{ instanceInfo }}</span></div>
       <div class="cv-actions">
         <el-button size="small" :loading="busy" @click="doAction('reload')">{{ $t('channels.reload') }}</el-button>
         <el-button size="small" :loading="busy" @click="doAction('start')">{{ $t('channels.start') }}</el-button>
@@ -454,7 +475,13 @@ function ifaceCheckText(c: any): string {
       </section>
       <section v-if="form?.channels?.length" class="cv-card cv-channel-card">
         <el-tabs v-model="activeChannelId" class="cv-tabs">
-          <el-tab-pane v-for="ch in (form?.channels || [])" :key="ch.id" :name="ch.id" :label="pickText(ch.title, ch.titleKey) || ch.id">
+          <el-tab-pane v-for="ch in (form?.channels || [])" :key="ch.id" :name="ch.id">
+            <template #label>
+              <span class="cv-tab-label" :style="{ color: channelTabColor(ch.id) }" :title="statusTag(status?.channels?.[ch.id]).text">
+                <span class="cv-tab-dot" :class="channelDotClass(ch.id)"></span>
+                <span>{{ pickText(ch.title, ch.titleKey) || ch.id }}</span>
+              </span>
+            </template>
             <div class="cv-row">
               <span class="cv-label">{{ $t('channels.enabled') }}</span>
               <el-switch v-model="ch.enabled" />
@@ -698,6 +725,7 @@ function ifaceCheckText(c: any): string {
 .channels-view { height: 100%; overflow: auto; padding: 10px 14px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
 .cv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .cv-title { font-size: 14px; font-weight: 700; color: var(--tx1); }
+.cv-instance { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--tx4); font-family: ui-monospace, Consolas, monospace; }
 .cv-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .cv-msg { color: var(--err); font-size: 12px; }
 .cv-body { display: flex; flex-direction: column; gap: 12px; }
@@ -713,6 +741,14 @@ function ifaceCheckText(c: any): string {
 .cv-sim-session { display: flex; align-items: center; gap: 6px; }
 .cv-channel-card { gap: 0; }
 .cv-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
+.cv-tab-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.cv-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bd); flex: none; }
+.cv-tab-dot.running { background: #22c55e; animation: cv-breathe 1.8s ease-in-out infinite; }
+.cv-tab-dot.error { background: #ef4444; }
+@keyframes cv-breathe {
+  0%, 100% { transform: scale(0.85); opacity: 0.6; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45); }
+  50% { transform: scale(1.2); opacity: 1; box-shadow: 0 0 6px 2px rgba(34, 197, 94, 0.55); }
+}
 .cv-row { display: flex; align-items: center; gap: 8px; }
 .cv-label { color: var(--tx4); font-size: 12px; }
 .cv-tag { margin-left: 4px; }

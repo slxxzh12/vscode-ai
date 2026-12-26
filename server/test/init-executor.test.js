@@ -33,6 +33,12 @@ function fakeFetchRepos(base, urls) {
 }
 fakeFetchRepos.calls = [];
 
+function readTaskPrompt(wfDir) {
+  const name = fs.readdirSync(wfDir).find((n) => /^100_.*\.md$/i.test(n));
+  assert.ok(name, '缺少 100_ 任务提示词');
+  return fs.readFileSync(path.join(wfDir, name), 'utf8');
+}
+
 function argOf(spec, name) {
   const hit = (spec.args || []).find((a) => String(a).startsWith(`--${name}=`));
   return hit ? String(hit).slice(name.length + 3) : '';
@@ -96,12 +102,12 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(argOf(wfSpec, 'dir').endsWith('workflows'));
   assert.equal(argOf(wfSpec, 'workflow'), INIT_WF_NAME);
   const wfDir = path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME);
-  const taskPrompt = fs.readFileSync(path.join(wfDir, '100_任务提示词.md'), 'utf8');
+  const taskPrompt = readTaskPrompt(wfDir);
   assert.ok(taskPrompt.includes('one'));
   assert.ok(taskPrompt.includes('two'));
   assert.ok(taskPrompt.includes('docs/knowledge'));
-  assert.ok(/禁止生成任何 demo/.test(taskPrompt));
-  const step2Name = ['200_分析代码仓.md', '200_Analyze_code_repos.md'].find((n) => fs.existsSync(path.join(wfDir, n)));
+  assert.ok(/禁止生成任何 demo|Do not generate any demo/i.test(taskPrompt));
+  const step2Name = ['200_分析.md', '200_Analyze.md'].find((n) => fs.existsSync(path.join(wfDir, n)));
   const step2 = fs.readFileSync(path.join(wfDir, step2Name), 'utf8');
   assert.ok(step2.includes(base), '步骤提示词应替换 base 占位符');
   assert.ok(step2.includes(`${base}/${'docs'}`) || step2.includes(`${base}\\docs`) || step2.includes(`${base.replace(/\\/g, '/')}/docs`));
@@ -172,7 +178,7 @@ test('init-executor：README 无地址且 <base> 本身是 git 仓库 → 同仓
   assert.equal(calls.filter(isWorkflowSpec).length, 1, '应执行生成工作流');
   const wfSpec = calls.find(isWorkflowSpec);
   const wfDir = path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME);
-  assert.ok(fs.readFileSync(path.join(wfDir, '100_任务提示词.md'), 'utf8').includes(`代码仓根目录：${base}`));
+  assert.ok(readTaskPrompt(wfDir).includes(base));
 });
 
 test('init-executor：README 无地址但 <base>/code 已有代码 → 复用该目录并生成', async () => {
@@ -197,7 +203,7 @@ test('init-executor：README 无地址但 <base>/code 已有代码 → 复用该
   assert.equal(cloneP.repos[0].action, 'exists');
   assert.equal(r.result.phases.find((p) => p.id === 'generate').status, 'done');
   const wfSpec = calls.find(isWorkflowSpec);
-  assert.ok(fs.readFileSync(path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME, '100_任务提示词.md'), 'utf8').includes(`代码仓根目录：${codeDir}`));
+  assert.ok(readTaskPrompt(path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME)).includes(codeDir));
 });
 
 test('init-executor：默认 agent 为 claude 系时工作流传入 -p 参数模板', async () => {
@@ -274,25 +280,23 @@ test('init-executor：生成失败保留 clone/init 结果并报错', async () =
   assert.equal(fs.existsSync(path.join(base, 'docs', 'knowledge', 'README.md')), false);
 });
 
-test('prepareInitWorkflow：复制步骤、替换占位符并写入任务提示词', () => {
+test('prepareInitWorkflow：复制步骤并替换占位符', () => {
   const src = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wf-src-'));
-  fs.writeFileSync(path.join(src, '100_旧提示词.md'), 'old\n', 'utf8');
+  fs.writeFileSync(path.join(src, '100_任务.md'), 'base={{base}} code={{codeRoot}} repos={{reposList}}\n', 'utf8');
   fs.writeFileSync(path.join(src, '200_步骤.md'), 'base={{base}} docs={{docsPath}} repos={{reposList}}\n', 'utf8');
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wf-dest-'));
   const wf = prepareInitWorkflow({
     sourceDir: src, destRoot: dest, base: 'B', docsDir: 'docs', codeDir: 'B/code', repos: ['r1', 'r2'],
   });
   assert.equal(wf.name, INIT_WF_NAME);
-  assert.equal(fs.existsSync(path.join(wf.dir, '100_旧提示词.md')), false);
   const step = fs.readFileSync(path.join(wf.dir, '200_步骤.md'), 'utf8');
   assert.ok(step.includes('base=B'));
   assert.ok(step.includes('docs=B/docs'));
   assert.ok(step.includes('- r1'));
   assert.ok(step.includes('- r2'));
-  const task = fs.readFileSync(path.join(wf.dir, '100_任务提示词.md'), 'utf8');
+  const task = fs.readFileSync(path.join(wf.dir, '100_任务.md'), 'utf8');
   assert.ok(task.includes('B/code'));
-  assert.ok(task.includes('r1'));
-  assert.ok(task.includes('禁止生成任何 demo'));
+  assert.ok(task.includes('- r1'));
   const hintFile = path.join(wf.dir, '000_系统提示词.md');
   assert.ok(fs.existsSync(hintFile), '初始化工作流必须带 000_ 系统提示词');
   assert.ok(fs.readFileSync(hintFile, 'utf8').includes(wf.dir));
@@ -343,7 +347,115 @@ test('findInitWorkflowDir：优先传入的 workflows 目录，回退包内 .ope
   const fallback = findInitWorkflowDir({});
   assert.ok(fallback, '应回退到包内 workflows 工作流');
   assert.ok(fallback.replace(/\\/g, '/').includes('.opencode/workflows/'));
-  assert.ok(fs.existsSync(path.join(fallback, '200_分析代码仓.md')) || fs.existsSync(path.join(fallback, '200_Analyze_code_repos.md')));
+  assert.ok(fs.existsSync(path.join(fallback, '200_分析.md')) || fs.existsSync(path.join(fallback, '200_Analyze.md')));
+});
+
+test('初始化工作流提示词：先盘点现有文档并在现有基础上补足/补正（中英一致）', () => {
+  const fallback = findInitWorkflowDir({});
+  assert.ok(fallback, '应找到包内初始化工作流');
+  const wfRoot = path.dirname(path.dirname(fallback));
+  const zhDir = path.join(wfRoot, 'zh-CN', INIT_WF_NAME);
+  const enDir = path.join(wfRoot, 'en', '500_Docs_Initialization');
+  assert.ok(fs.existsSync(zhDir), '应存在中文初始化工作流');
+  const step2 = fs.readFileSync(path.join(zhDir, '200_分析.md'), 'utf8');
+  const step3 = fs.readFileSync(path.join(zhDir, '300_知识.md'), 'utf8');
+  const step4 = fs.readFileSync(path.join(zhDir, '400_配置.md'), 'utf8');
+  assert.ok(step2.includes('盘点现有文档'));
+  assert.ok(step2.includes('不要从零重写'));
+  assert.ok(step3.includes('补足'));
+  assert.ok(step3.includes('不要新建平行目录'));
+  assert.ok(step4.includes('现有基础上'));
+  assert.ok(step3.includes('相对文档仓根目录的') && step3.includes('禁止写绝对路径'));
+  assert.ok(step4.includes('相对路径') && step4.includes('保证整体 copy 到其它目录后仍可用'));
+
+  assert.ok(fs.existsSync(enDir), '应存在英文初始化工作流');
+  const en2 = fs.readFileSync(path.join(enDir, '200_Analyze.md'), 'utf8');
+  const en3 = fs.readFileSync(path.join(enDir, '300_Knowledge.md'), 'utf8');
+  const en4 = fs.readFileSync(path.join(enDir, '400_Config.md'), 'utf8');
+  assert.ok(en2.includes('Inventory existing documentation'));
+  assert.ok(en2.includes('do not rewrite from scratch'));
+  assert.ok(en3.includes('Supplement'));
+  assert.ok(en3.includes('parallel directories'));
+  assert.ok(en3.includes('relative to the docs repository root'));
+  assert.ok(en4.includes('on top of existing docs'));
+  assert.ok(en4.includes('relative paths'));
+});
+
+test('init-executor：手动填写多个代码仓地址与分支 → 优先 clone 并记录来源 manual', async () => {
+  fakeFetchRepos.calls = [];
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-manual-'));
+  fs.mkdirSync(path.join(base, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'docs', 'readme.md'), 'repo: https://github.com/a/fromreadme.git\n', 'utf8');
+  const applyCalls = [];
+  const fakeApplyRepos = async (b, repos) => {
+    applyCalls.push({ b, repos });
+    const codeDir = path.join(b, 'code');
+    fs.mkdirSync(path.join(codeDir, 'one'), { recursive: true });
+    fs.writeFileSync(path.join(codeDir, 'one', 'a.js'), '1\n', 'utf8');
+    fs.mkdirSync(path.join(codeDir, 'two'), { recursive: true });
+    return {
+      ok: true,
+      codeDir,
+      results: [
+        { url: repos[0].url, name: 'one', branch: repos[0].branch || null, path: path.join(codeDir, 'one'), action: 'cloned', reason: null, error: null },
+        { url: repos[1].url, name: 'two', branch: repos[1].branch || null, path: path.join(codeDir, 'two'), action: 'cloned', reason: null, error: null },
+      ],
+    };
+  };
+  const { runner } = runnerWith([
+    () => ({ exitCode: 0, stdout: 'ok' }),
+  ]);
+  const exec = createInitExecutor({ logger: null, fetchRepos: fakeFetchRepos, applyRepos: fakeApplyRepos });
+  const r = await exec({
+    task: {
+      init: {
+        base,
+        repos: [
+          { url: 'https://github.com/a/one.git', branch: 'master' },
+          { url: 'https://github.com/a/two.git', branch: 'develop' },
+        ],
+      },
+    },
+    job: { jobId: 'j_man' }, runner, remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(fakeFetchRepos.calls.length, 0, '手动填写仓库时不再读 README');
+  assert.equal(applyCalls.length, 1);
+  assert.deepEqual(applyCalls[0].repos.map((x) => [x.url, x.branch]), [
+    ['https://github.com/a/one.git', 'master'],
+    ['https://github.com/a/two.git', 'develop'],
+  ]);
+  const readmeP = r.result.phases.find((p) => p.id === 'readme');
+  assert.equal(readmeP.status, 'done');
+  assert.equal(readmeP.source, 'manual');
+  assert.equal(readmeP.urls.length, 2);
+  const cloneP = r.result.phases.find((p) => p.id === 'clone');
+  assert.equal(cloneP.status, 'done');
+  assert.deepEqual(cloneP.repos.map((x) => x.branch), ['master', 'develop']);
+  assert.equal(r.result.gitProvider, 'github', '按代码仓地址自动识别代码托管平台');
+});
+
+test('init-executor：README 无地址但已有文档 → AI 从文档识别地址后 clone', async () => {
+  fakeFetchRepos.calls = [];
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-ai-'));
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'docs', 'knowledge', 'arch.md'), '代码仓：https://github.com/a/one.git\n', 'utf8');
+  const { runner, calls } = runnerWith([
+    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git"]' }),
+    () => ({ exitCode: 0, stdout: 'ok' }),
+  ]);
+  const exec = createInitExecutor({ logger: null, fetchRepos: fakeFetchRepos });
+  const r = await exec({
+    task: { init: { base } }, job: { jobId: 'j_ai' }, runner, remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  const readmeP = r.result.phases.find((p) => p.id === 'readme');
+  assert.equal(readmeP.status, 'done');
+  assert.equal(readmeP.source, 'ai');
+  assert.deepEqual(readmeP.urls, ['https://github.com/a/one.git']);
+  assert.equal(fakeFetchRepos.calls.length, 1);
+  assert.deepEqual(fakeFetchRepos.calls[0].urls, ['https://github.com/a/one.git']);
+  assert.equal(calls.filter((s) => !isWorkflowSpec(s)).length, 1, '应先跑一次 AI 文档识别');
 });
 
 test('init-executor：非法 base 返回 bad-base', async () => {

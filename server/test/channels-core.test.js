@@ -984,3 +984,132 @@ test('channels core：Agent 未输出 JSON/标记时把纯文本当最终回复�
   assert.equal(createChannelStore({ dir }).listMessages({ channel: 'custom' })[0].answer, '现在是 12:20。');
   await core.stop();
 });
+
+test('channels core：渠道启动即主动发群通知（带 Agent 与工作目录），每次拉起/重载都发', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const dirA = tmp();
+  const dirB = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }, { id: 'a2', name: 'Beta', cmd: 'agent-two' }];
+  const core = createChannels({
+    dir, root, port: 33333, version: 'v-test-1',
+    sessionManager: sm, scheduler: fakeScheduler(), projects: { listProjects: () => [] },
+    resolveAgent: () => agents[0], listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    workDir: dirA,
+    defaultAgent: 'a1',
+    conversations: [{ channel: 'custom', conversationId: 'c1', workDir: dirA }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  assert.equal(globalThis.__chSent.length, 1, '启动后无需用户消息即主动发送通知');
+  assert.equal(globalThis.__chSent[0].conversationId, 'c1');
+  assert.ok(globalThis.__chSent[0].text.includes('a1'));
+  assert.ok(globalThis.__chSent[0].text.includes(dirA));
+  assert.ok(globalThis.__chSent[0].text.includes('33333'));
+  assert.ok(globalThis.__chSent[0].text.includes('v-test-1'));
+  assert.equal(core.publicConfig().port, 33333);
+  assert.equal(core.publicConfig().version, 'v-test-1');
+  // 修改目录与 Agent 后重载，再次启动时再发一条新通知
+  await core.updateConfig({
+    defaultAgent: 'a2',
+    conversations: [{ channel: 'custom', conversationId: 'c1', workDir: dirB }],
+  });
+  const notices = globalThis.__chSent.filter((m) => m.text.includes('自定义渠道已启动'));
+  assert.equal(notices.length, 2, '每次拉起都重新发送启动通知');
+  assert.ok(notices.at(-1).text.includes('a2'));
+  assert.ok(notices.at(-1).text.includes(dirB));
+  await core.stop();
+});
+
+test('channels core：工作目录或 Agent 与已有会话不一致时强制新建 Agent 会话再回复', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const dirA = tmp();
+  const dirB = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }, { id: 'a2', name: 'Beta', cmd: 'agent-two' }];
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects: { listProjects: () => [] },
+    resolveAgent: () => agents[0], listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    workDir: dirA,
+    defaultAgent: 'a1',
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一问' });
+  const rec1 = core.store.getConversationSession('custom:c1');
+  assert.equal(sm.get(rec1.sessionId).cwd, dirA);
+  assert.equal(sm.get(rec1.sessionId).agentId, 'a1');
+
+  // 切换工作目录：旧会话必须被结束并新建会话
+  await core.updateConfig({ workDir: dirB });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第二问' });
+  const rec2 = core.store.getConversationSession('custom:c1');
+  assert.notEqual(rec2.sessionId, rec1.sessionId);
+  assert.equal(sm.get(rec1.sessionId), null, '旧会话已结束');
+  assert.equal(sm.get(rec2.sessionId).cwd, dirB);
+  assert.equal(sm.get(rec2.sessionId).agentId, 'a1');
+
+  // 切换 Agent：同样必须新建会话，且新会话用新 Agent 启动
+  await core.updateConfig({ defaultAgent: 'a2' });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第三问' });
+  const rec3 = core.store.getConversationSession('custom:c1');
+  assert.notEqual(rec3.sessionId, rec2.sessionId);
+  assert.equal(sm.get(rec2.sessionId), null);
+  assert.equal(sm.get(rec3.sessionId).cwd, dirB);
+  assert.equal(sm.get(rec3.sessionId).agentId, 'a2');
+  assert.ok(sm.writes.some((w) => w.id === rec3.sessionId && w.data.includes('agent-two')));
+  await core.stop();
+});
+
+test('channels core：TUI 重绘带出上一轮旧回答 JSON 时仍返回本轮答案', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const oldMid = 'aaaa1111';
+  sm.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
+    if (m) {
+      const mid = m[1];
+      setTimeout(() => {
+        const cur = `DFREPLYSTART${mid}\r\n{"status":"ok","reply":"本轮新答案"}\r\n`;
+        const stale = `DFREPLYSTART${oldMid}\r\n{"status":"ok","reply":"上一轮旧答案"}\r\nDFREPLYEND${oldMid}\r\nDF_DONE:${oldMid}:0\r\n`;
+        this.emit('data', s, `${cur}${stale}DFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`);
+      }, 10);
+    }
+    return true;
+  };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '问题' });
+  assert.equal(globalThis.__chSent.at(-1).text, '本轮新答案');
+  await core.stop();
+});

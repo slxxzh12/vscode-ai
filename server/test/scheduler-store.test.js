@@ -289,3 +289,28 @@ test('AI 提示词变化时回调新记录，未变化不回调；删除任务�
   store.deleteTask(task.id);
   assert.deepEqual(deletes, [task.id]);
 });
+
+test('validateTask docscan validation and persistence', () => {
+  const schedule = { mode: 'interval', interval: { every: 365, unit: 'day' } };
+  assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'detect' }, schedule }).ok);
+  assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'apply', repos: [] }, schedule }).ok);
+  assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { mode: 'detect' }, schedule }).error, 'docscan.base required');
+  assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'x' }, schedule }).error, 'docscan.mode must be detect|apply');
+  assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'apply', repos: 'x' }, schedule }).error, 'docscan.repos must be array');
+
+  const dir = tmpDir();
+  const base = tmpDir();
+  const store = new SchedulerStore({ dir });
+  const r = store.ensureTask('ds_test', {
+    name: 'scan', enabled: true, once: true, type: 'docscan',
+    docscan: { base, mode: 'apply', repos: [{ url: 'https://example.com/a/r.git', branch: 'main' }], slots: { knowledge: 'k' } },
+    schedule,
+  });
+  assert.ok(r.task);
+  assert.equal(r.task.type, 'docscan');
+  assert.equal(r.task.docscan.mode, 'apply');
+  assert.equal(r.task.docscan.repos.length, 1);
+  const reloaded = new SchedulerStore({ dir }).getTask('ds_test');
+  assert.equal(reloaded.docscan.mode, 'apply');
+  assert.equal(reloaded.docscan.repos[0].branch, 'main');
+});

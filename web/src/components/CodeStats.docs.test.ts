@@ -357,3 +357,89 @@ describe('CodeStats 代码生成流水线', () => {
     clearSchedulerOpen();
   });
 });
+
+describe('CodeStats AI 识别目录', () => {
+  it('发起识别→弹窗确认→只覆盖勾选槽位→apply→展示已应用路径→自动开启方案监控', async () => {
+    const docPosts: any[] = [];
+    const applyPosts: any[] = [];
+    const watchPosts: any[] = [];
+    const detectCalls: string[] = [];
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/doc-update') && init?.method === 'POST') { docPosts.push(JSON.parse(String(init.body))); return ok({}); }
+      if (u.startsWith('/api/doc-update')) {
+        return ok({
+          base: { path: 'D:/repo', selected: true },
+          knowledge: { path: '', selected: false },
+          solution: { path: '', selected: false },
+          workflow: { path: '', selected: false },
+          experience: { path: '', selected: false },
+          skills: { path: '', selected: false },
+          rules: { path: '', selected: false },
+          code: { path: '', selected: false },
+        });
+      }
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch') && init?.method === 'POST') { watchPosts.push(JSON.parse(String(init.body))); return ok({ running: true, pending: 0, lastScanAt: 0, config: { autoDev: true, autoMerge: false } }); }
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/init/status')) return ok({});
+      if (u.startsWith('/api/pipeline/doc-analyze/apply') && init?.method === 'POST') {
+        applyPosts.push(JSON.parse(String(init.body)));
+        return ok({ ok: true, jobId: 'j_apply', taskId: 'ds_apply', deduped: false });
+      }
+      if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+        detectCalls.push(u);
+        if (u.includes('j_apply')) {
+          return ok({ jobId: 'j_apply', taskId: 'ds_apply', status: 1, result: { ok: true, base: 'D:/repo', codePath: 'D:/repo/code', repos: [{ url: 'https://example.com/a/repo.git', name: 'repo', branch: 'main', path: 'D:/repo/code/repo', action: 'cloned' }], errors: [] } });
+        }
+        return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 1, result: {
+          ok: true, base: 'D:/repo', codePath: 'D:/repo/code',
+          slots: { code: 'D:/repo/code', knowledge: 'D:/repo/docs/knowledge', solution: '', workflow: '', experience: '', skills: '', rules: '' },
+          sources: { code: 'default', knowledge: 'ai' },
+          repos: [{ url: 'https://example.com/a/repo.git', branch: 'main', name: 'repo', targetDir: 'D:/repo/code/repo', localPath: null, exists: false }],
+          errors: [],
+        } });
+      }
+      if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+        return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
+      }
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+
+    const picks = w.findAll('.docdefaults .pick');
+    expect(picks.length).toBeGreaterThanOrEqual(2);
+    await picks[1].trigger('click');
+    await flushPromises();
+    await flushPromises();
+
+    expect(detectCalls.some((u) => u.includes('jobId=j_ai'))).toBe(true);
+    expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
+    const dlg = document.body.querySelector('.el-dialog');
+    expect(dlg).toBeTruthy();
+    const dlgBtns = Array.from(dlg!.querySelectorAll('button'));
+    const confirmBtn = dlgBtns[dlgBtns.length - 1];
+    expect(confirmBtn).toBeTruthy();
+    confirmBtn!.click();
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+
+    expect(docPosts.length).toBeGreaterThan(0);
+    const lastDoc = docPosts[docPosts.length - 1];
+    expect(lastDoc.knowledge).toMatchObject({ path: 'D:/repo/docs/knowledge', selected: true });
+    expect(lastDoc.code).toMatchObject({ path: 'D:/repo/code', selected: true });
+    expect(lastDoc.solution.path).toBe('');
+    expect(applyPosts[0].repos).toHaveLength(1);
+    expect(applyPosts[0].repos[0].branch).toBe('main');
+    expect(watchPosts[0]).toEqual({ enabled: true });
+    expect(w.find('.doc-applied').exists()).toBe(true);
+    expect(w.find('.doc-applied').text()).toContain('D:/repo/docs/knowledge');
+    w.unmount();
+  });
+});

@@ -66,3 +66,4 @@ test('codegen 默认 agent 为 claudecode/codeagentcli 时使用 -p 模板并标
   assert.equal(r.env.DEVFLOW_CODEGEN_AGENT, 'claudecode');
   assert.equal(r.env.DEVFLOW_CODEGEN_AGENT_FAMILY, 'claude');
 });
+

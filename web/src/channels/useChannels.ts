@@ -75,6 +75,8 @@ export interface ChannelsConfig {
   defaultAgent: string;
   conversationSessions?: ChannelConversationSession[];
   channels: ChannelConfigItem[];
+  port?: number;
+  version?: string;
   status: { started: boolean; channels: Record<string, ChannelStatusItem> };
   logs: ChannelLogItem[];
 }
@@ -97,6 +99,7 @@ export interface ChannelsApi {
   projects: Ref<ChannelProject[]>;
   messages: Ref<ChannelMessageItem[]>;
   load: () => Promise<void>;
+  loadStatus: () => Promise<void>;
   loadMessages: (channel?: string, limit?: number) => Promise<void>;
   save: (patch: Partial<ChannelsConfig> | Record<string, any>) => Promise<ChannelsConfig>;
   start: () => Promise<ChannelsConfig>;
@@ -133,6 +136,15 @@ export function useChannels(): ChannelsApi {
     config.value = j as ChannelsConfig;
     await loadProjects();
   }
+  async function loadStatus() {
+    const j = await jfetch('/api/channels/status').catch(() => null);
+    if (!j || !config.value) return;
+    config.value = {
+      ...config.value,
+      ...(j.status ? { status: j.status } : {}),
+      ...(Array.isArray(j.logs) ? { logs: j.logs } : {}),
+    };
+  }
   async function save(patch: Partial<ChannelsConfig> | Record<string, any>) {
     const j = await jfetch('/api/channels/config', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(patch) });
     config.value = j as ChannelsConfig;
@@ -165,5 +177,5 @@ export function useChannels(): ChannelsApi {
   async function jsSkill() {
     return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
   }
-  return { config, projects, messages, load, loadMessages, save, start, stop, reload, loadProjects, simulate, testInterface, jsMessage, jsSkill };
+  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, testInterface, jsMessage, jsSkill };
 }

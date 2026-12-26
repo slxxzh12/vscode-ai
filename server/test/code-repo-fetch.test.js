@@ -12,6 +12,8 @@ import {
   detectReadmeRepoUrl,
   fetchCodeRepo,
   fetchCodeRepos,
+  applyCodeRepos,
+  getRepoGitInfo,
 } from '../pipeline/code-repo-fetch.js';
 
 function tmpBase() {
@@ -359,4 +361,80 @@ test('fetchCodeRepo：pull 失败返回 pull-failed 且不泄露令牌', async (
   assert.equal(r.ok, false);
   assert.equal(r.error, 'pull-failed');
   assert.equal(String(r.message).includes('secret-token'), false);
+});
+
+test('applyCodeRepos: clone by branch into base/code/<name>; target outside code falls back', async () => {
+  const base = tmpBase();
+  const calls = [];
+  const git = async (args, opts = {}) => {
+    calls.push(args);
+    if (args[0] === '-C' && args[2] === 'rev-parse') return { code: 128, stdout: '', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const outside = path.join(base, 'elsewhere');
+  const r = await applyCodeRepos(base, [
+    { url: 'https://github.com/owner/repo.git', branch: 'main', name: 'repo', targetDir: path.join(base, 'code', 'repo') },
+    { url: 'https://github.com/owner/other.git', branch: 'dev', name: 'other', targetDir: outside },
+    { url: 'https://user:pass@github.com/owner/x.git', name: 'x' },
+  ], { git });
+  assert.equal(r.ok, true);
+  const clone1 = calls.find((a) => a[0] === 'clone' && a.some((x) => String(x).endsWith(path.join('code', 'repo'))));
+  assert.ok(clone1);
+  assert.ok(clone1.includes('-b') && clone1.includes('main'));
+  assert.ok(clone1.includes('--'));
+  const clone2 = calls.find((a) => a[0] === 'clone' && a.some((x) => String(x).endsWith(path.join('code', 'other'))));
+  assert.ok(clone2, 'outside target should fall back to base/code/<name>');
+  assert.ok(clone2.includes('-b') && clone2.includes('dev'));
+  assert.deepEqual(r.results.map((x) => x.action), ['cloned', 'cloned', 'skipped']);
+  assert.equal(r.results[2].reason, 'bad-url');
+});
+
+test('applyCodeRepos: same-origin existing repo fetches/checkouts/pulls branch; mismatch/occupied skipped', async () => {
+  const base = tmpBase();
+  const codeDir = path.join(base, 'code');
+  const same = path.join(codeDir, 'repo');
+  const mismatch = path.join(codeDir, 'repo2');
+  const occupied = path.join(codeDir, 'repo3');
+  fs.mkdirSync(same, { recursive: true });
+  fs.mkdirSync(mismatch, { recursive: true });
+  fs.mkdirSync(occupied, { recursive: true });
+  fs.writeFileSync(path.join(occupied, 'a.txt'), 'x', 'utf8');
+  const repos = new Map([
+    [same, 'https://github.com/owner/repo.git'],
+    [mismatch, 'https://github.com/owner/other.git'],
+  ]);
+  const calls = [];
+  const git = async (args, opts = {}) => {
+    calls.push(args);
+    if (args[0] === '-C' && args[2] === 'rev-parse') return repos.has(args[1]) ? { code: 0, stdout: '.git', stderr: '' } : { code: 128, stdout: '', stderr: '' };
+    if (args[0] === '-C' && args[2] === 'remote') return { code: 0, stdout: repos.get(args[1]) || '', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const r = await applyCodeRepos(base, [
+    { url: 'https://github.com/owner/repo.git', branch: 'dev', name: 'repo' },
+    { url: 'https://github.com/owner/repo2.git', name: 'repo2' },
+    { url: 'https://github.com/owner/repo3.git', name: 'repo3' },
+  ], { git });
+  assert.deepEqual(r.results.map((x) => [x.action, x.reason || null]), [
+    ['pulled', null],
+    ['skipped', 'origin-mismatch'],
+    ['skipped', 'target-occupied'],
+  ]);
+  assert.ok(calls.some((a) => a[0] === 'fetch' && a.includes('origin') && a.includes('dev')));
+  assert.ok(calls.some((a) => a[0] === 'checkout' && a.includes('dev')));
+  assert.ok(calls.some((a) => a[0] === 'pull' && a.includes('origin') && a.includes('dev')));
+});
+
+test('getRepoGitInfo returns origin and current branch', async () => {
+  const dir = tmpBase();
+  const git = async (args) => {
+    if (args.includes('--git-dir')) return { code: 0, stdout: '.git', stderr: '' };
+    if (args.includes('remote')) return { code: 0, stdout: 'https://github.com/o/r.git', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'dev\n', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const info = await getRepoGitInfo(dir, { git });
+  assert.equal(info.isRepo, true);
+  assert.equal(info.origin, 'https://github.com/o/r.git');
+  assert.equal(info.branch, 'dev');
 });

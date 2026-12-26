@@ -53,6 +53,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       noAi: task.type === 'shell' ? task.noAi === true : undefined,
       codegen: task.type === 'codegen' ? { ...(task.codegen || {}) } : undefined,
       init: task.type === 'init' ? { ...(task.init || {}) } : undefined,
+      docscan: task.type === 'docscan' ? { ...(task.docscan || {}) } : undefined,
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
       uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,

@@ -14,7 +14,7 @@ test('doc-update-store：默认 7 个实际槽位为空且未勾选，含 base �
   const file = tmpFile();
   const store = createDocUpdateStore({ file });
   const s = store.read();
-  assert.deepEqual([...DOC_SLOTS], ['code', 'knowledge', 'solution', 'workflow', 'experience', 'skills', 'rules']);
+  assert.deepEqual([...DOC_SLOTS], ['code', 'knowledge', 'solution', 'verify', 'workflow', 'experience', 'skills', 'rules']);
   assert.deepEqual(Object.keys(s), ['base', ...DOC_SLOTS]);
   for (const slot of DOC_SLOTS) assert.deepEqual(s[slot], { path: '', selected: false });
   assert.deepEqual(s.base, { path: '', selected: false });
