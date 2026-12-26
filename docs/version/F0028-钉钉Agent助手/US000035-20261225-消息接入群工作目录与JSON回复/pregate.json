@@ -1,0 +1,55 @@
+{
+  "status": "pass",
+  "reviewedAt": "2026-12-26T09:09:29",
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "plan-design-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-26T09:08:46",
+      "evidence": "c391a438fdb374349fff03be33bb1acb861eb264d2ba3586cddfa208335513b4",
+      "note": "需求：默认/群工作目录、默认 Agent、JSON reply 抽取；范围/不做/优先级/验收完整"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-26T09:08:46",
+      "evidence": "bf85921c68073ba836eea196da2b60361027c45f50336f51e5d6af7eb14a5008",
+      "note": "0 blocking/must-fix；仅做配置与回复抽取，不扩展接口/传输层，验收可复现"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-26T09:08:46",
+      "evidence": "33475de66d35662b0a2f73424481609a5be38996f82dee0a6cb324c97ec753f3",
+      "note": "0 blocking/must-fix；解析优先级、目录存在校验、会话重建、JSON 修复与兜底、日志/并发已对齐当前代码"
+    },
+    {
+      "skill": "plan-design-review",
+      "status": "pass",
+      "at": "2026-12-26T09:08:46",
+      "evidence": "11c103e0b0173160b5974a6483bf0c7921a0cc1c9f2567e802201bc93aa8e8a0",
+      "note": "0 blocking/must-fix；默认启动设置与群会话工作目录卡片布局/状态/交互/响应式/可访问性齐全"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-26T09:08:46",
+      "evidence": "354caeeea35c2d06d3f0cf1c4982d82fdef8d06667ac674e6d599a92c97e0789",
+      "note": "方案设计/验收清单/api.yaml/UI设计/安全设计齐全；验收对应完整；无敏感信息与绝对路径"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0,
+  "planHash": "af1f75e260c22e114cf0cf2045cb8247a31038e3cd385d37b8fb24750e203615",
+  "planDir": "docs/version/F0028-钉钉Agent助手/US000035-20261225-消息接入群工作目录与JSON回复"
+}

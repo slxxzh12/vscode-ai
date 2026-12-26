@@ -1,0 +1,221 @@
+openapi: 3.0.3
+info:
+  title: 消息接入配置 API（F0028/US000035）
+  version: 1.0.0
+  description: |
+    消息接入（channels）配置读写接口，沿用 `server/channels/mount.js` 的 `/api/channels/*` 路由。
+    本方案只新增/变更配置字段与返回字段，不新增路由：
+    - 配置新增 `workDir`（全局默认工作目录）、`defaultAgent`（默认启动 Agent）、`conversations`（按群/会话覆盖工作目录）
+    - `GET /api/channels/config` 响应新增 `conversationSessions`（已观察到的群会话，来自 `sessions.json` 的 `conversations`）
+    前端另复用既有 `GET /api/agents`（默认 Agent 下拉）与 `POST /api/projects/pick`（目录选择），本方案不改其契约。
+paths:
+  /api/channels/config:
+    get:
+      summary: 获取消息接入配置、状态与日志
+      responses:
+        '200':
+          description: 当前配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelsConfig'
+    post:
+      summary: 保存消息接入配置（整体或部分字段）
+      description: 请求体为配置补丁；未提供的字段保持不变。保存后会做归一化并持久化到 `ports/<端口>/channels/config.json`；服务已启动时会触发 reload。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelsConfigPatch'
+      responses:
+        '200':
+          description: 保存后的完整配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelsConfig'
+        '500':
+          description: 服务端错误（含请求体非合法 JSON、过大等）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/channels/simulate:
+    post:
+      summary: 模拟收到用户消息（既有接口，调试用）
+      description: 走完整消息处理链路但截获回复文本，不（或按 forward 决定是否）真正发到平台；用于验证 JSON 回复抽取与兜底。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, text]
+              properties:
+                channel: { type: string }
+                userId: { type: string }
+                conversationId: { type: string }
+                text: { type: string }
+                forward: { type: boolean, default: true }
+      responses:
+        '200':
+          description: 模拟结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+                  forward: { type: boolean }
+                  elapsedMs: { type: integer }
+                  replies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        text: { type: string }
+                        ts: { type: integer }
+        '400':
+          description: 缺少 channel 或 text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    ConversationWorkDir:
+      type: object
+      required: [channel, conversationId, workDir]
+      properties:
+        channel: { type: string, maxLength: 64, example: dingtalk }
+        conversationId: { type: string, maxLength: 300, example: cid_group_xxx }
+        workDir: { type: string, maxLength: 2000, description: 群/会话工作目录（本机目录路径） }
+    ConversationSession:
+      type: object
+      description: 已观察到的群会话（来自 sessions.json 的 conversations）
+      properties:
+        key: { type: string, example: 'dingtalk:cid_group_xxx' }
+        channel: { type: string }
+        conversationId: { type: string }
+        cwd: { type: string }
+        agentId: { type: string }
+        updatedAt: { type: integer }
+    WhitelistItem:
+      type: object
+      properties:
+        channel: { type: string }
+        userId: { type: string }
+        conversationId: { type: string }
+    BindingItem:
+      type: object
+      properties:
+        channel: { type: string }
+        userId: { type: string }
+        projectId: { type: string }
+    ChannelFieldDef:
+      type: object
+      properties:
+        key: { type: string }
+        label: { type: object, additionalProperties: true }
+        placeholder: { type: object, additionalProperties: true }
+        dataField: { type: string }
+        secret: { type: boolean }
+    ChannelItem:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: object, additionalProperties: true }
+        hint: { type: object, additionalProperties: true }
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelFieldDef' }
+        configJson: { type: boolean }
+        enabled: { type: boolean }
+        pluginPath: { type: string }
+        config:
+          type: object
+          additionalProperties: true
+          description: 非敏感配置；secret 字段不回显真实值
+        secretsSet:
+          type: object
+          additionalProperties: { type: boolean }
+        meta:
+          type: object
+          additionalProperties: true
+    ChannelStatus:
+      type: object
+      properties:
+        running: { type: boolean }
+        error: { type: string, nullable: true }
+        implemented: { type: boolean, nullable: true }
+        pluginPath: { type: string }
+        enabled: { type: boolean }
+    LogItem:
+      type: object
+      properties:
+        ts: { type: integer }
+        channel: { type: string }
+        level: { type: string, enum: [info, warn, error] }
+        text: { type: string }
+    ChannelsConfig:
+      type: object
+      required: [accessMode, whitelist, bindings, conversations, workDir, defaultAgent, channels, status, logs]
+      properties:
+        accessMode: { type: string, enum: [whitelist, all] }
+        whitelist:
+          type: array
+          items: { $ref: '#/components/schemas/WhitelistItem' }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingItem' }
+        conversations:
+          type: array
+          items: { $ref: '#/components/schemas/ConversationWorkDir' }
+        workDir: { type: string, maxLength: 2000, description: 全局默认工作目录，可空 }
+        defaultAgent: { type: string, maxLength: 120, description: 默认启动 Agent ID，可空 }
+        conversationSessions:
+          type: array
+          items: { $ref: '#/components/schemas/ConversationSession' }
+        channels:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelItem' }
+        updatedAt: { type: integer }
+        status:
+          type: object
+          properties:
+            started: { type: boolean }
+            accessMode: { type: string }
+            channels:
+              type: object
+              additionalProperties: { $ref: '#/components/schemas/ChannelStatus' }
+        logs:
+          type: array
+          items: { $ref: '#/components/schemas/LogItem' }
+    ChannelsConfigPatch:
+      type: object
+      description: 配置补丁；只传要修改的字段。channels 可为数组或按通道 id 的对象。
+      properties:
+        accessMode: { type: string, enum: [whitelist, all] }
+        whitelist:
+          type: array
+          items: { $ref: '#/components/schemas/WhitelistItem' }
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingItem' }
+        conversations:
+          type: array
+          items: { $ref: '#/components/schemas/ConversationWorkDir' }
+        workDir: { type: string, maxLength: 2000 }
+        defaultAgent: { type: string, maxLength: 120 }
+        channels:
+          oneOf:
+            - type: array
+              items: { $ref: '#/components/schemas/ChannelItem' }
+            - type: object
+              additionalProperties: true
+    ErrorResponse:
+      type: object
+      properties:
+        error: { type: string }
+        message: { type: string }
