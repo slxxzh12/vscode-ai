@@ -143,10 +143,10 @@ test('channels core：会话名称按通道与群聊名称展示（微信）', (
   assert.equal(core.sessionNameFor('s_none'), '');
 });
 
-test('channels store：通道顺序为钉钉、WeLink、自定义', () => {
+test('channels store：通道顺序为钉钉、WeLink', () => {
   const s = createChannelStore({ dir: tmp() });
   const ids = s.publicConfig().channels.map((c) => c.id);
-  const expected = ['dingtalk', 'welink', 'custom'].filter((id) => ids.includes(id));
+  const expected = ['dingtalk', 'welink'].filter((id) => ids.includes(id));
   assert.deepEqual(ids.filter((id) => expected.includes(id)), expected);
 });
 
@@ -602,16 +602,20 @@ test('channels core：未显式绑定用户时回退到默认项目', async () =
   await core.stop();
 });
 
-test('channels core：未实现模板不会启动并显示 not-implemented', async () => {
+test('channels core：未实现通道不会启动并显示 not-implemented', async () => {
   const dir = tmp();
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..');
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'unimpl.js'), `module.exports = {
+    id: 'unimpl', name: 'unimpl', implemented: false,
+    async start() {}, async stop() {}, async send() {},
+  };`, 'utf8');
   const core = createChannels({ dir, root, logger: { info() {}, warn() {} } });
-  await core.updateConfig({ custom: { enabled: true, pluginPath: 'demo_plugins/msg/channel.js', config: {} } });
+  await core.updateConfig({ unimpl: { enabled: true, pluginPath: 'unimpl.js', config: {} } });
   await core.start();
   const st = core.status();
-  assert.equal(st.channels.custom.running, false);
-  assert.equal(st.channels.custom.implemented, false);
-  assert.equal(st.channels.custom.error, 'not-implemented');
+  assert.equal(st.channels.unimpl.running, false);
+  assert.equal(st.channels.unimpl.implemented, false);
+  assert.equal(st.channels.unimpl.error, 'not-implemented');
 });
 
 test('channels core：新建 opencode 系会话通过 --prompt 首轮投递，避免启动期丢消息', async () => {

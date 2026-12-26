@@ -31,6 +31,7 @@ export interface ChannelFieldDef {
   label?: string | LocalizedText;
   placeholderKey?: string;
   placeholder?: string | LocalizedText;
+  example?: string | LocalizedText;
   dataField?: string;
   secret?: boolean;
 }
@@ -48,7 +49,22 @@ export interface ChannelConfigItem {
   pluginPath: string;
   config: Record<string, any>;
   secretsSet: Record<string, boolean>;
+  hasTest?: boolean;
   meta: Record<string, any>;
+}
+export interface ChannelInterfaceTestCheck {
+  name: string;
+  ok: boolean;
+  status?: number | null;
+  count?: number | null;
+  invalid?: number;
+  error?: string | null;
+}
+export interface ChannelInterfaceTestResult {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  checks?: ChannelInterfaceTestCheck[];
 }
 export interface ChannelsConfig {
   accessMode: 'whitelist' | 'all';
@@ -65,6 +81,7 @@ export interface ChannelsConfig {
 export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }
 export interface ChannelSimReplies { text: string; ts?: number }
 export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; sessionId?: string; elapsedMs: number }
+export interface ChannelJsResult { status: 'ok' | 'failed'; reply: string }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -87,22 +104,28 @@ export interface ChannelsApi {
   reload: () => Promise<ChannelsConfig>;
   loadProjects: () => Promise<void>;
   simulate: (payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) => Promise<ChannelSimulateResult>;
+  testInterface: (payload: { channel: string; config?: Record<string, any> }) => Promise<ChannelInterfaceTestResult>;
+  jsMessage: (payload: { text: string; userId?: string; conversationId?: string }) => Promise<ChannelJsResult>;
+  jsSkill: () => Promise<{ path: string; content: string }>;
 }
 
 export function useChannels(): ChannelsApi {
   const config = ref<ChannelsConfig | null>(null);
   const projects = ref<ChannelProject[]>([]);
   const messages = ref<ChannelMessageItem[]>([]);
+  let msgReqSeq = 0;
 
   async function loadProjects() {
     const j = await jfetch('/api/channels/projects').catch(() => ({ projects: [] }));
     projects.value = Array.isArray(j.projects) ? j.projects : [];
   }
   async function loadMessages(channel = '', limit = 200) {
+    const seq = ++msgReqSeq;
     const q = new URLSearchParams();
     if (channel) q.set('channel', channel);
     if (limit) q.set('limit', String(limit));
     const j = await jfetch(`/api/channels/messages?${q.toString()}`).catch(() => ({ messages: [] }));
+    if (seq !== msgReqSeq) return;
     messages.value = Array.isArray(j.messages) ? j.messages : [];
   }
   async function load() {
@@ -133,5 +156,14 @@ export function useChannels(): ChannelsApi {
   async function simulate(payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) {
     return jfetch('/api/channels/simulate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSimulateResult>;
   }
-  return { config, projects, messages, load, loadMessages, save, start, stop, reload, loadProjects, simulate };
+  async function testInterface(payload: { channel: string; config?: Record<string, any> }) {
+    return jfetch('/api/channels/test', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelInterfaceTestResult>;
+  }
+  async function jsMessage(payload: { text: string; userId?: string; conversationId?: string }) {
+    return jfetch('/api/channels/js/message', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelJsResult>;
+  }
+  async function jsSkill() {
+    return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
+  }
+  return { config, projects, messages, load, loadMessages, save, start, stop, reload, loadProjects, simulate, testInterface, jsMessage, jsSkill };
 }

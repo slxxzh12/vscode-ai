@@ -49,6 +49,7 @@ function loadChannelDefs(root, logger = console) {
           label: (f && f.label) || '',
           placeholderKey: clean(f && f.placeholderKey, 120),
           placeholder: (f && f.placeholder) || '',
+          example: (f && f.example) || '',
           dataField: clean(f && f.dataField, 120),
           secret: !!(f && f.secret === true),
         })).filter((f) => f.key),
@@ -58,7 +59,7 @@ function loadChannelDefs(root, logger = console) {
       logger?.warn?.('channel plugin load failed', file, (e && e.message) || e);
     }
   }
-  const order = ['dingtalk', 'weixin', 'welink', 'custom'];
+  const order = ['dingtalk', 'weixin', 'welink', 'js'];
   const rank = (id) => {
     const i = order.indexOf(String(id || '').toLowerCase());
     return i === -1 ? order.length : i;
@@ -291,6 +292,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
         pluginPath: eff.pluginPath,
         config: pubCfg,
         secretsSet,
+        hasTest: typeof (def.module && def.module.testInterface) === 'function',
         meta: eff.meta || {},
       };
     });

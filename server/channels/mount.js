@@ -1,3 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { t } from '../i18n.js';
+
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function isLoopback(req) {
+  const ip = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  return LOOPBACK.has(ip) || ip.startsWith('127.');
+}
 const sendJson = (res, status, obj) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
@@ -9,7 +18,8 @@ const readBody = (req, limit = 1024 * 1024) => new Promise((resolve, reject) => 
   req.on('error', reject);
 });
 
-export function createChannelsMount({ channels, projects = null, logger = console }) {
+export function createChannelsMount({ channels, projects = null, root = process.cwd(), logger = console }) {
+  const skillRel = '.opencode/skills/void_js_channel/SKILL.md';
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -49,6 +59,27 @@ export function createChannelsMount({ channels, projects = null, logger = consol
         const limit = Number(url.searchParams.get('limit') || 200) || 200;
         const messages = typeof channels.messages === 'function' ? channels.messages({ channel, limit }) : [];
         return sendJson(res, 200, { messages });
+      }
+      if (p === '/api/channels/js/skill' && req.method === 'GET') {
+        const file = path.resolve(String(root || process.cwd()), skillRel);
+        let content = '';
+        try { content = fs.readFileSync(file, 'utf8'); } catch { return sendJson(res, 404, { error: 'skill_missing', path: skillRel }); }
+        return sendJson(res, 200, { path: skillRel, content });
+      }
+      if (p === '/api/channels/js/message' && req.method === 'POST') {
+        if (!isLoopback(req)) return sendJson(res, 403, { status: 'failed', reply: t('channels.js.local_only') });
+        const body = await readBody(req);
+        const r = await channels.jsRequest(body || {});
+        const out = { status: r?.status === 'ok' ? 'ok' : 'failed', reply: String(r?.reply ?? '') };
+        return sendJson(res, 200, out);
+      }
+      if (p === '/api/channels/test' && req.method === 'POST') {
+        const body = await readBody(req);
+        const channel = String(body?.channel || '').trim();
+        if (!channel) return sendJson(res, 400, { ok: false, code: 'bad_channel' });
+        const config = body?.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
+        const out = await channels.testChannel(channel, config);
+        return sendJson(res, 200, out);
       }
       if (p === '/api/channels/simulate' && req.method === 'POST') {
         const body = await readBody(req);

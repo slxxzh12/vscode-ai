@@ -34,7 +34,6 @@ fs-stats/workflow/
 
 - `msg/interface.js`：消息通道接口（`MessageChannel` 基类），约定 `start/stop/send` 与入站/出站消息字段；新通道继承即可。
 - `msg/dingtalk.js`：钉钉 Stream 通道单文件实现（继承 `MessageChannel`），包含收发实现、`resolveConfig` 配置解析（环境变量 > 界面配置 > 用户目录 `env/gitee-release.ini` 的 `[dingtalk]` 块；无配置默认不启用/不连接，界面开关或 ini `enabled=false` 可关闭）、后台定时器（`startWatch`，默认每 30 秒检查一次：发现配置齐全才建立 Stream 监听，配置失效自动断开；未配置则静默等待）以及 `meta` 界面字段/中英文案。
-- `msg/channel.js`：自定义消息通道模板（继承 `MessageChannel`），同样单文件，可复制修改。
 - **换成企业微信 / Telegram 等**：直接复制 `msg/dingtalk.js` 改名（如 `telegram.js`），改同一个文件里的 `id`、`meta`、`resolveConfig`、`start/send/stop` 即可；核心代码和前端无需改动，旧通道可在界面关闭或删除文件。
 - 单文件导出：`id`、`implemented`、`meta`（`title`/`hint`/`fields` 支持 `{ 'zh-CN': ..., en: ... }`）、可选 `resolveConfig(...)`、`start`、`stop`、`send`。
 - 核心通道代码（`server/channels/*`）与前端 `web/src/channels/*` 不包含任何钉钉绑定，界面由插件 `meta` 自动渲染。

@@ -7,7 +7,7 @@ import { createChannelGateway } from './gateway/client.js';
 import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
-import { buildLaunchCommand, agentSupportsPromptArg } from '../agent-resume.js';
+import { buildLaunchCommand, agentSupportsPromptArg, isClaudeAgent } from '../agent-resume.js';
 import { t } from '../i18n.js';
 
 const LOG_MAX = 200;
@@ -232,6 +232,7 @@ export function createChannels({
 
   async function reload() {
     stopping = false;
+    try { store.reloadConfig(); } catch { /* ignore */ }
     const ids = store.channelIds();
     await Promise.all(ids.map((s) => stopSlot(s)));
     await Promise.all(ids.map((s) => startSlot(s)));
@@ -324,13 +325,13 @@ export function createChannels({
     return store.isAllowed(channel, msg);
   }
 
-  async function sendRaw(channel, msg, text) {
+  async function sendRaw(channel, msg, text, meta = null) {
     const parts = splitMessageText(text, CHAT_MAX_LEN);
     if (!parts.length) return;
     const sink = typeof msg?._replySink === 'function' ? msg._replySink : null;
     if (sink) {
       for (const part of parts) {
-        try { sink(part); } catch { /* ignore */ }
+        try { sink(part, meta); } catch { /* ignore */ }
       }
       if (msg._noForward) return;
     }
@@ -1261,6 +1262,13 @@ export function createChannels({
     return parts.join(' ');
   }
 
+  // Claude Code TUI 会把正文+回车同一次/过近的写入当粘贴而不提交，需先写正文、稍后单独发回车
+  async function submitPromptText(sessionId, agent, text) {
+    sessionManager.write(sessionId, text);
+    await new Promise((r) => setTimeout(r, isClaudeAgent(agent) ? 150 : 30));
+    sessionManager.write(sessionId, '\r');
+  }
+
   async function processChat(channel, msg, project, text) {
     const marker = `DF_DONE:${crypto.randomBytes(4).toString('hex')}:0`;
     const preKey = conversationKey(channel, msg) || project.id;
@@ -1322,14 +1330,16 @@ export function createChannels({
       const cleaned = cleanReply(turn.raw, prompt, marker);
       const parsed = extraText ? null : (extractReplyJson(cleaned) || trailingReplyJson(turn.raw));
       let out;
+      let replyStatus = extraText ? 'failed' : 'ok';
       if (extraText) {
         out = extraText;
       } else if (parsed) {
         const replyText = String(parsed.reply == null ? '' : parsed.reply).trim();
         const status = String(parsed.status || '').trim().toLowerCase();
+        if (status === 'failed') replyStatus = 'failed';
         if (replyText) out = replyText;
         else if (status === 'failed') out = t('channels.bot.reply_failed');
-        else out = t('channels.bot.reply_empty');
+        else { out = t('channels.bot.reply_empty'); replyStatus = 'failed'; }
       } else {
         // 兼容不按约定输出 JSON、直接回自然语言的 Agent：把可见文本当回复
         const plain = cleaned && cleaned.trim();
@@ -1337,12 +1347,13 @@ export function createChannels({
           out = plain;
         } else {
           out = t('channels.bot.reply_failed');
+          replyStatus = 'failed';
         }
       }
       if (msgRecord) {
         try { store.updateMessage(msgRecord.id, { answer: out, repliedAt: Date.now(), sessionId, status: 'done' }); } catch { /* ignore */ }
       }
-      try { await sendRaw(channel, msg, out); } finally { resolveDone(); }
+      try { await sendRaw(channel, msg, out, { final: true, status: replyStatus }); } finally { resolveDone(); }
     };
     turn.stop = () => finish(t('channels.bot.stop_req'));
     activeTurns.set(turnKey, turn);
@@ -1359,7 +1370,7 @@ export function createChannels({
       turn.progressCount += 1;
       turn.lastProgressText = visible;
       turn.progressChain = turn.progressChain
-        .then(() => sendRaw(channel, msg, t('channels.bot.progress', { text: body })))
+        .then(() => sendRaw(channel, msg, t('channels.bot.progress', { text: body }), { kind: 'progress' }))
         .catch(() => {});
     };
     const idPart = marker.split(':')[1];
@@ -1423,7 +1434,7 @@ export function createChannels({
           setTimeout(() => {
             if (turn.done || stopping) return;
             try { sessionManager?.write?.(sessionId, '\r'); } catch { /* ignore */ }
-          }, 30);
+          }, isClaudeAgent(agent) ? 150 : 30);
         } catch { /* ignore */ }
       }, Math.min(2000, Math.max(500, Math.floor(nudgeIdleMs / 5))));
       turn.nudgeTimer.unref?.();
@@ -1447,17 +1458,13 @@ export function createChannels({
           }
         }
         if (stopping || turn.done) { cleanupTurn(); return; }
-        sessionManager.write(sessionId, prompt);
-        await new Promise((r) => setTimeout(r, 30));
-        sessionManager.write(sessionId, '\r');
+        await submitPromptText(sessionId, agent, prompt);
         turn.promptSent = true;
       } else {
         const wait = Math.max(0, (ensured.readyAt || 0) - Date.now()) + 150;
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
         if (stopping || turn.done) { cleanupTurn(); return; }
-        sessionManager.write(sessionId, prompt);
-        await new Promise((r) => setTimeout(r, 30));
-        sessionManager.write(sessionId, '\r');
+        await submitPromptText(sessionId, agent, prompt);
         turn.promptSent = true;
       }
     } catch (e) {
@@ -1517,6 +1524,66 @@ export function createChannels({
     return { replies, forward, sessionId: rec?.sessionId || '' };
   }
 
+  // JS 接口通道：本机下发指令 => 默认 Agent/默认工作目录处理 => 固定 JSON {"status":"ok|failed","reply":"..."}
+  async function jsRequest(rawMsg = {}) {
+    const raw = rawMsg && typeof rawMsg === 'object' ? rawMsg : {};
+    const text = String(raw.text ?? raw.prompt ?? raw.content ?? '').trim();
+    if (!text) return { status: 'failed', reply: t('channels.js.text_required') };
+    const userId = String(raw.userId || 'js-local').trim() || 'js-local';
+    const conversationId = String(raw.conversationId || 'js-default').trim() || 'js-default';
+    const replies = [];
+    let failed = false;
+    const msg = {
+      userId,
+      conversationId,
+      text,
+      extra: {
+        msgId: `js-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+        js: true,
+        ...(raw.extra && typeof raw.extra === 'object' ? raw.extra : {}),
+      },
+      _replySink: (replyText, meta) => {
+        if (meta && meta.kind === 'progress') return;
+        if (meta && meta.status === 'failed') failed = true;
+        replies.push(String(replyText ?? ''));
+      },
+      _noForward: true,
+    };
+    try {
+      await handleIncoming('js', msg);
+    } catch (e) {
+      return { status: 'failed', reply: errText(e) || t('channels.js.failed') };
+    }
+    const reply = replies.join('\n').trim();
+    if (!reply || failed) return { status: 'failed', reply: reply || t('channels.js.failed') };
+    return { status: 'ok', reply };
+  }
+
+  // 通道接口测试：由插件实现 testInterface(config)，用合并后的当前配置校验用户提供的接口
+  async function testChannel(channel, override = {}) {
+    const slot = String(channel || '').trim();
+    if (!slot) return { ok: false, code: 'bad_channel' };
+    const mod = store.channelModule?.(slot);
+    if (!mod || typeof mod.testInterface !== 'function') return { ok: false, code: 'unsupported' };
+    const eff = store.effectiveChannel(slot);
+    const merged = { ...(eff.config || {}) };
+    if (override && typeof override === 'object' && !Array.isArray(override)) {
+      for (const [k, v] of Object.entries(override)) {
+        if (v == null) continue;
+        if (typeof v === 'string' && !v.trim()) continue;
+        merged[k] = typeof v === 'string' ? v.trim() : v;
+      }
+    }
+    try {
+      const result = await mod.testInterface(merged);
+      addLog(slot, 'info', `interface test ${result && result.ok ? 'ok' : 'failed'}`);
+      return result && typeof result === 'object' ? result : { ok: false, code: 'bad_result' };
+    } catch (e) {
+      addLog(slot, 'warn', `interface test failed: ${errText(e)}`);
+      return { ok: false, code: 'error', error: errText(e) };
+    }
+  }
+
   async function handleSchedulerEvent(evt, payload) {
     if (evt !== 'run-end' || !payload || !payload.taskId) return;
     if (payload.jobId) {
@@ -1554,6 +1621,8 @@ export function createChannels({
     recordTaskOrigin,
     handleIncoming: handleIncomingQueued,
     simulateIncoming,
+    testChannel,
+    jsRequest,
     handleSchedulerEvent,
     sessionNameFor,
     messages: (opts) => store.listMessages(opts),

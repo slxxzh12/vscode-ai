@@ -1,23 +1,60 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { locale, t } from '../i18n';
 import { useChannels, type ChannelMessageItem } from './useChannels';
 import { pickFolderPath } from '../pickFolder';
+import { renderRemoteMarkdown } from '../markdown';
+
+const JS_SKILL_PATH = '.opencode/skills/void_js_channel/SKILL.md';
+const QUEUE_SKILL_PATH = '.opencode/skills/void_queue_task/SKILL.md';
 
 const api = useChannels();
 const form = ref<any>(null);
 const activeChannelId = ref('');
+const messageFilterChannel = ref('');
+const messageFilterAll = ref(false);
+const jsSkillOpen = ref(false);
+const jsSkillLoading = ref(false);
+const jsSkillContent = ref('');
+const jsSkillError = ref('');
 const agents = ref<{ id: string; name?: string }[]>([]);
 const projects = ref<{ id: string; name: string; root: string }[]>([]);
 const simForms = ref<Record<string, any>>({});
 const configJsonTexts = ref<Record<string, string>>({});
+const ifaceResults = ref<Record<string, any>>({});
+const ifaceBusy = ref<Record<string, boolean>>({});
 const busy = ref(false);
 const msg = ref('');
 let msgTimer: any = null;
 
 const status = computed(() => api.config.value?.status);
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
+function renderMd(text: string): string {
+  return renderRemoteMarkdown(String(text ?? ''));
+}
+const chatEls = new Map<string, HTMLElement>();
+function setChatEl(id: string, el: any) {
+  if (el instanceof HTMLElement) chatEls.set(id, el);
+  else chatEls.delete(id);
+}
+async function scrollChatToBottom(id: string) {
+  await nextTick();
+  const el = chatEls.get(id);
+  if (el) el.scrollTop = el.scrollHeight;
+}
+function clearChat(id: string) {
+  const sim = ensureSimForm(id);
+  if (!sim) return;
+  sim.chat = [];
+  sim.error = '';
+  sim.elapsedMs = null;
+}
+function onSimKey(e: KeyboardEvent, id: string) {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  e.preventDefault();
+  void runSimulate(id);
+}
 
 function pad2(n: number) { return String(n).padStart(2, '0'); }
 function formatTime(ts: number): string {
@@ -50,8 +87,23 @@ function openSession(sessionId: string) {
   if (!sid) return;
   window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid } }));
 }
+async function toggleJsSkill() {
+  if (jsSkillOpen.value) { jsSkillOpen.value = false; return; }
+  jsSkillOpen.value = true;
+  jsSkillLoading.value = true;
+  jsSkillError.value = '';
+  try {
+    const r = await api.jsSkill();
+    jsSkillContent.value = String(r?.content || '');
+  } catch (e: any) {
+    jsSkillError.value = String(e?.message || e);
+  } finally {
+    jsSkillLoading.value = false;
+  }
+}
+
 async function refreshMessages() {
-  try { await api.loadMessages('', 200); } catch { /* ignore */ }
+  try { await api.loadMessages(messageFilterChannel.value || '', 200); } catch { /* ignore */ }
 }
 
 async function loadAgents() {
@@ -86,6 +138,7 @@ function ensureSimForm(id: string) {
       busy: false,
       error: '',
       replies: [] as string[],
+      chat: [] as { id: string; role: 'user' | 'assistant'; text: string; status?: 'ok' | 'failed'; elapsedMs?: number; ts: number }[],
       sessionId: '',
       elapsedMs: null as number | null,
     };
@@ -103,22 +156,37 @@ async function runSimulate(id: string) {
   sim.replies = [];
   sim.sessionId = '';
   sim.elapsedMs = null;
+  sim.text = '';
+  const userId = String(sim.userId || '').trim();
+  const conversationId = String(sim.conversationId || '').trim();
+  const t0 = Date.now();
+  sim.chat.push({ id: `u-${t0}`, role: 'user', text, ts: t0 });
+  void scrollChatToBottom(id);
   try {
-    const r = await api.simulate({
-      channel: id,
-      userId: String(sim.userId || '').trim(),
-      conversationId: String(sim.conversationId || '').trim(),
-      text,
-      forward: sim.forward !== false,
-    });
-    sim.replies = Array.isArray(r?.replies) ? r.replies.map((x: any) => String(x?.text ?? x)) : [];
-    sim.sessionId = String(r?.sessionId || '');
-    sim.elapsedMs = Number(r?.elapsedMs) || 0;
+    if (id === 'js') {
+      const r = await api.jsMessage({ text, userId, conversationId });
+      const reply = String(r?.reply ?? '');
+      const status = r?.status === 'ok' ? 'ok' : 'failed';
+      sim.replies = [reply];
+      sim.chat.push({ id: `a-${Date.now()}`, role: 'assistant', text: reply, status, elapsedMs: Date.now() - t0, ts: Date.now() });
+    } else {
+      const r = await api.simulate({ channel: id, userId, conversationId, text, forward: sim.forward !== false });
+      sim.replies = Array.isArray(r?.replies) ? r.replies.map((x: any) => String(x?.text ?? x)) : [];
+      sim.sessionId = String(r?.sessionId || '');
+      sim.elapsedMs = Number(r?.elapsedMs) || 0;
+      sim.chat.push({
+        id: `a-${Date.now()}`, role: 'assistant',
+        text: sim.replies.join('\n') || t('channels.bot.reply_empty'),
+        status: 'ok', elapsedMs: sim.elapsedMs, ts: Date.now(),
+      });
+    }
     void refreshMessages();
   } catch (e: any) {
     sim.error = String(e?.message || e);
+    sim.chat.push({ id: `e-${Date.now()}`, role: 'assistant', text: sim.error, status: 'failed', elapsedMs: Date.now() - t0, ts: Date.now() });
   } finally {
     sim.busy = false;
+    void scrollChatToBottom(id);
   }
 }
 
@@ -166,16 +234,41 @@ onMounted(async () => {
   msgTimer = setInterval(() => { void refreshMessages(); }, 5000);
 });
 onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } });
+watch(activeChannelId, (id) => {
+  if (!messageFilterAll.value) messageFilterChannel.value = id || '';
+  else void refreshMessages();
+});
+watch(messageFilterChannel, (v) => {
+  messageFilterAll.value = !v;
+  void refreshMessages();
+});
 
-function addConversationRow() {
-  if (!form.value) return;
-  const ch = activeChannelId.value || form.value.channels?.[0]?.id || '';
-  form.value.conversations.push({ channel: ch, conversationId: '', workDir: '', observed: false });
+function channelConversations(channelId: string) {
+  return (form.value?.conversations || []).filter((row: any) => row.channel === channelId);
 }
 
-function removeConversationRow(i: number) {
+function addConversationRow(channelId: string) {
   if (!form.value) return;
-  form.value.conversations.splice(i, 1);
+  form.value.conversations.push({ channel: channelId, conversationId: '', workDir: '', observed: false });
+}
+
+function removeConversationRow(row: any) {
+  if (!form.value) return;
+  const i = form.value.conversations.indexOf(row);
+  if (i >= 0) form.value.conversations.splice(i, 1);
+}
+
+function dirBaseName(p: string): string {
+  const s = String(p || '').replace(/[\\/]+$/, '');
+  return s.split(/[\\/]/).pop() || s;
+}
+function workDirOptions(current: string) {
+  const cur = String(current || '').trim();
+  const list = projects.value.map((p) => ({ value: p.root, label: dirBaseName(p.root), title: p.root }));
+  if (cur && !list.some((x) => x.value === cur)) {
+    list.unshift({ value: cur, label: dirBaseName(cur), title: cur });
+  }
+  return list;
 }
 
 async function pickWorkDir(row?: any) {
@@ -263,6 +356,54 @@ function fieldPlaceholder(ch: any, field: any): string {
   if (field.secret && ch.secretsSet && ch.secretsSet[field.key]) return t('channels.secret_keep_ph');
   return pickText(field.placeholder, field.placeholderKey);
 }
+function channelTestConfig(ch: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const field of ch.fields || []) {
+    const val = ch.config ? ch.config[field.key] : '';
+    if (field.secret) {
+      const s = String(val ?? '');
+      if (s) out[field.key] = s;
+    } else {
+      out[field.key] = typeof val === 'string' ? val.trim() : val;
+    }
+  }
+  return out;
+}
+async function runInterfaceTest(ch: any) {
+  const id = String(ch?.id || '');
+  if (!id || ifaceBusy.value[id]) return;
+  ifaceBusy.value = { ...ifaceBusy.value, [id]: true };
+  try {
+    const r = await api.testInterface({ channel: id, config: channelTestConfig(ch) });
+    ifaceResults.value = { ...ifaceResults.value, [id]: r };
+  } catch (e: any) {
+    ifaceResults.value = { ...ifaceResults.value, [id]: { ok: false, code: 'error', error: String(e?.message || e) } };
+  } finally {
+    ifaceBusy.value = { ...ifaceBusy.value, [id]: false };
+  }
+}
+function ifaceErrorText(r: any): string {
+  const code = String(r?.code || '');
+  if (code === 'missing_config') return t('channels.iface_test.err_missing');
+  if (code === 'unsupported') return t('channels.iface_test.err_unsupported');
+  const raw = String(r?.error || '');
+  return raw ? t('channels.iface_test.err_generic', { msg: raw }) : '';
+}
+function ifaceCheckText(c: any): string {
+  const name = String(c?.name || '');
+  if (c?.ok) {
+    return name === 'get'
+      ? t('channels.iface_test.get_ok', { count: Number(c?.count) || 0 })
+      : t('channels.iface_test.send_ok');
+  }
+  const err = String(c?.error || '');
+  if (err === 'missing_url') return t('channels.iface_test.err_missing');
+  if (err.startsWith('http_')) return t('channels.iface_test.err_http', { status: err.slice(5) });
+  if (err === 'invalid_json') return t('channels.iface_test.err_json');
+  if (err === 'invalid_shape') return t('channels.iface_test.err_shape');
+  if (err === 'invalid_messages') return t('channels.iface_test.err_messages', { count: Number(c?.invalid) || 0 });
+  return err ? t('channels.iface_test.err_generic', { msg: err }) : '';
+}
 </script>
 
 <template>
@@ -277,52 +418,40 @@ function fieldPlaceholder(ch: any, field: any): string {
       </div>
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
+    <div class="cv-hint cv-skill-hint">{{ $t('channels.skill_paths_hint', { jsSkill: JS_SKILL_PATH, queueSkill: QUEUE_SKILL_PATH }) }}</div>
     <div class="cv-body">
       <section v-if="form" class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.conversations.title') }}</div>
-        <div class="cv-hint">{{ $t('channels.conversations.hint') }}</div>
-        <el-table :data="form.conversations || []" size="small" border max-height="260">
-          <el-table-column :label="$t('channels.whitelist.channel')" width="130">
-            <template #default="{ row }">
-              <el-select v-model="row.channel" size="small" :disabled="!!row.observed">
-                <el-option v-for="ch in (form.channels || [])" :key="ch.id" :label="ch.id" :value="ch.id" />
+        <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
+        <el-form label-position="top" size="small">
+          <el-form-item :label="$t('channels.workdir.label')">
+            <div class="cv-pick-row">
+              <el-select
+                v-model="form.workDir"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                :placeholder="$t('channels.workdir.placeholder')"
+                :title="form.workDir"
+              >
+                <el-option v-for="p in workDirOptions(form.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
               </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.conversations.conversation')" width="180">
-            <template #default="{ row }">
-              <el-input v-model="row.conversationId" size="small" :disabled="!!row.observed" />
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.conversations.workdir')" width="280">
-            <template #default="{ row }">
-              <div class="cv-pick-row" :title="row.workDir">
-                <el-select
-                  v-model="row.workDir"
-                  size="small"
-                  filterable
-                  allow-create
-                  default-first-option
-                  clearable
-                >
-                  <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.root" :title="p.root" />
-                </el-select>
-                <el-button size="small" @click="pickWorkDir(row)">{{ $t('channels.workdir.browse') }}</el-button>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column width="90">
-            <template #default="{ $index }">
-              <el-button size="small" link type="danger" @click="removeConversationRow($index)">{{ $t('channels.conversations.remove') }}</el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <div class="cv-hint">{{ $t('channels.conversations.empty') }}</div>
-          </template>
-        </el-table>
-        <el-button class="cv-add" size="small" @click="addConversationRow">{{ $t('channels.conversations.add') }}</el-button>
+              <el-button size="small" @click="pickWorkDir()">{{ $t('channels.workdir.browse') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item :label="$t('channels.default_agent.label')">
+            <el-select
+              v-model="form.defaultAgent"
+              class="cv-agent-select"
+              clearable
+              filterable
+              :placeholder="$t('channels.default_agent.placeholder')"
+            >
+              <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
+            </el-select>
+          </el-form-item>
+        </el-form>
       </section>
-
       <section v-if="form?.channels?.length" class="cv-card cv-channel-card">
         <el-tabs v-model="activeChannelId" class="cv-tabs">
           <el-tab-pane v-for="ch in (form?.channels || [])" :key="ch.id" :name="ch.id" :label="pickText(ch.title, ch.titleKey) || ch.id">
@@ -340,32 +469,132 @@ function fieldPlaceholder(ch: any, field: any): string {
                   :data-field="field.dataField || undefined"
                   :placeholder="fieldPlaceholder(ch, field)"
                 />
+                <pre v-if="field.example" class="cv-field-example">{{ pickText(field.example) }}</pre>
               </el-form-item>
               <el-form-item v-if="ch.configJson" :label="pickText(ch.configJsonLabel, ch.configJsonLabelKey)">
                 <el-input v-model="configJsonTexts[ch.id]" type="textarea" :rows="3" :data-field="`${ch.id}-config`" />
               </el-form-item>
             </el-form>
-            <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
+            <div class="cv-hint" v-if="ch.id === 'js'">{{ $t('channels.sim.js_hint') }}</div>
+            <div class="cv-hint" :class="{ 'cv-mono-hint': String(pickText(ch.hint, ch.hintKey)).includes('\n') }" v-else-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
+            <div v-if="ch.id === 'js'" class="cv-js-skill">
+              <div>
+                <el-button size="small" :loading="jsSkillLoading" @click="toggleJsSkill">
+                  {{ jsSkillOpen ? $t('channels.js.skill_hide') : $t('channels.js.skill_show') }}
+                </el-button>
+              </div>
+              <div v-if="jsSkillOpen" class="cv-js-skill-body">
+                <div class="cv-hint cv-skill-hint">{{ JS_SKILL_PATH }}</div>
+                <div v-if="jsSkillError" class="cv-msg">{{ jsSkillError }}</div>
+                <div v-else class="cv-md" v-html="renderMd(jsSkillContent)"></div>
+              </div>
+            </div>
             <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
+            <div v-if="ch.hasTest" class="cv-iface-test">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.iface_test.title') }}</div>
+                <el-button size="small" :loading="!!ifaceBusy[ch.id]" @click="runInterfaceTest(ch)">{{ $t('channels.iface_test.run') }}</el-button>
+              </div>
+              <div class="cv-hint">{{ $t('channels.iface_test.hint') }}</div>
+              <div v-if="ifaceResults[ch.id]" class="cv-iface-result">
+                <div class="cv-iface-row">
+                  <el-tag size="small" :type="ifaceResults[ch.id].ok ? 'success' : 'danger'">{{ ifaceResults[ch.id].ok ? $t('channels.iface_test.pass') : $t('channels.iface_test.fail') }}</el-tag>
+                  <span class="cv-hint">{{ ifaceErrorText(ifaceResults[ch.id]) }}</span>
+                </div>
+                <div v-for="c in (ifaceResults[ch.id].checks || [])" :key="c.name" class="cv-iface-row">
+                  <el-tag size="small" :type="c.ok ? 'success' : 'danger'">{{ c.ok ? $t('channels.iface_test.ok') : $t('channels.iface_test.bad') }}</el-tag>
+                  <span>{{ c.name === 'get' ? $t('channels.iface_test.get') : $t('channels.iface_test.send') }}</span>
+                  <span class="cv-hint">{{ ifaceCheckText(c) }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="ch.id !== 'js'" class="cv-conv-block">
+              <div class="cv-card-title">{{ $t('channels.conversations.title') }}</div>
+              <div class="cv-hint">{{ $t('channels.conversations.hint') }}</div>
+              <el-table :data="channelConversations(ch.id)" size="small" border max-height="260">
+                <el-table-column :label="$t('channels.conversations.conversation')" width="180">
+                  <template #default="{ row }">
+                    <el-input v-model="row.conversationId" size="small" :disabled="!!row.observed" />
+                  </template>
+                </el-table-column>
+                <el-table-column :label="$t('channels.conversations.workdir')" width="280">
+                  <template #default="{ row }">
+                    <div class="cv-pick-row" :title="row.workDir">
+                      <el-select
+                        v-model="row.workDir"
+                        size="small"
+                        filterable
+                        allow-create
+                        default-first-option
+                        clearable
+                      >
+                        <el-option v-for="p in workDirOptions(row.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
+                      </el-select>
+                      <el-button size="small" @click="pickWorkDir(row)">{{ $t('channels.workdir.browse') }}</el-button>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column width="90">
+                  <template #default="{ row }">
+                    <el-button size="small" link type="danger" @click="removeConversationRow(row)">{{ $t('channels.conversations.remove') }}</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <div class="cv-hint">{{ $t('channels.conversations.empty') }}</div>
+                </template>
+              </el-table>
+              <el-button class="cv-add" size="small" @click="addConversationRow(ch.id)">{{ $t('channels.conversations.add') }}</el-button>
+            </div>
             <div v-if="simForms[ch.id]" class="cv-sim">
-              <div class="cv-card-title">{{ $t('channels.sim.title') }}</div>
-              <div class="cv-hint">{{ $t('channels.sim.hint') }}</div>
-              <el-form label-position="top" size="small">
-                <el-form-item :label="$t('channels.sim.user_id')">
-                  <el-input v-model="simForms[ch.id].userId" :placeholder="$t('channels.sim.user_id')" />
-                </el-form-item>
-                <el-form-item :label="$t('channels.sim.conversation_id')">
-                  <el-input v-model="simForms[ch.id].conversationId" :placeholder="$t('channels.sim.conversation_id')" />
-                </el-form-item>
-                <el-form-item :label="$t('channels.sim.text')">
-                  <el-input v-model="simForms[ch.id].text" type="textarea" :rows="2" :placeholder="$t('channels.sim.text_ph')" />
-                </el-form-item>
-              </el-form>
-              <div class="cv-sim-actions">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.sim.chat_title') }}</div>
+                <el-button size="small" link @click="clearChat(ch.id)">{{ $t('channels.sim.clear') }}</el-button>
+              </div>
+              <div v-if="ch.id !== 'js'" class="cv-hint">{{ $t('channels.sim.hint') }}</div>
+              <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
+                <div v-for="m in simForms[ch.id].chat" :key="m.id" class="cv-chat-row" :class="m.role">
+                  <div class="cv-bubble">
+                    <div v-if="m.role === 'assistant'" class="cv-bubble-meta">
+                      <el-tag v-if="m.status" size="small" :type="m.status === 'ok' ? 'success' : 'danger'">
+                        {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
+                      </el-tag>
+                      <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
+                    </div>
+                    <div v-if="m.role === 'assistant'" class="cv-md" v-html="renderMd(m.text)"></div>
+                    <div v-else class="cv-bubble-text">{{ m.text }}</div>
+                  </div>
+                </div>
+                <div v-if="simForms[ch.id].busy" class="cv-chat-row assistant">
+                  <div class="cv-bubble cv-bubble-pending">{{ $t('channels.sim.pending') }}</div>
+                </div>
+                <div v-if="!simForms[ch.id].chat.length && !simForms[ch.id].busy" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
+              </div>
+              <el-collapse v-if="ch.id === 'js'" class="cv-sim-advanced">
+                <el-collapse-item :title="$t('channels.sim.advanced')" name="advanced">
+                  <div class="cv-sim-params">
+                    <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id')" />
+                    <el-input v-model="simForms[ch.id].conversationId" size="small" :placeholder="$t('channels.sim.conversation_id')" />
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
+              <div v-else class="cv-sim-params">
+                <div class="cv-sim-param">
+                  <div class="cv-hint">{{ $t('channels.sim.user_id') }}</div>
+                  <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id_ph')" />
+                </div>
+                <div class="cv-sim-param">
+                  <div class="cv-hint">{{ $t('channels.sim.conversation_id') }}</div>
+                  <el-input v-model="simForms[ch.id].conversationId" size="small" :placeholder="$t('channels.sim.conversation_id_ph')" />
+                </div>
+              </div>
+              <div class="cv-chat-input">
+                <el-input v-model="simForms[ch.id].text" type="textarea" :rows="2" :placeholder="$t('channels.sim.text_ph')" @keydown="onSimKey($event, ch.id)" />
                 <el-button size="small" type="primary" :loading="simForms[ch.id].busy" :disabled="!simForms[ch.id].text.trim()" @click="runSimulate(ch.id)">
                   {{ $t('channels.sim.send') }}
                 </el-button>
-                <el-checkbox v-model="simForms[ch.id].forward" size="small">{{ $t('channels.sim.forward') }}</el-checkbox>
+              </div>
+              <div class="cv-sim-actions">
+                <el-checkbox v-if="ch.id !== 'js'" v-model="simForms[ch.id].forward" size="small">{{ $t('channels.sim.forward') }}</el-checkbox>
                 <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
               </div>
               <div v-if="simForms[ch.id].error" class="cv-msg">{{ simForms[ch.id].error }}</div>
@@ -379,9 +608,6 @@ function fieldPlaceholder(ch: any, field: any): string {
                   rel="noopener"
                   @click.prevent="openSession(simForms[ch.id].sessionId)"
                 >{{ simForms[ch.id].sessionId }}</a>
-              </div>
-              <div v-if="simForms[ch.id].replies.length" class="cv-sim-replies">
-                <div v-for="(r, i) in simForms[ch.id].replies" :key="i" class="cv-sim-reply">{{ r }}</div>
               </div>
             </div>
           </el-tab-pane>
@@ -403,15 +629,16 @@ function fieldPlaceholder(ch: any, field: any): string {
       <section class="cv-card">
         <div class="cv-card-head">
           <div class="cv-card-title">{{ $t('channels.messages.title') }}</div>
-          <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
+          <div class="cv-msg-actions">
+            <span class="cv-label">{{ $t('channels.messages.filter_channel') }}</span>
+            <el-select v-model="messageFilterChannel" size="small" clearable class="cv-msg-filter-select">
+              <el-option :label="$t('channels.messages.filter_all')" value="" />
+              <el-option v-for="ch in (form?.channels || [])" :key="ch.id" :label="pickText(ch.title, ch.titleKey) || ch.id" :value="ch.id" />
+            </el-select>
+            <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
+          </div>
         </div>
         <el-table :data="messages" size="small" border stripe max-height="420" class="cv-msg-table">
-          <el-table-column :label="$t('channels.messages.col.received')" width="165">
-            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
-            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
-          </el-table-column>
           <el-table-column :label="$t('channels.messages.col.channel')" width="110">
             <template #default="{ row }">
               <span>{{ row.channel }}</span>
@@ -437,6 +664,12 @@ function fieldPlaceholder(ch: any, field: any): string {
             <template #default="{ row }">
               <div class="cv-msg-cell" :title="row.answer">{{ row.answer }}</div>
             </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.received')" width="165">
+            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
+            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
           </el-table-column>
           <el-table-column :label="$t('channels.messages.col.session')" min-width="200">
             <template #default="{ row }">
@@ -471,6 +704,8 @@ function fieldPlaceholder(ch: any, field: any): string {
 .cv-card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 8px; }
 .cv-card-title { font-weight: 700; color: var(--tx1); font-size: 13px; }
 .cv-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cv-msg-actions { display: flex; align-items: center; gap: 8px; }
+.cv-msg-filter-select { width: 160px; }
 .cv-msg-table :deep(.el-table__cell) { vertical-align: top; }
 .cv-msg-cell { white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 140px; overflow: auto; }
 .cv-session-link { color: var(--ac2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; text-decoration: underline; word-break: break-all; }
@@ -481,15 +716,48 @@ function fieldPlaceholder(ch: any, field: any): string {
 .cv-row { display: flex; align-items: center; gap: 8px; }
 .cv-label { color: var(--tx4); font-size: 12px; }
 .cv-tag { margin-left: 4px; }
-.cv-hint { color: var(--tx4); font-size: 12px; line-height: 1.5; }
+.cv-hint { color: var(--tx4); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.cv-mono-hint { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.cv-js-skill { margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
+.cv-js-skill-body { border: 1px solid var(--bd); border-radius: 6px; padding: 8px; background: var(--bg3); display: flex; flex-direction: column; gap: 6px; }
+.cv-field-example { margin: 6px 0 0; padding: 6px 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--tx2); }
 .cv-add { align-self: flex-start; }
+.cv-iface-test { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
+.cv-iface-result { display: flex; flex-direction: column; gap: 4px; }
+.cv-iface-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.cv-conv-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
 .cv-pick-row { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 420px; }
 .cv-pick-row .el-select { flex: 1; min-width: 0; }
 .cv-agent-select { width: 260px; max-width: 100%; }
 .cv-sim { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
 .cv-sim-actions { display: flex; align-items: center; gap: 8px; }
-.cv-sim-replies { background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-.cv-sim-reply { white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--tx1); }
+.cv-chat { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow: auto; padding: 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; }
+.cv-chat-row { display: flex; }
+.cv-chat-row.user { justify-content: flex-end; }
+.cv-bubble { max-width: 86%; border-radius: 10px; padding: 7px 10px; border: 1px solid var(--bd); background: var(--bg2); font-size: 12px; line-height: 1.55; word-break: break-word; }
+.cv-chat-row.user .cv-bubble { background: var(--ac2); color: #fff; border-color: transparent; }
+.cv-bubble-text { white-space: pre-wrap; }
+.cv-bubble-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cv-bubble-pending { color: var(--tx4); }
+.cv-sim-advanced { border: none; }
+.cv-sim-advanced :deep(.el-collapse-item__header) { height: 28px; line-height: 28px; font-size: 12px; color: var(--tx4); }
+.cv-sim-advanced :deep(.el-collapse-item__wrap) { border-bottom: none; }
+.cv-sim-params { display: flex; gap: 8px; flex-wrap: wrap; }
+.cv-sim-params .el-input { width: 220px; max-width: 100%; }
+.cv-sim-param { display: flex; flex-direction: column; gap: 2px; flex: 0 1 220px; min-width: 0; }
+.cv-sim-param .el-input { width: 100%; }
+.cv-chat-input { display: flex; gap: 8px; align-items: flex-end; }
+.cv-chat-input .el-textarea { flex: 1; min-width: 0; }
+.cv-md { font-size: 12px; line-height: 1.6; color: var(--tx1); word-break: break-word; }
+.cv-md :deep(p) { margin: 4px 0; }
+.cv-md :deep(pre) { background: var(--bg4); border: 1px solid var(--bd); border-radius: 6px; padding: 8px; overflow: auto; }
+.cv-md :deep(code) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.cv-md :deep(table) { border-collapse: collapse; }
+.cv-md :deep(th), .cv-md :deep(td) { border: 1px solid var(--bd); padding: 4px 6px; }
+.cv-md :deep(ul), .cv-md :deep(ol) { padding-left: 18px; margin: 4px 0; }
+.cv-md :deep(h1), .cv-md :deep(h2), .cv-md :deep(h3), .cv-md :deep(h4) { font-size: 13px; margin: 8px 0 4px; }
+.cv-md :deep(a) { color: var(--ac2); }
+.cv-skill-hint { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
 .cv-logs { max-height: 220px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--tx2); display: flex; flex-direction: column; gap: 4px; }
 .cv-log { display: flex; gap: 6px; word-break: break-all; }
 .cv-log-time { color: var(--tx4); }
