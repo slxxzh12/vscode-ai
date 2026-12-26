@@ -96,14 +96,15 @@ test('ensureBuiltinAgents 把缺失的内置 agent 追加到 <agents>，保留�
   assert.equal(ensureBuiltinAgents(f).length, 0, '二次调用不重复追加');
 });
 
-test('removeRetiredAgents 从活动配置中删除已下线的 pi 与 codeagent', () => {
+test('removeRetiredAgents 从活动配置中删除已下线的 pi、codeagent 与 claudecode', () => {
   const f = tmpFile();
-  const seed = SAMPLE.replace('</agents>', '    <agent id="pi" name="Pi" cmd="pi" resume="pi" />\n    <agent id="codeagent" name="codeagent" cmd="codeagent" resume="claude" />\n  </agents>');
+  const seed = SAMPLE.replace('</agents>', '    <agent id="pi" name="Pi" cmd="pi" resume="pi" />\n    <agent id="codeagent" name="codeagent" cmd="codeagent" resume="claude" />\n    <agent id="claudecode" name="ClaudeCode" cmd="claude" resume="claude" />\n  </agents>');
   fs.writeFileSync(f, seed, 'utf8');
-  assert.deepEqual(removeRetiredAgents(f), ['pi', 'codeagent']);
+  assert.deepEqual(removeRetiredAgents(f), ['pi', 'codeagent', 'claudecode']);
   const xml = fs.readFileSync(f, 'utf8');
   assert.doesNotMatch(xml, /<agent id="pi"/);
   assert.doesNotMatch(xml, /<agent id="codeagent"/);
+  assert.doesNotMatch(xml, /<agent id="claudecode"/);
   assert.ok(xml.includes('<agent id="opencode" name="OpenCode" cmd="opencode" />'), '其它 agent 保留');
   assert.deepEqual(removeRetiredAgents(f), [], '二次调用无改动');
 });

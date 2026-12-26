@@ -138,6 +138,34 @@ test('rootOf 返回项目根解析路径，未知项目抛 not-found', () => {
   assert.throws(() => p.rootOf('nope'), (e) => e.code === 'not-found');
 });
 
+test('remove deletes a file', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x');
+  const p = makeProjects([dir]);
+  const r = p.remove('p0', 'a.txt');
+  assert.equal(r.name, 'a.txt');
+  assert.equal(fs.existsSync(path.join(dir, 'a.txt')), false);
+});
+
+test('remove deletes a directory recursively', () => {
+  const dir = tmpDir();
+  fs.mkdirSync(path.join(dir, 'sub', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sub', 'deep', 'a.txt'), 'x');
+  const p = makeProjects([dir]);
+  p.remove('p0', 'sub');
+  assert.equal(fs.existsSync(path.join(dir, 'sub')), false);
+});
+
+test('remove rejects root, traversal and missing targets', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x');
+  const p = makeProjects([dir]);
+  assert.throws(() => p.remove('p0', ''), (e) => e.code === 'forbidden');
+  assert.throws(() => p.remove('p0', '..'), (e) => e.code === 'forbidden');
+  assert.throws(() => p.remove('p0', 'missing'), (e) => e.code === 'not-found');
+  assert.equal(fs.existsSync(path.join(dir, 'a.txt')), true);
+});
+
 test('addTempProject 不写 XML（projects 数组含 temp 标记）', () => {
   const dir = tmpDir();
   const p = makeProjects([dir]);

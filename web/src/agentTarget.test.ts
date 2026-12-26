@@ -7,6 +7,8 @@ describe('isRetiredAgent', () => {
     expect(isRetiredAgent('PI')).toBe(true);
     expect(isRetiredAgent('codeagent')).toBe(true);
     expect(isRetiredAgent('CodeAgent')).toBe(true);
+    expect(isRetiredAgent('claudecode')).toBe(true);
+    expect(isRetiredAgent('ClaudeCode')).toBe(true);
     expect(isRetiredAgent('codeagentcli')).toBe(false);
     expect(isRetiredAgent('opencode')).toBe(false);
     expect(isRetiredAgent('')).toBe(false);

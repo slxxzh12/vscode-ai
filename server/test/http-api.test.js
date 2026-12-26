@@ -358,6 +358,32 @@ test('/api/file POST create 已存在返回 409', async (t) => {
   assert.equal(r.status, 409);
 });
 
+test('/api/file DELETE removes a file and a directory', async (t) => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'b.txt'), 'y');
+  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));
+  t.after(() => server.close());
+  const f = await del(server, '/api/file?project=a&path=a.txt');
+  assert.equal(f.status, 200);
+  assert.equal(JSON.parse(f.body).ok, true);
+  assert.equal(fs.existsSync(path.join(dir, 'a.txt')), false);
+  const d = await del(server, '/api/file?project=a&path=sub');
+  assert.equal(d.status, 200);
+  assert.equal(fs.existsSync(path.join(dir, 'sub')), false);
+});
+
+test('/api/file DELETE rejects root and missing paths', async (t) => {
+  const dir = tmpDir();
+  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));
+  t.after(() => server.close());
+  assert.equal((await del(server, '/api/file?project=a&path=')).status, 403);
+  assert.equal((await del(server, '/api/file?project=a&path=missing')).status, 404);
+  assert.equal((await del(server, '/api/file?project=a&path=..%2F..%2F')).status, 403);
+  assert.equal(fs.existsSync(dir), true);
+});
+
 test('/api/file POST create dir 新建目录', async (t) => {
   const dir = tmpDir();
   const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));

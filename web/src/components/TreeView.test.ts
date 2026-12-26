@@ -66,6 +66,32 @@ describe('TreeView', () => {
     expect(src.rename).toHaveBeenCalledWith(expect.objectContaining({ key: 'a.txt' }), 'renamed.txt');
   });
 
+  it('右键删除经确认后调用 source.remove 并刷新', async () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
+    const src = fakeSource();
+    const w = mountC(TreeView, { props: { source: src } });
+    await flushPromises();
+    await w.findAll('.ftrow')[1].trigger('contextmenu');
+    await w.find('.ftmenuitem.ftmenu-del').trigger('click');
+    await flushPromises();
+    expect(confirm).toHaveBeenCalled();
+    expect(src.remove).toHaveBeenCalledWith(expect.objectContaining({ key: 'a.txt' }));
+    vi.unstubAllGlobals();
+  });
+
+  it('确认取消时不调用 source.remove', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    const src = fakeSource();
+    const w = mountC(TreeView, { props: { source: src } });
+    await flushPromises();
+    await w.findAll('.ftrow')[0].trigger('contextmenu');
+    await w.find('.ftmenuitem.ftmenu-del').trigger('click');
+    await flushPromises();
+    expect(src.remove).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('右键靠近底部时菜单向上弹出，避免最后一个文件右键菜单被截断', async () => {
     const w = mountC(TreeView, { props: { source: fakeSource() } });
     await flushPromises();

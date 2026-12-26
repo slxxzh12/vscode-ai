@@ -126,6 +126,22 @@ export class Projects {
     fs.mkdirSync(target, { recursive: true });
     return { name: path.basename(target), path: rel };
   }
+  remove(projectId, rel) {
+    const proj = this._project(projectId);
+    const rootPath = path.resolve(proj.root);
+    const rootReal = this._realOrResolved(proj.root);
+    const target = this._safeTarget(projectId, rel);
+    if (target === rootPath) { const e = new Error('cannot remove project root'); e.code = 'forbidden'; throw e; }
+    if (!fs.existsSync(target)) { const e = new Error('file not found'); e.code = 'not-found'; throw e; }
+    const targetReal = this._realOrResolved(target);
+    if (targetReal === rootReal || (targetReal !== rootReal && !targetReal.startsWith(rootReal + path.sep))) {
+      const e = new Error('path escapes project root'); e.code = 'forbidden'; throw e;
+    }
+    const st = fs.lstatSync(target);
+    if (st.isDirectory()) fs.rmSync(target, { recursive: true, force: false });
+    else fs.unlinkSync(target);
+    return { name: path.basename(target), path: rel };
+  }
   // 供 OS 资源管理器 reveal 用：解析到项目内已存在的绝对路径（文件或目录均可）
   revealTarget(projectId, rel) {
     const proj = this._project(projectId);

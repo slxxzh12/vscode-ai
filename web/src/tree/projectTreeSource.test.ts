@@ -51,6 +51,20 @@ describe('projectTreeSource', () => {
     expect(copyText).toHaveBeenCalledWith(abs);
   });
 
+  it('remove 发送 DELETE /api/file 删除文件或目录', async () => {
+    const fetchMock = vi.fn(async () => okJson({ ok: true, name: 'a.txt', path: 'a.txt' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });
+    await src.remove!({ key: 'docs/a.txt', name: 'a.txt', kind: 'item' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/file?project=p1&path=docs%2Fa.txt', { method: 'DELETE' });
+  });
+
+  it('remove 失败时抛出服务端错误', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: 'forbidden' }) })));
+    const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });
+    await expect(src.remove!({ key: 'a.txt', name: 'a.txt', kind: 'item' })).rejects.toThrow('forbidden');
+  });
+
   it('copyPath 解析失败时回退相对路径', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })));
     const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });

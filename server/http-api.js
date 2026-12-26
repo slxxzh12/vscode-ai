@@ -378,6 +378,12 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         sendJson(res, 200, f);
         return;
       }
+      if (url.pathname === '/api/file' && req.method === 'DELETE') {
+        const project = url.searchParams.get('project');
+        const rel = url.searchParams.get('path') || '';
+        sendJson(res, 200, { ok: true, ...projects.remove(project, rel) });
+        return;
+      }
       if (url.pathname === '/api/file/pick' && req.method === 'POST') {
         const r = await pickAnyFileFn();
         if (r.error) return sendJson(res, 200, { error: r.error, message: r.message || null });

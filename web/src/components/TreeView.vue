@@ -161,7 +161,7 @@ function itemsFor(node: Internal): MenuItem[] {
     if (src.copyContent) out.push({ key: 'copy-content', cls: 'ftmenu-copy-content', label: t('tree.copy_content'), run: () => void src.copyContent!(node) });
   }
   if (src.rename) out.push({ key: 'rename', cls: 'ftmenu-rename', label: t('tree.rename'), run: () => startRename(node) });
-  if (src.remove) out.push({ key: 'del', cls: 'ftmenu-del', label: t('tree.delete'), run: () => void src.remove!(node) });
+  if (src.remove) out.push({ key: 'del', cls: 'ftmenu-del', label: t('tree.delete'), run: () => void removeNode(node) });
   if (src.reveal) out.push({ key: 'reveal', cls: 'ftmenu-reveal', label: t('tree.reveal_os'), run: () => runReveal(node) });
   if (src.copyName) out.push({ key: 'copy-name', cls: 'ftmenu-copy-name', label: node.kind === 'dir' ? t('tree.copy_dir_name') : t('tree.copy_file_name'), run: () => src.copyName!(node) });
   if (src.copyPath) out.push({ key: 'copy-path', cls: 'ftmenu-copy-path', label: t('tree.copy_path'), run: () => src.copyPath!(node) });
@@ -186,6 +186,17 @@ function openMenu(e: MouseEvent, node: Internal) {
   menu.value = { x, y, node };
 }
 function runMenuItem(it: MenuItem) { menu.value = null; it.run(); }
+async function removeNode(node: Internal) {
+  const fn = props.source.remove;
+  if (!fn) return;
+  if (!window.confirm(t('tree.delete_confirm', { name: node.name }))) return;
+  try {
+    await fn.call(props.source, node);
+    await refresh();
+  } catch (e) {
+    alert(t('tree.delete_failed', { msg: (e as Error)?.message || String(e) }));
+  }
+}
 function runReveal(node: Internal) {
   Promise.resolve(props.source.reveal!(node))
     .catch((e: unknown) => alert(t('tree.reveal_failed', { msg: (e as Error)?.message || String(e) })));

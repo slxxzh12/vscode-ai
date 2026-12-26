@@ -30,6 +30,9 @@ export function projectTreeSource(opts: {
     createFolder(dirKey, name) {
       return api.createDir(pid, join(dirKey, name)).then(() => undefined);
     },
+    remove(node) {
+      return api.removePath(pid, node.key).then(() => undefined);
+    },
     reveal(node) {
       return api.reveal(pid, node.key).then(() => undefined);
     },
