@@ -278,92 +278,6 @@ function fieldPlaceholder(ch: any, field: any): string {
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-body">
-      <section class="cv-card">
-        <div class="cv-card-head">
-          <div class="cv-card-title">{{ $t('channels.messages.title') }}</div>
-          <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
-        </div>
-        <el-table :data="messages" size="small" border stripe max-height="420" class="cv-msg-table">
-          <el-table-column :label="$t('channels.messages.col.received')" width="165">
-            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
-            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.channel')" width="110">
-            <template #default="{ row }">
-              <span>{{ row.channel }}</span>
-              <el-tag v-if="row.simulated" size="small" type="warning" class="cv-sim-tag">{{ $t('channels.messages.sim_tag') }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.status')" width="86">
-            <template #default="{ row }">
-              <el-tag size="small" :type="msgStatusTag(row.status).type">{{ msgStatusTag(row.status).text }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.from')" min-width="200">
-            <template #default="{ row }">
-              <div class="cv-msg-cell" :title="conversationText(row)">{{ conversationText(row) }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.question')" min-width="260">
-            <template #default="{ row }">
-              <div class="cv-msg-cell" :title="row.question">{{ row.question }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.answer')" min-width="320">
-            <template #default="{ row }">
-              <div class="cv-msg-cell" :title="row.answer">{{ row.answer }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.session')" min-width="200">
-            <template #default="{ row }">
-              <a
-                v-if="row.sessionId"
-                class="cv-session-link"
-                :href="sessionHref(row.sessionId)"
-                :title="sessionHref(row.sessionId)"
-                target="_blank"
-                rel="noopener"
-                @click.prevent="openSession(row.sessionId)"
-              >{{ row.sessionId }}</a>
-              <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
-          </template>
-        </el-table>
-      </section>
-
-      <section v-if="form" class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
-        <el-form label-position="top" size="small">
-          <el-form-item :label="$t('channels.workdir.label')">
-            <div class="cv-pick-row" :title="form.workDir">
-              <el-select
-                v-model="form.workDir"
-                class="cv-dir-select"
-                size="small"
-                filterable
-                allow-create
-                default-first-option
-                clearable
-                :placeholder="$t('channels.workdir.placeholder')"
-              >
-                <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.root" :title="p.root" />
-              </el-select>
-              <el-button size="small" @click="pickWorkDir()">{{ $t('channels.workdir.browse') }}</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item :label="$t('channels.default_agent.label')">
-            <el-select v-model="form.defaultAgent" class="cv-agent-select" size="small" clearable :placeholder="$t('channels.default_agent.placeholder')">
-              <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </section>
-
       <section v-if="form" class="cv-card">
         <div class="cv-card-title">{{ $t('channels.conversations.title') }}</div>
         <div class="cv-hint">{{ $t('channels.conversations.hint') }}</div>
@@ -484,6 +398,64 @@ function fieldPlaceholder(ch: any, field: any): string {
           </div>
           <div v-if="!(api.config.value?.logs || []).length" class="cv-hint">{{ $t('channels.logs.empty') }}</div>
         </div>
+      </section>
+
+      <section class="cv-card">
+        <div class="cv-card-head">
+          <div class="cv-card-title">{{ $t('channels.messages.title') }}</div>
+          <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
+        </div>
+        <el-table :data="messages" size="small" border stripe max-height="420" class="cv-msg-table">
+          <el-table-column :label="$t('channels.messages.col.received')" width="165">
+            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
+            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.channel')" width="110">
+            <template #default="{ row }">
+              <span>{{ row.channel }}</span>
+              <el-tag v-if="row.simulated" size="small" type="warning" class="cv-sim-tag">{{ $t('channels.messages.sim_tag') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.status')" width="86">
+            <template #default="{ row }">
+              <el-tag size="small" :type="msgStatusTag(row.status).type">{{ msgStatusTag(row.status).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.from')" min-width="200">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="conversationText(row)">{{ conversationText(row) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.question')" min-width="260">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="row.question">{{ row.question }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.answer')" min-width="320">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="row.answer">{{ row.answer }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.session')" min-width="200">
+            <template #default="{ row }">
+              <a
+                v-if="row.sessionId"
+                class="cv-session-link"
+                :href="sessionHref(row.sessionId)"
+                :title="sessionHref(row.sessionId)"
+                target="_blank"
+                rel="noopener"
+                @click.prevent="openSession(row.sessionId)"
+              >{{ row.sessionId }}</a>
+              <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
+          </template>
+        </el-table>
       </section>
     </div>
   </div>

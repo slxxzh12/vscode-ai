@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "dev": "node scripts/dev.js",
-    "dev:server": "set DEVFLOW_PORT=33333&& node --watch server/index.js",
+    "dev:server": "set DEVFLOW_PORT=33333&& node --watch --watch-path=server --watch-path=shared server/index.js",
     "dev:web": "npm run build:mdv && set DEVFLOW_PORT=33333&& npm --prefix web run dev",
     "build:mdv": "node scripts/build-mdv.js",
     "build:web": "npm run build:mdv && npm --prefix web run build",

@@ -101,7 +101,8 @@ async function main() {
   buildMarkdownViewer();
   await ensureAgent();
   console.log(`[dev] 访问地址: http://localhost:5173 （后端 http://127.0.0.1:${PORT}，日志 logs/）`);
-  start("server", process.execPath, ["--watch", "server/index.js"], "dev-server.log");
+  // 只监听后端与共享代码，避免前端/文档包构建产物变化触发后端反复重启（如工作流打包步骤）
+  start("server", process.execPath, ["--watch", "--watch-path=server", "--watch-path=shared", "server/index.js"], "dev-server.log");
   start("web", NPM, ["--prefix", "web", "run", "dev"], "dev-web.log");
 }
 
