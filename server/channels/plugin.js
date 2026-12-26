@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const requireCjs = createRequire(import.meta.url);
 
 export function resolveChannelPluginFile(root, pluginPath) {
   const raw = String(pluginPath || '').trim();
@@ -25,6 +28,9 @@ export function channelPluginInfo(root, pluginPath) {
 export async function loadChannelPlugin({ root, pluginPath, cacheBust = true } = {}) {
   const file = resolveChannelPluginFile(root, pluginPath);
   if (!fs.existsSync(file)) throw Object.assign(new Error('plugin file missing'), { code: 'plugin-missing' });
+  if (cacheBust) {
+    try { delete requireCjs.cache[requireCjs.resolve(file)]; } catch { /* ignore */ }
+  }
   const url = pathToFileURL(file).href + (cacheBust ? `?t=${Date.now()}_${Math.random().toString(36).slice(2)}` : '');
   const mod = await import(url);
   const raw = mod?.default || mod?.plugin || mod;

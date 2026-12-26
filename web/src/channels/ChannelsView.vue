@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { locale, t } from '../i18n';
-import { useChannels } from './useChannels';
+import { useChannels, type ChannelMessageItem } from './useChannels';
 import { pickFolderPath } from '../pickFolder';
 
 const api = useChannels();
@@ -14,8 +14,45 @@ const simForms = ref<Record<string, any>>({});
 const configJsonTexts = ref<Record<string, string>>({});
 const busy = ref(false);
 const msg = ref('');
+let msgTimer: any = null;
 
 const status = computed(() => api.config.value?.status);
+const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
+
+function pad2(n: number) { return String(n).padStart(2, '0'); }
+function formatTime(ts: number): string {
+  const v = Number(ts) || 0;
+  if (!v) return '-';
+  const d = new Date(v);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+function msgStatusTag(s: string) {
+  const key = `channels.messages.status.${String(s || 'pending')}`;
+  if (s === 'done') return { text: t(key), type: 'success' as const };
+  if (s === 'failed') return { text: t(key), type: 'danger' as const };
+  if (s === 'running') return { text: t(key), type: 'warning' as const };
+  return { text: t(key), type: 'info' as const };
+}
+function conversationText(row: ChannelMessageItem): string {
+  const name = String(row.conversationName || '').trim();
+  const cid = String(row.conversationId || '').trim();
+  if (name && cid && name !== cid) return `${row.userId || '-'} / ${name} (${cid})`;
+  return `${row.userId || '-'} / ${name || cid || '-'}`;
+}
+function sessionHref(sessionId: string): string {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return '';
+  const base = `${window.location.pathname || '/'}`;
+  return `${base}?sessionid=${encodeURIComponent(sid)}`;
+}
+function openSession(sessionId: string) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid } }));
+}
+async function refreshMessages() {
+  try { await api.loadMessages('', 200); } catch { /* ignore */ }
+}
 
 async function loadAgents() {
   try {
@@ -49,6 +86,7 @@ function ensureSimForm(id: string) {
       busy: false,
       error: '',
       replies: [] as string[],
+      sessionId: '',
       elapsedMs: null as number | null,
     };
   }
@@ -63,6 +101,7 @@ async function runSimulate(id: string) {
   sim.busy = true;
   sim.error = '';
   sim.replies = [];
+  sim.sessionId = '';
   sim.elapsedMs = null;
   try {
     const r = await api.simulate({
@@ -73,7 +112,9 @@ async function runSimulate(id: string) {
       forward: sim.forward !== false,
     });
     sim.replies = Array.isArray(r?.replies) ? r.replies.map((x: any) => String(x?.text ?? x)) : [];
+    sim.sessionId = String(r?.sessionId || '');
     sim.elapsedMs = Number(r?.elapsedMs) || 0;
+    void refreshMessages();
   } catch (e: any) {
     sim.error = String(e?.message || e);
   } finally {
@@ -104,9 +145,10 @@ function syncForm() {
   for (const ch of c.channels || []) {
     const sim = ensureSimForm(ch.id);
     if (!sim) continue;
-    const observed = (c.conversationSessions || []).find((s) => s.channel === ch.id && s.conversationId);
-    if (observed && (!sim.conversationId || String(sim.conversationId).startsWith(`sim-${ch.id}`))) {
-      sim.conversationId = observed.conversationId;
+    const bound = (c.conversations || []).find((x) => x.channel === ch.id && x.conversationId)
+      || (c.conversationSessions || []).find((s) => s.channel === ch.id && s.conversationId);
+    if (bound && (!sim.conversationId || String(sim.conversationId).startsWith(`sim-${ch.id}`))) {
+      sim.conversationId = bound.conversationId;
     }
   }
   const texts: Record<string, string> = {};
@@ -120,8 +162,10 @@ function syncForm() {
 }
 
 onMounted(async () => {
-  try { await Promise.all([api.load(), loadAgents(), loadProjects()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
+  try { await Promise.all([api.load(), loadAgents(), loadProjects(), refreshMessages()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
+  msgTimer = setInterval(() => { void refreshMessages(); }, 5000);
 });
+onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } });
 
 function addConversationRow() {
   if (!form.value) return;
@@ -234,6 +278,64 @@ function fieldPlaceholder(ch: any, field: any): string {
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-body">
+      <section class="cv-card">
+        <div class="cv-card-head">
+          <div class="cv-card-title">{{ $t('channels.messages.title') }}</div>
+          <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
+        </div>
+        <el-table :data="messages" size="small" border stripe max-height="420" class="cv-msg-table">
+          <el-table-column :label="$t('channels.messages.col.received')" width="165">
+            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
+            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.channel')" width="110">
+            <template #default="{ row }">
+              <span>{{ row.channel }}</span>
+              <el-tag v-if="row.simulated" size="small" type="warning" class="cv-sim-tag">{{ $t('channels.messages.sim_tag') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.status')" width="86">
+            <template #default="{ row }">
+              <el-tag size="small" :type="msgStatusTag(row.status).type">{{ msgStatusTag(row.status).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.from')" min-width="200">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="conversationText(row)">{{ conversationText(row) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.question')" min-width="260">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="row.question">{{ row.question }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.answer')" min-width="320">
+            <template #default="{ row }">
+              <div class="cv-msg-cell" :title="row.answer">{{ row.answer }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('channels.messages.col.session')" min-width="200">
+            <template #default="{ row }">
+              <a
+                v-if="row.sessionId"
+                class="cv-session-link"
+                :href="sessionHref(row.sessionId)"
+                :title="sessionHref(row.sessionId)"
+                target="_blank"
+                rel="noopener"
+                @click.prevent="openSession(row.sessionId)"
+              >{{ row.sessionId }}</a>
+              <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
+          </template>
+        </el-table>
+      </section>
+
       <section v-if="form" class="cv-card">
         <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
         <el-form label-position="top" size="small">
@@ -331,7 +433,7 @@ function fieldPlaceholder(ch: any, field: any): string {
             </el-form>
             <div class="cv-hint" v-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
             <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
-            <div v-if="(ch.id === 'dingtalk' || ch.id === 'weixin') && simForms[ch.id]" class="cv-sim">
+            <div v-if="simForms[ch.id]" class="cv-sim">
               <div class="cv-card-title">{{ $t('channels.sim.title') }}</div>
               <div class="cv-hint">{{ $t('channels.sim.hint') }}</div>
               <el-form label-position="top" size="small">
@@ -353,6 +455,17 @@ function fieldPlaceholder(ch: any, field: any): string {
                 <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
               </div>
               <div v-if="simForms[ch.id].error" class="cv-msg">{{ simForms[ch.id].error }}</div>
+              <div v-if="simForms[ch.id].sessionId" class="cv-hint cv-sim-session">
+                <span>{{ $t('channels.messages.col.session') }}:</span>
+                <a
+                  class="cv-session-link"
+                  :href="sessionHref(simForms[ch.id].sessionId)"
+                  :title="sessionHref(simForms[ch.id].sessionId)"
+                  target="_blank"
+                  rel="noopener"
+                  @click.prevent="openSession(simForms[ch.id].sessionId)"
+                >{{ simForms[ch.id].sessionId }}</a>
+              </div>
               <div v-if="simForms[ch.id].replies.length" class="cv-sim-replies">
                 <div v-for="(r, i) in simForms[ch.id].replies" :key="i" class="cv-sim-reply">{{ r }}</div>
               </div>
@@ -385,6 +498,12 @@ function fieldPlaceholder(ch: any, field: any): string {
 .cv-body { display: flex; flex-direction: column; gap: 12px; }
 .cv-card { border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 8px; }
 .cv-card-title { font-weight: 700; color: var(--tx1); font-size: 13px; }
+.cv-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cv-msg-table :deep(.el-table__cell) { vertical-align: top; }
+.cv-msg-cell { white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 140px; overflow: auto; }
+.cv-session-link { color: var(--ac2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; text-decoration: underline; word-break: break-all; }
+.cv-sim-tag { margin-left: 4px; }
+.cv-sim-session { display: flex; align-items: center; gap: 6px; }
 .cv-channel-card { gap: 0; }
 .cv-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
 .cv-row { display: flex; align-items: center; gap: 8px; }

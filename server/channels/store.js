@@ -189,12 +189,14 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
   const configFile = path.join(dir, 'config.json');
   const originsFile = path.join(dir, 'task-origins.json');
   const sessionsFile = path.join(dir, 'sessions.json');
+  const messagesFile = path.join(dir, 'messages.json');
   const channelDefs = loadChannelDefs(root, logger);
   const defaultChannelId = channelDefs[0] ? channelDefs[0].id : 'default';
   let cfg = normalizeConfig({}, channelDefs, defaultChannelId);
   let origins = {};
   let projectSessions = {};
   let conversationSessions = {};
+  let messages = [];
 
   try {
     if (fs.existsSync(configFile)) cfg = normalizeConfig(JSON.parse(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
@@ -212,14 +214,29 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
       conversationSessions = loaded.conversations;
     }
   } catch (e) { projectSessions = {}; conversationSessions = {}; logger?.warn?.('channels sessions load failed', (e && e.message) || e); }
+  try {
+    if (fs.existsSync(messagesFile)) {
+      const loaded = JSON.parse(fs.readFileSync(messagesFile, 'utf8'));
+      const list = Array.isArray(loaded) ? loaded : (Array.isArray(loaded?.messages) ? loaded.messages : []);
+      messages = list.map(normalizeMessage).filter(Boolean);
+    }
+  } catch (e) { messages = []; logger?.warn?.('channels messages load failed', (e && e.message) || e); }
 
   function persistConfig() { try { atomicWrite(configFile, cfg); } catch (e) { logger?.warn?.('channels config save failed', (e && e.message) || e); } }
   function persistOrigins() { try { atomicWrite(originsFile, origins); } catch (e) { logger?.warn?.('channels origins save failed', (e && e.message) || e); } }
   function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions, conversations: conversationSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
+  function persistMessages() { try { atomicWrite(messagesFile, { messages }); } catch (e) { logger?.warn?.('channels messages save failed', (e && e.message) || e); } }
 
   function defById(id) {
     const cid = clean(id, 64);
     return channelDefs.find((d) => d.id === cid) || null;
+  }
+
+  function reloadConfig() {
+    try {
+      if (fs.existsSync(configFile)) cfg = normalizeConfig(JSON.parse(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
+    } catch (e) { logger?.warn?.('channels config reload failed', (e && e.message) || e); }
+    return cfg;
   }
 
   function effectiveChannel(id) {
@@ -448,6 +465,49 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     return Object.values(conversationSessions).map((s) => ({ ...s }));
   }
 
+  function addMessage(rec = {}) {
+    const item = normalizeMessage({
+      id: clean(rec.id, 120) || `m_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      channel: rec.channel,
+      userId: rec.userId,
+      conversationId: rec.conversationId,
+      conversationName: rec.conversationName,
+      question: rec.question,
+      answer: rec.answer,
+      sessionId: rec.sessionId,
+      agentId: rec.agentId,
+      status: rec.status || 'pending',
+      simulated: rec.simulated === true,
+      receivedAt: rec.receivedAt || Date.now(),
+      repliedAt: rec.repliedAt || 0,
+    });
+    if (!item) return null;
+    messages.push(item);
+    if (messages.length > 500) messages = messages.slice(-500);
+    persistMessages();
+    return { ...item };
+  }
+
+  function updateMessage(id, patch = {}) {
+    const key = clean(id, 120);
+    const idx = key ? messages.findIndex((m) => m.id === key) : -1;
+    if (idx < 0) return null;
+    const merged = normalizeMessage({ ...messages[idx], ...(patch && typeof patch === 'object' ? patch : {}), id: key });
+    if (!merged) return null;
+    messages[idx] = merged;
+    persistMessages();
+    return { ...merged };
+  }
+
+  function listMessages({ channel = '', limit = 200 } = {}) {
+    const ch = clean(channel, 64);
+    let list = ch ? messages.filter((m) => m.channel === ch) : messages.slice();
+    list.sort((a, b) => (Number(b.receivedAt) || 0) - (Number(a.receivedAt) || 0));
+    const n = Number(limit);
+    if (Number.isFinite(n) && n > 0) list = list.slice(0, Math.min(2000, n));
+    return list.map((m) => ({ ...m }));
+  }
+
   return {
     raw: () => cfg,
     channelIds: () => Object.keys(cfg.channels),
@@ -455,6 +515,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     channelModule: (id) => { const def = defById(id); return def ? def.module || null : null; },
     defaultChannelId: () => defaultChannelId,
     effectiveChannel,
+    reloadConfig,
     publicConfig,
     update,
     isAllowed,
@@ -475,6 +536,31 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     setConversationSession,
     clearConversationSession,
     listConversationSessions,
+    addMessage,
+    updateMessage,
+    listMessages,
+  };
+}
+
+function normalizeMessage(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const id = clean(r.id, 120);
+  const channel = clean(r.channel, 64);
+  if (!id || !channel) return null;
+  return {
+    id,
+    channel,
+    userId: clean(r.userId, 200),
+    conversationId: clean(r.conversationId, 300),
+    conversationName: clean(r.conversationName, 300),
+    question: String(r.question == null ? '' : r.question).slice(0, 8000),
+    answer: String(r.answer == null ? '' : r.answer).slice(0, 16000),
+    sessionId: clean(r.sessionId, 200),
+    agentId: clean(r.agentId, 120),
+    status: ['pending', 'running', 'done', 'failed'].includes(clean(r.status, 20)) ? clean(r.status, 20) : 'pending',
+    simulated: r.simulated === true,
+    receivedAt: Number(r.receivedAt) || 0,
+    repliedAt: Number(r.repliedAt) || 0,
   };
 }
 

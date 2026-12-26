@@ -44,6 +44,12 @@ export function createChannelsMount({ channels, projects = null, logger = consol
       if (p === '/api/channels/logs' && req.method === 'GET') {
         return sendJson(res, 200, { logs: channels.logs() });
       }
+      if (p === '/api/channels/messages' && req.method === 'GET') {
+        const channel = String(url.searchParams.get('channel') || '').trim();
+        const limit = Number(url.searchParams.get('limit') || 200) || 200;
+        const messages = typeof channels.messages === 'function' ? channels.messages({ channel, limit }) : [];
+        return sendJson(res, 200, { messages });
+      }
       if (p === '/api/channels/simulate' && req.method === 'POST') {
         const body = await readBody(req);
         const channel = String(body?.channel || '').trim();
@@ -54,13 +60,25 @@ export function createChannelsMount({ channels, projects = null, logger = consol
         const conversationId = String(body?.conversationId || `sim-${channel}-conv`).trim();
         const t0 = Date.now();
         const forward = body?.forward !== false;
+        const extra = {
+          msgId: `sim-${channel}-${t0}-${Math.random().toString(36).slice(2, 8)}`,
+          simulated: true,
+          ...(channel === 'dingtalk' ? { conversationType: '2' } : {}),
+          ...(channel === 'weixin' ? { chatid: conversationId, chattype: 'group' } : {}),
+        };
         const r = await channels.simulateIncoming(channel, {
           userId,
           conversationId,
           text,
-          extra: { msgId: `sim-${channel}-${t0}-${Math.random().toString(36).slice(2, 8)}`, simulated: true },
+          extra,
         }, { forward });
-        return sendJson(res, 200, { ok: true, forward: r?.forward !== false, replies: Array.isArray(r?.replies) ? r.replies : [], elapsedMs: Date.now() - t0 });
+        return sendJson(res, 200, {
+          ok: true,
+          forward: r?.forward !== false,
+          replies: Array.isArray(r?.replies) ? r.replies : [],
+          sessionId: String(r?.sessionId || ''),
+          elapsedMs: Date.now() - t0,
+        });
       }
       return sendJson(res, 404, { error: 'not found' });
     } catch (e) {

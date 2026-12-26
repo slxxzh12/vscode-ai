@@ -269,6 +269,10 @@ class WeixinChannel extends BaseChannel {
       ws.on('message', (data) => {
         let frame;
         try { frame = JSON.parse(String(data)); } catch { return; }
+        {
+          const cc = String((frame && frame.cmd) || '');
+          if (cc && cc !== 'ping') logger?.info?.(`weixin frame: cmd=${cc}`);
+        }
         if (!settled) {
           const cmd = String((frame && frame.cmd) || '');
           const reqId = String((frame && frame.headers && frame.headers.req_id) || '');

@@ -5,6 +5,20 @@ export interface ChannelBindingItem { channel: string; userId: string; projectId
 export interface ChannelConversationItem { channel: string; conversationId: string; workDir: string }
 export interface ChannelConversationSession { key: string; channel: string; conversationId: string; cwd: string; agentId: string; updatedAt: number }
 export interface ChannelLogItem { ts: number; channel: string; level: string; text: string }
+export interface ChannelMessageItem {
+  id: string;
+  channel: string;
+  userId: string;
+  conversationId: string;
+  conversationName: string;
+  question: string;
+  answer: string;
+  sessionId: string;
+  agentId: string;
+  status: string;
+  receivedAt: number;
+  repliedAt: number;
+}
 export interface ChannelPluginInfo { path: string; file: string; exists: boolean; error: string | null }
 export interface ChannelStatusItem {
   running: boolean; error: string | null; implemented: boolean | null; pluginPath: string;
@@ -50,7 +64,7 @@ export interface ChannelsConfig {
 }
 export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }
 export interface ChannelSimReplies { text: string; ts?: number }
-export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; elapsedMs: number }
+export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; sessionId?: string; elapsedMs: number }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -64,7 +78,9 @@ async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
 export interface ChannelsApi {
   config: Ref<ChannelsConfig | null>;
   projects: Ref<ChannelProject[]>;
+  messages: Ref<ChannelMessageItem[]>;
   load: () => Promise<void>;
+  loadMessages: (channel?: string, limit?: number) => Promise<void>;
   save: (patch: Partial<ChannelsConfig> | Record<string, any>) => Promise<ChannelsConfig>;
   start: () => Promise<ChannelsConfig>;
   stop: () => Promise<ChannelsConfig>;
@@ -76,10 +92,18 @@ export interface ChannelsApi {
 export function useChannels(): ChannelsApi {
   const config = ref<ChannelsConfig | null>(null);
   const projects = ref<ChannelProject[]>([]);
+  const messages = ref<ChannelMessageItem[]>([]);
 
   async function loadProjects() {
     const j = await jfetch('/api/channels/projects').catch(() => ({ projects: [] }));
     projects.value = Array.isArray(j.projects) ? j.projects : [];
+  }
+  async function loadMessages(channel = '', limit = 200) {
+    const q = new URLSearchParams();
+    if (channel) q.set('channel', channel);
+    if (limit) q.set('limit', String(limit));
+    const j = await jfetch(`/api/channels/messages?${q.toString()}`).catch(() => ({ messages: [] }));
+    messages.value = Array.isArray(j.messages) ? j.messages : [];
   }
   async function load() {
     const j = await jfetch('/api/channels/config');
@@ -109,5 +133,5 @@ export function useChannels(): ChannelsApi {
   async function simulate(payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) {
     return jfetch('/api/channels/simulate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSimulateResult>;
   }
-  return { config, projects, load, save, start, stop, reload, loadProjects, simulate };
+  return { config, projects, messages, load, loadMessages, save, start, stop, reload, loadProjects, simulate };
 }

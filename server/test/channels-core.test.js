@@ -320,7 +320,7 @@ test('channels core：/task 入队、任务完成回发结果，/project 切换�
   await core.stop();
 });
 
-test('channels core：不同群各自拉起会话（标题带群 ID）、同一群复用并持久化', async () => {
+test('channels core：同一目录下不同群复用同一会话，同群继续复用并持久化', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -339,17 +339,16 @@ test('channels core：不同群各自拉起会话（标题带群 ID）、同一�
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第一条' });
   await globalThis.__chOnMessage({ userId: 'u2', conversationId: 'c2', text: '第二条' });
-  assert.equal(sm.n, 2);
+  assert.equal(sm.n, 1);
   const rec1 = core.store.getConversationSession('custom:c1');
   const rec2 = core.store.getConversationSession('custom:c2');
   assert.equal(rec1.sessionId, 's1');
-  assert.equal(rec2.sessionId, 's2');
+  assert.equal(rec2.sessionId, 's1');
   assert.equal(rec1.agentId, 'opencode');
-  assert.ok(sm.get('s1').name.includes('c1'));
-  assert.ok(sm.get('s2').name.includes('c2'));
+  assert.ok(sm.get('s1').name.includes('c2'));
   // 同一群再来消息时复用同一个会话
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第三条' });
-  assert.equal(sm.n, 2);
+  assert.equal(sm.n, 1);
   assert.equal(core.store.getConversationSession('custom:c1').sessionId, 's1');
   assert.ok(fs.existsSync(path.join(dir, 'sessions.json')));
   assert.ok(sm.writes.filter((w) => w.id === 's1' && w.data.includes('第一条')).length >= 1);
@@ -919,7 +918,7 @@ test('channels core：默认工作目录/默认 Agent 与群目录覆盖，JSON 
     const m = String(data).match(/DF_DONE:\\?"[、,，]\\?"([0-9a-f]+)/);
     if (m) {
       const mid = m[1];
-      setTimeout(() => this.emit('data', s, `DFREPLYSTART${mid}\r\nnot-json 日志\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`), 10);
+      setTimeout(() => this.emit('data', s, `DFREPLYSTART${mid}\r\n\r\nDFREPLYEND${mid}\r\nDF_DONE:${mid}:0\r\n`), 10);
     }
     return true;
   };
@@ -936,5 +935,48 @@ test('channels core：默认工作目录/默认 Agent 与群目录覆盖，JSON 
   assert.ok(!failOut.includes('not-json'));
   assert.ok(failOut.includes('处理失败'));
   await core3.stop();
+  await core.stop();
+});
+
+test('channels core：Agent 未输出 JSON/标记时把纯文本当最终回复发出', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const emitted = new Set();
+  sm.write = function write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    if (!emitted.has(id)) {
+      emitted.add(id);
+      setTimeout(() => this.emit('data', s, '现在是 12:20。'), 10);
+    }
+    return true;
+  };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(),
+    projects: { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] },
+    resolveAgent: () => ({ id: 'a1', name: 'Alpha', cmd: 'agent-one' }), listAgents: () => [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }],
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 200,
+  });
+  await core.updateConfig({
+    accessMode: 'all', workDir: projectRoot,
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c-plain', text: '现在几点' });
+  assert.equal(globalThis.__chSent.at(-1).text, '现在是 12:20。');
+  const recs = core.messages({ channel: 'custom' });
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].question, '现在几点');
+  assert.equal(recs[0].answer, '现在是 12:20。');
+  assert.ok(recs[0].sessionId.startsWith('s'));
+  assert.ok(recs[0].receivedAt > 0);
+  assert.ok(recs[0].repliedAt >= recs[0].receivedAt);
+  assert.equal(recs[0].status, 'done');
+  assert.equal(createChannelStore({ dir }).listMessages({ channel: 'custom' })[0].answer, '现在是 12:20。');
   await core.stop();
 });

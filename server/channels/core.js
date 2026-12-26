@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createChannelStore } from './store.js';
 import { loadChannelPlugin, channelPluginInfo } from './plugin.js';
+import { createChannelGateway } from './gateway/client.js';
 import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
@@ -49,11 +50,25 @@ export function createChannels({
   progressMaxPerTurn = 10,
   progressMaxLen = 500,
   workflowPollMs = 5000,
+  nudgeIdleMs = 15000,
+  nudgeIntervalMs = 15000,
+  nudgeMax = 10,
+  enableChannelGateway = true,
+  channelGatewayFactory = createChannelGateway,
 } = {}) {
   const store = createChannelStore({ dir, root, logger });
   const logs = [];
   const adapters = new Map();
   const states = {};
+  const gatewayConsumers = new Map();
+  let gatewayMonitor = null;
+  let gatewayDirty = false;
+  const gateway = enableChannelGateway
+    ? channelGatewayFactory({
+      dir, root, port,
+      logger: { warn: (m) => { try { addLog('gateway', 'warn', String(m || '').replace(/^\[channel-gateway\]\s*/, '')); } catch { /* ignore */ } } },
+    })
+    : null;
   for (const id of store.channelIds()) states[id] = { running: false, error: null, implemented: null, pluginPath: '' };
   const tokens = new Map();
   const seenMsgIds = new Map();
@@ -83,15 +98,69 @@ export function createChannels({
     return store.effectiveChannel(slot).enabled;
   }
 
+  function stopGatewayMonitor() {
+    if (!gatewayMonitor) return;
+    try { gatewayMonitor.stop(); } catch { /* ignore */ }
+    gatewayMonitor = null;
+  }
+
+  async function ensureGatewayMonitor() {
+    if (!gateway || gatewayMonitor) return;
+    gatewayMonitor = gateway.startMonitor({
+      onLog: (it) => {
+        const slot = String(it?.channel || 'gateway');
+        const level = it?.level === 'error' ? 'error' : (it?.level === 'warn' ? 'warn' : 'info');
+        addLog(slot, level, it?.text || '');
+      },
+      onStatus: (channels) => {
+        for (const [slot, st] of Object.entries(channels || {})) {
+          if (!gatewayConsumers.has(slot) || !states[slot]) continue;
+          states[slot] = {
+            ...states[slot],
+            running: !!(st && st.running),
+            error: (st && st.error) || null,
+            implemented: true,
+            gateway: true,
+          };
+        }
+      },
+    });
+  }
+
   async function startSlot(slot) {
     if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
     const info = slotConfig(slot);
     states[slot] = { ...states[slot], pluginPath: info.pluginPath, error: null };
-    const hasWatch = typeof store.channelModule?.(slot)?.startWatch === 'function';
-    if (!hasWatch && !slotEnabled(slot)) {
+    const eff = store.effectiveChannel(slot);
+    if (!eff.enabled) {
       states[slot].running = false;
       states[slot].implemented = null;
       return;
+    }
+    const hasWatch = typeof store.channelModule?.(slot)?.startWatch === 'function';
+    if (hasWatch && gateway) {
+      let gwInfo = null;
+      try {
+        gwInfo = await gateway.ensure();
+        adapters.set(slot, {
+          name: slot,
+          implemented: true,
+          gateway: true,
+          send: (msg) => gateway.send(slot, msg),
+          stop: async () => {},
+        });
+        const consumer = gateway.startConsumer(slot, (msg) => handleIncomingQueued(slot, msg));
+        gatewayConsumers.set(slot, consumer);
+        ensureGatewayMonitor();
+        states[slot] = { ...states[slot], running: true, error: null, implemented: true, gateway: true };
+        addLog(slot, 'info', `channel gateway active (pid ${gwInfo?.pid || '?'})`);
+        return;
+      } catch (e) {
+        addLog(slot, 'warn', `channel gateway unavailable, fallback in-process: ${errText(e)}`);
+        try { gatewayConsumers.get(slot)?.stop?.(); } catch { /* ignore */ }
+        gatewayConsumers.delete(slot);
+        adapters.delete(slot);
+      }
     }
     let plugin = null;
     try {
@@ -126,11 +195,6 @@ export function createChannels({
         addLog(slot, 'info', `channel watcher started: ${plugin.name || slot}`);
         return;
       }
-      if (!slotEnabled(slot)) {
-        states[slot].running = false;
-        states[slot].implemented = null;
-        return;
-      }
       await plugin.start({
         config: info.config,
         logger: chLog,
@@ -150,10 +214,16 @@ export function createChannels({
 
   async function stopSlot(slot) {
     if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
+    const consumer = gatewayConsumers.get(slot);
+    if (consumer) {
+      gatewayConsumers.delete(slot);
+      try { consumer.stop?.(); } catch { /* ignore */ }
+    }
     const adapter = adapters.get(slot);
     adapters.delete(slot);
     states[slot].running = false;
     if (!adapter) return;
+    if (adapter.gateway) return;
     try {
       if (typeof adapter.raw?.stopWatch === 'function') await adapter.raw.stopWatch();
       else await adapter.stop();
@@ -166,6 +236,17 @@ export function createChannels({
     await Promise.all(ids.map((s) => stopSlot(s)));
     await Promise.all(ids.map((s) => startSlot(s)));
     started = true;
+    if (gateway) {
+      if (gatewayConsumers.size) {
+        if (gatewayDirty) {
+          try { await gateway.reload(); } catch (e) { addLog('gateway', 'warn', `gateway reload failed: ${errText(e)}`); }
+        }
+      } else {
+        stopGatewayMonitor();
+        try { await gateway.shutdown(); } catch { /* ignore */ }
+      }
+    }
+    gatewayDirty = false;
   }
 
   async function start() {
@@ -180,6 +261,8 @@ export function createChannels({
     workflowWatches.clear();
     await Promise.all(store.channelIds().map((s) => stopSlot(s)));
     started = false;
+    stopGatewayMonitor();
+    if (gateway) { try { await gateway.shutdown(); } catch { /* ignore */ } }
   }
 
   function status() {
@@ -210,6 +293,8 @@ export function createChannels({
   }
 
   async function updateConfig(patch) {
+    const p = patch && typeof patch === 'object' ? patch : {};
+    gatewayDirty = !!(p.channels !== undefined || Object.keys(p).some((k) => !['accessMode', 'whitelist', 'bindings', 'conversations', 'workDir', 'defaultAgent', 'channels'].includes(k)));
     const saved = store.update(patch);
     if (started) await reload();
     return publicConfig();
@@ -563,6 +648,27 @@ export function createChannels({
         try { sessionManager?.kill?.(rec.sessionId); } catch { /* ignore */ }
         if (key) store.clearConversationSession(key);
         rec = null;
+      }
+    }
+    // 同一通道、同一工作目录、同一 Agent 复用同一个对话（不同群/会话来消息都绑定到它）
+    if ((!rec || !rec.sessionId) && key) {
+      const sib = store.listConversationSessions().find((it) => it && it.sessionId && it.key !== key
+        && it.channel === channel
+        && (!it.cwd || norm(it.cwd) === norm(project.root))
+        && (!desiredAgent || !it.agentId || String(it.agentId) === String(desiredAgent.id)));
+      if (sib) {
+        rec = store.setConversationSession(key, {
+          key,
+          channel,
+          conversationId: String(msg.conversationId || ''),
+          name: conversationDisplayName(msg),
+          projectId: project.id,
+          cwd: project.root,
+          sessionId: sib.sessionId,
+          agentId: sib.agentId,
+          agentCmd: sib.agentCmd,
+          ...(sib.lastDoneToken ? { lastDoneToken: sib.lastDoneToken } : {}),
+        });
       }
     }
     if (rec && rec.sessionId) {
@@ -1028,6 +1134,16 @@ export function createChannels({
     return sanitizeVisible(raw, prompt, marker);
   }
 
+  // 部分 Agent 会把 JSON 放在 DF_DONE/DFREPLYEND 之后，统一从最后一个标记后面找 JSON
+  function trailingReplyJson(raw) {
+    const s = stripTuiNoise(stripAnsi(String(raw || '')));
+    const a = s.lastIndexOf('DF_DONE');
+    const b = s.lastIndexOf('DFREPLYEND');
+    const start = Math.max(a, b);
+    if (start < 0) return null;
+    return extractReplyJson(s.slice(start));
+  }
+
   // TUI 渲染会把长行自动换行/重绘，可能把 JSON 字符串里的换行、反斜杠转坏；
   // 先按原样解析，失败再修复字符串内的非法/多余转义（不放宽引号与括号结构）。
   function repairJsonStrings(text, keepCommonEscapes = true) {
@@ -1150,10 +1266,24 @@ export function createChannels({
     const preKey = conversationKey(channel, msg) || project.id;
     const firstTurn = !promptedProjects.has(preKey);
     const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
+    const simulated = !!(msg.extra && msg.extra.simulated);
+    const msgRecord = store.addMessage({
+      channel,
+      userId: msg.userId,
+      conversationId: msg.conversationId,
+      conversationName: conversationDisplayName(msg),
+      question: text,
+      simulated,
+      receivedAt: Date.now(),
+      status: 'pending',
+    });
     const ensured = await ensureConversationSession(project, channel, msg, { initialPrompt: prompt });
     const sessionId = ensured.sessionId;
     const agent = ensured.agent;
     const turnKey = ensured.key || project.id;
+    if (msgRecord) {
+      try { store.updateMessage(msgRecord.id, { sessionId, agentId: agent.id, status: 'running' }); } catch { /* ignore */ }
+    }
     promptedProjects.add(turnKey);
     let resolveDone;
     const done = new Promise((r) => { resolveDone = r; });
@@ -1161,9 +1291,10 @@ export function createChannels({
     const readyPromise = new Promise((r) => { resolveReady = r; });
     const turn = {
       sessionId, marker, prompt, raw: '', cancelled: false, done: false,
-      idleTimer: null, maxTimer: null, cleanup: null, stop: null,
+      idleTimer: null, maxTimer: null, nudgeTimer: null, cleanup: null, stop: null,
       lastProgressAt: Date.now(), progressCount: 0, lastProgressText: '', progressChain: Promise.resolve(),
-      ready: false, sawStart: false, sawMarker: false,
+      ready: false, sawStart: false, sawMarker: false, hadMarker: false,
+      promptSent: false, lastActivityAt: Date.now(), lastNudgeAt: 0, nudgeCount: 0,
     };
     const markReady = () => {
       if (turn.ready) return;
@@ -1173,6 +1304,7 @@ export function createChannels({
     const cleanupTurn = () => {
       if (turn.idleTimer) clearTimeout(turn.idleTimer);
       if (turn.maxTimer) clearTimeout(turn.maxTimer);
+      if (turn.nudgeTimer) clearInterval(turn.nudgeTimer);
       try { turn.cleanup?.(); } catch { /* ignore */ }
       if (activeTurns.get(turnKey) === turn) activeTurns.delete(turnKey);
     };
@@ -1188,7 +1320,7 @@ export function createChannels({
       }
       try { await turn.progressChain; } catch { /* ignore */ }
       const cleaned = cleanReply(turn.raw, prompt, marker);
-      const parsed = extraText ? null : extractReplyJson(cleaned);
+      const parsed = extraText ? null : (extractReplyJson(cleaned) || trailingReplyJson(turn.raw));
       let out;
       if (extraText) {
         out = extraText;
@@ -1199,8 +1331,16 @@ export function createChannels({
         else if (status === 'failed') out = t('channels.bot.reply_failed');
         else out = t('channels.bot.reply_empty');
       } else {
-        if (cleaned && cleaned.trim()) addLog(channel, 'warn', `reply json parse failed: ${cleaned.slice(0, 300)}`);
-        out = t('channels.bot.reply_failed');
+        // 兼容不按约定输出 JSON、直接回自然语言的 Agent：把可见文本当回复
+        const plain = cleaned && cleaned.trim();
+        if (plain) {
+          out = plain;
+        } else {
+          out = t('channels.bot.reply_failed');
+        }
+      }
+      if (msgRecord) {
+        try { store.updateMessage(msgRecord.id, { answer: out, repliedAt: Date.now(), sessionId, status: 'done' }); } catch { /* ignore */ }
       }
       try { await sendRaw(channel, msg, out); } finally { resolveDone(); }
     };
@@ -1234,6 +1374,7 @@ export function createChannels({
     };
     const onData = (session, chunk) => {
       if (!session || session.id !== sessionId || turn.done) return;
+      turn.lastActivityAt = Date.now();
       const s = String(chunk || '');
       turn.raw += s;
       if (turn.raw.length > 512 * 1024) turn.raw = turn.raw.slice(-256 * 1024);
@@ -1247,11 +1388,12 @@ export function createChannels({
           markReady();
         }
       }
-      if (!turn.sawStart && startPrefixRe.test(compactNow)) turn.sawStart = true;
+      if (!turn.sawStart && startPrefixRe.test(compactNow)) { turn.sawStart = true; turn.hadMarker = true; }
       if (compactNow.includes('DF_DONE') && donePrefixRe.test(compactNow)) {
+        turn.hadMarker = true;
         // Claude 的思考过程可能先引用完成标记文本；必须同时解析到最终 JSON 才算完成
         const cleanedNow = cleanReply(turn.raw, prompt, marker);
-        if (extractReplyJson(cleanedNow)) {
+        if (extractReplyJson(cleanedNow) || trailingReplyJson(turn.raw)) {
           turn.sawMarker = true;
           void finish();
           return;
@@ -1265,10 +1407,32 @@ export function createChannels({
     turn.cleanup = () => sessionManager.off?.('data', onData);
     turn.maxTimer = setTimeout(() => { void finish(t('channels.bot.reply_timeout')); }, turnMaxMs);
     turn.maxTimer.unref?.();
+    // 看门狗：长时间无输出时向 Agent 发送「继续执行」，避免会话停住
+    if (nudgeIdleMs > 0) {
+      turn.nudgeTimer = setInterval(() => {
+        if (turn.done || stopping || !turn.promptSent) return;
+        const now = Date.now();
+        if (now - turn.lastActivityAt < nudgeIdleMs) return;
+        if (turn.lastNudgeAt && now - turn.lastNudgeAt < nudgeIntervalMs) return;
+        if (turn.nudgeCount >= nudgeMax) return;
+        turn.nudgeCount += 1;
+        turn.lastNudgeAt = now;
+        addLog(channel, 'info', `no output for ${Math.round((now - turn.lastActivityAt) / 1000)}s, ask agent to continue (#${turn.nudgeCount})`);
+        try {
+          sessionManager?.write?.(sessionId, t('channels.bot.continue_nudge'));
+          setTimeout(() => {
+            if (turn.done || stopping) return;
+            try { sessionManager?.write?.(sessionId, '\r'); } catch { /* ignore */ }
+          }, 30);
+        } catch { /* ignore */ }
+      }, Math.min(2000, Math.max(500, Math.floor(nudgeIdleMs / 5))));
+      turn.nudgeTimer.unref?.();
+    }
     armIdle(turnIdleMs);
     try {
       if (ensured.promptInjected) {
         // 初始提示词已随启动命令带入，由 Agent TUI 就绪后自动提交
+        turn.promptSent = true;
       } else if (ensured.restored) {
         const waitMs = Math.max(0, Number(ensured.readyWaitMs ?? restoreReadyTimeoutMs) || 0);
         if (waitMs > 0) {
@@ -1286,6 +1450,7 @@ export function createChannels({
         sessionManager.write(sessionId, prompt);
         await new Promise((r) => setTimeout(r, 30));
         sessionManager.write(sessionId, '\r');
+        turn.promptSent = true;
       } else {
         const wait = Math.max(0, (ensured.readyAt || 0) - Date.now()) + 150;
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -1293,6 +1458,7 @@ export function createChannels({
         sessionManager.write(sessionId, prompt);
         await new Promise((r) => setTimeout(r, 30));
         sessionManager.write(sessionId, '\r');
+        turn.promptSent = true;
       }
     } catch (e) {
       addLog(channel, 'error', `write pty failed: ${errText(e)}`);
@@ -1346,7 +1512,9 @@ export function createChannels({
       _noForward: !forward,
     };
     await handleIncoming(ch, raw);
-    return { replies, forward };
+    const key = conversationKey(ch, raw);
+    const rec = key ? store.getConversationSession(key) : null;
+    return { replies, forward, sessionId: rec?.sessionId || '' };
   }
 
   async function handleSchedulerEvent(evt, payload) {
@@ -1388,6 +1556,7 @@ export function createChannels({
     simulateIncoming,
     handleSchedulerEvent,
     sessionNameFor,
+    messages: (opts) => store.listMessages(opts),
     logs: () => logs.slice(-200),
   };
   return api;
