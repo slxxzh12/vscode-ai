@@ -1250,10 +1250,24 @@ function ifaceCheckText(c: any): string {
           </div>
         </div>
         <el-table :data="pagedMessages" row-key="id" size="small" border stripe max-height="560" class="cv-msg-table">
-          <el-table-column :label="$t('channels.messages.col.channel')" width="110">
+          <el-table-column :label="$t('channels.messages.col.channel')" width="180">
             <template #default="{ row }">
-              <span>{{ row.channel }}</span>
-              <el-tag v-if="row.simulated" size="small" type="warning" class="cv-sim-tag">{{ $t('channels.messages.sim_tag') }}</el-tag>
+              <div class="cv-msg-channel">
+                <div>
+                  <span>{{ row.channel }}</span>
+                  <el-tag v-if="row.simulated" size="small" type="warning" class="cv-sim-tag">{{ $t('channels.messages.sim_tag') }}</el-tag>
+                </div>
+                <a
+                  v-if="row.sessionId"
+                  class="cv-session-link"
+                  :href="sessionHref(row.sessionId)"
+                  :title="sessionHref(row.sessionId)"
+                  target="_blank"
+                  rel="noopener"
+                  @click.prevent="openSession(row.sessionId)"
+                >{{ row.sessionId }}</a>
+                <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
+              </div>
             </template>
           </el-table-column>
           <el-table-column :label="$t('channels.messages.col.status')" width="86">
@@ -1281,20 +1295,6 @@ function ifaceCheckText(c: any): string {
           </el-table-column>
           <el-table-column :label="$t('channels.messages.col.replied')" width="165">
             <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
-          </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.session')" min-width="200">
-            <template #default="{ row }">
-              <a
-                v-if="row.sessionId"
-                class="cv-session-link"
-                :href="sessionHref(row.sessionId)"
-                :title="sessionHref(row.sessionId)"
-                target="_blank"
-                rel="noopener"
-                @click.prevent="openSession(row.sessionId)"
-              >{{ row.sessionId }}</a>
-              <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
-            </template>
           </el-table-column>
           <template #empty>
             <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
@@ -1331,6 +1331,7 @@ function ifaceCheckText(c: any): string {
 .cv-msg-actions { display: flex; align-items: center; gap: 8px; }
 .cv-msg-filter-select { width: 160px; }
 .cv-msg-table :deep(.el-table__cell) { vertical-align: top; }
+.cv-msg-channel { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
 .cv-msg-pager { display: flex; justify-content: flex-end; padding-top: 8px; }
 .cv-msg-cell { white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 140px; overflow: auto; }
 .cv-session-link { color: var(--ac2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; text-decoration: underline; word-break: break-all; }
