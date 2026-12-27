@@ -57,6 +57,20 @@ function setDefaultMailProvider(ch: any, provider: string) {
   ch.config.provider = provider;
 }
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
+const messagePage = ref(1);
+const messagePageSize = ref(20);
+const messagePageCount = computed(() => Math.max(1, Math.ceil(messages.value.length / Math.max(1, Number(messagePageSize.value) || 20))));
+const pagedMessages = computed<ChannelMessageItem[]>(() => {
+  const size = Math.max(1, Number(messagePageSize.value) || 20);
+  const maxPage = Math.max(1, Math.ceil(messages.value.length / size));
+  const page = Math.min(Math.max(1, Number(messagePage.value) || 1), maxPage);
+  const start = (page - 1) * size;
+  return messages.value.slice(start, start + size);
+});
+function onMessageSizeChange() { messagePage.value = 1; }
+watch(messages, () => {
+  if (messagePage.value > messagePageCount.value) messagePage.value = messagePageCount.value;
+});
 const instanceInfo = computed(() => {
   const c = api.config.value;
   if (!c || !c.port) return '';
@@ -172,7 +186,7 @@ async function toggleJsSkill() {
 }
 
 async function refreshMessages() {
-  try { await api.loadMessages(messageFilterChannel.value || '', 200); } catch { /* ignore */ }
+  try { await api.loadMessages(messageFilterChannel.value || '', 500); } catch { /* ignore */ }
   try { syncSelectedGroups(); } catch { /* ignore */ }
 }
 
@@ -602,10 +616,12 @@ onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } 
 watch(activeChannelId, (id) => {
   if (!messageFilterAll.value) messageFilterChannel.value = id || '';
   else void refreshMessages();
+  messagePage.value = 1;
   if (id) void scrollChatToBottom(id);
 });
 watch(messageFilterChannel, (v) => {
   messageFilterAll.value = !v;
+  messagePage.value = 1;
   void refreshMessages();
 });
 
@@ -1092,6 +1108,7 @@ function ifaceCheckText(c: any): string {
                           {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
                         </el-tag>
                         <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
+                        <span v-if="m.sessionId" class="cv-hint">{{ $t('channels.messages.col.session') }}:</span>
                         <a
                           v-if="m.sessionId"
                           class="cv-session-link"
@@ -1232,7 +1249,7 @@ function ifaceCheckText(c: any): string {
             <el-button size="small" @click="refreshMessages">{{ $t('channels.messages.refresh') }}</el-button>
           </div>
         </div>
-        <el-table :data="messages" size="small" border stripe max-height="420" class="cv-msg-table">
+        <el-table :data="pagedMessages" row-key="id" size="small" border stripe max-height="560" class="cv-msg-table">
           <el-table-column :label="$t('channels.messages.col.channel')" width="110">
             <template #default="{ row }">
               <span>{{ row.channel }}</span>
@@ -1283,6 +1300,18 @@ function ifaceCheckText(c: any): string {
             <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
           </template>
         </el-table>
+        <div class="cv-msg-pager">
+          <el-pagination
+            v-model:current-page="messagePage"
+            v-model:page-size="messagePageSize"
+            :total="messages.length"
+            :page-sizes="[10, 20, 50, 100]"
+            layout="total, sizes, prev, pager, next, jumper"
+            small
+            background
+            @size-change="onMessageSizeChange"
+          />
+        </div>
       </section>
     </div>
   </div>
@@ -1302,6 +1331,7 @@ function ifaceCheckText(c: any): string {
 .cv-msg-actions { display: flex; align-items: center; gap: 8px; }
 .cv-msg-filter-select { width: 160px; }
 .cv-msg-table :deep(.el-table__cell) { vertical-align: top; }
+.cv-msg-pager { display: flex; justify-content: flex-end; padding-top: 8px; }
 .cv-msg-cell { white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 140px; overflow: auto; }
 .cv-session-link { color: var(--ac2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; text-decoration: underline; word-break: break-all; }
 .cv-sim-tag { margin-left: 4px; }
