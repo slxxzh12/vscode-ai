@@ -127,6 +127,7 @@
 - Windows + PowerShell 5.1；**无 bash**；`npm.ps1` 受执行策略拦截 → 一律用 `npm.cmd`。
 - Node v24.18.0（`D:\soft\node-v24.18.0-win-x64\node.exe`）；bun 1.3.14 仅作参考（勿用于本项目运行）。
 - 本仓库运行时**必须用 Node，不能用 bun**：node-pty 原生插件（已实测 bun 编译成 exe 时 `conpty.node` 无法加载；bun 运行时下 pty 交互流不可用）。
+- 本机 dev 数据目录通过 `DEVFLOW_DATA_HOME=D:\root\victoria\env`（已写入用户环境变量）；`ports/33333` 存放通道/邮箱等开发配置，启动 dev 时必须保留该环境变量。
 - **opencode 可执行文件**：本机为绿色包 `D:\soft\void-ai-windows-x64-<日期>-opencode\opencode\opencode.exe`（`soft/` 出包时打进包内 `opencode/`）。它**不在用户/系统 PATH**，只有 opencode 会话进程的 PATH 才有。dev 下若启动 `npm run dev` 的终端没有它，用量采集会 `spawn opencode ENOENT`、机器用量显示为空。解析顺序（`server/collaboration/agent-stats.js` 的 `resolveAgentBin`）：`DEVFLOW_OPENCODE` 环境变量 → PATH → 应用根下 `opencode/`、`env/`；命中后 `ensureAgentOnPath` 把其目录插到 PATH 最前（终端与采集共用）。所以要 dev 下能看到本机用量：用带 opencode 的终端起 dev，或设 `DEVFLOW_OPENCODE=<opencode 可执行文件路径>`（`scripts/dev.js` 启动时会探测并提示）。
 - Git 远端：Gitee `origin`（`https://gitee.com/wglj/devflow.git`）。默认分支 `master`。
 - **所有敏感信息（令牌、口令/密码、密钥、私钥、任何带凭据的 URL 等）一律只放 `env/` 目录**（如 `env/gitee-release.ini`、`env/github.ini`、`env/git-credentials`）；`env/` 已在 `.gitignore`，**禁止 `git add`/提交**。
@@ -151,7 +152,11 @@
 ## 服务启动规范（严格遵守，违规即返工）
 
 - **所有常驻进程必须异步（非阻塞）启动**，严禁前台阻塞式命令。
-- 统一做法：PowerShell `Start-Process` 后台运行 + `-RedirectStandardOutput`/`-RedirectStandardError` 指向日志文件；启动命令立即返回。
+- **启动开发环境（`npm.cmd run dev` / `dev:server` / `dev:web`）严禁同步/阻塞方式**：禁止直接前台运行并等待、禁止 `-Wait`、禁止在启动命令里 `Start-Sleep` 等待启动完成；也必须避免只靠 `Start-Process` 从工具调用拉起——opencode 工具会等待其子进程/句柄结束，表现为命令卡住超时。
+- **固定启动方式（已验证不会卡住）**：只用 `node scripts/dev-bg.js` 启动，命令立即返回；重启用 `node scripts/dev-bg.js --restart`；查询端口状态另起 `node scripts/dev-bg.js --status` 轮询。禁止用 `Start-Process` 直接拉起、禁止前台等待、禁止在启动命令里 `Start-Sleep` 等待启动完成。
+- 实现原理：Windows 下 `dev-bg.js` 通过 WMI `Win32_Process.Create` 启动独立 `cmd`（经 `logs/dev-bg-launch.cmd` 显式写入 `DEVFLOW_DATA_HOME`/`DEVFLOW_PORT` 等环境变量，因为 WMI 不继承调用方环境），完全脱离当前工具调用/进程树；非 Windows 回落 `spawn(..., { detached: true, stdio: 'ignore', windowsHide: true }).unref()`。日志仍由 `scripts/dev.js` 写入 `logs/`（`dev-server.log` / `dev-web.log`），不要依赖父进程重定向句柄。
+- 另：`demo_plugins/` 不在 dev 后端 `--watch` 路径里，改通道插件后需 `node scripts/dev-bg.js --restart` 重启生效。
+- 通用异步启动：同理必须完全脱离（WMI 或 `detached:true` + `stdio:'ignore'` + `unref()`），启动后另起查询，不能等待子进程退出。
 - 开发：两个终端分别 `npm.cmd run dev:server`（= `set DEVFLOW_PORT=33333&& node --watch server/index.js`，dev 固定端口 **33333**，与 release 的 22222 区分；改后端自动重启）与 `npm.cmd run dev:web`（Vite :5173，代理 `/api`、`/ws` 到 33333）。访问 http://localhost:5173。dev 与绿色包各用各的数据目录（`ports/33333` 与 `ports/22222`），互不干扰。也可一条命令 `npm.cmd run dev`（= `node scripts/dev.js`）同时起两者，Ctrl-C 一并结束。
 - **dev 日志一律写 `logs\`**（`npm run dev` 固定写 `logs\dev-server.log` / `logs\dev-web.log`；手工重定向也必须指到 `logs\`）；**严禁把日志丢在仓库根目录**（`logs/` 已在 `.gitignore`）。
 - 生产/绿色包：`node server/index.js`（静态托管 `web/dist`，端口取 `data/port.txt`，默认 22222，访问 http://127.0.0.1:22222）。

@@ -26,9 +26,9 @@ function defaultOverview() {
   const drive = (process.env.SystemDrive || fallback).replace(/[\\/]+$/, '');
   try {
     const s = fs.statfsSync(`${drive}\\`);
-    return { drive, total: s.blocks * s.bsize, free: s.bavail * s.bsize };
+    return { drive, home: os.homedir(), total: s.blocks * s.bsize, free: s.bavail * s.bsize };
   } catch {
-    return { drive, total: 0, free: 0 };
+    return { drive, home: os.homedir(), total: 0, free: 0 };
   }
 }
 

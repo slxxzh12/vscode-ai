@@ -41,7 +41,7 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, requestAgentDraft, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
@@ -1107,7 +1107,8 @@ watch(pendingAgentRun, async (v) => {
     selectProject(proj.id);
     rail.value = 'explorer';
     await nextTick();
-    requestAgentPrompt(v.prompt);
+    if (v.draft) requestAgentDraft(v.prompt);
+    else requestAgentPrompt(v.prompt);
   } catch (e) {
     alert(t('top.add_folder_failed', { msg: (e as Error).message || String(e) }));
   }
@@ -1408,11 +1409,12 @@ onBeforeUnmount(() => {
           <VoidLogo class="logo-icon" />
         </span>
         <button v-if="upgradeInfo?.hasUpdate" class="upg-badge" :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new'))" @click="openUpgrade">↑ {{ upgradeBadgeText(upgradeInfo, $t('upgrade.new')) }}</button>
-        <button class="addproj" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
-          <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button class="addproj" :class="{ attention: !currentProject }" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
+          <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
             <path d="M12 11v6M9 14h6" />
           </svg>
+          <span class="addproj-label">{{ $t('top.add_folder') }}</span>
         </button>
         <div v-if="orderedProjects.length" class="proj-block">
           <el-popover v-model:visible="projMenuOpen" placement="bottom-start" trigger="click" :width="340" popper-class="proj-pop">
@@ -1551,9 +1553,15 @@ onBeforeUnmount(() => {
 .logo { display: flex; align-items: center; color: var(--ac3); flex: none; }
 .logo-icon { width: 22px; height: 22px; display: block; }
 .app-ver { color: var(--tx3); font-size: 12px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
-.addproj { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; flex: none; background: var(--ac); color: var(--onac); border: 1px solid transparent; border-radius: 8px; cursor: pointer; line-height: 1; white-space: nowrap; box-shadow: 0 2px 8px color-mix(in srgb, var(--ac) 40%, transparent); transition: filter .15s, transform .15s; }
-.addproj-ico { display: block; }
-.addproj:hover { filter: brightness(1.12); transform: translateY(-1px); }
+.addproj { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px 0 9px; flex: none; background: linear-gradient(135deg, #ff7a00, #ffa21a); color: #fff; border: 1px solid #ffb347; border-radius: 8px; cursor: pointer; line-height: 1; white-space: nowrap; font-size: 13px; font-weight: 700; box-shadow: 0 2px 10px rgba(255, 122, 0, .45); transition: filter .15s, transform .15s, box-shadow .15s; }
+.addproj-ico { display: block; flex: none; }
+.addproj-label { display: inline-block; }
+.addproj:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 3px 14px rgba(255, 122, 0, .6); }
+.addproj.attention { animation: addproj-pulse 1.8s ease-in-out infinite; }
+@keyframes addproj-pulse {
+  0%, 100% { box-shadow: 0 2px 8px rgba(255, 122, 0, .35); }
+  50% { box-shadow: 0 2px 16px 4px rgba(255, 122, 0, .7); }
+}
 .projpath { color: var(--tx5); font-size: 11px; font-family: ui-monospace, Consolas, monospace; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; cursor: pointer; padding: 6px 0; }
 .projpath:hover { color: var(--tx2); }
 .proj-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: none; }
@@ -1590,7 +1598,7 @@ onBeforeUnmount(() => {
 .color-sel { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-size: 12px; line-height: 1; }
 .top.colored .logo, .top.colored .projpath, .top.colored .net { color: #fff; }
 .top.colored .lang-btn, .top.colored .theme-btn { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.45); }
-.top.colored .addproj { background: rgba(255,255,255,.22); color: #fff; border-color: rgba(255,255,255,.55); }
+.top.colored .addproj { background: linear-gradient(135deg, #ff7a00, #ffa21a); color: #fff; border-color: #ffb347; }
 .top.colored .color-sel { background: var(--bg1); color: var(--tx); border-color: rgba(255,255,255,.45); }
 .top.colored .color-sel option { color: #111; background: #fff; }
 .net { color: var(--warn); font-size: 12px; }

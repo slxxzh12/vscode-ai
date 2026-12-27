@@ -58,7 +58,7 @@ import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
-import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
+import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingAgentDraft, clearPendingAgentDraft, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
 const props = defineProps<{
@@ -377,7 +377,6 @@ const MOBILE_RELEASES_URL = 'https://gitee.com/slxxzh12/vscode-ai-mobile/release
 const settingsOpen = ref(false);
 const editorOpen = ref(false);
 const settingsTab = ref<'general' | 'active' | 'cleanup' | 'about'>('general');
-const cleanupTab = ref<'agent' | 'system'>('agent');   // 清理页两个子页签：Agent 清理 / 系统临时数据清理
 // 活动 Agent：只列出当前仍 running 的 agent 会话，供设置页查看并一键清理
 const activeAgents = computed(() => props.terminal.state.sessions.filter((s) => s.kind === 'agent' && s.state === 'running'));
 const clearingAgents = ref(false);
@@ -926,7 +925,31 @@ watch(pendingAgentPrompt, async (v) => {
   await nextTick();
   await startAgent(true);
 });
-watch(agentCliReady, (ready) => { if (ready) flushQueuedAgentPrompt(); });
+const queuedAgentDraft = ref('');
+function flushQueuedAgentDraft() {
+  if (!queuedAgentDraft.value || !agentSid.value) return;
+  const text = queuedAgentDraft.value;
+  queuedAgentDraft.value = '';
+  const sid = props.terminal.state.activeSessionId || agentSid.value;
+  composerText.value = text;
+  if (sid) {
+    setComposerDraft(sid, text);
+    setLastComposerSid(sid);
+  }
+}
+watch(pendingAgentDraft, async (v) => {
+  if (!v) return;
+  clearPendingAgentDraft();
+  settingsOpen.value = false;
+  queuedAgentDraft.value = v;
+  await nextTick();
+  await startAgent(true);
+});
+watch(agentCliReady, (ready) => {
+  if (!ready) return;
+  flushQueuedAgentPrompt();
+  flushQueuedAgentDraft();
+});
 function sendTerminalLine(text: string, sid: string | null = null) {
   const send = (data: string) => (sid ? props.terminal.input(data, sid) : props.terminal.input(data));
   const stillActive = () => !!sid || !!props.terminal.state.activeSessionId;
@@ -2465,15 +2488,9 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
-              <div class="clean-tabs">
-                <button type="button" :class="{ on: cleanupTab === 'agent' }" @click="cleanupTab = 'agent'">{{ $t('diskclean.tab.agent') }}</button>
-                <button type="button" :class="{ on: cleanupTab === 'system' }" @click="cleanupTab = 'system'">{{ $t('diskclean.tab.system') }}</button>
-              </div>
-              <AgentCleanup v-show="cleanupTab === 'agent'" />
-              <div v-show="cleanupTab !== 'agent'">
-                <TempDirHint class="block-gap" />
-                <div class="clean-block"><DiskCleanTool /></div>
-              </div>
+              <AgentCleanup />
+              <TempDirHint class="block-gap" />
+              <div class="clean-block"><DiskCleanTool /></div>
             </div>
           </template>
           <template v-else>
@@ -2914,10 +2931,6 @@ onBeforeUnmount(() => {
 .quitinfo { display: flex; flex-direction: column; gap: 4px; }
 .quitbtn { margin-left: auto; }
 .cleanwrap { display: flex; flex-direction: column; gap: 10px; }
-.clean-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
-.clean-tabs button { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
-.clean-tabs button.on { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
-.clean-tabs button:hover:not(.on) { border-color: var(--ac2); color: var(--ac2); }
 .clean-block { border: 1px solid var(--bd2); border-radius: 8px; overflow: auto; }
 .block-gap { margin-bottom: 10px; }
 .aboutval { font-size: 13px; font-weight: 400; color: var(--tx1); white-space: nowrap; word-break: keep-all; }

@@ -6,6 +6,7 @@ $job = Get-Content -LiteralPath $Job -Raw -Encoding UTF8 | ConvertFrom-Json
 $jobDir = Split-Path -Parent $Job
 $resultFile = Join-Path $jobDir 'result.json'
 $progressFile = Join-Path $jobDir 'progress.json'
+try { [IO.File]::WriteAllText((Join-Path $jobDir 'helper.pid'), [string]$PID, (New-Object System.Text.UTF8Encoding($false))) } catch { }
 
 $script:removed = 0
 $script:bytes = [long]0
@@ -24,6 +25,10 @@ function Write-ProgressSnapshot() {
   }
   try {
     [IO.File]::WriteAllText($progressFile, ($data | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
+  try {
+    $mb = [math]::Round($script:bytes / 1MB, 1)
+    Write-Host ("[{0}] {1}/{2}  {3} MB  {4}" -f (Get-Date -Format 'HH:mm:ss'), $script:removed, $script:total, $mb, $script:current)
   } catch { }
 }
 

@@ -31,8 +31,31 @@ let msgTimer: any = null;
 
 const status = computed(() => api.config.value?.status);
 const MAIL_CHANNEL_IDS = new Set(['email', 'outlook']);
+const MAIL_PROVIDERS = [
+  { id: 'qq', labelKey: 'channels.mail.qq' },
+  { id: '163', labelKey: 'channels.mail.163' },
+  { id: '126', labelKey: 'channels.mail.126' },
+];
+const mailTab = ref('qq');
+let mailTabInit = false;
 const imChannels = computed(() => (form.value?.channels || []).filter((ch: any) => !MAIL_CHANNEL_IDS.has(String(ch?.id || '').toLowerCase())));
 const mailChannel = computed(() => (form.value?.channels || []).find((ch: any) => String(ch?.id || '').toLowerCase() === 'email') || null);
+function mailProviderOf(ch: any): string {
+  const explicit = String(ch?.config?.provider || '').toLowerCase();
+  if (MAIL_PROVIDERS.some((p) => p.id === explicit)) return explicit;
+  for (const p of MAIL_PROVIDERS) if (String(ch?.config?.[`${p.id}Mailbox`] || '').trim()) return p.id;
+  const mb = String(ch?.config?.mailbox || '').toLowerCase();
+  if (/@(163|yeah)\.(com|net)$/.test(mb)) return '163';
+  if (/@126\.com$/.test(mb)) return '126';
+  return 'qq';
+}
+function mailAuthPlaceholder(ch: any, provider: string): string {
+  return ch?.secretsSet?.[`${provider}AuthCode`] ? t('channels.secret_keep_ph') : '';
+}
+function setDefaultMailProvider(ch: any, provider: string) {
+  if (!ch?.config) return;
+  ch.config.provider = provider;
+}
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
 const instanceInfo = computed(() => {
   const c = api.config.value;
@@ -219,6 +242,24 @@ function syncForm() {
       meta: { ...(ch.meta || {}) },
     })),
   };
+  const mail = (form.value?.channels || []).find((ch: any) => String(ch?.id || '').toLowerCase() === 'email');
+  if (mail) {
+    const prov = mailProviderOf(mail);
+    mail.config.provider = prov;
+    const legacyHas = !!mail.secretsSet?.authCode;
+    const legacyProv = String(mail.config.legacyProvider || '').toLowerCase();
+    if (legacyHas && !mail.config[`${prov}AuthCode`] && (!legacyProv || legacyProv === prov)) {
+      if (!mail.config.legacyProvider) mail.config.legacyProvider = prov;
+      if (!mail.secretsSet[`${prov}AuthCode`]) mail.secretsSet[`${prov}AuthCode`] = true;
+    }
+    if (!mail.config[`${prov}Mailbox`] && mail.config.mailbox) mail.config[`${prov}Mailbox`] = String(mail.config.mailbox);
+    for (const p of MAIL_PROVIDERS) {
+      if (mail.config[`${p.id}Mailbox`] == null) mail.config[`${p.id}Mailbox`] = '';
+      if (mail.config[`${p.id}AuthCode`] == null) mail.config[`${p.id}AuthCode`] = '';
+      if (mail.secretsSet[`${p.id}AuthCode`] == null) mail.secretsSet[`${p.id}AuthCode`] = false;
+    }
+    if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) { mailTab.value = prov; mailTabInit = true; }
+  }
   for (const ch of c.channels || []) {
     const sim = ensureSimForm(ch.id);
     if (!sim) continue;
@@ -668,34 +709,50 @@ function ifaceCheckText(c: any): string {
           <el-switch v-model="mailChannel.enabled" />
           <el-tag size="small" :type="statusTag(status?.channels?.[mailChannel.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[mailChannel.id]).text }}</el-tag>
         </div>
-        <el-form label-position="top" size="small">
-          <el-form-item v-for="field in (mailChannel.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
-            <el-select
-              v-if="field.options && field.options.length"
-              v-model="mailChannel.config[field.key]"
-              class="cv-field-select"
-              :data-field="field.dataField || undefined"
-              :placeholder="fieldPlaceholder(mailChannel, field)"
-              @change="onChannelFieldChange(mailChannel, field)"
-            >
-              <el-option
-                v-for="opt in field.options"
-                :key="opt.value"
-                :label="pickText(opt.label) || opt.value"
-                :value="opt.value"
+        <div class="cv-mail-tabs">
+          <button
+            v-for="p in MAIL_PROVIDERS"
+            :key="p.id"
+            type="button"
+            class="cv-mail-tab"
+            :class="{ on: mailTab === p.id }"
+            :data-mail-tab="p.id"
+            @click="mailTab = p.id"
+          >{{ $t(p.labelKey) }}</button>
+        </div>
+        <div v-for="p in MAIL_PROVIDERS" :key="p.id" v-show="mailTab === p.id" class="cv-mail-pane">
+          <div class="cv-row cv-mail-default-row">
+            <label class="cv-mail-default">
+              <input
+                type="radio"
+                name="df-mail-default-provider"
+                :value="p.id"
+                :checked="mailChannel.config.provider === p.id"
+                @change="setDefaultMailProvider(mailChannel, p.id)"
               />
-            </el-select>
-            <el-input
-              v-else
-              v-model="mailChannel.config[field.key]"
-              :type="field.secret ? 'password' : 'text'"
-              :show-password="!!field.secret"
-              :data-field="field.dataField || undefined"
-              :placeholder="fieldPlaceholder(mailChannel, field)"
-            />
-            <pre v-if="field.example" class="cv-field-example">{{ pickText(field.example) }}</pre>
-          </el-form-item>
-        </el-form>
+              <span>{{ $t('channels.mail.default') }}</span>
+            </label>
+            <el-tag v-if="mailChannel.config.provider === p.id" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
+          </div>
+          <el-form label-position="top" size="small">
+            <el-form-item :label="$t('channels.mail.mailbox')">
+              <el-input
+                v-model="mailChannel.config[`${p.id}Mailbox`]"
+                :data-field="`email-${p.id}-mailbox`"
+                :placeholder="`you@${p.id === 'qq' ? 'qq.com' : p.id + '.com'}`"
+              />
+            </el-form-item>
+            <el-form-item :label="$t('channels.mail.auth_code')">
+              <el-input
+                v-model="mailChannel.config[`${p.id}AuthCode`]"
+                type="password"
+                show-password
+                :data-field="`email-${p.id}-auth-code`"
+                :placeholder="mailAuthPlaceholder(mailChannel, p.id)"
+              />
+            </el-form-item>
+          </el-form>
+        </div>
       </section>
 
       <section class="cv-card">
@@ -856,4 +913,11 @@ function ifaceCheckText(c: any): string {
 .cv-log { display: flex; gap: 6px; word-break: break-all; }
 .cv-log-time { color: var(--tx4); }
 .cv-log-ch { color: var(--ac2); }
+.cv-mail-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
+.cv-mail-tab { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.cv-mail-tab.on { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
+.cv-mail-tab:hover:not(.on) { border-color: var(--ac2); color: var(--ac2); }
+.cv-mail-pane { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.cv-mail-default-row { gap: 8px; }
+.cv-mail-default { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); cursor: pointer; }
 </style>

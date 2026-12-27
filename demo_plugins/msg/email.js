@@ -55,6 +55,16 @@ function inferProvider(mailbox) {
   return 'qq';
 }
 
+function providerOfConfig(stored) {
+  const s = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  const explicit = clean(s.provider, 40).toLowerCase();
+  if (PROVIDERS[explicit]) return explicit;
+  for (const p of PROVIDER_ORDER) {
+    if (clean(s[`${p}Mailbox`], 200)) return p;
+  }
+  return inferProvider(s.mailbox);
+}
+
 function errText(e) { return String((e && e.message) || e || 'error'); }
 
 function intOr(v, fallback) {
@@ -358,53 +368,34 @@ class EmailChannel extends BaseChannel {
       fields: [
         {
           key: 'provider',
-          label: { 'zh-CN': '服务商', en: 'Provider' },
-          placeholder: { 'zh-CN': '自动识别（留空按邮箱域名判断）', en: 'Auto-detect from mailbox domain when empty' },
+          label: { 'zh-CN': '默认服务商', en: 'Default provider' },
           dataField: 'email-provider',
           options: PROVIDER_ORDER.map((value) => ({ value, label: PROVIDERS[value].label })),
         },
+        { key: 'legacyProvider', label: { 'zh-CN': '旧版服务商', en: 'Legacy provider' }, dataField: 'email-legacy-provider' },
+        ...PROVIDER_ORDER.flatMap((p) => [
+          {
+            key: `${p}Mailbox`,
+            label: { 'zh-CN': `${PROVIDERS[p].label['zh-CN']} 邮箱地址`, en: `${PROVIDERS[p].label.en} mailbox` },
+            dataField: `email-${p}-mailbox`,
+          },
+          {
+            key: `${p}AuthCode`,
+            label: { 'zh-CN': `${PROVIDERS[p].label['zh-CN']} 授权码`, en: `${PROVIDERS[p].label.en} auth code` },
+            dataField: `email-${p}-auth-code`,
+            secret: true,
+          },
+        ]),
         {
           key: 'mailbox',
-          label: { 'zh-CN': '邮箱地址', en: 'Mailbox address' },
-          placeholder: { 'zh-CN': '例如 you@qq.com / you@163.com', en: 'e.g. you@qq.com / you@163.com' },
+          label: { 'zh-CN': '邮箱地址（旧）', en: 'Mailbox (legacy)' },
           dataField: 'email-mailbox',
         },
         {
           key: 'authCode',
-          label: { 'zh-CN': '授权码 / 应用专用密码', en: 'Auth code / app password' },
-          placeholder: { 'zh-CN': '邮箱设置里生成的授权码或应用专用密码（不是登录密码）', en: 'Auth code or app password generated in mailbox settings (not the login password)' },
+          label: { 'zh-CN': '授权码（旧）', en: 'Auth code (legacy)' },
           dataField: 'email-auth-code',
           secret: true,
-        },
-        {
-          key: 'smtpHost',
-          label: { 'zh-CN': 'SMTP 服务器（可选）', en: 'SMTP host (optional)' },
-          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
-          dataField: 'email-smtp-host',
-        },
-        {
-          key: 'smtpPort',
-          label: { 'zh-CN': 'SMTP 端口（可选）', en: 'SMTP port (optional)' },
-          placeholder: { 'zh-CN': '默认 465（SSL）；587 用 STARTTLS', en: 'Default 465 (SSL); 587 uses STARTTLS' },
-          dataField: 'email-smtp-port',
-        },
-        {
-          key: 'imapHost',
-          label: { 'zh-CN': 'IMAP 服务器（可选）', en: 'IMAP host (optional)' },
-          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
-          dataField: 'email-imap-host',
-        },
-        {
-          key: 'imapPort',
-          label: { 'zh-CN': 'IMAP 端口（可选）', en: 'IMAP port (optional)' },
-          placeholder: { 'zh-CN': '默认 993（SSL）', en: 'Default 993 (SSL)' },
-          dataField: 'email-imap-port',
-        },
-        {
-          key: 'pollIntervalMs',
-          label: { 'zh-CN': '收信轮询间隔（毫秒，可选）', en: 'IMAP poll interval (ms, optional)' },
-          placeholder: { 'zh-CN': '默认 10000，最小 5000', en: 'Default 10000, minimum 5000' },
-          dataField: 'email-poll-ms',
         },
       ],
     };
@@ -445,6 +436,18 @@ class EmailChannel extends BaseChannel {
     // 只回填识别出的服务商；主机/端口等默认值由 resolveMailConfig 在运行时推导，
     // 避免把默认值写回界面配置导致切换服务商后仍沿用旧主机。
     return { provider: c.provider };
+  }
+
+  resolveConfig(opts = {}) {
+    const stored = opts.storedConfig && typeof opts.storedConfig === 'object' && !Array.isArray(opts.storedConfig) ? opts.storedConfig : {};
+    const active = providerOfConfig(stored);
+    const legacyProvider = clean(stored.legacyProvider, 40).toLowerCase();
+    const legacyForActive = !legacyProvider || legacyProvider === active;
+    const mailbox = clean(stored[`${active}Mailbox`], 200) || (legacyForActive ? clean(stored.mailbox, 200) : '');
+    const authCode = clean(stored[`${active}AuthCode`], 500) || (legacyForActive ? clean(stored.authCode, 500) : '');
+    const mergedStored = { ...stored, provider: active, mailbox, authCode };
+    const base = super.resolveConfig({ ...opts, storedConfig: mergedStored });
+    return { ...base, config: { ...base.config, provider: active } };
   }
 
   isConfigured(cfg) { return mailConfigured(cfg); }

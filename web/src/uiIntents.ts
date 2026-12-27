@@ -38,13 +38,19 @@ export const pendingRun = ref<{ runId: string; label: string } | null>(null);
 export function requestRunTab(runId: string, label: string) { pendingRun.value = { runId, label }; }
 export function clearPendingRun() { pendingRun.value = null; }
 
-// 敏感信息扫描 → 用提示词启动 Agent：App 负责把目录加成项目并选中，TerminalView 负责新开 Agent 并发送提示词
-export const pendingAgentRun = ref<{ dir: string; prompt: string } | null>(null);
-export function requestAgentRun(dir: string, prompt: string) { pendingAgentRun.value = { dir, prompt }; }
+// 敏感信息扫描/磁盘清理等 → 用提示词启动 Agent：App 负责把目录加成项目并选中，TerminalView 负责新开 Agent 并发送或填入提示词
+export const pendingAgentRun = ref<{ dir: string; prompt: string; draft?: boolean } | null>(null);
+export function requestAgentRun(dir: string, prompt: string, opts: { draft?: boolean } = {}) {
+  pendingAgentRun.value = { dir, prompt, draft: !!opts.draft };
+}
 export function clearPendingAgentRun() { pendingAgentRun.value = null; }
 export const pendingAgentPrompt = ref('');
 export function requestAgentPrompt(text: string) { pendingAgentPrompt.value = text; }
 export function clearPendingAgentPrompt() { pendingAgentPrompt.value = ''; }
+// 只把提示词填入 Agent 输入框，等待用户点击发送
+export const pendingAgentDraft = ref('');
+export function requestAgentDraft(text: string) { pendingAgentDraft.value = text; }
+export function clearPendingAgentDraft() { pendingAgentDraft.value = ''; }
 
 // 从任务队列点击会话：工作流加载好后自动开始跑（按 session 绑定）
 export const pendingWorkflowRun = ref<{ sessionId: string; workflowId: string; workflowPath: string } | null>(null);

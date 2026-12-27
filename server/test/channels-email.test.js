@@ -94,12 +94,12 @@ test('邮件配置在消息接入（channel store）中可见：服务商下拉�
   assert.ok(pub.channels.some((c) => c.id === 'email'), '应自动发现 demo_plugins/msg/email.js');
   const email = pub.channels.find((c) => c.id === 'email');
   assert.equal(email.enabled, false);
+  const authField = (email.fields || []).find((f) => f.key === 'authCode');
+  assert.ok(authField && authField.secret === true, '授权码字段应为密码项');
   const providerField = (email.fields || []).find((f) => f.key === 'provider');
   assert.ok(providerField && providerField.secret !== true, '服务商字段应为下拉项');
   assert.deepEqual((providerField.options || []).map((o) => o.value), ['qq', '163', '126']);
-  const authField = (email.fields || []).find((f) => f.key === 'authCode');
-  assert.ok(authField && authField.secret === true, '授权码字段应为密码项');
-  assert.deepEqual((email.fields || []).map((f) => f.key), ['provider', 'mailbox', 'authCode', 'smtpHost', 'smtpPort', 'imapHost', 'imapPort', 'pollIntervalMs']);
+  assert.deepEqual((email.fields || []).map((f) => f.key), ['provider', 'legacyProvider', 'qqMailbox', 'qqAuthCode', '163Mailbox', '163AuthCode', '126Mailbox', '126AuthCode', 'mailbox', 'authCode']);
   assert.equal(email.hasTest, true);
 
   store.update({ email: { enabled: true, config: { mailbox: 'me@qq.com', authCode: 'app-secret' } } });
@@ -120,6 +120,32 @@ test('邮件配置在消息接入（channel store）中可见：服务商下拉�
   assert.equal(mailCfg163.provider, '163');
   assert.equal(mailCfg163.smtpHost, 'smtp.163.com');
   assert.equal(mailCfg163.imapHost, 'imap.163.com');
+
+  // 多服务商页签：各服务商独立保存邮箱/授权码，默认服务商决定实际发信账号
+  store.update({
+    email: {
+      enabled: true,
+      config: {
+        provider: '163',
+        qqMailbox: 'q@qq.com', qqAuthCode: 'qq-secret',
+        '163Mailbox': 'n@163.com', '163AuthCode': '163-secret',
+      },
+    },
+  });
+  const multi = store.publicConfig().channels.find((c) => c.id === 'email');
+  assert.equal(multi.config.qqAuthCode, undefined, 'QQ 授权码不应回传前端');
+  assert.equal(multi.config['163AuthCode'], undefined, '163 授权码不应回传前端');
+  assert.equal(multi.secretsSet.qqAuthCode, true);
+  assert.equal(multi.secretsSet['163AuthCode'], true);
+  let eff = store.effectiveChannel('email').config;
+  assert.equal(eff.provider, '163');
+  assert.equal(eff.mailbox, 'n@163.com');
+  assert.equal(eff.authCode, '163-secret');
+  store.update({ email: { enabled: true, config: { provider: 'qq' } } });
+  eff = store.effectiveChannel('email').config;
+  assert.equal(eff.provider, 'qq');
+  assert.equal(eff.mailbox, 'q@qq.com');
+  assert.equal(eff.authCode, 'qq-secret');
 });
 
 test('email 插件：send 生成 HTML、cid 内嵌本地图片、附件、线程头', async () => {

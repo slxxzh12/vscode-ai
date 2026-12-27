@@ -1,13 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isExcluded } from './validate.js';
 
 const defaultHelper = path.join(path.dirname(fileURLToPath(import.meta.url)), 'helper.ps1');
 
 function psQuote(s) { return `'${String(s).replace(/'/g, "''")}'`; }
+
+function makeBatLines(elevated) {
+  if (elevated) {
+    return [
+      '@echo off',
+      'title DevFlow Disk Cleanup',
+      'cd /d "%~dp0"',
+      'echo Requesting administrator privileges...',
+      `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Normal -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','%~dp0helper.ps1','-Job','%~dp0job.json') } catch { exit 2 }"`,
+      'if errorlevel 2 exit /b 2',
+      'timeout /t 3 /nobreak >nul',
+    ];
+  }
+  return [
+    '@echo off',
+    'title DevFlow Disk Cleanup',
+    'cd /d "%~dp0"',
+    'echo Cleaning scanned files...',
+    'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0helper.ps1" -Job "%~dp0job.json"',
+    'echo.',
+    'echo Cleanup finished.',
+    'timeout /t 3 /nobreak >nul',
+  ];
+}
 
 function safeTargets(targets, exclusions) {
   return targets.filter((t) => !isExcluded(t.path, exclusions));
@@ -58,25 +82,28 @@ export function createDiskCleanCleaner({
     };
     const jobFile = path.join(dir, 'job.json');
     fs.writeFileSync(jobFile, JSON.stringify(job, null, 2), 'utf8');
+    const batPath = path.join(dir, 'clean.bat');
+    fs.writeFileSync(batPath, `${makeBatLines(job.elevated).join('\r\n')}\r\n`, 'utf8');
 
     const state = {
-      dir, jobFile, startedAt: now(), elevated: job.elevated, childExit: null,
+      dir, jobFile, batPath, startedAt: now(), elevated: job.elevated, childExit: null,
       child: null, cancelled: false,
       categoryIds: job.categories.map((c) => c.id),
     };
     jobs.set(jobId, state);
 
-    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helperCopy, '-Job', jobFile];
-    if (job.elevated) {
-      const launcher = `try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList @(${args.map(psQuote).join(',')}) } catch { exit 2 }`;
-      const child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { windowsHide: true });
-      state.child = child;
-      child.on?.('exit', (code) => { state.childExit = code; });
-    } else {
-      const child = spawnFn('powershell.exe', args, { windowsHide: true });
-      state.child = child;
-      child.on?.('exit', (code) => { state.childExit = code; });
-    }
+    // 新建可见控制台窗口运行临时 bat 并切到前台；launcher 本身隐藏。
+    const launcher = [
+      `$p = ${psQuote(batPath)};`,
+      `$proc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ('"' + $p + '"') -WindowStyle Normal -PassThru;`,
+      `Start-Sleep -Milliseconds 600;`,
+      `try { [void](New-Object -ComObject WScript.Shell).AppActivate('DevFlow Disk Cleanup') } catch { }`,
+      `$proc.WaitForExit();`,
+      `exit $proc.ExitCode`,
+    ].join(' ');
+    const child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { windowsHide: true });
+    state.child = child;
+    child.on?.('exit', (code) => { state.childExit = code; });
     return { jobId };
   }
 
@@ -121,6 +148,13 @@ export function createDiskCleanCleaner({
     const state = jobs.get(jobId);
     if (!state) return { error: 'not_found' };
     state.cancelled = true;
+    try {
+      const pidFile = path.join(state.dir, 'helper.pid');
+      const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0;
+      if (pid > 0) {
+        try { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
     try { state.child?.kill?.(); } catch { /* ignore */ }
     return { ok: true, elevated: Boolean(state.elevated) };
   }
