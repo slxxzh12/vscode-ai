@@ -1290,11 +1290,11 @@ function ifaceCheckText(c: any): string {
               <div class="cv-msg-cell" :title="row.answer">{{ row.answer }}</div>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.received')" width="165">
-            <template #default="{ row }">{{ formatTime(row.receivedAt) }}</template>
+          <el-table-column :label="$t('channels.messages.col.received')" width="138">
+            <template #default="{ row }"><div class="cv-msg-time">{{ formatTime(row.receivedAt) }}</div></template>
           </el-table-column>
-          <el-table-column :label="$t('channels.messages.col.replied')" width="165">
-            <template #default="{ row }">{{ formatTime(row.repliedAt) }}</template>
+          <el-table-column :label="$t('channels.messages.col.replied')" width="138">
+            <template #default="{ row }"><div class="cv-msg-time">{{ formatTime(row.repliedAt) }}</div></template>
           </el-table-column>
           <template #empty>
             <div class="cv-hint">{{ $t('channels.messages.empty') }}</div>
@@ -1330,9 +1330,13 @@ function ifaceCheckText(c: any): string {
 .cv-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cv-msg-actions { display: flex; align-items: center; gap: 8px; }
 .cv-msg-filter-select { width: 160px; }
-.cv-msg-table :deep(.el-table__cell) { vertical-align: top; }
+.cv-msg-table { font-size: 12px; }
+.cv-msg-table :deep(.el-table__cell) { vertical-align: top; font-size: 12px; }
+.cv-msg-table :deep(th.el-table__cell) { font-size: 12px; }
 .cv-msg-channel { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.cv-msg-time { font-size: 11px; line-height: 1.45; white-space: nowrap; }
 .cv-msg-pager { display: flex; justify-content: flex-end; padding-top: 8px; }
+.cv-msg-pager :deep(.el-pagination) { font-size: 12px; }
 .cv-msg-cell { white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 140px; overflow: auto; }
 .cv-session-link { color: var(--ac2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; text-decoration: underline; word-break: break-all; }
 .cv-sim-tag { margin-left: 4px; }
@@ -1386,9 +1390,11 @@ function ifaceCheckText(c: any): string {
 .cv-group-setting .cv-pick-row { max-width: none; width: 100%; }
 .cv-bubble-send { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--bd); }
 .cv-send-error { color: var(--err); }
-.cv-sim-compose { display: flex; flex-direction: column; gap: 6px; }
-.cv-sim-textarea :deep(.el-textarea__inner) { min-height: 104px !important; font-size: 13px; line-height: 1.55; }
-.cv-sim-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cv-sim-compose { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.cv-sim-textarea :deep(.el-textarea__inner) { min-height: 104px !important; font-size: 12px; line-height: 1.55; }
+.cv-sim-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.cv-sim-toolbar :deep(.el-checkbox__label) { font-size: 12px; }
+.cv-sim-toolbar :deep(.el-button) { font-size: 12px; }
 .cv-sim-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .cv-sim-actions { display: flex; align-items: center; gap: 8px; }
 .cv-chat { display: flex; flex-direction: column; gap: 8px; height: 420px; max-height: 60vh; min-height: 240px; overflow: auto; padding: 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; }
@@ -1400,7 +1406,7 @@ function ifaceCheckText(c: any): string {
 .cv-resend-btn :deep(span) { display: inline-flex; align-items: center; justify-content: center; }
 .cv-resend-btn:hover { color: #dc2626; }
 .cv-resend-icon { display: block; color: #ef4444; fill: currentColor; }
-.cv-bubble { max-width: 86%; border-radius: 10px; padding: 7px 10px; border: 1px solid var(--bd); background: var(--bg2); font-size: 12px; line-height: 1.55; word-break: break-word; }
+.cv-bubble { max-width: 72%; border-radius: 10px; padding: 7px 10px; border: 1px solid var(--bd); background: var(--bg2); font-size: 12px; line-height: 1.55; word-break: break-word; }
 .cv-chat-row.user .cv-bubble { background: var(--ac2); color: #fff; border-color: transparent; }
 .cv-bubble-text { white-space: pre-wrap; }
 .cv-bubble-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
