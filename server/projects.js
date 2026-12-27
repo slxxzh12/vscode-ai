@@ -126,6 +126,34 @@ export class Projects {
     fs.mkdirSync(target, { recursive: true });
     return { name: path.basename(target), path: rel };
   }
+  rename(projectId, rel, name) {
+    const proj = this._project(projectId);
+    const rootPath = path.resolve(proj.root);
+    const rootReal = this._realOrResolved(proj.root);
+    const oldTarget = this._safeTarget(projectId, rel);
+    if (!rel || oldTarget === rootPath || oldTarget === rootReal) {
+      const e = new Error('cannot rename project root'); e.code = 'forbidden'; throw e;
+    }
+    if (!fs.existsSync(oldTarget)) { const e = new Error('file not found'); e.code = 'not-found'; throw e; }
+    const oldReal = this._realOrResolved(oldTarget);
+    if (oldReal !== rootReal && !oldReal.startsWith(rootReal + path.sep)) {
+      const e = new Error('path escapes project root'); e.code = 'forbidden'; throw e;
+    }
+    const clean = String(name ?? '').trim();
+    if (!clean || clean === '.' || clean === '..' || /[\\/:*?"<>|]/.test(clean)) {
+      const e = new Error('invalid name'); e.code = 'bad-path'; throw e;
+    }
+    const parentRel = rel.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+    const newRel = parentRel ? `${parentRel}/${clean}` : clean;
+    const newTarget = this._safeTarget(projectId, newRel);
+    if (newTarget.toLowerCase() === oldTarget.toLowerCase()) {
+      if (newTarget !== oldTarget) fs.renameSync(oldTarget, newTarget);
+      return { name: clean, path: newRel, oldPath: rel };
+    }
+    if (fs.existsSync(newTarget)) { const e = new Error('already exists'); e.code = 'exists'; throw e; }
+    fs.renameSync(oldTarget, newTarget);
+    return { name: clean, path: newRel, oldPath: rel };
+  }
   remove(projectId, rel) {
     const proj = this._project(projectId);
     const rootPath = path.resolve(proj.root);

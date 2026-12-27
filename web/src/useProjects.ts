@@ -139,6 +139,19 @@ export function useProjects() {
       }
       return res.json();
     },
+    async renamePath(project: string, rel: string, name: string): Promise<{ ok: boolean; name: string; path: string; oldPath: string }> {
+      const res = await fetch(`/api/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(rel)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const j = await res.json(); msg = j.error || msg; } catch { /* keep */ }
+        throw new Error(msg);
+      }
+      return res.json();
+    },
     async removePath(project: string, rel: string): Promise<{ ok: boolean; name: string; path: string }> {
       const res = await fetch(`/api/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(rel)}`, { method: 'DELETE' });
       if (!res.ok) {

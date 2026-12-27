@@ -17,10 +17,11 @@ import SecretScan from './SecretScan.vue';
 import GroupManager from './GroupManager.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
+import ChannelsView from '../channels/ChannelsView.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
 type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
@@ -45,7 +46,7 @@ const codeTab = ref<CodeTab>('git');
 watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
-const leftTabs: StatTab[] = ['scheduler', 'docs'];
+const leftTabs: StatTab[] = ['scheduler', 'docs', 'channels'];
 const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
 const recents = ref<string[]>([]);
@@ -1417,6 +1418,7 @@ function remember(p: string) {
       <SchedulerView :terminal="terminal" :project-root="projectRoot || ''" :project-id="projectId ?? null" :on-open-session="onOpenSession" />
     </section>
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
+    <section v-else-if="tab === 'channels'" class="pane channels-pane"><ChannelsView /></section>
 
     <el-dialog v-model="aiDialogOpen" :title="$t('codestat.docs.ai_analyze_title')" width="min(920px, 92vw)" append-to-body>
       <div class="aidlg">

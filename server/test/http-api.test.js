@@ -249,6 +249,26 @@ test('/api/file 读取文本', async (t) => {
   assert.equal(body.size, 11);
 });
 
+test('/api/file PATCH 重命名文件与目录，重名返回 409', async (t) => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'x');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  const server = await start(new Projects({ projects: [{ id: 'a', name: 'A', root: dir }] }));
+  t.after(() => server.close());
+  const r = await patch(server, '/api/file?project=a&path=a.txt', { name: 'b.txt' });
+  assert.equal(r.status, 200);
+  assert.equal(fs.existsSync(path.join(dir, 'b.txt')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'a.txt')), false);
+  const d = await patch(server, '/api/file?project=a&path=sub', { name: 'sub2' });
+  assert.equal(d.status, 200);
+  assert.equal(fs.existsSync(path.join(dir, 'sub2')), true);
+  fs.writeFileSync(path.join(dir, 'c.txt'), 'y');
+  const dup = await patch(server, '/api/file?project=a&path=b.txt', { name: 'c.txt' });
+  assert.equal(dup.status, 409);
+  const bad = await patch(server, '/api/file?project=a&path=b.txt', { name: '../evil.txt' });
+  assert.equal(bad.status, 400);
+});
+
 test('/api/file 目录返回 400，越界返回 403', async (t) => {
   const dir = tmpDir();
   fs.mkdirSync(path.join(dir, 'sub'));

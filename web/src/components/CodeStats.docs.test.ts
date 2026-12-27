@@ -356,6 +356,23 @@ describe('CodeStats 代码生成流水线', () => {
     w2.unmount();
     clearSchedulerOpen();
   });
+
+  it('手机编程页签紧邻代码生成流水线，切换后渲染 ChannelsView', async () => {
+    mockFetch();
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const nav = w.findAll('.topnav .topbtn');
+    expect(nav[1].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
+    expect(nav[2].text()).toMatch(/手机编程|Mobile Coding/);
+    await nav[2].trigger('click');
+    expect(w.emitted('update:tab')?.some((e) => e[0] === 'channels')).toBe(true);
+    w.unmount();
+
+    const w2 = mountC(CodeStats, { props: { tab: 'channels' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w2.find('.channels-pane .channels-view').exists()).toBe(true);
+    w2.unmount();
+  });
 });
 
 describe('CodeStats AI 识别目录', () => {

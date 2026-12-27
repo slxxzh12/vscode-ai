@@ -6,6 +6,7 @@ import { flushPromises } from '@vue/test-utils';
 import { mountC } from '../test-utils';
 import WelcomeView from './WelcomeView.vue';
 import { MINI_TOOLS } from '../tools/catalog';
+import { DESKTOP_URL } from '../marketApps';
 
 function mount() { return mountC(WelcomeView); }
 
@@ -54,6 +55,16 @@ describe('WelcomeView', () => {
     const w = mount();
     expect(w.find('.wprimary').exists()).toBe(true);
     expect(w.findAll('.tcard')).toHaveLength(MINI_TOOLS.length);
+  });
+
+  it('首页提供桌面端（Windows）下载地址入口', () => {
+    const w = mount();
+    const link = w.find('.wdl');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toBe(DESKTOP_URL);
+    expect(link.attributes('target')).toBe('_blank');
+    expect(link.text()).toContain(DESKTOP_URL);
+    w.unmount();
   });
 
   it('点主按钮 emit new-agent', async () => {

@@ -59,6 +59,22 @@ describe('projectTreeSource', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/file?project=p1&path=docs%2Fa.txt', { method: 'DELETE' });
   });
 
+  it('rename 发送 PATCH /api/file 更新名称', async () => {
+    const fetchMock = vi.fn(async () => okJson({ ok: true, name: 'b.txt', path: 'docs/b.txt', oldPath: 'docs/a.txt' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });
+    await src.rename!({ key: 'docs/a.txt', name: 'a.txt', kind: 'item' }, 'b.txt');
+    expect(fetchMock).toHaveBeenCalledWith('/api/file?project=p1&path=docs%2Fa.txt', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'b.txt' }),
+    });
+  });
+
+  it('quickCreateFile 默认名为时间戳 markdown', () => {
+    const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });
+    expect(src.quickCreateFile).toBe(true);
+    expect(src.defaultName!()).toMatch(/^\d{8}-\d{6}\.md$/);
+  });
+
   it('remove 失败时抛出服务端错误', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: 'forbidden' }) })));
     const src = projectTreeSource({ projectId: 'p1', onOpenFile: vi.fn(), onDetailFile: vi.fn() });

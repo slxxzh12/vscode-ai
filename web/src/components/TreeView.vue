@@ -124,17 +124,27 @@ function onRowClick(node: Internal) {
 }
 
 // —— 头部新建 ——
+function timestampMdName(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.md`;
+}
 function promptCreate(kind: 'file' | 'folder', dir = props.activeFolder) {
   const fn = kind === 'file' ? props.source.createFile : props.source.createFolder;
   if (!fn) return;
-  const label = kind === 'file' ? t('tree.file_name') : t('tree.dir_name');
-  const where = dir ? t('tree.in_dir', { dir }) : t('tree.in_root');
-  const def = kind === 'file' ? (props.source.defaultName?.() ?? '') : '';
-  const name = window.prompt(t('tree.prompt_create', { label, where }), def);
-  if (name === null) return;
-  const final = name.trim() || def;
-  if (!final) return;
-  if (/[\\/:*?"<>|]/.test(final)) { alert(t('tree.bad_name')); return; }
+  let final = '';
+  if (kind === 'file' && props.source.quickCreateFile) {
+    final = props.source.defaultName?.() || timestampMdName();
+  } else {
+    const label = kind === 'file' ? t('tree.file_name') : t('tree.dir_name');
+    const where = dir ? t('tree.in_dir', { dir }) : t('tree.in_root');
+    const def = kind === 'file' ? (props.source.defaultName?.() ?? '') : '';
+    const name = window.prompt(t('tree.prompt_create', { label, where }), def);
+    if (name === null) return;
+    final = name.trim() || def;
+    if (!final) return;
+    if (/[\\/:*?"<>|]/.test(final)) { alert(t('tree.bad_name')); return; }
+  }
   fn.call(props.source, dir, final)
     .then(() => refresh())
     .catch((e: unknown) => alert(t('tree.create_failed', { msg: (e as Error)?.message || String(e) })));
@@ -151,6 +161,12 @@ interface MenuItem { key: string; cls: string; label: string; run: () => void; }
 function itemsFor(node: Internal): MenuItem[] {
   const src = props.source;
   const out: MenuItem[] = [];
+  const isRoot = node.kind === 'dir' && node.key === '';
+  if (isRoot) {
+    if (src.createFile) out.push({ key: 'new-file', cls: 'ftmenu-new', label: t('tree.ctx.new_file'), run: () => promptCreate('file', '') });
+    if (src.createFolder) out.push({ key: 'new-dir', cls: 'ftmenu-new', label: t('tree.ctx.new_dir'), run: () => promptCreate('folder', '') });
+    return out;
+  }
   if (node.kind === 'dir') {
     if (src.createFile) out.push({ key: 'new-file', cls: 'ftmenu-new', label: t('tree.ctx.new_file'), run: () => promptCreate('file', node.key) });
     if (src.createFolder) out.push({ key: 'new-dir', cls: 'ftmenu-new', label: t('tree.ctx.new_dir'), run: () => promptCreate('folder', node.key) });
@@ -169,8 +185,7 @@ function itemsFor(node: Internal): MenuItem[] {
 }
 const menuItems = computed<MenuItem[]>(() => (menu.value ? itemsFor(menu.value.node) : []));
 
-function openMenu(e: MouseEvent, node: Internal) {
-  e.preventDefault();
+function openMenuAt(e: MouseEvent, node: Internal) {
   const items = itemsFor(node);
   if (!items.length) { menu.value = null; return; }
   const vw = window.innerWidth || 1024;
@@ -184,6 +199,14 @@ function openMenu(e: MouseEvent, node: Internal) {
   if (y + menuH > vh) y = Math.max(0, e.clientY - menuH);
   if (y + menuH > vh) y = Math.max(0, vh - menuH);
   menu.value = { x, y, node };
+}
+function openMenu(e: MouseEvent, node: Internal) {
+  e.preventDefault();
+  openMenuAt(e, node);
+}
+function openRootMenu(e: MouseEvent) {
+  e.preventDefault();
+  openMenuAt(e, { key: '', name: '', kind: 'dir', children: [], loaded: true, loading: false });
 }
 function runMenuItem(it: MenuItem) { menu.value = null; it.run(); }
 async function removeNode(node: Internal) {
@@ -271,7 +294,7 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div class="ftv" @click.self="selectRoot">
+  <div class="ftv" @click.self="selectRoot" @contextmenu.prevent="openRootMenu">
     <FileSearchPanel v-if="searchOpen" :source="source" @close="searchOpen = false" />
     <template v-else>
     <div v-if="title || source.createFile || source.createFolder || source.search" class="fthead" :class="{ 'fthead-acts-only': !title }">
@@ -279,13 +302,12 @@ defineExpose({ refresh });
       <div class="ftacts">
         <button class="ftic" :title="$t('tree.refresh')" @click="refresh">⟳</button>
         <button v-if="source.createFile" class="ftic" :title="$t('tree.new_file')" @click.stop="promptCreate('file')">📄＋</button>
-        <button v-if="source.createFolder" class="ftic" :title="$t('tree.new_dir')" @click.stop="promptCreate('folder')">📁＋</button>
         <button v-if="source.search" class="ftic ftsearch" :title="$t('search.title')" @click.stop="searchOpen = true">🔍</button>
       </div>
     </div>
 
     <div v-if="showRoot" class="ftroot" :class="{ on: activeFolder === '' }"
-         @click="selectRoot" @dragover.prevent @drop.prevent="onDrop('')">
+         @click="selectRoot" @contextmenu.prevent.stop="openRootMenu" @dragover.prevent @drop.prevent="onDrop('')">
       <span class="ftchev invisible">▸</span>
       <span class="fticon">🏠</span>
       <span class="ftname">{{ $t('tree.root') }}</span>
@@ -299,7 +321,7 @@ defineExpose({ refresh });
           :draggable="row.node.kind === 'item' && !!source.move ? 'true' : 'false'"
           @click="onRowClick(row.node)"
           @dragstart="onDragStart(row)"
-          @contextmenu.prevent="openMenu($event, row.node)"
+          @contextmenu.prevent.stop="openMenu($event, row.node)"
           @drop.stop.prevent="onDropRow(row)">
         <span class="ftchev" :class="{ collapsed: !row.expanded, invisible: row.node.kind !== 'dir' }"
               @click.stop="row.node.kind === 'dir' && toggle(row.node)">▸</span>

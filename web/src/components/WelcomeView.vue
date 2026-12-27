@@ -3,7 +3,8 @@ import { computed, onMounted, ref } from 'vue';
 import { DEFAULT_STATIC_SITE_PREFIX, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
-import { ISSUES_URL } from '../marketApps';
+import { DESKTOP_URL, ISSUES_URL } from '../marketApps';
+import { useVersion } from '../useVersion';
 import { splitPathForEllipsis } from '../pathEllipsis';
 
 const props = withDefaults(defineProps<{ sessions?: RecentSession[] }>(), { sessions: () => [] });
@@ -59,6 +60,7 @@ function defaultPptUrl(): string {
 }
 const staticSiteUrl = ref(defaultPptUrl());
 const staticSiteHref = computed(() => staticSiteUrl.value || defaultPptUrl());
+const { version, loadVersion } = useVersion();
 function prefixOf(rule: any): string {
   const s = String(rule?.sitePrefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   return s ? `/${s}` : '';
@@ -67,6 +69,7 @@ function openStaticSite() {
   window.open(staticSiteHref.value, '_blank', 'noopener');
 }
 onMounted(async () => {
+  void loadVersion();
   try {
     const r = await fetch('/api/nginx/rules');
     const j: any = await r.json();
@@ -129,6 +132,13 @@ onMounted(async () => {
                 <span class="whint">{{ staticSiteHref }}</span>
               </span>
             </button>
+            <a class="wprimary wsecondary wdl" :href="DESKTOP_URL" target="_blank" rel="noopener" :title="DESKTOP_URL">
+              <span class="wplus">🪟</span>
+              <span class="wtext">
+                <span class="wmain">{{ $t('welcome.download_desktop') }}</span>
+                <span class="whint">{{ version ? $t('market.version', { version }) + ' · ' + DESKTOP_URL : DESKTOP_URL }}</span>
+              </span>
+            </a>
           </div>
         </div>
 
@@ -195,7 +205,8 @@ onMounted(async () => {
 .wprimary:hover { filter: brightness(1.08); }
 .wsecondary { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); }
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }
-.wstatic .whint { word-break: break-all; text-align: left; }
+.wstatic .whint, .wdl .whint { word-break: break-all; text-align: left; }
+.wdl { text-decoration: none; }
 .wplus { font-size: 22px; line-height: 1; }
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .wmain { font-size: 15px; font-weight: 600; }

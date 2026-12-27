@@ -13,6 +13,12 @@ export function projectTreeSource(opts: {
   const api = useProjects();
   const pid = opts.projectId;
   const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+  // 新建文件默认名：当前日期+时间 markdown（如 20261227-113025.md）
+  function defaultName(): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.md`;
+  }
 
   return {
     async loadChildren(dirKey) {
@@ -29,6 +35,11 @@ export function projectTreeSource(opts: {
     },
     createFolder(dirKey, name) {
       return api.createDir(pid, join(dirKey, name)).then(() => undefined);
+    },
+    defaultName,
+    quickCreateFile: true,
+    async rename(node, name) {
+      await api.renamePath(pid, node.key, name);
     },
     remove(node) {
       return api.removePath(pid, node.key).then(() => undefined);

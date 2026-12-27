@@ -378,6 +378,15 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         sendJson(res, 200, f);
         return;
       }
+      if (url.pathname === '/api/file' && req.method === 'PATCH') {
+        const project = url.searchParams.get('project');
+        const rel = url.searchParams.get('path') || '';
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? '').trim();
+        if (!name) return sendJson(res, 400, { error: 'name required' });
+        sendJson(res, 200, { ok: true, ...projects.rename(project, rel, name) });
+        return;
+      }
       if (url.pathname === '/api/file' && req.method === 'DELETE') {
         const project = url.searchParams.get('project');
         const rel = url.searchParams.get('path') || '';
@@ -775,6 +784,7 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
       if (err.code === 'git-unavailable') return sendJson(res, 500, { error: 'git unavailable', message: String(err.message) });
       if (err.code === 'forbidden') return sendJson(res, 403, { error: 'forbidden' });
       if (err.code === 'not-found') return sendJson(res, 404, { error: 'not found' });
+      if (err.code === 'bad-path') return sendJson(res, 400, { error: 'bad path' });
       if (err.code === 'not-file') return sendJson(res, 400, { error: 'not a file' });
       if (err.code === 'too-large') return sendJson(res, 413, { error: 'file too large' });
       if (err.code === 'exists') return sendJson(res, 409, { error: 'already exists' });

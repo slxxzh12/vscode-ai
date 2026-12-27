@@ -19,7 +19,6 @@ import { ElConfigProvider } from 'element-plus';
 import { useServerQuit } from './useServerQuit';
 import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidAgent, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
-import MobileHubView from './components/MobileHubView.vue';
 import { useLocalSources } from './local/useLocalSources';
 import { useLocalDrop, type LocalDropPayload } from './local/useLocalDrop';
 import { MAX_DROP_FILES } from './local/localHandles';
@@ -34,7 +33,6 @@ import SkillsInstallDialog from './components/SkillsInstallDialog.vue';
 import OpencodeInstallDialog from './components/OpencodeInstallDialog.vue';
 import { useSkillsInstall } from './useSkillsInstall';
 import { useOpencodeInstall } from './useOpencodeInstall';
-import { readMobileLanding, writeMobileLanding } from './mobileLanding';
 import { useSessionProjects } from './sessionProjects';
 import { fetchWindowState, planRestore, saveWindowState, flushWindowState, toSavedTabs, type HistoryTab, type Rail, type AllStyle } from './windowState';
 import { filterMessages, filterSessionsByProject, sessionOfActiveTab, resolveProject } from './msgFilter';
@@ -280,7 +278,7 @@ const gitBranch = ref('');
 const gitBranches = ref<string[]>([]);
 const branchSelRef = ref<HTMLSelectElement | null>(null);
 const projMenuOpen = ref(false);
-const rail = ref<'explorer' | 'stat' | 'proxy' | 'mobile'>('explorer');
+const rail = ref<'explorer' | 'stat' | 'proxy'>('explorer');
 // 工具页签意图：切到 explorer 并打开对应工具页签（磁贴 / 活动栏图标触发）
 watch(pendingToolTab, (id) => {
   if (!id) return;
@@ -312,11 +310,11 @@ const NEW_WINDOW = (() => {
 })();
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
 const statTab = ref<StatTab>('scheduler');
 
 // —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
-const RAILS = ['explorer', 'stat', 'proxy', 'mobile'];
+const RAILS = ['explorer', 'stat', 'proxy'];
 const TOOL_IDS = MINI_TOOLS.map((m) => m.id);
 const SIDE_TABS = ['messages', 'files', 'tree'];
 const MSGSEARCH_HASH = '#msgsearch';
@@ -393,7 +391,7 @@ function applyHash() {
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
   // 代码统计内部子页统一落到顶层「代码统计」
-  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' || sub === 'scheduler' ? sub : 'scheduler');
+  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' || sub === 'scheduler' || sub === 'channels' ? sub : 'scheduler');
 }
 function currentHash() {
   if (messageSearchOpen.value) return MSGSEARCH_HASH;
@@ -412,8 +410,8 @@ function syncHash() {
     window.history.replaceState({}, '', window.location.pathname + window.location.search + next);
   }
 }
-// 打开工具页签时新增一条历史记录（而非替换当前记录），使浏览器「后退」能回到打开工具前的视图
-// （如首页小工具磁贴 #mobile），而不是把当前记录覆盖成工具地址后无路可退。
+// 打开工具页签时新增一条历史记录（而非替换当前记录），使浏览器「后退」能回到打开工具前的视图，
+// 而不是把当前记录覆盖成工具地址后无路可退。
 function pushToolHash(id: string) {
   const next = `#tools/${id}`;
   if (window.location.hash !== next) {
@@ -694,7 +692,7 @@ watch(() => msgHistory.messages.value[0], (first) => {
 });
 function currentWindowState() {
   return {
-    rail: rail.value === 'mobile' ? undefined : (rail.value as Rail),
+    rail: rail.value as Rail,
     historyTab: historyTab.value as HistoryTab,
     msgFilter: msgFilter.value,
     msgAllStyle: msgAllStyle.value,
@@ -1295,11 +1293,6 @@ function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanu
 }
 onMounted(async () => {
   loadVersion();
-  try {
-    const landing = readMobileLanding(window.localStorage, Date.now());
-    writeMobileLanding(window.localStorage, landing);
-    if (landing.openMobile) rail.value = 'mobile';
-  } catch { /* ignore */ }
   applyHash();
   const editIntent = parseSchedulerEditFromSearch(window.location.search);
   const promptIntent = editIntent ? null : parseSchedulerPromptFromSearch(window.location.search);
@@ -1415,8 +1408,11 @@ onBeforeUnmount(() => {
           <VoidLogo class="logo-icon" />
         </span>
         <button v-if="upgradeInfo?.hasUpdate" class="upg-badge" :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new'))" @click="openUpgrade">↑ {{ upgradeBadgeText(upgradeInfo, $t('upgrade.new')) }}</button>
-        <button class="addproj" :title="$t('top.add_folder')" @click="openAddFolder">
-          <span class="addproj-plus">＋</span><span class="addproj-label">{{ $t('top.add_workspace') }}</span>
+        <button class="addproj" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
+          <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <path d="M12 11v6M9 14h6" />
+          </svg>
         </button>
         <div v-if="orderedProjects.length" class="proj-block">
           <el-popover v-model:visible="projMenuOpen" placement="bottom-start" trigger="click" :width="340" popper-class="proj-pop">
@@ -1485,7 +1481,6 @@ onBeforeUnmount(() => {
         <button class="a-btn" :class="{ on: rail === 'explorer' }" :title="$t('nav.explorer')" @click="rail = 'explorer'">▤</button>
         <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">📅</button>
         <button class="a-btn" :class="{ on: rail === 'proxy' }" :title="$t('nav.proxy')" @click="rail = 'proxy'">🔀</button>
-        <button class="a-btn" :class="{ on: rail === 'mobile' }" :title="$t('nav.mobile')" @click="rail = 'mobile'">🔨</button>
         <button class="a-btn gearbot" :title="$t('nav.settings')" @click="openAgentSettings()">⚙</button>
       </aside>
       <template v-if="rail === 'stat'">
@@ -1496,11 +1491,6 @@ onBeforeUnmount(() => {
       <template v-else-if="rail === 'proxy'">
         <section class="center">
           <ProxyHubView />
-        </section>
-      </template>
-      <template v-else-if="rail === 'mobile'">
-        <section class="center">
-          <MobileHubView />
         </section>
       </template>
       <template v-else>
@@ -1561,9 +1551,9 @@ onBeforeUnmount(() => {
 .logo { display: flex; align-items: center; color: var(--ac3); flex: none; }
 .logo-icon { width: 22px; height: 22px; display: block; }
 .app-ver { color: var(--tx3); font-size: 12px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
-.addproj { display: inline-flex; align-items: center; gap: 4px; background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 13px; line-height: 1.2; white-space: nowrap; }
-.addproj-plus { font-size: 16px; line-height: 1; }
-.addproj:hover { border-color: var(--ac2); color: var(--ac2); }
+.addproj { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; flex: none; background: var(--ac); color: var(--onac); border: 1px solid transparent; border-radius: 8px; cursor: pointer; line-height: 1; white-space: nowrap; box-shadow: 0 2px 8px color-mix(in srgb, var(--ac) 40%, transparent); transition: filter .15s, transform .15s; }
+.addproj-ico { display: block; }
+.addproj:hover { filter: brightness(1.12); transform: translateY(-1px); }
 .projpath { color: var(--tx5); font-size: 11px; font-family: ui-monospace, Consolas, monospace; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; cursor: pointer; padding: 6px 0; }
 .projpath:hover { color: var(--tx2); }
 .proj-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: none; }
@@ -1599,7 +1589,8 @@ onBeforeUnmount(() => {
 .lang-btn:hover { border-color: var(--ac2); }
 .color-sel { background: var(--bg5); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 6px; font-size: 12px; line-height: 1; }
 .top.colored .logo, .top.colored .projpath, .top.colored .net { color: #fff; }
-.top.colored .lang-btn, .top.colored .theme-btn, .top.colored .addproj { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.45); }
+.top.colored .lang-btn, .top.colored .theme-btn { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.45); }
+.top.colored .addproj { background: rgba(255,255,255,.22); color: #fff; border-color: rgba(255,255,255,.55); }
 .top.colored .color-sel { background: var(--bg1); color: var(--tx); border-color: rgba(255,255,255,.45); }
 .top.colored .color-sel option { color: #111; background: #fff; }
 .net { color: var(--warn); font-size: 12px; }

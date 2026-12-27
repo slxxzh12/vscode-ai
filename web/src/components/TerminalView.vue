@@ -58,7 +58,7 @@ import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
-import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestTool, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
+import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
 const props = defineProps<{
@@ -495,46 +495,19 @@ const portMsg = ref('');
 const portState = ref<PortRuntimeState>({});
 const restartMsg = ref('');
 const restarting = ref(false);
-const assocAvailable = ref(false);
-const assocEnabled = ref(false);
-const assocLoaded = ref(false);
-const assocPrompted = ref(true);
-const assocExts = ref<{ ext: string; isDefault: boolean; enabled: boolean }[]>([]);
-const assocMsg = ref('');
-const assocLoadedSel = ref('');   // 已保存的逐扩展勾选（用于判断脏值）
-const assocLoadedOnce = ref(false);
 const startupAvailable = ref(false);
 const hideServerBg = ref(true);
 const startupMsg = ref('');
-const voidBusy = ref(false);
-const voidMsg = ref('');
-async function registerVoid() {
-  if (voidBusy.value) return;
-  voidBusy.value = true;
-  voidMsg.value = '';
+async function applySystemIntegration() {
   try {
-    const res = await fetch('/api/void/install', { method: 'POST' });
-    const j: any = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.message || j.error || `HTTP ${res.status}`);
-    voidMsg.value = j.unsupported
-      ? t('term.void_unsupported')
-      : t(j.added ? 'term.void_registered' : 'term.void_already', { path: j.binDir || '' });
-  } catch (e: any) {
-    voidMsg.value = t('term.void_failed', { msg: String(e?.message || e) });
-  } finally {
-    voidBusy.value = false;
-  }
-}
-async function loadFileAssoc() {
-  const r = await getFileAssoc();
-  assocLoadedOnce.value = true;
-  if (!r) { assocAvailable.value = false; return; }
-  assocAvailable.value = r.available;
-  assocPrompted.value = r.prompted;
-  assocEnabled.value = r.prompted ? r.enabled : true;   // 首启（未提示过）默认勾选
-  assocLoaded.value = r.enabled;
-  assocExts.value = r.extensions || [];
-  assocLoadedSel.value = assocExts.value.filter((x) => x.enabled).map((x) => x.ext).join(',');
+    await fetch('/api/void/install', { method: 'POST' });
+  } catch { /* 注册 PATH 失败不阻断确定 */ }
+  try {
+    const st = await getFileAssoc();
+    if (!st?.available) return;
+    const selected = (st.extensions || []).filter((x) => x.enabled).map((x) => x.ext);
+    await setFileAssoc(true, selected);
+  } catch { /* 关联失败不阻断确定 */ }
 }
 async function loadStartupPrefs() {
   try {
@@ -585,40 +558,8 @@ function persistPort(p: number) {
 // 右下角「确定」：保存当前设置并立即生效（端口变了就重启后端并重载页面）
 async function confirmSettings() {
   portMsg.value = '';
-  assocMsg.value = '';
   const startup = startupHint.value || firstRunHint.value;
-  if (startup) {
-    // 启动提示用户确认时：顺便把当前安装路径的 void 命令注册进 PATH（幂等）。
-    try {
-      const res = await fetch('/api/void/install', { method: 'POST' });
-      const j: any = await res.json().catch(() => ({}));
-      if (res.ok && !j.unsupported) {
-        voidMsg.value = t(j.added ? 'term.void_registered' : 'term.void_already', { path: j.binDir || '' });
-      }
-    } catch { /* 注册 PATH 失败不阻断确定 */ }
-  }
-  if (!assocLoadedOnce.value) await loadFileAssoc();
-  if (startup && assocAvailable.value) {
-    // Markdown 文件确保挂钩到本工具。
-    for (const ext of ['.md', '.markdown']) {
-      const item = assocExts.value.find((x) => x.ext === ext);
-      if (item) item.enabled = true;
-    }
-  }
-  const sel = assocExts.value.filter((x) => x.enabled).map((x) => x.ext);
-  const assocDirty = assocEnabled.value !== assocLoaded.value || sel.join(',') !== assocLoadedSel.value;
-  if (assocAvailable.value && (!assocPrompted.value || assocDirty || (startup && assocEnabled.value))) {
-    const r = await setFileAssoc(assocEnabled.value, sel);
-    if (r) {
-      assocEnabled.value = r.enabled;
-      assocLoaded.value = r.enabled;
-      assocPrompted.value = r.prompted;
-      assocExts.value = r.extensions || [];
-      assocLoadedSel.value = assocExts.value.filter((x) => x.enabled).map((x) => x.ext).join(',');
-    } else {
-      assocMsg.value = t('term.file_assoc_failed');
-    }
-  }
+  if (startup) await applySystemIntegration();
   const plan = planConfirm({ port: Number(serverPort.value), loadedPort: loadedPort.value, state: portState.value });
   if (plan.action === 'blocked') { portMsg.value = t(plan.hintKey); return; }
   if (plan.action === 'close') { settingsOpen.value = false; return; }
@@ -661,7 +602,6 @@ function onOpenSettings(e: Event) {
     settingsTab.value = detail.tab;
   }
   loadSettings();
-  loadFileAssoc();
   firstRunHint.value = firstRun;
   startupHint.value = !!detail.startup;
   // 首次启动先让用户在设置里看到「自动检查升级」勾选框（默认勾选），确认后才联网。
@@ -956,9 +896,7 @@ function onWelcomeAddDirectory() {
 function onWelcomeOpenTool(id: ToolId) {
   if (id === 'nginx') { requestProxyTab('nginx'); return; }
   if (id === 'disk-clean') { settingsTab.value = 'cleanup'; settingsOpen.value = true; loadSettings(); return; }
-  if (id === 'notepad' || id === 'yaml' || id === 'translate' || id === 'markdown' || id === 'js' || id === 'base64') { requestToolTab(id); return; }
-  requestTool(id);
-  window.location.hash = '#mobile';
+  requestToolTab(id);
 }
 watch(pendingStartAgent, () => {
   if (!pendingStartAgent.value) return;
@@ -2472,31 +2410,6 @@ onBeforeUnmount(() => {
             <div v-if="startupMsg" class="cfghint warn">{{ startupMsg }}</div>
           </div>
           <div class="setsec">
-            <div class="settitle">{{ $t('term.void_title') }}</div>
-            <div class="cfgrow">
-              <button class="ghostcfg" :disabled="voidBusy" @click="registerVoid">{{ $t('term.void_register') }}</button>
-              <span v-if="voidMsg" class="cfghint">{{ voidMsg }}</span>
-            </div>
-            <div class="cfghint">{{ $t('term.void_hint') }}</div>
-          </div>
-          <div v-if="assocAvailable" class="setsec">
-            <div class="settitle">{{ $t('term.file_assoc') }}</div>
-            <label class="chkrow">
-              <input type="checkbox" v-model="assocEnabled" />
-              <span>{{ $t('term.file_assoc_label') }}</span>
-            </label>
-            <div class="cfghint">{{ $t('term.file_assoc_hint') }}</div>
-            <div class="cfghint assoc-exts">
-              <label v-for="x in assocExts" :key="x.ext" class="assoc-ext">
-                <input type="checkbox" v-model="x.enabled" />
-                <span>{{ x.ext }}</span>
-                <span v-if="x.isDefault" class="assoc-on">✓</span>
-              </label>
-            </div>
-            <div class="cfghint">{{ $t('term.file_assoc_common') }}</div>
-            <div v-if="assocMsg" class="cfghint warn">{{ assocMsg }}</div>
-          </div>
-          <div class="setsec">
             <div class="settitle">{{ $t('term.auto_compact') }}</div>
             <label class="chkrow">
               <input type="checkbox" :checked="autoCompactOn" @change="setAutoCompact(($event.target as HTMLInputElement).checked)" />
@@ -2983,10 +2896,7 @@ onBeforeUnmount(() => {
 .cfghint { color: var(--tx6); font-size: 11px; }
 .cfghint.warn { color: var(--warn2); }
 .cfgrow .cfghint { width: auto; flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.assoc-exts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.assoc-ext { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-family: Consolas, monospace; }
-.assoc-ext input { cursor: pointer; }
-.assoc-on { color: var(--ac2); }
+
 .acfg.gear { flex: none; }
 .setmask { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; display: flex; align-items: center; justify-content: center; }
 .setmodal { width: 1280px; max-width: 98vw; height: 96vh; max-height: 96vh; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }

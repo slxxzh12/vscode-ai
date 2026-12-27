@@ -52,6 +52,36 @@ describe('TreeView', () => {
     expect(src.open).toHaveBeenCalledWith(expect.objectContaining({ key: 'a.txt' }));
   });
 
+  it('头部不再显示新建文件夹按钮；新建文件直接按时间 markdown 创建不再弹询问', async () => {
+    const prompt = vi.fn();
+    vi.stubGlobal('prompt', prompt);
+    const src = fakeSource({ quickCreateFile: true, defaultName: () => '20261227-113025.md' });
+    const w = mountC(TreeView, { props: { source: src } });
+    await flushPromises();
+    const acts = w.findAll('.fthead .ftic');
+    expect(acts).toHaveLength(2);
+    await acts[1].trigger('click');
+    await flushPromises();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(src.createFile).toHaveBeenCalledWith('', '20261227-113025.md');
+    vi.unstubAllGlobals();
+  });
+
+  it('右键空白区域打开根菜单，可新建文件夹', async () => {
+    const prompt = vi.fn(() => 'docs2');
+    vi.stubGlobal('prompt', prompt);
+    const src = fakeSource();
+    const w = mountC(TreeView, { props: { source: src } });
+    await flushPromises();
+    await w.find('.ftv').trigger('contextmenu', { clientX: 20, clientY: 20 });
+    const items = w.findAll('.ftmenuitem.ftmenu-new');
+    expect(items).toHaveLength(2);
+    await items[1].trigger('click');
+    await flushPromises();
+    expect(src.createFolder).toHaveBeenCalledWith('', 'docs2');
+    vi.unstubAllGlobals();
+  });
+
   it('右键菜单按能力显隐；重命名调用 source.rename', async () => {
     const src = fakeSource({ createFile: undefined, createFolder: undefined });
     const w = mountC(TreeView, { props: { source: src } });

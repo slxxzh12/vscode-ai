@@ -1,24 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  pendingTool, pendingToolTab, pendingProxyTab, pendingStartAgent, pendingStartAgentName,
-  requestTool, clearPendingTool,
+  pendingToolTab, pendingProxyTab, pendingStartAgent, pendingStartAgentName,
   requestToolTab, clearPendingToolTab,
   requestProxyTab, clearPendingProxyTab,
   requestStartAgent, clearPendingStartAgent,
   requestStartAgentNamed, clearPendingStartAgentName,
 } from './uiIntents';
 
-beforeEach(() => { clearPendingTool(); clearPendingToolTab(); clearPendingProxyTab(); clearPendingStartAgent(); clearPendingStartAgentName(); });
+beforeEach(() => { clearPendingToolTab(); clearPendingProxyTab(); clearPendingStartAgent(); clearPendingStartAgentName(); });
 
 describe('uiIntents', () => {
-  it('requestTool 置位并可清除', () => {
-    expect(pendingTool.value).toBeNull();
-    requestTool('yaml');
-    expect(pendingTool.value).toBe('yaml');
-    clearPendingTool();
-    expect(pendingTool.value).toBeNull();
-  });
-
   it('requestToolTab 置位并可清除', () => {
     expect(pendingToolTab.value).toBeNull();
     requestToolTab('notepad');
