@@ -1,6 +1,6 @@
 // 邮件接入通道实现（单文件：通道收发 + 配置解析 + 界面字段元数据都在这里）。
 // 发信：SMTP（HTML 正文 + cid 内嵌本地图片 + 附件）；收信：IMAP 轮询（先落盘队列，交给 server 处理）。
-// 当前只支持 QQ 邮箱（授权码方式，不是登录密码）。
+// 支持 QQ 邮箱 / 163 邮箱 / 126 邮箱（授权码方式，不是登录密码）。
 // 配置优先级：环境变量 > 界面保存配置 > 用户目录 env/gitee-release.ini 的 [email] 块。
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,15 +23,37 @@ const MAX_POLL_BATCH = 50;
 const SEND_RETRY_STATE_FILE = 'email-state';
 
 const AUTHORIZATION_HINT = {
-  'zh-CN': 'QQ 邮箱：设置 → 账号 → POP3/IMAP/SMTP 服务 → 生成授权码，填到「授权码」一栏；不要填登录密码。',
-  en: 'QQ Mail: Settings → Account → POP3/IMAP/SMTP service → generate an auth code and put it in the Auth code field; never use the login password.',
+  'zh-CN': 'QQ 邮箱：设置 → 账号 → POP3/IMAP/SMTP 服务 → 生成授权码；163/126 邮箱：设置 → POP3/SMTP/IMAP → 开启服务 → 新增客户端授权密码。填到「授权码」一栏，不要填登录密码。',
+  en: 'QQ Mail: Settings → Account → POP3/IMAP/SMTP service → generate an auth code; 163/126 Mail: Settings → POP3/SMTP/IMAP → enable the service → add a client auth password. Put it in the Auth code field; never use the login password.',
 };
 
-const QQ_PROVIDER = {
-  label: { 'zh-CN': 'QQ 邮箱', en: 'QQ Mail' },
-  smtpHost: 'smtp.qq.com', smtpPort: 465, smtpSecure: true,
-  imapHost: 'imap.qq.com', imapPort: 993, imapSecure: true,
+const PROVIDERS = {
+  qq: {
+    label: { 'zh-CN': 'QQ 邮箱', en: 'QQ Mail' },
+    smtpHost: 'smtp.qq.com', smtpPort: 465, smtpSecure: true,
+    imapHost: 'imap.qq.com', imapPort: 993, imapSecure: true,
+  },
+  '163': {
+    label: { 'zh-CN': '163 邮箱', en: '163 Mail' },
+    smtpHost: 'smtp.163.com', smtpPort: 465, smtpSecure: true,
+    imapHost: 'imap.163.com', imapPort: 993, imapSecure: true,
+  },
+  '126': {
+    label: { 'zh-CN': '126 邮箱', en: '126 Mail' },
+    smtpHost: 'smtp.126.com', smtpPort: 465, smtpSecure: true,
+    imapHost: 'imap.126.com', imapPort: 993, imapSecure: true,
+  },
 };
+
+const PROVIDER_ORDER = ['qq', '163', '126'];
+
+function inferProvider(mailbox) {
+  const domain = String(mailbox || '').toLowerCase().split('@')[1] || '';
+  if (/^(qq|foxmail|vip\.qq)\.com$/.test(domain)) return 'qq';
+  if (/^(163|yeah)\.(com|net)$/.test(domain)) return '163';
+  if (/^126\.com$/.test(domain)) return '126';
+  return 'qq';
+}
 
 function errText(e) { return String((e && e.message) || e || 'error'); }
 
@@ -51,16 +73,19 @@ function boolOr(v, fallback) {
 function resolveMailConfig(raw) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const mailbox = clean(c.mailbox || c.email || c.user || c.username, 200);
-  const smtpHost = clean(c.smtpHost, 200) || QQ_PROVIDER.smtpHost;
-  const smtpPort = intOr(c.smtpPort, QQ_PROVIDER.smtpPort);
-  const smtpSecure = boolOr(c.smtpSecure, QQ_PROVIDER.smtpSecure);
-  const imapHost = clean(c.imapHost, 200) || QQ_PROVIDER.imapHost;
-  const imapPort = intOr(c.imapPort, QQ_PROVIDER.imapPort);
-  const imapSecure = boolOr(c.imapSecure, QQ_PROVIDER.imapSecure);
+  const explicit = clean(c.provider, 40).toLowerCase();
+  const provider = PROVIDERS[explicit] ? explicit : inferProvider(mailbox);
+  const preset = PROVIDERS[provider] || PROVIDERS.qq;
+  const smtpHost = clean(c.smtpHost, 200) || preset.smtpHost;
+  const smtpPort = intOr(c.smtpPort, preset.smtpPort || 465);
+  const smtpSecure = boolOr(c.smtpSecure, preset.smtpSecure !== undefined ? preset.smtpSecure : smtpPort === 465);
+  const imapHost = clean(c.imapHost, 200) || preset.imapHost;
+  const imapPort = intOr(c.imapPort, preset.imapPort || 993);
+  const imapSecure = boolOr(c.imapSecure, preset.imapSecure !== undefined ? preset.imapSecure : imapPort === 993);
   const authCode = clean(c.authCode || c.password || c.pass || c.appPassword, 500);
   const pollIntervalMs = Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, intOr(c.pollIntervalMs, DEFAULT_POLL_MS)));
   return {
-    provider: 'qq', mailbox, authCode,
+    provider, mailbox, authCode,
     smtpHost, smtpPort, smtpSecure,
     imapHost, imapPort, imapSecure,
     pollIntervalMs,
@@ -327,22 +352,59 @@ class EmailChannel extends BaseChannel {
     this.meta = {
       title: (o.title && typeof o.title === 'object') ? o.title : { 'zh-CN': '邮件接入', en: 'Email' },
       hint: {
-        'zh-CN': `通过 QQ 邮箱发送富文本/截图等邮件。${AUTHORIZATION_HINT['zh-CN']}`,
-        en: `Send rich content/screenshots via QQ Mail. ${AUTHORIZATION_HINT.en}`,
+        'zh-CN': `通过邮箱发送富文本/截图等邮件。${AUTHORIZATION_HINT['zh-CN']}`,
+        en: `Send rich content/screenshots via email. ${AUTHORIZATION_HINT.en}`,
       },
       fields: [
         {
+          key: 'provider',
+          label: { 'zh-CN': '服务商', en: 'Provider' },
+          placeholder: { 'zh-CN': '自动识别（留空按邮箱域名判断）', en: 'Auto-detect from mailbox domain when empty' },
+          dataField: 'email-provider',
+          options: PROVIDER_ORDER.map((value) => ({ value, label: PROVIDERS[value].label })),
+        },
+        {
           key: 'mailbox',
           label: { 'zh-CN': '邮箱地址', en: 'Mailbox address' },
-          placeholder: { 'zh-CN': '例如 you@qq.com', en: 'e.g. you@qq.com' },
+          placeholder: { 'zh-CN': '例如 you@qq.com / you@163.com', en: 'e.g. you@qq.com / you@163.com' },
           dataField: 'email-mailbox',
         },
         {
           key: 'authCode',
-          label: { 'zh-CN': '授权码', en: 'Auth code' },
-          placeholder: { 'zh-CN': 'QQ 邮箱设置里生成的授权码（不是登录密码）', en: 'Auth code generated in QQ Mail settings (not the login password)' },
+          label: { 'zh-CN': '授权码 / 应用专用密码', en: 'Auth code / app password' },
+          placeholder: { 'zh-CN': '邮箱设置里生成的授权码或应用专用密码（不是登录密码）', en: 'Auth code or app password generated in mailbox settings (not the login password)' },
           dataField: 'email-auth-code',
           secret: true,
+        },
+        {
+          key: 'smtpHost',
+          label: { 'zh-CN': 'SMTP 服务器（可选）', en: 'SMTP host (optional)' },
+          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
+          dataField: 'email-smtp-host',
+        },
+        {
+          key: 'smtpPort',
+          label: { 'zh-CN': 'SMTP 端口（可选）', en: 'SMTP port (optional)' },
+          placeholder: { 'zh-CN': '默认 465（SSL）；587 用 STARTTLS', en: 'Default 465 (SSL); 587 uses STARTTLS' },
+          dataField: 'email-smtp-port',
+        },
+        {
+          key: 'imapHost',
+          label: { 'zh-CN': 'IMAP 服务器（可选）', en: 'IMAP host (optional)' },
+          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
+          dataField: 'email-imap-host',
+        },
+        {
+          key: 'imapPort',
+          label: { 'zh-CN': 'IMAP 端口（可选）', en: 'IMAP port (optional)' },
+          placeholder: { 'zh-CN': '默认 993（SSL）', en: 'Default 993 (SSL)' },
+          dataField: 'email-imap-port',
+        },
+        {
+          key: 'pollIntervalMs',
+          label: { 'zh-CN': '收信轮询间隔（毫秒，可选）', en: 'IMAP poll interval (ms, optional)' },
+          placeholder: { 'zh-CN': '默认 10000，最小 5000', en: 'Default 10000, minimum 5000' },
+          dataField: 'email-poll-ms',
         },
       ],
     };
@@ -360,6 +422,7 @@ class EmailChannel extends BaseChannel {
 
   mapIni(sec) {
     return {
+      provider: clean(sec.provider, 40),
       mailbox: clean(sec.mailbox || sec.email || sec.user || sec.username, 200),
       authCode: clean(sec.auth_code || sec.authcode || sec.password || sec.pass || sec.app_password || sec.apppassword, 500),
       smtpHost: clean(sec.smtp_host || sec.smtphost, 200),
@@ -378,8 +441,10 @@ class EmailChannel extends BaseChannel {
       if (typeof v === 'string' && !v.trim()) continue;
       merged[k] = v;
     }
-    // 主机/端口等默认值由 resolveMailConfig 在运行时推导，避免把默认值写回界面配置。
-    return { provider: 'qq' };
+    const c = resolveMailConfig(merged);
+    // 只回填识别出的服务商；主机/端口等默认值由 resolveMailConfig 在运行时推导，
+    // 避免把默认值写回界面配置导致切换服务商后仍沿用旧主机。
+    return { provider: c.provider };
   }
 
   isConfigured(cfg) { return mailConfigured(cfg); }
@@ -734,6 +799,7 @@ const instance = new EmailChannel();
 // 供单测直接验证纯逻辑（不需要真实 SMTP/IMAP）
 instance.internals = {
   resolveMailConfig,
+  inferProvider,
   buildEmailHtml,
   replaceLocalImages,
   collectOutgoingAttachments,

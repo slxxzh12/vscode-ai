@@ -26,7 +26,7 @@ const emailPlugin = requireCjs(path.join(ROOT, 'demo_plugins', 'msg', 'email.js'
 const tmp = (prefix = 'ch-email-') => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('email 插件：QQ 邮箱预设与主机/端口覆盖', () => {
+test('email 插件：服务商预设与自动识别（QQ / 163 / 126）', () => {
   const missing = path.join(tmp(), 'missing.ini');
   const resolve = (storedConfig, enabled = true) => emailPlugin.resolveConfig({
     storedConfig, storedEnabled: enabled, enabledByUser: enabled, root: tmp(), envFile: missing,
@@ -43,15 +43,38 @@ test('email 插件：QQ 邮箱预设与主机/端口覆盖', () => {
   assert.equal(qqCfg.imapPort, 993);
   assert.equal(qqCfg.imapSecure, true);
 
-  // 非 qq 提供商也统一按 QQ 邮箱配置
-  const any = resolve({ mailbox: 'b@example.com', authCode: 'code' });
-  const anyCfg = resolveMailConfig(any.config);
-  assert.equal(anyCfg.provider, 'qq');
-  assert.equal(anyCfg.smtpHost, 'smtp.qq.com');
-  assert.equal(anyCfg.imapHost, 'imap.qq.com');
+  const netease = resolve({ provider: '163', mailbox: 'a@163.com', authCode: 'code' });
+  assert.equal(netease.enabled, true);
+  assert.equal(netease.config.provider, '163');
+  const neteaseCfg = resolveMailConfig(netease.config);
+  assert.equal(neteaseCfg.provider, '163');
+  assert.equal(neteaseCfg.smtpHost, 'smtp.163.com');
+  assert.equal(neteaseCfg.smtpPort, 465);
+  assert.equal(neteaseCfg.smtpSecure, true);
+  assert.equal(neteaseCfg.imapHost, 'imap.163.com');
+  assert.equal(neteaseCfg.imapPort, 993);
+  assert.equal(neteaseCfg.imapSecure, true);
 
-  // 主机/端口可覆盖
-  const custom = resolve({ mailbox: 'a@qq.com', authCode: 'code', smtpHost: 'smtp.example.com', smtpPort: '2525', imapHost: 'imap.example.com', imapPort: '1993' });
+  const mail126 = resolve({ provider: '126', mailbox: 'a@126.com', authCode: 'code' });
+  const mail126Cfg = resolveMailConfig(mail126.config);
+  assert.equal(mail126Cfg.provider, '126');
+  assert.equal(mail126Cfg.smtpHost, 'smtp.126.com');
+  assert.equal(mail126Cfg.smtpPort, 465);
+  assert.equal(mail126Cfg.imapHost, 'imap.126.com');
+  assert.equal(mail126Cfg.imapPort, 993);
+
+  // 未显式选择服务商时按邮箱域名自动识别
+  const inferred163 = resolve({ mailbox: 'b@163.com', authCode: 'code' });
+  assert.equal(inferred163.config.provider, '163');
+  assert.equal(resolveMailConfig(inferred163.config).smtpHost, 'smtp.163.com');
+  const inferred126 = resolve({ mailbox: 'b@126.com', authCode: 'code' });
+  assert.equal(inferred126.config.provider, '126');
+  assert.equal(resolveMailConfig(inferred126.config).imapHost, 'imap.126.com');
+  const inferredAny = resolve({ mailbox: 'b@example.com', authCode: 'code' });
+  assert.equal(inferredAny.config.provider, 'qq');
+
+  // 自定义主机/端口可覆盖服务商默认值
+  const custom = resolve({ provider: 'qq', mailbox: 'a@qq.com', authCode: 'code', smtpHost: 'smtp.example.com', smtpPort: '2525', imapHost: 'imap.example.com', imapPort: '1993' });
   const customCfg = resolveMailConfig(custom.config);
   assert.equal(customCfg.smtpHost, 'smtp.example.com');
   assert.equal(customCfg.smtpPort, 2525);
@@ -63,7 +86,7 @@ test('email 插件：QQ 邮箱预设与主机/端口覆盖', () => {
   assert.equal(emailPlugin.isConfigured(noCreds.config), false);
 });
 
-test('邮件配置在消息接入（channel store）中可见：仅 QQ 邮箱地址与授权码，授权码脱敏保存', () => {
+test('邮件配置在消息接入（channel store）中可见：服务商下拉、授权码为密码项且脱敏保存', () => {
   const dir = tmp();
   const missing = path.join(tmp(), 'missing.ini');
   const store = createChannelStore({ dir, root: ROOT, envFile: missing, logger: { info() {}, warn() {} } });
@@ -71,9 +94,12 @@ test('邮件配置在消息接入（channel store）中可见：仅 QQ 邮箱地
   assert.ok(pub.channels.some((c) => c.id === 'email'), '应自动发现 demo_plugins/msg/email.js');
   const email = pub.channels.find((c) => c.id === 'email');
   assert.equal(email.enabled, false);
+  const providerField = (email.fields || []).find((f) => f.key === 'provider');
+  assert.ok(providerField && providerField.secret !== true, '服务商字段应为下拉项');
+  assert.deepEqual((providerField.options || []).map((o) => o.value), ['qq', '163', '126']);
   const authField = (email.fields || []).find((f) => f.key === 'authCode');
   assert.ok(authField && authField.secret === true, '授权码字段应为密码项');
-  assert.deepEqual((email.fields || []).map((f) => f.key), ['mailbox', 'authCode']);
+  assert.deepEqual((email.fields || []).map((f) => f.key), ['provider', 'mailbox', 'authCode', 'smtpHost', 'smtpPort', 'imapHost', 'imapPort', 'pollIntervalMs']);
   assert.equal(email.hasTest, true);
 
   store.update({ email: { enabled: true, config: { mailbox: 'me@qq.com', authCode: 'app-secret' } } });
@@ -81,14 +107,19 @@ test('邮件配置在消息接入（channel store）中可见：仅 QQ 邮箱地
   assert.equal(after.enabled, true);
   assert.equal(after.config.authCode, undefined, '授权码不应回传前端');
   assert.equal(after.secretsSet.authCode, true);
+  assert.equal(after.config.provider, 'qq');
   assert.equal(after.config.smtpHost, undefined, '默认主机不写回界面配置');
   const mailCfg = emailPlugin.internals.resolveMailConfig(store.effectiveChannel('email').config);
   assert.equal(mailCfg.smtpHost, 'smtp.qq.com');
   assert.equal(mailCfg.imapHost, 'imap.qq.com');
   assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
   // 再次保存空授权码不覆盖已保存值
-  store.update({ email: { enabled: true, config: { mailbox: 'me@qq.com', authCode: '' } } });
+  store.update({ email: { enabled: true, config: { provider: '163', mailbox: 'me@163.com', authCode: '' } } });
   assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
+  const mailCfg163 = emailPlugin.internals.resolveMailConfig(store.effectiveChannel('email').config);
+  assert.equal(mailCfg163.provider, '163');
+  assert.equal(mailCfg163.smtpHost, 'smtp.163.com');
+  assert.equal(mailCfg163.imapHost, 'imap.163.com');
 });
 
 test('email 插件：send 生成 HTML、cid 内嵌本地图片、附件、线程头', async () => {

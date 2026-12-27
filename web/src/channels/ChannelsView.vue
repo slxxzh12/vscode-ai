@@ -670,7 +670,23 @@ function ifaceCheckText(c: any): string {
         </div>
         <el-form label-position="top" size="small">
           <el-form-item v-for="field in (mailChannel.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
+            <el-select
+              v-if="field.options && field.options.length"
+              v-model="mailChannel.config[field.key]"
+              class="cv-field-select"
+              :data-field="field.dataField || undefined"
+              :placeholder="fieldPlaceholder(mailChannel, field)"
+              @change="onChannelFieldChange(mailChannel, field)"
+            >
+              <el-option
+                v-for="opt in field.options"
+                :key="opt.value"
+                :label="pickText(opt.label) || opt.value"
+                :value="opt.value"
+              />
+            </el-select>
             <el-input
+              v-else
               v-model="mailChannel.config[field.key]"
               :type="field.secret ? 'password' : 'text'"
               :show-password="!!field.secret"
