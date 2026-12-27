@@ -79,7 +79,13 @@ class DingtalkChannel extends BaseChannel {
     return robotCode ? { robotCode } : {};
   }
 
-  isConnected() { return !!this.client; }
+  isConnected() {
+    const c = this.client;
+    if (!c) return false;
+    // SDK socket 断开后 client 仍在但 connected=false；返回 false 让 BaseChannel 定时器自动重连
+    if (typeof c.connected === 'boolean' && !c.connected) return false;
+    return true;
+  }
 
   disconnectClient() {
     const client = this.client;
@@ -146,10 +152,13 @@ class DingtalkChannel extends BaseChannel {
         }
         try { client.socketCallBackResponse(headers.messageId, { status: 'SUCCESS' }); } catch { /* ignore */ }
         const text = extractText(data);
-        if (!text) return;
         const userId = String(data.senderStaffId || data.senderId || '');
         const conversationId = String(data.conversationId || '');
-        if (!userId || !conversationId) return;
+        try {
+          logger?.info?.(`dingtalk callback received msgtype=${String(data.msgtype || '')} sender=${userId || '-'} conv=${conversationId || '-'} textLen=${text.length}`);
+        } catch { /* ignore */ }
+        if (!text) { try { logger?.warn?.('dingtalk callback empty text, skipped'); } catch { /* ignore */ } return; }
+        if (!userId || !conversationId) { try { logger?.warn?.('dingtalk callback missing sender/conversation, skipped'); } catch { /* ignore */ } return; }
         const extra = {
           msgId: String(data.msgId || headers.messageId || ''),
           sessionWebhook: String(data.sessionWebhook || ''),

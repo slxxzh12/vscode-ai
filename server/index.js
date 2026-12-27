@@ -125,6 +125,7 @@ import { createStaticUploadMount } from './static-upload-mount.js';
 import { createAiSite } from './ai-site/index.js';
 import { createChannels } from './channels/core.js';
 import { createChannelsMount } from './channels/mount.js';
+import { createAgentTaskMonitor } from './monitor/agent-task-monitor.js';
 import { createAuth, createAuthMount } from './auth/index.js';
 import { createAgentCleanupMount } from './disk-clean/mount.js';
 import { discoverOpencodeDirs, discoverClaudeDirs, scanAgentData, createAgentCleaner } from './disk-clean/agent-cleanup.js';
@@ -1436,6 +1437,17 @@ function buildWorkspace({ paths, port }) {
     logger: log,
   });
   const channelsMount = createChannelsMount({ channels, projects, root: APP_DIR, logger: log });
+  const agentTaskMonitor = createAgentTaskMonitor({
+    scheduler,
+    channels,
+    hostport: `${HOST}:${port}`,
+    stateFile: path.join(paths.dir, 'monitor', 'active-agents.json'),
+    logger: log,
+    onJobEnd: (payload) => {
+      try { broadcastSched(SchedulerS2C.SCHED_RUN_END, payload); } catch { /* ignore */ }
+      try { void channels?.handleSchedulerEvent('run-end', payload); } catch { /* ignore */ }
+    },
+  });
   engine.setQueueConfigProvider?.(() => scheduler.queue.config.syncConfig());
   engine.setWorkflowCwdResolver(() => {
     try {
@@ -1891,7 +1903,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -1926,7 +1938,8 @@ function initWorkspace(paths, port) {
     nameFor: (rec) => { try { return ws.channels?.sessionNameFor?.(rec.id) || ''; } catch { return ''; } },
   }).then((r) => {
     if (r.restored || r.skipped.length) log.info(`session restore: restored=${r.restored} skipped=${r.skipped.length}`);
-  }).catch((e) => log.warn('session restore failed', (e && e.message) || e));
+  }).catch((e) => log.warn('session restore failed', (e && e.message) || e))
+    .finally(() => { try { ws.channels?.recoverInterrupted?.(); } catch { /* ignore */ } });
   // 启动恢复：入群时保存的邀请身份（工号）优先沿用，非 opencode 环境无需本地探测
   try {
     const savedEmp = String(ws.engine.store?.latestJoinIdentity?.()?.employeeId || '').trim();
@@ -1978,6 +1991,7 @@ function initWorkspace(paths, port) {
     void ws.pipelineMount?.recoverInterrupted?.().catch?.((e) => log.warn?.('pipeline recover failed', (e && e.message) || e));
   }, 30 * 1000);
   pipelineRecoverTimer.unref?.();
+  try { ws.agentTaskMonitor?.start?.(); } catch (e) { log.warn?.('agent monitor start failed', (e && e.message) || e); }
   const queueCfgTimer = setInterval(() => {
     if (ws.scheduler.getRole?.() === 'slave') ws.scheduler.syncQueueConfig?.().catch(() => { /* ignore */ });
   }, 60000);
@@ -2934,6 +2948,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname.startsWith('/api/scheduler/queue')) {
     await ws.scheduler.jobsMount(req, res); return;
+  }
+  if (url.pathname.startsWith('/api/monitor')) {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    await ws.agentTaskMonitor.mount(req, res); return;
   }
   if (url.pathname.startsWith('/api/channels')) { await ws.channelsMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler/agent/')) { await ws.scheduler.agentMount(req, res); return; }

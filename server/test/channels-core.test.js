@@ -356,7 +356,7 @@ test('channels core：同一目录下不同群复用同一会话，同群继续�
   await core.stop();
 });
 
-test('channels core：/agent 切换复用同一会话记录（同目录仍只有一个会话）', async () => {
+test('channels core：每个 Agent 对应自己的会话，切换 Agent 不销毁旧会话且可切回', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -388,12 +388,19 @@ test('channels core：/agent 切换复用同一会话记录（同目录仍只有
   assert.match(globalThis.__chSent.at(-1).text, /已切换项目 p1 的 Agent：a2/);
   await wait(150);
   const rec = core.store.getConversationSession('custom:c1');
-  assert.equal(rec.sessionId, 's1');
   assert.equal(rec.agentId, 'a2');
-  assert.ok(sm.writes.some((w) => w.id === 's1' && w.data.includes('agent-two')));
-  assert.equal(sm.sessions.size, 1);
+  assert.notEqual(rec.sessionId, 's1');
+  assert.ok(sm.writes.some((w) => w.id === rec.sessionId && w.data.includes('agent-two')));
+  assert.equal(sm.sessions.size, 2);
+  assert.ok(core.store.getAgentSession('custom', 'c1', 'a1'));
+  assert.ok(core.store.getAgentSession('custom', 'c1', 'a2'));
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '继续' });
+  assert.equal(core.store.getConversationSession('custom:c1').sessionId, rec.sessionId);
+  assert.equal(sm.n, 2);
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '/agent Alpha' });
+  await wait(150);
   assert.equal(core.store.getConversationSession('custom:c1').sessionId, 's1');
+  assert.equal(core.store.getConversationSession('custom:c1').agentId, 'a1');
   assert.equal(sm.n, 2);
   await core.stop();
 });
@@ -1095,12 +1102,13 @@ test('channels core：工作目录或 Agent 与已有会话不一致时强制新
   assert.equal(sm.get(rec2.sessionId).cwd, dirB);
   assert.equal(sm.get(rec2.sessionId).agentId, 'a1');
 
-  // 切换 Agent：同样必须新建会话，且新会话用新 Agent 启动
+  // 切换 Agent：新建该 Agent 自己的会话，旧 Agent 会话保留
   await core.updateConfig({ defaultAgent: 'a2' });
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '第三问' });
   const rec3 = core.store.getConversationSession('custom:c1');
   assert.notEqual(rec3.sessionId, rec2.sessionId);
-  assert.equal(sm.get(rec2.sessionId), null);
+  assert.ok(sm.get(rec2.sessionId), '旧 Agent 会话保留');
+  assert.equal(core.store.getAgentSession('custom', 'c1', 'a1').sessionId, rec2.sessionId);
   assert.equal(sm.get(rec3.sessionId).cwd, dirB);
   assert.equal(sm.get(rec3.sessionId).agentId, 'a2');
   assert.ok(sm.writes.some((w) => w.id === rec3.sessionId && w.data.includes('agent-two')));
@@ -1144,4 +1152,163 @@ test('channels core：TUI 重绘带出上一轮旧回答 JSON 时仍返回本轮
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '问题' });
   assert.equal(globalThis.__chSent.at(-1).text, '本轮新答案');
   await core.stop();
+});
+
+test('channels core：sendMessage 复用通道 adapter 并按群聊 extra 发送', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'dingtalk', userId: 'u1', projectId: 'p1' }],
+    dingtalk: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  const r = await core.sendMessage({ channel: 'dingtalk', conversationId: 'cid1', userId: 'u1', text: 'hello' });
+  assert.deepEqual(r, { ok: true, channel: 'dingtalk', conversationId: 'cid1' });
+  assert.equal(globalThis.__chSent.length, 1);
+  assert.equal(globalThis.__chSent[0].text, 'hello');
+  assert.equal(globalThis.__chSent[0].conversationId, 'cid1');
+  assert.deepEqual(globalThis.__chSent[0].extra, { conversationType: '2' });
+  const empty = await core.sendMessage({ channel: 'dingtalk', conversationId: 'cid1', text: '   ' });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.error, 'text-required');
+  await core.stop();
+  const stopped = await core.sendMessage({ channel: 'dingtalk', conversationId: 'cid1', text: 'hi' });
+  assert.equal(stopped.status, 409);
+  assert.equal(stopped.error, 'channel-not-running');
+});
+
+test('channels core：模拟会话标记 simulated，publicConfig 暴露会话名与标记', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await core.simulateIncoming('custom', { userId: 'u1', conversationId: 'sim-c', text: '模拟问题', extra: { simulated: true, msgId: 's1' } }, { forward: false });
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'realc', text: '真实问题' });
+  const list = core.publicConfig().conversationSessions;
+  const sim = list.find((s) => s.key === 'custom:sim-c');
+  const real = list.find((s) => s.key === 'custom:realc');
+  assert.ok(sim);
+  assert.equal(sim.simulated, true);
+  assert.equal(typeof sim.name, 'string');
+  assert.ok(real);
+  assert.notEqual(real.simulated, true);
+  await core.stop();
+});
+
+test('channels store：群会话可单独配置 Agent 并持久化', () => {
+  const dir = tmp();
+  const s = createChannelStore({ dir });
+  s.update({
+    conversations: [
+      { channel: 'dingtalk', conversationId: 'g1', workDir: '', agentId: 'opencode' },
+      { channel: 'dingtalk', conversationId: 'g2', workDir: '/tmp/x', agentId: '' },
+    ],
+  });
+  assert.equal(s.conversationAgent('dingtalk', 'g1'), 'opencode');
+  assert.equal(s.conversationAgent('dingtalk', 'g2'), '');
+  assert.equal(s.conversationWorkDir('dingtalk', 'g2'), '/tmp/x');
+  assert.equal(createChannelStore({ dir }).conversationAgent('dingtalk', 'g1'), 'opencode');
+  s.setAgentSession('dingtalk', 'g1', 'opencode', {
+    sessionId: 's_agent1', agentCmd: 'opencode', cwd: '/tmp/p',
+    workflowPaths: ['/wf/a', '/wf/b'], lastWorkflowJobId: 'j1',
+  });
+  const reloaded = createChannelStore({ dir }).getAgentSession('dingtalk', 'g1', 'opencode');
+  assert.equal(reloaded.sessionId, 's_agent1');
+  assert.deepEqual(reloaded.workflowPaths, ['/wf/a', '/wf/b']);
+  assert.equal(reloaded.lastWorkflowJobId, 'j1');
+});
+
+test('channels core：重启后可从已恢复会话的 ring 中恢复被中断消息的结果', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  const marker = 'DF_DONE:abcd1234:0';
+  fs.writeFileSync(path.join(dir, 'messages.json'), JSON.stringify({
+    messages: [{
+      id: 'm_rec1', channel: 'custom', userId: 'u1', conversationId: 'c1', conversationName: 'c1',
+      question: '问题', status: 'running', simulated: true, sessionId: 's1', marker,
+      receivedAt: Date.now() - 1000, repliedAt: 0,
+    }],
+  }), 'utf8');
+  const sm = new FakeSessionManager();
+  sm.sessions.set('s1', {
+    id: 's1', alive: true,
+    ring: { content: 'DFREPLYSTARTabcd1234\r\n{"status":"ok","reply":"恢复结果"}\r\nDFREPLYENDabcd1234\r\nDF_DONE:abcd1234:0\r\n' },
+  });
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+  });
+  await core.recoverInterrupted();
+  const rec = core.messages({ channel: 'custom' })[0];
+  assert.equal(rec.status, 'done');
+  assert.equal(rec.answer, '恢复结果');
+});
+
+test('channels core：默认 Agent 命令不存在时回退到可用 Agent 并写警告日志', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  const bin = tmp();
+  fs.writeFileSync(path.join(bin, 'fallback-agent'), '');
+  fs.writeFileSync(path.join(bin, 'fallback-agent.cmd'), '');
+  fs.writeFileSync(path.join(bin, 'fallback-agent.bat'), '');
+  const prevPath = process.env.PATH;
+  const prevPathAlt = process.env.Path;
+  process.env.PATH = `${bin};${prevPath || ''}`;
+  process.env.Path = process.env.PATH;
+  try {
+    globalThis.__chSent = [];
+    delete globalThis.__chOnMessage;
+    const sm = new FakeSessionManager();
+    const ghost = { id: 'ghost', name: 'ghost', cmd: 'ghost-not-exist-xyz' };
+    const good = { id: 'fallback', name: 'fallback', cmd: 'fallback-agent' };
+    const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+    const core = createChannels({
+      dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects,
+      resolveAgent: () => ghost, listAgents: () => [ghost, good],
+      logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+    });
+    await core.updateConfig({
+      accessMode: 'all',
+      bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+      custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+    });
+    await core.start();
+    await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
+    const sess = sm.get('s1');
+    assert.equal(sess.agentId, 'fallback');
+    assert.ok(sm.writes.some((w) => w.data.startsWith('fallback-agent')));
+    assert.ok(core.logs().some((l) => /fallback to fallback/.test(l.text)));
+    await core.stop();
+  } finally {
+    process.env.PATH = prevPath;
+    if (prevPathAlt !== undefined) process.env.Path = prevPathAlt;
+    else delete process.env.Path;
+  }
 });

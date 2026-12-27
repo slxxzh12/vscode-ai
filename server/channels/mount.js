@@ -88,6 +88,19 @@ export function createChannelsMount({ channels, projects = null, root = process.
         if (r && r.error) return sendJson(res, r.status || 400, { error: r.error });
         return sendJson(res, 200, r || { ok: true });
       }
+      if (p === '/api/channels/send' && req.method === 'POST') {
+        if (!isLoopback(req)) return sendJson(res, 403, { ok: false, error: 'local-only' });
+        if (typeof channels.sendMessage !== 'function') return sendJson(res, 501, { ok: false, error: 'unsupported' });
+        const body = await readBody(req);
+        const r = await channels.sendMessage({
+          channel: body?.channel,
+          conversationId: body?.conversationId,
+          userId: body?.userId,
+          text: body?.text,
+        });
+        if (r && r.error) return sendJson(res, r.status || 400, { ok: false, error: r.error });
+        return sendJson(res, 200, r || { ok: true });
+      }
       if (p === '/api/channels/test' && req.method === 'POST') {
         const body = await readBody(req);
         const channel = String(body?.channel || '').trim();

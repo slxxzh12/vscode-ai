@@ -229,6 +229,7 @@ export function createConsumer({
     const deadline = job.maxRunMilliSecond > 0 ? startedAt + job.maxRunMilliSecond : Infinity;
     const remaining = () => Math.max(1, deadline - now());
 
+    running.set(job.jobId, run);
     let status = S.FAILED;
     let result = { exitCode: null, error: null, durationMs: null, reason: 'failed' };
     let ngaSessionId = task.ai && task.ai.sessionId ? String(task.ai.sessionId) : null;
@@ -703,5 +704,12 @@ export function createConsumer({
     loops.clear();
     callbacks.clear();
   }
-  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, stop };
+  function isJobRunning(jobId) {
+    const id = String(jobId || '');
+    if (!id) return false;
+    if (running.has(id)) return true;
+    try { return !!(runner && typeof runner.isRunning === 'function' && runner.isRunning(id)); } catch { return false; }
+  }
+
+  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
 }

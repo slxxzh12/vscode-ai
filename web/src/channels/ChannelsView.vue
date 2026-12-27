@@ -75,15 +75,51 @@ async function scrollChatToBottom(id: string) {
   const el = chatEls.get(id);
   if (el) el.scrollTop = el.scrollHeight;
 }
+function simChatStorageKey(id: string): string {
+  return `df.channels.simChat.${String(id || '')}`;
+}
+function loadSimChat(id: string): any[] {
+  try {
+    const raw = localStorage.getItem(simChatStorageKey(id));
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((m: any) => m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
+      .map((m: any) => ({ ...m, sending: false }))
+      .slice(-200);
+  } catch { return []; }
+}
+function saveSimChat(id: string, chat: any[]) {
+  try {
+    const keep = (Array.isArray(chat) ? chat : []).slice(-200).map((m: any) => ({
+      id: String(m.id || ''),
+      role: m.role === 'user' ? 'user' : 'assistant',
+      text: String(m.text || '').slice(0, 8000),
+      ...(m.status ? { status: m.status } : {}),
+      ...(m.elapsedMs != null ? { elapsedMs: m.elapsedMs } : {}),
+      ts: Number(m.ts) || 0,
+      ...(m.failed ? { failed: true } : {}),
+      ...(m.sent ? { sent: true } : {}),
+      ...(m.sendError ? { sendError: String(m.sendError) } : {}),
+    }));
+    localStorage.setItem(simChatStorageKey(id), JSON.stringify(keep));
+  } catch { /* ignore */ }
+}
+function persistChat(id: string) {
+  const sim = ensureSimForm(id);
+  if (sim) saveSimChat(id, sim.chat);
+}
 function clearChat(id: string) {
   const sim = ensureSimForm(id);
   if (!sim) return;
   sim.chat = [];
   sim.error = '';
   sim.elapsedMs = null;
+  try { localStorage.removeItem(simChatStorageKey(id)); } catch { /* ignore */ }
 }
 function onSimKey(e: KeyboardEvent, id: string) {
-  if (e.key !== 'Enter' || e.shiftKey) return;
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
   e.preventDefault();
   void runSimulate(id);
 }
@@ -114,10 +150,11 @@ function sessionHref(sessionId: string): string {
   const base = `${window.location.pathname || '/'}`;
   return `${base}?sessionid=${encodeURIComponent(sid)}`;
 }
-function openSession(sessionId: string) {
+function openSession(sessionId: string, workflowPath = '') {
   const sid = String(sessionId || '').trim();
   if (!sid) return;
-  window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid } }));
+  const wf = String(workflowPath || '').trim();
+  window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid, ...(wf ? { workflowPath: wf } : {}) } }));
 }
 async function toggleJsSkill() {
   if (jsSkillOpen.value) { jsSkillOpen.value = false; return; }
@@ -136,6 +173,7 @@ async function toggleJsSkill() {
 
 async function refreshMessages() {
   try { await api.loadMessages(messageFilterChannel.value || '', 200); } catch { /* ignore */ }
+  try { syncSelectedGroups(); } catch { /* ignore */ }
 }
 
 async function loadAgents() {
@@ -164,13 +202,17 @@ function ensureSimForm(id: string) {
   if (!simForms.value[chId]) {
     simForms.value[chId] = {
       userId: `sim-${chId}-user`,
-      conversationId: `sim-${chId}-conv`,
+      conversationId: chId === 'js' ? `sim-${chId}-conv` : '',
       text: '',
-      forward: true,
+      autoSend: true,
       busy: false,
       error: '',
       replies: [] as string[],
-      chat: [] as { id: string; role: 'user' | 'assistant'; text: string; status?: 'ok' | 'failed'; elapsedMs?: number; ts: number }[],
+      chat: loadSimChat(chId) as { id: string; role: 'user' | 'assistant'; text: string; status?: 'ok' | 'failed'; elapsedMs?: number; ts: number; sending?: boolean; sent?: boolean; sendError?: string }[],
+      pending: null as { convId: string; question: string; ts: number } | null,
+      sendStates: {} as Record<string, { sending?: boolean; sent?: boolean; error?: string }>,
+      localErrors: [] as { id: string; convId: string; question?: string; text: string; ts: number }[],
+      resolvedResends: {} as Record<string, boolean>,
       sessionId: '',
       elapsedMs: null as number | null,
     };
@@ -178,21 +220,265 @@ function ensureSimForm(id: string) {
   return simForms.value[chId];
 }
 
+function isSimulatedConversation(x: any): boolean {
+  if (!x || typeof x !== 'object') return false;
+  if (x.simulated === true) return true;
+  return String(x.conversationId || '').startsWith('sim-');
+}
+
+function defaultSimConversationId(channelId: string): string {
+  return `sim-${channelId}-conv`;
+}
+
+function channelGroupList(channelId: string): { id: string; name: string; activity: number }[] {
+  const cfg = api.config.value;
+  const map = new Map<string, { id: string; name: string; activity: number }>();
+  const put = (idRaw: any, nameRaw: any, activity: number) => {
+    const id = String(idRaw || '').trim();
+    if (!id) return;
+    const prev = map.get(id);
+    const nm = String(nameRaw || '').trim();
+    map.set(id, {
+      id,
+      name: nm || prev?.name || id,
+      activity: Math.max(Number(activity) || 0, prev?.activity || 0),
+    });
+  };
+  for (const s of ((cfg?.conversationSessions || []) as any[])) {
+    if (s.channel !== channelId || !s.conversationId) continue;
+    if (isSimulatedConversation(s)) continue;
+    put(s.conversationId, s.name, Number(s.updatedAt) || 0);
+  }
+  for (const m of (api.messages.value || [])) {
+    if (m.channel !== channelId || !m.conversationId) continue;
+    if (isSimulatedConversation(m)) continue;
+    put(m.conversationId, m.conversationName, Number(m.receivedAt) || 0);
+  }
+  for (const c of (cfg?.conversations || [])) {
+    if (c.channel !== channelId || !c.conversationId) continue;
+    if (isSimulatedConversation(c)) continue;
+    put(c.conversationId, '', 0);
+  }
+  const sim = ensureSimForm(channelId);
+  const cur = String(sim?.conversationId || '').trim();
+  if (cur && !map.has(cur)) put(cur, cur, 0);
+  const list = [...map.values()].sort((a, b) => (b.activity - a.activity) || a.id.localeCompare(b.id));
+  if (!list.length) {
+    list.push({ id: defaultSimConversationId(channelId), name: t('channels.sim.local_group'), activity: 0 });
+  }
+  return list;
+}
+
+function maybeAutoSelectGroup(channelId: string) {
+  if (channelId === 'js') return;
+  const sim = ensureSimForm(channelId);
+  if (!sim) return;
+  const cur = String(sim.conversationId || '').trim();
+  const groups = channelGroupList(channelId);
+  const def = defaultSimConversationId(channelId);
+  const realGroups = groups.filter((g) => !isSimulatedConversation({ conversationId: g.id }));
+  if (!cur) {
+    sim.conversationId = (realGroups[0] || groups[0])?.id || '';
+    return;
+  }
+  if (cur === def && realGroups.length) {
+    const hasCur = (api.messages.value || []).some((m: any) => m.channel === channelId && String(m.conversationId || '') === cur);
+    if (!hasCur) sim.conversationId = realGroups[0].id;
+  }
+}
+
+function syncSelectedGroups() {
+  const ids = activeChannelId.value ? [activeChannelId.value] : Object.keys(simForms.value || {});
+  for (const id of ids) {
+    if (id === 'js') continue;
+    maybeAutoSelectGroup(id);
+    const sim = ensureSimForm(id);
+    const rec = sim ? findLatestMessage(id, simTargetId(id)) : null;
+    if (sim && rec && rec.sessionId) sim.sessionId = String(rec.sessionId);
+  }
+}
+
+function simTargetId(channelId: string): string {
+  if (channelId === 'js') return String(ensureSimForm(channelId)?.conversationId || '').trim();
+  const sim = ensureSimForm(channelId);
+  const cur = String(sim?.conversationId || '').trim();
+  if (cur) return cur;
+  const groups = channelGroupList(channelId);
+  return groups[0]?.id || '';
+}
+
+function targetLabel(channelId: string): string {
+  const id = simTargetId(channelId);
+  if (!id) return '';
+  const hit = channelGroupList(channelId).find((g) => g.id === id);
+  return (hit && hit.name) || id;
+}
+
+function onGroupChange(channelId: string, value: any) {
+  selectGroup(channelId, String(value ?? ''));
+}
+
+function selectGroup(channelId: string, convId: string) {
+  const sim = ensureSimForm(channelId);
+  if (!sim) return;
+  const next = String(convId || '').trim();
+  if (String(sim.conversationId || '') === next) return;
+  sim.conversationId = next;
+  sim.error = '';
+  sim.elapsedMs = null;
+  const rec = findLatestMessage(channelId, next);
+  sim.sessionId = rec ? String(rec.sessionId || '') : '';
+  void scrollChatToBottom(channelId);
+}
+
+function sendErrorText(e: any): string {
+  const raw = String((e && e.message) || e || '');
+  if (raw === 'local-only') return t('channels.sim.send_err_local');
+  if (raw === 'channel-not-running') return t('channels.sim.send_err_not_running');
+  if (raw === 'conversation-required') return t('channels.sim.no_target');
+  if (raw === 'text-required') return t('channels.sim.error_required');
+  return raw || t('channels.sim.send_failed');
+}
+
+function findLatestMessage(channelId: string, convId: string, question = '') {
+  const list = (api.messages.value || [])
+    .filter((m: any) => m.channel === channelId
+      && String(m.conversationId || '') === String(convId || '')
+      && (!question || String(m.question || '') === question))
+    .slice()
+    .sort((a: any, b: any) => (Number(b.receivedAt) || 0) - (Number(a.receivedAt) || 0));
+  return list[0] || null;
+}
+
+function simSendState(channelId: string, convId: string, msgId: string) {
+  const sim = ensureSimForm(channelId);
+  if (!sim) return {};
+  if (!sim.sendStates) sim.sendStates = {};
+  const key = `${convId}::${msgId}`;
+  if (!sim.sendStates[key]) sim.sendStates[key] = {};
+  return sim.sendStates[key] as { sending?: boolean; sent?: boolean; error?: string };
+}
+
+async function sendAnswerToGroup(channelId: string, messageId: string, text: string) {
+  const sim = ensureSimForm(channelId);
+  if (!sim) return;
+  const conversationId = simTargetId(channelId);
+  const st = simSendState(channelId, conversationId, messageId);
+  if (st.sending) return;
+  if (!conversationId) {
+    st.sent = false;
+    st.error = t('channels.sim.no_target');
+    return;
+  }
+  st.sending = true;
+  st.error = '';
+  try {
+    await api.sendMessage({
+      channel: channelId,
+      conversationId,
+      userId: String(sim.userId || '').trim() || undefined,
+      text: String(text || ''),
+    });
+    st.sent = true;
+  } catch (e: any) {
+    st.sent = false;
+    st.error = sendErrorText(e);
+  } finally {
+    st.sending = false;
+  }
+}
+
+function simChatItems(channelId: string): any[] {
+  const sim = ensureSimForm(channelId);
+  if (!sim) return [];
+  if (channelId === 'js') {
+    const out = (sim.chat || []).map((m: any) => (m?.role === 'user' ? { ...m, resendKey: m.id } : m));
+    if (sim.busy) out.push({ id: `pending-js`, role: 'assistant', text: t('channels.sim.pending'), pending: true, ts: Date.now() });
+    return out;
+  }
+  const convId = simTargetId(channelId);
+  const list = (api.messages.value || [])
+    .filter((m: any) => m.channel === channelId && String(m.conversationId || '') === String(convId || ''))
+    .slice()
+    .sort((a: any, b: any) => (Number(a.receivedAt) || 0) - (Number(b.receivedAt) || 0));
+  const out: any[] = [];
+  const resolved = sim.resolvedResends || {};
+  for (const m of list) {
+    const resendKey = `${convId}::${m.id}`;
+    const failed = m.status === 'failed' && !resolved[resendKey];
+    out.push({ id: `${m.id}:q`, role: 'user', text: String(m.question || ''), ts: Number(m.receivedAt) || 0, failed, resendKey });
+    const status = m.status === 'failed' ? 'failed' : (m.status === 'done' ? 'ok' : 'pending');
+    const ans = String(m.answer || '');
+    if (status === 'pending') {
+      out.push({ id: `${m.id}:p`, role: 'assistant', text: t('channels.sim.pending'), pending: true, ts: Number(m.receivedAt) || 0 });
+    } else {
+      const elapsedMs = Number(m.repliedAt) && Number(m.receivedAt) ? Math.max(0, Number(m.repliedAt) - Number(m.receivedAt)) : null;
+      const st = simSendState(channelId, convId, m.id);
+      out.push({
+        id: `${m.id}:a`, role: 'assistant', msgId: m.id,
+        text: ans || (status === 'failed' ? t('channels.sim.status_failed') : t('channels.bot.reply_empty')),
+        status, elapsedMs, ts: Number(m.repliedAt) || Number(m.receivedAt) || 0,
+        sessionId: String(m.sessionId || ''),
+        sent: st.sent === true, sending: st.sending === true, sendError: String(st.error || ''),
+      });
+    }
+  }
+  for (const err of (sim.localErrors || [])) {
+    if (String(err.convId || '') !== String(convId || '')) continue;
+    if (err.question) {
+      const resendKey = `${convId}::${err.id}`;
+      out.push({ id: `${err.id}:q`, role: 'user', text: err.question, ts: err.ts, failed: !resolved[resendKey], resendKey });
+    }
+    out.push({ id: err.id, role: 'assistant', text: err.text, status: 'failed', ts: err.ts });
+  }
+  if (sim.pending && String(sim.pending.convId || '') === String(convId || '')) {
+    out.push({ id: `pending-q-${sim.pending.ts}`, role: 'user', text: sim.pending.question, ts: sim.pending.ts, optimistic: true });
+    out.push({ id: `pending-a-${sim.pending.ts}`, role: 'assistant', text: t('channels.sim.pending'), pending: true, ts: sim.pending.ts });
+  }
+  return out;
+}
+
+async function resendQuestion(channelId: string, text: string, resendKey = '') {
+  const sim = ensureSimForm(channelId);
+  if (!sim || sim.busy) return;
+  const question = String(text || '').trim();
+  if (!question) return;
+  sim.text = question;
+  const ok = await runSimulate(channelId);
+  if (!ok) return;
+  if (channelId === 'js') {
+    const item = (sim.chat || []).find((m: any) => m && m.id === resendKey);
+    if (item) {
+      item.failed = false;
+      persistChat(channelId);
+    }
+  } else if (resendKey) {
+    if (!sim.resolvedResends) sim.resolvedResends = {};
+    sim.resolvedResends[resendKey] = true;
+  }
+}
+
 async function runSimulate(id: string) {
   const sim = ensureSimForm(id);
-  if (!sim || sim.busy) return;
+  if (!sim || sim.busy) return false;
   const text = String(sim.text || '').trim();
-  if (!text) { sim.error = t('channels.sim.error_required'); return; }
+  if (!text) { sim.error = t('channels.sim.error_required'); return false; }
+  const userId = String(sim.userId || '').trim();
+  const conversationId = id === 'js' ? String(sim.conversationId || '').trim() : simTargetId(id);
+  const t0 = Date.now();
   sim.busy = true;
   sim.error = '';
   sim.replies = [];
   sim.sessionId = '';
   sim.elapsedMs = null;
   sim.text = '';
-  const userId = String(sim.userId || '').trim();
-  const conversationId = String(sim.conversationId || '').trim();
-  const t0 = Date.now();
-  sim.chat.push({ id: `u-${t0}`, role: 'user', text, ts: t0 });
+  let ok = false;
+  if (id === 'js') {
+    sim.chat.push({ id: `u-${t0}`, role: 'user', text, ts: t0 });
+    persistChat(id);
+  } else {
+    sim.pending = { convId: conversationId, question: text, ts: t0 };
+  }
   void scrollChatToBottom(id);
   try {
     if (id === 'js') {
@@ -200,36 +486,62 @@ async function runSimulate(id: string) {
       const reply = String(r?.reply ?? '');
       const status = r?.status === 'ok' ? 'ok' : 'failed';
       sim.replies = [reply];
+      const userItem = (sim.chat || []).find((m: any) => m && m.id === `u-${t0}`);
+      if (userItem) userItem.failed = status === 'failed';
       sim.chat.push({ id: `a-${Date.now()}`, role: 'assistant', text: reply, status, elapsedMs: Date.now() - t0, ts: Date.now() });
+      persistChat(id);
+      ok = status === 'ok';
     } else {
-      const r = await api.simulate({ channel: id, userId, conversationId, text, forward: sim.forward !== false });
+      const r = await api.simulate({ channel: id, userId, conversationId, text, forward: false });
       sim.replies = Array.isArray(r?.replies) ? r.replies.map((x: any) => String(x?.text ?? x)) : [];
       sim.sessionId = String(r?.sessionId || '');
       sim.elapsedMs = Number(r?.elapsedMs) || 0;
-      sim.chat.push({
-        id: `a-${Date.now()}`, role: 'assistant',
-        text: sim.replies.join('\n') || t('channels.bot.reply_empty'),
-        status: 'ok', elapsedMs: sim.elapsedMs, ts: Date.now(),
-      });
+      sim.pending = null;
+      await refreshMessages();
+      const rec = findLatestMessage(id, conversationId, text);
+      ok = !(rec && rec.status === 'failed');
+      const answer = sim.replies.join('\n');
+      if (sim.autoSend && answer.trim()) {
+        if (rec) await sendAnswerToGroup(id, rec.id, answer);
+        else {
+          try {
+            await api.sendMessage({ channel: id, conversationId, userId: userId || undefined, text: answer });
+          } catch (e: any) {
+            if (!sim.localErrors) sim.localErrors = [];
+            sim.localErrors.push({ id: `auto-e-${Date.now()}`, convId: conversationId, text: sendErrorText(e), ts: Date.now() });
+          }
+        }
+      }
     }
-    void refreshMessages();
   } catch (e: any) {
     sim.error = String(e?.message || e);
-    sim.chat.push({ id: `e-${Date.now()}`, role: 'assistant', text: sim.error, status: 'failed', elapsedMs: Date.now() - t0, ts: Date.now() });
+    ok = false;
+    if (id === 'js') {
+      const userItem = (sim.chat || []).find((m: any) => m && m.id === `u-${t0}`);
+      if (userItem) userItem.failed = true;
+      sim.chat.push({ id: `e-${Date.now()}`, role: 'assistant', text: sim.error, status: 'failed', elapsedMs: Date.now() - t0, ts: Date.now() });
+      persistChat(id);
+    } else {
+      if (!sim.localErrors) sim.localErrors = [];
+      sim.localErrors.push({ id: `e-${Date.now()}`, convId: conversationId, question: text, text: sim.error, ts: Date.now() });
+    }
   } finally {
     sim.busy = false;
+    sim.pending = null;
+    if (id === 'js') persistChat(id);
     void scrollChatToBottom(id);
   }
+  return ok;
 }
 
 function syncForm() {
   const c = api.config.value;
   if (!c) return;
-  const configured = (c.conversations || []).map((x) => ({ ...x, observed: false }));
+  const configured = (c.conversations || []).map((x) => ({ ...x, agentId: x.agentId || '', observed: false }));
   const seen = new Set(configured.map((x) => `${x.channel}:${x.conversationId}`));
   const observed = (c.conversationSessions || [])
     .filter((s) => s.channel && s.conversationId && !seen.has(`${s.channel}:${s.conversationId}`))
-    .map((s) => ({ channel: s.channel, conversationId: s.conversationId, workDir: '', observed: true }));
+    .map((s) => ({ channel: s.channel, conversationId: s.conversationId, workDir: '', agentId: '', observed: true }));
   form.value = {
     workDir: c.workDir || '',
     defaultAgent: c.defaultAgent || '',
@@ -261,12 +573,12 @@ function syncForm() {
     if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) { mailTab.value = prov; mailTabInit = true; }
   }
   for (const ch of c.channels || []) {
-    const sim = ensureSimForm(ch.id);
-    if (!sim) continue;
-    const bound = (c.conversations || []).find((x) => x.channel === ch.id && x.conversationId)
-      || (c.conversationSessions || []).find((s) => s.channel === ch.id && s.conversationId);
-    if (bound && (!sim.conversationId || String(sim.conversationId).startsWith(`sim-${ch.id}`))) {
-      sim.conversationId = bound.conversationId;
+    ensureSimForm(ch.id);
+    if (String(ch.id) !== 'js') {
+      maybeAutoSelectGroup(String(ch.id));
+      const sim = ensureSimForm(ch.id);
+      const rec = sim ? findLatestMessage(String(ch.id), simTargetId(String(ch.id))) : null;
+      if (sim && rec && rec.sessionId) sim.sessionId = String(rec.sessionId);
     }
   }
   const texts: Record<string, string> = {};
@@ -277,6 +589,9 @@ function syncForm() {
   configJsonTexts.value = texts;
   const ids = (c.channels || []).map((ch) => ch.id).filter((id) => !MAIL_CHANNEL_IDS.has(String(id || '').toLowerCase()));
   if (!activeChannelId.value || !ids.includes(activeChannelId.value)) activeChannelId.value = ids[0] || '';
+  void nextTick(() => {
+    for (const ch of c.channels || []) void scrollChatToBottom(ch.id);
+  });
 }
 
 onMounted(async () => {
@@ -287,25 +602,74 @@ onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } 
 watch(activeChannelId, (id) => {
   if (!messageFilterAll.value) messageFilterChannel.value = id || '';
   else void refreshMessages();
+  if (id) void scrollChatToBottom(id);
 });
 watch(messageFilterChannel, (v) => {
   messageFilterAll.value = !v;
   void refreshMessages();
 });
 
-function channelConversations(channelId: string) {
-  return (form.value?.conversations || []).filter((row: any) => row.channel === channelId);
+function findConversationRow(channelId: string, convId: string) {
+  if (!form.value) return null;
+  const cid = String(convId || '').trim();
+  if (!cid) return null;
+  return (form.value.conversations || []).find((row: any) => row.channel === channelId && row.conversationId === cid) || null;
 }
 
-function addConversationRow(channelId: string) {
-  if (!form.value) return;
-  form.value.conversations.push({ channel: channelId, conversationId: '', workDir: '', observed: false });
+function ensureConversationRow(channelId: string, convId: string) {
+  if (!form.value) return null;
+  const cid = String(convId || '').trim();
+  if (!cid) return null;
+  let row = findConversationRow(channelId, cid);
+  if (!row) {
+    row = { channel: channelId, conversationId: cid, workDir: '', agentId: '', observed: false };
+    form.value.conversations.push(row);
+  }
+  return row;
 }
 
-function removeConversationRow(row: any) {
-  if (!form.value) return;
-  const i = form.value.conversations.indexOf(row);
-  if (i >= 0) form.value.conversations.splice(i, 1);
+function currentGroupSession(channelId: string): any {
+  const convId = simTargetId(channelId);
+  if (!convId) return null;
+  const cfg = api.config.value;
+  const selectedAgent = groupSettingValue(channelId, 'agentId');
+  const allAgents = ((cfg?.agentSessions || []) as any[])
+    .filter((s) => s && s.channel === channelId && String(s.conversationId || '') === String(convId) && s.sessionId);
+  let rec: any = null;
+  if (selectedAgent) rec = allAgents.find((s) => String(s.agentId || '') === selectedAgent) || null;
+  if (!rec) {
+    const active = ((cfg?.conversationSessions || []) as any[])
+      .find((s) => s.channel === channelId && String(s.conversationId || '') === String(convId) && s.sessionId);
+    if (active && (!selectedAgent || String(active.agentId || '') === selectedAgent)) rec = active;
+  }
+  if (!rec && allAgents.length) {
+    const sorted = allAgents.slice().sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    rec = selectedAgent ? (sorted.find((s) => String(s.agentId || '') === selectedAgent) || null) : sorted[0];
+  }
+  if (!rec) {
+    const msg = findLatestMessage(channelId, convId);
+    if (msg && msg.sessionId) rec = { sessionId: msg.sessionId, agentId: msg.agentId || '', workflowPaths: [] };
+  }
+  return rec;
+}
+
+function groupSettingValue(channelId: string, field: 'agentId' | 'workDir'): string {
+  const row = findConversationRow(channelId, simTargetId(channelId));
+  return String((row && row[field]) || '');
+}
+
+function setGroupSetting(channelId: string, field: 'agentId' | 'workDir', value: any) {
+  const row = ensureConversationRow(channelId, simTargetId(channelId));
+  if (!row) return;
+  row[field] = String(value ?? '').trim();
+}
+
+async function pickGroupWorkDir(channelId: string) {
+  try {
+    const p = await pickFolderPath('/api/projects/pick');
+    if (!p) return;
+    setGroupSetting(channelId, 'workDir', p);
+  } catch (e: any) { msg.value = String(e?.message || e); }
 }
 
 function dirBaseName(p: string): string {
@@ -359,7 +723,8 @@ async function saveAll() {
       channel: String(row.channel || activeChannelId.value || f.channels?.[0]?.id || '').trim(),
       conversationId: String(row.conversationId || '').trim(),
       workDir: String(row.workDir || '').trim(),
-    })).filter((row: any) => row.channel && row.conversationId && row.workDir);
+      agentId: String(row.agentId || '').trim(),
+    })).filter((row: any) => row.channel && row.conversationId && !/^sim-/.test(row.conversationId) && (row.workDir || row.agentId));
     await api.save({
       accessMode: 'all', whitelist: [], channels,
       workDir: String(f.workDir || '').trim(),
@@ -485,7 +850,7 @@ function ifaceCheckText(c: any): string {
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-hint cv-skill-hint">{{ $t('channels.skill_paths_hint', { jsSkill: JS_SKILL_PATH, queueSkill: QUEUE_SKILL_PATH, mailSkill: MAIL_SKILL_PATH }) }}</div>
     <div class="cv-body">
-      <section v-if="form" class="cv-card">
+      <section v-if="form && activeChannelId === 'js'" class="cv-card">
         <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
         <el-form label-position="top" size="small">
           <el-form-item :label="$t('channels.workdir.label')">
@@ -595,94 +960,182 @@ function ifaceCheckText(c: any): string {
                 </div>
               </div>
             </div>
-            <div v-if="ch.id !== 'js'" class="cv-conv-block">
-              <div class="cv-card-title">{{ $t('channels.conversations.title') }}</div>
-              <div class="cv-hint">{{ $t('channels.conversations.hint') }}</div>
-              <el-table :data="channelConversations(ch.id)" size="small" border max-height="260">
-                <el-table-column :label="$t('channels.conversations.conversation')" width="180">
-                  <template #default="{ row }">
-                    <el-input v-model="row.conversationId" size="small" :disabled="!!row.observed" />
+            <div v-if="simForms[ch.id]" class="cv-sim">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.sim.chat_title') }}</div>
+                <el-button v-if="ch.id === 'js'" size="small" link @click="clearChat(ch.id)">{{ $t('channels.sim.clear') }}</el-button>
+              </div>
+              <div v-if="ch.id !== 'js'" class="cv-hint">{{ $t('channels.sim.hint') }}</div>
+              <el-tabs
+                v-if="ch.id !== 'js'"
+                class="cv-group-tabs"
+                :model-value="simForms[ch.id].conversationId"
+                @update:model-value="onGroupChange(ch.id, $event)"
+              >
+                <el-tab-pane v-for="g in channelGroupList(ch.id)" :key="g.id" :name="g.id">
+                  <template #label>
+                    <span class="cv-group-tab-label" :title="g.id">{{ g.name }}</span>
                   </template>
-                </el-table-column>
-                <el-table-column :label="$t('channels.conversations.workdir')" width="280">
-                  <template #default="{ row }">
-                    <div class="cv-pick-row" :title="row.workDir">
+                </el-tab-pane>
+              </el-tabs>
+              <div v-if="ch.id !== 'js'" class="cv-group-session">
+                <span class="cv-label">{{ $t('channels.sim.current_session') }}</span>
+                <template v-if="currentGroupSession(ch.id)">
+                  <a
+                    class="cv-session-link"
+                    :href="sessionHref(currentGroupSession(ch.id).sessionId)"
+                    :title="currentGroupSession(ch.id).sessionId"
+                    target="_blank"
+                    rel="noopener"
+                    @click.prevent="openSession(currentGroupSession(ch.id).sessionId, (currentGroupSession(ch.id).workflowPaths || []).slice(-1)[0] || '')"
+                  >{{ currentGroupSession(ch.id).sessionId }}</a>
+                  <el-tag v-if="currentGroupSession(ch.id).agentId" size="small" type="info">{{ currentGroupSession(ch.id).agentId }}</el-tag>
+                </template>
+                <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
+              </div>
+              <div v-if="ch.id !== 'js' && (currentGroupSession(ch.id)?.workflowPaths || []).length" class="cv-workflow-paths">
+                <span class="cv-label">{{ $t('channels.sim.workflow_paths') }}</span>
+                <a
+                  v-for="p in currentGroupSession(ch.id).workflowPaths"
+                  :key="p"
+                  class="cv-session-link cv-workflow-path"
+                  :href="sessionHref(currentGroupSession(ch.id).sessionId)"
+                  :title="p"
+                  target="_blank"
+                  rel="noopener"
+                  @click.prevent="openSession(currentGroupSession(ch.id).sessionId, p)"
+                >{{ p }}</a>
+              </div>
+              <div v-if="ch.id !== 'js'" class="cv-group-settings">
+                <div class="cv-group-settings-head">
+                  <span class="cv-card-title">{{ $t('channels.sim.group_settings') }}</span>
+                  <span class="cv-hint cv-group-id" :title="simTargetId(ch.id)">{{ simTargetId(ch.id) }}</span>
+                  <el-button size="small" type="primary" :loading="busy" class="cv-group-save" @click="saveAll">{{ $t('common.save') }}</el-button>
+                </div>
+                <div class="cv-group-settings-grid">
+                  <div class="cv-group-setting">
+                    <div class="cv-hint">{{ $t('channels.sim.group_agent') }}</div>
+                    <el-select
+                      :model-value="groupSettingValue(ch.id, 'agentId')"
+                      size="small"
+                      clearable
+                      filterable
+                      class="cv-group-setting-select"
+                      :placeholder="$t('channels.sim.group_agent_ph')"
+                      @update:model-value="setGroupSetting(ch.id, 'agentId', $event)"
+                    >
+                      <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
+                    </el-select>
+                  </div>
+                  <div class="cv-group-setting cv-group-setting-wide">
+                    <div class="cv-hint">{{ $t('channels.sim.group_workdir') }}</div>
+                    <div class="cv-pick-row" :title="groupSettingValue(ch.id, 'workDir')">
                       <el-select
-                        v-model="row.workDir"
+                        :model-value="groupSettingValue(ch.id, 'workDir')"
                         size="small"
                         filterable
                         allow-create
                         default-first-option
                         clearable
+                        :placeholder="$t('channels.sim.group_workdir_ph')"
+                        @update:model-value="setGroupSetting(ch.id, 'workDir', $event)"
                       >
-                        <el-option v-for="p in workDirOptions(row.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
+                        <el-option v-for="p in workDirOptions(groupSettingValue(ch.id, 'workDir'))" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
                       </el-select>
-                      <el-button size="small" @click="pickWorkDir(row)">{{ $t('channels.workdir.browse') }}</el-button>
+                      <el-button size="small" @click="pickGroupWorkDir(ch.id)">{{ $t('channels.workdir.browse') }}</el-button>
                     </div>
-                  </template>
-                </el-table-column>
-                <el-table-column width="90">
-                  <template #default="{ row }">
-                    <el-button size="small" link type="danger" @click="removeConversationRow(row)">{{ $t('channels.conversations.remove') }}</el-button>
-                  </template>
-                </el-table-column>
-                <template #empty>
-                  <div class="cv-hint">{{ $t('channels.conversations.empty') }}</div>
-                </template>
-              </el-table>
-              <el-button class="cv-add" size="small" @click="addConversationRow(ch.id)">{{ $t('channels.conversations.add') }}</el-button>
-            </div>
-            <div v-if="simForms[ch.id]" class="cv-sim">
-              <div class="cv-card-head">
-                <div class="cv-card-title">{{ $t('channels.sim.chat_title') }}</div>
-                <el-button size="small" link @click="clearChat(ch.id)">{{ $t('channels.sim.clear') }}</el-button>
-              </div>
-              <div v-if="ch.id !== 'js'" class="cv-hint">{{ $t('channels.sim.hint') }}</div>
-              <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
-                <div v-for="m in simForms[ch.id].chat" :key="m.id" class="cv-chat-row" :class="m.role">
-                  <div class="cv-bubble">
-                    <div v-if="m.role === 'assistant'" class="cv-bubble-meta">
-                      <el-tag v-if="m.status" size="small" :type="m.status === 'ok' ? 'success' : 'danger'">
-                        {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
-                      </el-tag>
-                      <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
-                    </div>
-                    <div v-if="m.role === 'assistant'" class="cv-md" v-html="renderMd(m.text)"></div>
-                    <div v-else class="cv-bubble-text">{{ m.text }}</div>
                   </div>
                 </div>
-                <div v-if="simForms[ch.id].busy" class="cv-chat-row assistant">
-                  <div class="cv-bubble cv-bubble-pending">{{ $t('channels.sim.pending') }}</div>
-                </div>
-                <div v-if="!simForms[ch.id].chat.length && !simForms[ch.id].busy" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
               </div>
-              <el-collapse v-if="ch.id === 'js'" class="cv-sim-advanced">
+              <el-collapse class="cv-sim-advanced">
                 <el-collapse-item :title="$t('channels.sim.advanced')" name="advanced">
                   <div class="cv-sim-params">
-                    <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id')" />
-                    <el-input v-model="simForms[ch.id].conversationId" size="small" :placeholder="$t('channels.sim.conversation_id')" />
+                    <div class="cv-sim-param">
+                      <div class="cv-hint">{{ $t('channels.sim.user_id') }}</div>
+                      <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id_ph')" />
+                    </div>
+                    <div class="cv-sim-param">
+                      <div class="cv-hint">{{ ch.id === 'js' ? $t('channels.sim.conversation_id') : $t('channels.sim.conversation_id_override') }}</div>
+                      <el-input
+                        v-model="simForms[ch.id].conversationId"
+                        size="small"
+                        :placeholder="ch.id === 'js' ? $t('channels.sim.conversation_id_ph') : $t('channels.sim.conversation_id_override_ph')"
+                        @change="ch.id !== 'js' && ensureConversationRow(ch.id, simForms[ch.id].conversationId)"
+                      />
+                    </div>
                   </div>
                 </el-collapse-item>
               </el-collapse>
-              <div v-else class="cv-sim-params">
-                <div class="cv-sim-param">
-                  <div class="cv-hint">{{ $t('channels.sim.user_id') }}</div>
-                  <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id_ph')" />
+              <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
+                <div v-for="m in simChatItems(ch.id)" :key="m.id" class="cv-chat-row" :class="m.role">
+                  <div v-if="m.role === 'user' && m.failed" class="cv-user-actions">
+                    <el-button
+                      circle
+                      size="small"
+                      class="cv-resend-btn"
+                      :disabled="simForms[ch.id].busy"
+                      :title="$t('channels.sim.resend')"
+                      @click="resendQuestion(ch.id, m.text, m.resendKey)"
+                    >
+                      <svg class="cv-resend-icon" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                        <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" />
+                      </svg>
+                    </el-button>
+                  </div>
+                  <div class="cv-bubble">
+                    <template v-if="m.pending">
+                      <div class="cv-bubble-pending">{{ m.text }}</div>
+                    </template>
+                    <template v-else>
+                      <div v-if="m.role === 'assistant'" class="cv-bubble-meta">
+                        <el-tag v-if="m.status" size="small" :type="m.status === 'ok' ? 'success' : 'danger'">
+                          {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
+                        </el-tag>
+                        <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
+                        <a
+                          v-if="m.sessionId"
+                          class="cv-session-link"
+                          :href="sessionHref(m.sessionId)"
+                          :title="m.sessionId"
+                          target="_blank"
+                          rel="noopener"
+                          @click.prevent="openSession(m.sessionId)"
+                        >{{ m.sessionId }}</a>
+                      </div>
+                      <div v-if="m.role === 'assistant'" class="cv-md" v-html="renderMd(m.text)"></div>
+                      <div v-else class="cv-bubble-text">{{ m.text }}</div>
+                      <div v-if="m.role === 'assistant' && ch.id !== 'js' && m.status === 'ok' && String(m.text || '').trim()" class="cv-bubble-send">
+                        <el-tag v-if="m.sent" size="small" type="success">{{ $t('channels.sim.sent') }}</el-tag>
+                        <el-button v-else size="small" type="primary" plain :loading="!!m.sending" @click="sendAnswerToGroup(ch.id, m.msgId, m.text)">
+                          {{ $t('channels.sim.send_to_group') }}
+                        </el-button>
+                        <span v-if="m.sendError" class="cv-hint cv-send-error">{{ m.sendError }}</span>
+                      </div>
+                    </template>
+                  </div>
                 </div>
-                <div class="cv-sim-param">
-                  <div class="cv-hint">{{ $t('channels.sim.conversation_id') }}</div>
-                  <el-input v-model="simForms[ch.id].conversationId" size="small" :placeholder="$t('channels.sim.conversation_id_ph')" />
+                <div v-if="!simChatItems(ch.id).length" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
+              </div>
+              <div class="cv-sim-compose">
+                <el-input
+                  v-model="simForms[ch.id].text"
+                  type="textarea"
+                  :rows="5"
+                  resize="vertical"
+                  class="cv-sim-textarea"
+                  :placeholder="$t('channels.sim.text_ph')"
+                  @keydown="onSimKey($event, ch.id)"
+                />
+                <div class="cv-sim-toolbar">
+                  <span class="cv-hint">{{ $t('channels.sim.send_hint') }}</span>
+                  <div class="cv-sim-toolbar-right">
+                    <el-checkbox v-if="ch.id !== 'js'" v-model="simForms[ch.id].autoSend" size="small">{{ $t('channels.sim.auto_send') }}</el-checkbox>
+                    <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
+                    <el-button size="small" type="primary" :loading="simForms[ch.id].busy" :disabled="!simForms[ch.id].text.trim()" @click="runSimulate(ch.id)">
+                      {{ $t('channels.sim.send') }}
+                    </el-button>
+                  </div>
                 </div>
-              </div>
-              <div class="cv-chat-input">
-                <el-input v-model="simForms[ch.id].text" type="textarea" :rows="2" :placeholder="$t('channels.sim.text_ph')" @keydown="onSimKey($event, ch.id)" />
-                <el-button size="small" type="primary" :loading="simForms[ch.id].busy" :disabled="!simForms[ch.id].text.trim()" @click="runSimulate(ch.id)">
-                  {{ $t('channels.sim.send') }}
-                </el-button>
-              </div>
-              <div class="cv-sim-actions">
-                <el-checkbox v-if="ch.id !== 'js'" v-model="simForms[ch.id].forward" size="small">{{ $t('channels.sim.forward') }}</el-checkbox>
-                <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
               </div>
               <div v-if="simForms[ch.id].error" class="cv-msg">{{ simForms[ch.id].error }}</div>
               <div v-if="simForms[ch.id].sessionId" class="cv-hint cv-sim-session">
@@ -881,10 +1334,41 @@ function ifaceCheckText(c: any): string {
 .cv-pick-row .el-select { flex: 1; min-width: 0; }
 .cv-agent-select { width: 260px; max-width: 100%; }
 .cv-sim { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
+.cv-sim-target { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cv-target-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cv-group-tabs { margin-top: 2px; }
+.cv-group-tabs :deep(.el-tabs__header) { margin-bottom: 6px; }
+.cv-group-tabs :deep(.el-tabs__content) { display: none; }
+.cv-group-tabs :deep(.el-tabs__item) { height: 30px; line-height: 30px; font-size: 12px; }
+.cv-group-tab-label { display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.cv-group-session { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg3); }
+.cv-workflow-paths { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border: 1px dashed var(--bd); border-radius: 6px; }
+.cv-workflow-path { word-break: break-all; }
+.cv-group-settings { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg3); }
+.cv-group-settings-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cv-group-save { margin-left: auto; }
+.cv-group-id { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.cv-group-settings-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+.cv-group-setting { display: flex; flex-direction: column; gap: 2px; min-width: 180px; flex: 0 1 220px; }
+.cv-group-setting-wide { flex: 1 1 320px; }
+.cv-group-setting-select { width: 100%; }
+.cv-group-setting .cv-pick-row { max-width: none; width: 100%; }
+.cv-bubble-send { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--bd); }
+.cv-send-error { color: var(--err); }
+.cv-sim-compose { display: flex; flex-direction: column; gap: 6px; }
+.cv-sim-textarea :deep(.el-textarea__inner) { min-height: 104px !important; font-size: 13px; line-height: 1.55; }
+.cv-sim-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cv-sim-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .cv-sim-actions { display: flex; align-items: center; gap: 8px; }
-.cv-chat { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow: auto; padding: 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; }
-.cv-chat-row { display: flex; }
-.cv-chat-row.user { justify-content: flex-end; }
+.cv-chat { display: flex; flex-direction: column; gap: 8px; height: 420px; max-height: 60vh; min-height: 240px; overflow: auto; padding: 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; }
+.cv-chat > :first-child { margin-top: auto; }
+.cv-chat-row { display: flex; flex: none; }
+.cv-chat-row.user { justify-content: flex-end; align-items: center; gap: 6px; }
+.cv-user-actions { display: inline-flex; align-items: center; }
+.cv-resend-btn { width: 22px; height: 22px; padding: 0; border: none; background: transparent; flex: none; color: #ef4444; }
+.cv-resend-btn :deep(span) { display: inline-flex; align-items: center; justify-content: center; }
+.cv-resend-btn:hover { color: #dc2626; }
+.cv-resend-icon { display: block; color: #ef4444; fill: currentColor; }
 .cv-bubble { max-width: 86%; border-radius: 10px; padding: 7px 10px; border: 1px solid var(--bd); background: var(--bg2); font-size: 12px; line-height: 1.55; word-break: break-word; }
 .cv-chat-row.user .cv-bubble { background: var(--ac2); color: #fff; border-color: transparent; }
 .cv-bubble-text { white-space: pre-wrap; }

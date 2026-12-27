@@ -171,7 +171,8 @@ function normalizeConfig(raw, defs, defaultChannelId) {
     channel: clean(x && x.channel, 64) || defaultCh,
     conversationId: clean(x && x.conversationId, 300),
     workDir: clean(x && x.workDir, 2000),
-  })).filter((x) => x.conversationId && x.workDir).slice(0, 1000);
+    agentId: clean(x && x.agentId, 120),
+  })).filter((x) => x.conversationId && (x.workDir || x.agentId)).slice(0, 1000);
   return {
     accessMode: ACCESS_MODES.has(r.accessMode) ? r.accessMode : 'all',
     whitelist,
@@ -201,6 +202,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
   let origins = {};
   let projectSessions = {};
   let conversationSessions = {};
+  let agentSessions = {};
   let messages = [];
 
   try {
@@ -217,8 +219,9 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
       const loaded = normalizeSessionsFile(JSON.parse(fs.readFileSync(sessionsFile, 'utf8')));
       projectSessions = loaded.sessions;
       conversationSessions = loaded.conversations;
+      agentSessions = loaded.agentSessions || {};
     }
-  } catch (e) { projectSessions = {}; conversationSessions = {}; logger?.warn?.('channels sessions load failed', (e && e.message) || e); }
+  } catch (e) { projectSessions = {}; conversationSessions = {}; agentSessions = {}; logger?.warn?.('channels sessions load failed', (e && e.message) || e); }
   try {
     if (fs.existsSync(messagesFile)) {
       const loaded = JSON.parse(fs.readFileSync(messagesFile, 'utf8'));
@@ -229,7 +232,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
 
   function persistConfig() { try { atomicWrite(configFile, cfg); } catch (e) { logger?.warn?.('channels config save failed', (e && e.message) || e); } }
   function persistOrigins() { try { atomicWrite(originsFile, origins); } catch (e) { logger?.warn?.('channels origins save failed', (e && e.message) || e); } }
-  function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions, conversations: conversationSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
+  function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions, conversations: conversationSessions, agentSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
   function persistMessages() { try { atomicWrite(messagesFile, { messages }); } catch (e) { logger?.warn?.('channels messages save failed', (e && e.message) || e); } }
 
   function defById(id) {
@@ -368,6 +371,14 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     return hit ? hit.workDir : '';
   }
 
+  function conversationAgent(channel, conversationId) {
+    const ch = clean(channel, 64);
+    const cid = clean(conversationId, 300);
+    if (!ch || !cid) return '';
+    const hit = cfg.conversations.find((c) => c.channel === ch && c.conversationId === cid && c.agentId);
+    return hit ? hit.agentId : '';
+  }
+
   function setBinding({ channel, userId, projectId }) {
     const ch = clean(channel, 64) || defaultChannelId;
     const uid = clean(userId);
@@ -471,6 +482,54 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     return Object.values(conversationSessions).map((s) => ({ ...s }));
   }
 
+  function agentSessionKey(channel, conversationId, agentId) {
+    const ch = clean(channel, 64);
+    const cid = clean(conversationId, 300);
+    const aid = clean(agentId, 120);
+    return ch && cid && aid ? `${ch}:${cid}::${aid}` : '';
+  }
+
+  function getAgentSession(channel, conversationId, agentId) {
+    const id = agentSessionKey(channel, conversationId, agentId);
+    if (!id) return null;
+    const hit = agentSessions[id];
+    return hit ? { ...hit } : null;
+  }
+
+  function setAgentSession(channel, conversationId, agentId, patch = {}) {
+    const id = agentSessionKey(channel, conversationId, agentId);
+    if (!id) return null;
+    const prev = agentSessions[id] || {};
+    const merged = normalizeConversationSession({
+      ...prev,
+      ...(patch || {}),
+      key: id,
+      channel: clean(channel, 64),
+      conversationId: clean(conversationId, 300),
+      agentId: clean(agentId, 120),
+    });
+    if (!merged) return null;
+    merged.createdAt = Number(prev.createdAt) || merged.createdAt;
+    merged.updatedAt = Date.now();
+    agentSessions = { ...agentSessions, [id]: merged };
+    persistSessions();
+    return { ...merged };
+  }
+
+  function clearAgentSession(channel, conversationId, agentId) {
+    const id = agentSessionKey(channel, conversationId, agentId);
+    if (!id || !agentSessions[id]) return false;
+    const next = { ...agentSessions };
+    delete next[id];
+    agentSessions = next;
+    persistSessions();
+    return true;
+  }
+
+  function listAgentSessions() {
+    return Object.values(agentSessions).map((s) => ({ ...s }));
+  }
+
   function addMessage(rec = {}) {
     const item = normalizeMessage({
       id: clean(rec.id, 120) || `m_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
@@ -482,6 +541,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
       answer: rec.answer,
       sessionId: rec.sessionId,
       agentId: rec.agentId,
+      marker: rec.marker,
       status: rec.status || 'pending',
       simulated: rec.simulated === true,
       receivedAt: rec.receivedAt || Date.now(),
@@ -530,6 +590,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     workDir: () => cfg.workDir || '',
     defaultAgent: () => cfg.defaultAgent || '',
     conversationWorkDir,
+    conversationAgent,
     recordTaskOrigin,
     getTaskOrigin,
     deleteTaskOrigin,
@@ -542,6 +603,10 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     setConversationSession,
     clearConversationSession,
     listConversationSessions,
+    getAgentSession,
+    setAgentSession,
+    clearAgentSession,
+    listAgentSessions,
     addMessage,
     updateMessage,
     listMessages,
@@ -563,6 +628,7 @@ function normalizeMessage(raw) {
     answer: String(r.answer == null ? '' : r.answer).slice(0, 16000),
     sessionId: clean(r.sessionId, 200),
     agentId: clean(r.agentId, 120),
+    marker: clean(r.marker, 120),
     status: ['pending', 'running', 'done', 'failed'].includes(clean(r.status, 20)) ? clean(r.status, 20) : 'pending',
     simulated: r.simulated === true,
     receivedAt: Number(r.receivedAt) || 0,
@@ -623,7 +689,11 @@ function normalizeConversationSession(raw) {
   };
   if (clean(r.lastWorkflowJobId, 200)) out.lastWorkflowJobId = clean(r.lastWorkflowJobId, 200);
   if (clean(r.lastDoneToken, 200)) out.lastDoneToken = clean(r.lastDoneToken, 200);
+  const workflowPaths = (Array.isArray(r.workflowPaths) ? r.workflowPaths : [])
+    .map((x) => clean(x, 2000)).filter(Boolean).slice(0, 50);
+  if (workflowPaths.length) out.workflowPaths = workflowPaths;
   if (r.agentPinned === true) out.agentPinned = true;
+  if (r.simulated === true) out.simulated = true;
   return out;
 }
 
@@ -636,5 +706,11 @@ function normalizeSessionsFile(raw) {
     const c = normalizeConversationSession({ ...(value || {}), key: (value && value.key) || key });
     if (c) conversations[c.key] = c;
   }
-  return { sessions: projectSessions, conversations };
+  const agentList = src.agentSessions && typeof src.agentSessions === 'object' && !Array.isArray(src.agentSessions) ? src.agentSessions : {};
+  const agentSessions = {};
+  for (const [key, value] of Object.entries(agentList)) {
+    const c = normalizeConversationSession({ ...(value || {}), key: (value && value.key) || key });
+    if (c) agentSessions[c.key] = c;
+  }
+  return { sessions: projectSessions, conversations, agentSessions };
 }

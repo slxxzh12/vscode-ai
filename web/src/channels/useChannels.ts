@@ -2,8 +2,8 @@ import { ref, type Ref } from 'vue';
 
 export interface ChannelWhitelistItem { channel: string; userId: string; conversationId: string }
 export interface ChannelBindingItem { channel: string; userId: string; projectId: string }
-export interface ChannelConversationItem { channel: string; conversationId: string; workDir: string }
-export interface ChannelConversationSession { key: string; channel: string; conversationId: string; cwd: string; agentId: string; updatedAt: number }
+export interface ChannelConversationItem { channel: string; conversationId: string; workDir: string; agentId?: string }
+export interface ChannelConversationSession { key: string; channel: string; conversationId: string; name?: string; cwd: string; agentId: string; updatedAt: number; simulated?: boolean; workflowPaths?: string[]; lastWorkflowJobId?: string }
 export interface ChannelLogItem { ts: number; channel: string; level: string; text: string }
 export interface ChannelMessageItem {
   id: string;
@@ -16,6 +16,7 @@ export interface ChannelMessageItem {
   sessionId: string;
   agentId: string;
   status: string;
+  simulated?: boolean;
   receivedAt: number;
   repliedAt: number;
 }
@@ -77,6 +78,7 @@ export interface ChannelsConfig {
   workDir: string;
   defaultAgent: string;
   conversationSessions?: ChannelConversationSession[];
+  agentSessions?: ChannelConversationSession[];
   channels: ChannelConfigItem[];
   port?: number;
   version?: string;
@@ -86,6 +88,7 @@ export interface ChannelsConfig {
 export interface ChannelProject { id: string; name: string; root: string; exists?: boolean }
 export interface ChannelSimReplies { text: string; ts?: number }
 export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; sessionId?: string; elapsedMs: number }
+export interface ChannelSendResult { ok: boolean; channel?: string; conversationId?: string }
 export interface ChannelJsResult { status: 'ok' | 'failed'; reply: string }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -110,6 +113,7 @@ export interface ChannelsApi {
   reload: () => Promise<ChannelsConfig>;
   loadProjects: () => Promise<void>;
   simulate: (payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) => Promise<ChannelSimulateResult>;
+  sendMessage: (payload: { channel: string; conversationId: string; userId?: string; text: string }) => Promise<ChannelSendResult>;
   testInterface: (payload: { channel: string; config?: Record<string, any> }) => Promise<ChannelInterfaceTestResult>;
   jsMessage: (payload: { text: string; userId?: string; conversationId?: string }) => Promise<ChannelJsResult>;
   jsSkill: () => Promise<{ path: string; content: string }>;
@@ -171,6 +175,9 @@ export function useChannels(): ChannelsApi {
   async function simulate(payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) {
     return jfetch('/api/channels/simulate', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSimulateResult>;
   }
+  async function sendMessage(payload: { channel: string; conversationId: string; userId?: string; text: string }) {
+    return jfetch('/api/channels/send', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSendResult>;
+  }
   async function testInterface(payload: { channel: string; config?: Record<string, any> }) {
     return jfetch('/api/channels/test', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelInterfaceTestResult>;
   }
@@ -180,5 +187,5 @@ export function useChannels(): ChannelsApi {
   async function jsSkill() {
     return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
   }
-  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, testInterface, jsMessage, jsSkill };
+  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, testInterface, jsMessage, jsSkill };
 }
