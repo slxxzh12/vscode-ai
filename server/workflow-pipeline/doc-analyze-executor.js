@@ -15,7 +15,10 @@ const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
 export const DOC_SCAN_WF_NAME = 'code_pipeline_scan';
 const PACKAGE_ROOT = path.dirname(SERVER_DIR);
-const WF_SEED_FALLBACK = path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', DOC_SCAN_WF_NAME);
+const WF_SEED_ROOTS = [
+  path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', 'inner', DOC_SCAN_WF_NAME),
+  path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', DOC_SCAN_WF_NAME),
+];
 
 function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
@@ -27,16 +30,17 @@ function hasMd(dir) {
   } catch { return false; }
 }
 
-// 查找默认识别工作流：优先数据目录 workflows_timer 下的 code_pipeline_scan（含语言子目录），
-// 回退包内 .opencode/workflows_timer/code_pipeline_scan。
+// 查找默认识别工作流：优先数据目录 workflows_timer/inner 下的内部工作流，
+// 兼容旧的 workflows_timer 根目录或语言子目录；最后回退包内种子目录。
 export function findDocScanWorkflowDir({ workflowsDir = '' } = {}) {
   const roots = [];
   if (workflowsDir) {
+    roots.push(path.join(workflowsDir, 'inner', DOC_SCAN_WF_NAME));
     roots.push(path.join(workflowsDir, DOC_SCAN_WF_NAME));
     roots.push(path.join(workflowsDir, 'zh-CN', DOC_SCAN_WF_NAME));
     roots.push(path.join(workflowsDir, 'en', DOC_SCAN_WF_NAME));
   }
-  roots.push(WF_SEED_FALLBACK);
+  roots.push(...WF_SEED_ROOTS);
   for (const dir of roots) {
     if (isDir(dir) && hasMd(dir)) return dir;
   }

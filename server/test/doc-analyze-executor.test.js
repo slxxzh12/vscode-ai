@@ -11,8 +11,8 @@ function tmp(prefix = 'df-docscan-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function makeWorkflow(root) {
-  const dir = path.join(root, 'workflows_timer', DOC_SCAN_WF_NAME);
+function makeWorkflow(root, sub = 'inner') {
+  const dir = path.join(root, 'workflows_timer', sub, DOC_SCAN_WF_NAME);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '100_任务提示词.md'), '# task {{base}} {{outFile}}\n', 'utf8');
   fs.writeFileSync(path.join(dir, '200_分析目录与文档.md'), 'analyze {{base}} docs={{docsPath}}\n', 'utf8');
@@ -20,14 +20,17 @@ function makeWorkflow(root) {
   return dir;
 }
 
-test('findDocScanWorkflowDir prefers workflowsDir/code_pipeline_scan and falls back to seed', () => {
+test('findDocScanWorkflowDir prefers workflowsDir/inner/code_pipeline_scan and falls back to seed', () => {
   const dir = tmp();
-  makeWorkflow(dir);
+  const inner = makeWorkflow(dir);
   const hit = findDocScanWorkflowDir({ workflowsDir: path.join(dir, 'workflows_timer') });
-  assert.equal(path.basename(hit), DOC_SCAN_WF_NAME);
-  assert.ok(hit.startsWith(path.join(dir, 'workflows_timer')));
+  assert.equal(hit, inner);
+  const legacyDir = tmp();
+  const legacy = makeWorkflow(legacyDir, '');
+  const legacyHit = findDocScanWorkflowDir({ workflowsDir: path.join(legacyDir, 'workflows_timer') });
+  assert.equal(legacyHit, legacy);
   const fallback = findDocScanWorkflowDir({ workflowsDir: '' });
-  assert.ok(fallback.endsWith(path.join(DOC_SCAN_WF_NAME)));
+  assert.ok(fallback.endsWith(path.join('inner', DOC_SCAN_WF_NAME)));
 });
 
 test('prepareDocScanWorkflow copies steps and renders placeholders', () => {
