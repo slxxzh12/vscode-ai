@@ -26,7 +26,7 @@ const emailPlugin = requireCjs(path.join(ROOT, 'demo_plugins', 'msg', 'email.js'
 const tmp = (prefix = 'ch-email-') => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('email 插件：服务商预设与自动识别（QQ / 163 / Gmail / Outlook.com / iCloud）', () => {
+test('email 插件：QQ 邮箱预设与主机/端口覆盖', () => {
   const missing = path.join(tmp(), 'missing.ini');
   const resolve = (storedConfig, enabled = true) => emailPlugin.resolveConfig({
     storedConfig, storedEnabled: enabled, enabledByUser: enabled, root: tmp(), envFile: missing,
@@ -43,34 +43,15 @@ test('email 插件：服务商预设与自动识别（QQ / 163 / Gmail / Outlook
   assert.equal(qqCfg.imapPort, 993);
   assert.equal(qqCfg.imapSecure, true);
 
-  const gmail = resolve({ provider: 'gmail', mailbox: 'a@gmail.com', authCode: 'app' });
-  const gmailCfg = resolveMailConfig(gmail.config);
-  assert.equal(gmailCfg.smtpHost, 'smtp.gmail.com');
-  assert.equal(gmailCfg.smtpPort, 465);
-  assert.equal(gmailCfg.imapHost, 'imap.gmail.com');
-  assert.equal(gmailCfg.imapPort, 993);
+  // 非 qq 提供商也统一按 QQ 邮箱配置
+  const any = resolve({ mailbox: 'b@example.com', authCode: 'code' });
+  const anyCfg = resolveMailConfig(any.config);
+  assert.equal(anyCfg.provider, 'qq');
+  assert.equal(anyCfg.smtpHost, 'smtp.qq.com');
+  assert.equal(anyCfg.imapHost, 'imap.qq.com');
 
-  const outlook = resolve({ provider: 'outlook', mailbox: 'a@outlook.com', authCode: 'app' });
-  const outlookCfg = resolveMailConfig(outlook.config);
-  assert.equal(outlookCfg.smtpHost, 'smtp-mail.outlook.com');
-  assert.equal(outlookCfg.smtpPort, 587);
-  assert.equal(outlookCfg.smtpSecure, false);
-  assert.equal(outlookCfg.imapHost, 'imap-mail.outlook.com');
-  assert.equal(outlookCfg.imapPort, 993);
-
-  // 未显式选择服务商时按邮箱域名自动识别
-  const inferredGmail = resolve({ mailbox: 'b@gmail.com', authCode: 'app' });
-  assert.equal(inferredGmail.config.provider, 'gmail');
-  assert.equal(resolveMailConfig(inferredGmail.config).smtpHost, 'smtp.gmail.com');
-  const inferred163 = resolve({ mailbox: 'b@163.com', authCode: 'code' });
-  assert.equal(inferred163.config.provider, '163');
-  assert.equal(resolveMailConfig(inferred163.config).smtpHost, 'smtp.163.com');
-  const inferredOutlook = resolve({ mailbox: 'b@hotmail.com', authCode: 'app' });
-  assert.equal(inferredOutlook.config.provider, 'outlook');
-  assert.equal(resolveMailConfig(inferredOutlook.config).imapHost, 'imap-mail.outlook.com');
-
-  // 自定义主机/端口覆盖服务商默认值
-  const custom = resolve({ provider: 'custom', mailbox: 'a@example.com', authCode: 'code', smtpHost: 'smtp.example.com', smtpPort: '2525', imapHost: 'imap.example.com', imapPort: '1993' });
+  // 主机/端口可覆盖
+  const custom = resolve({ mailbox: 'a@qq.com', authCode: 'code', smtpHost: 'smtp.example.com', smtpPort: '2525', imapHost: 'imap.example.com', imapPort: '1993' });
   const customCfg = resolveMailConfig(custom.config);
   assert.equal(customCfg.smtpHost, 'smtp.example.com');
   assert.equal(customCfg.smtpPort, 2525);
@@ -82,7 +63,7 @@ test('email 插件：服务商预设与自动识别（QQ / 163 / Gmail / Outlook
   assert.equal(emailPlugin.isConfigured(noCreds.config), false);
 });
 
-test('邮件配置在消息接入（channel store）中可见：服务商下拉、授权码为密码项且脱敏保存', () => {
+test('邮件配置在消息接入（channel store）中可见：仅 QQ 邮箱地址与授权码，授权码脱敏保存', () => {
   const dir = tmp();
   const missing = path.join(tmp(), 'missing.ini');
   const store = createChannelStore({ dir, root: ROOT, envFile: missing, logger: { info() {}, warn() {} } });
@@ -92,25 +73,21 @@ test('邮件配置在消息接入（channel store）中可见：服务商下拉�
   assert.equal(email.enabled, false);
   const authField = (email.fields || []).find((f) => f.key === 'authCode');
   assert.ok(authField && authField.secret === true, '授权码字段应为密码项');
-  const providerField = (email.fields || []).find((f) => f.key === 'provider');
-  assert.ok(Array.isArray(providerField.options) && providerField.options.length >= 4);
-  const values = providerField.options.map((o) => o.value);
-  for (const v of ['qq', 'gmail', 'outlook', '163']) assert.ok(values.includes(v), `应提供服务商 ${v}`);
+  assert.deepEqual((email.fields || []).map((f) => f.key), ['mailbox', 'authCode']);
   assert.equal(email.hasTest, true);
 
-  store.update({ email: { enabled: true, config: { provider: 'gmail', mailbox: 'me@gmail.com', authCode: 'app-secret' } } });
+  store.update({ email: { enabled: true, config: { mailbox: 'me@qq.com', authCode: 'app-secret' } } });
   const after = store.publicConfig().channels.find((c) => c.id === 'email');
   assert.equal(after.enabled, true);
   assert.equal(after.config.authCode, undefined, '授权码不应回传前端');
   assert.equal(after.secretsSet.authCode, true);
-  assert.equal(after.config.provider, 'gmail');
-  assert.equal(after.config.smtpHost, undefined, '默认主机不写回界面配置，避免切换服务商残留');
+  assert.equal(after.config.smtpHost, undefined, '默认主机不写回界面配置');
   const mailCfg = emailPlugin.internals.resolveMailConfig(store.effectiveChannel('email').config);
-  assert.equal(mailCfg.smtpHost, 'smtp.gmail.com');
-  assert.equal(mailCfg.imapHost, 'imap.gmail.com');
+  assert.equal(mailCfg.smtpHost, 'smtp.qq.com');
+  assert.equal(mailCfg.imapHost, 'imap.qq.com');
   assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
   // 再次保存空授权码不覆盖已保存值
-  store.update({ email: { enabled: true, config: { provider: 'gmail', mailbox: 'me@gmail.com', authCode: '' } } });
+  store.update({ email: { enabled: true, config: { mailbox: 'me@qq.com', authCode: '' } } });
   assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
 });
 
@@ -428,6 +405,91 @@ test('channels core：开发工作流自验证完成后按邮件配置直接发�
   } finally {
     await core.stop();
     delete globalThis.__emailSent;
+  }
+});
+
+test('email 能力：未绑定发件人静默跳过，发送按 sendGapMs 节流', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  const pluginDir = path.join(root, 'demo_plugins', 'msg');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'email.js'), `module.exports = {
+  id: 'email', name: 'email', implemented: true,
+  capabilities: { noSplit: true, noProgress: true, noStartupNotice: true, attachments: true, silentUnbound: true, sendGapMs: 60 },
+  meta: { title: { 'zh-CN': '邮件接入', en: 'Email' }, hint: '', fields: [] },
+  async start(ctx) { globalThis.__emailCtx2 = ctx; },
+  async stop() {},
+  async send(msg) { if (!globalThis.__emailSent2) globalThis.__emailSent2 = []; globalThis.__emailSent2.push({ msg, ts: Date.now() }); },
+};`, 'utf8');
+  globalThis.__emailSent2 = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 500, enableChannelGateway: false,
+  });
+  try {
+    await core.updateConfig({
+      accessMode: 'all',
+      bindings: [{ channel: 'email', userId: 'bound@example.com', projectId: 'p1' }],
+      email: { enabled: true, config: {} },
+    });
+    await core.start();
+    const unbound = await core.simulateIncoming('email', {
+      userId: 'spam@example.com', conversationId: 'spam@example.com', text: '广告', extra: { msgId: 'm-u1' },
+    }, { forward: true });
+    assert.equal(unbound.replies.length, 0, '未绑定发件人不应收到回信');
+    assert.equal(globalThis.__emailSent2.length, 0);
+    await core.simulateIncoming('email', { userId: 'bound@example.com', conversationId: 'bound@example.com', text: 'hi', extra: { msgId: 'm-b1' } }, { forward: true });
+    await core.simulateIncoming('email', { userId: 'bound@example.com', conversationId: 'bound@example.com', text: 'hi2', extra: { msgId: 'm-b2' } }, { forward: true });
+    assert.equal(globalThis.__emailSent2.length, 2);
+    const gap = globalThis.__emailSent2[1].ts - globalThis.__emailSent2[0].ts;
+    assert.ok(gap >= 40, `两次发送间隔应被节流（实际 ${gap}ms）`);
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent2;
+    delete globalThis.__emailCtx2;
+  }
+});
+
+test('email 能力：ignoreIncoming 时不处理任何入站邮件（不建会话、不回信）', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  const pluginDir = path.join(root, 'demo_plugins', 'msg');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'email.js'), `module.exports = {
+  id: 'email', name: 'email', implemented: true,
+  capabilities: { noSplit: true, noProgress: true, noStartupNotice: true, attachments: true, ignoreIncoming: true, silentUnbound: true, sendGapMs: 0 },
+  meta: { title: { 'zh-CN': '邮件接入', en: 'Email' }, hint: '', fields: [] },
+  async start() {},
+  async stop() {},
+  async send(msg) { if (!globalThis.__emailSent3) globalThis.__emailSent3 = []; globalThis.__emailSent3.push(msg); },
+};`, 'utf8');
+  globalThis.__emailSent3 = [];
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 500, enableChannelGateway: false,
+  });
+  try {
+    await core.updateConfig({
+      accessMode: 'all',
+      bindings: [{ channel: 'email', userId: 'bound@example.com', projectId: 'p1' }],
+      email: { enabled: true, config: {} },
+    });
+    await core.start();
+    const r = await core.simulateIncoming('email', {
+      userId: 'bound@example.com', conversationId: 'bound@example.com', text: '随便什么内容', extra: { msgId: 'm-ig1' },
+    }, { forward: true });
+    assert.equal(r.replies.length, 0, '不应回复任何入站邮件');
+    assert.equal(globalThis.__emailSent3.length, 0);
+    assert.equal(sm.writes.length, 0, '不应把入站邮件交给 Agent 处理');
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent3;
   }
 });
 

@@ -109,7 +109,15 @@ onMounted(async () => {
             </a>
             <div class="wbrandname">{{ $t('brand.title') }}</div>
           </div>
-          <div class="wsub">{{ $t('welcome.subtitle') }}</div>
+          <div class="wsub">
+            <span>{{ $t('welcome.subtitle') }}</span>
+            <template v-if="version">
+              <span class="wsubsep">·</span>
+              <span>{{ $t('market.version', { version }) }}</span>
+            </template>
+            <span class="wsubsep">·</span>
+            <a class="wdl" :href="DESKTOP_URL" target="_blank" rel="noopener" :title="DESKTOP_URL">{{ DESKTOP_URL }}</a>
+          </div>
           <div class="wactions">
             <button class="wprimary" @click="emit('new-agent')">
               <span class="wplus">＋</span>
@@ -132,13 +140,6 @@ onMounted(async () => {
                 <span class="whint">{{ staticSiteHref }}</span>
               </span>
             </button>
-            <a class="wprimary wsecondary wdl" :href="DESKTOP_URL" target="_blank" rel="noopener" :title="DESKTOP_URL">
-              <span class="wplus">🪟</span>
-              <span class="wtext">
-                <span class="wmain">{{ $t('welcome.download_desktop') }}</span>
-                <span class="whint">{{ version ? $t('market.version', { version }) + ' · ' + DESKTOP_URL : DESKTOP_URL }}</span>
-              </span>
-            </a>
           </div>
         </div>
 
@@ -199,14 +200,16 @@ onMounted(async () => {
 .wlogo-link { display: inline-flex; }
 .wlogo { width: 120px; height: 120px; display: block; }
 .wbrandname { color: var(--tx1); font-size: 38px; font-weight: 800; letter-spacing: 1px; line-height: 1.15; }
-.wsub { color: var(--tx3); font-size: 14px; line-height: 1.6; }
+.wsub { color: var(--tx3); font-size: 14px; line-height: 1.6; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.wsubsep { color: var(--tx4); }
+.wdl { color: var(--tx3); text-decoration: none; word-break: break-all; }
+.wdl:hover { color: var(--ac2); text-decoration: underline; }
 .wactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 8px; }
 .wprimary { display: flex; align-items: center; gap: 14px; background: var(--ac); color: var(--onac); border: none; border-radius: 12px; padding: 14px 26px; cursor: pointer; }
 .wprimary:hover { filter: brightness(1.08); }
 .wsecondary { background: var(--bg1); color: var(--tx1); border: 1px solid var(--bd); }
 .wsecondary:hover { border-color: var(--ac2); color: var(--ac2); filter: none; }
-.wstatic .whint, .wdl .whint { word-break: break-all; text-align: left; }
-.wdl { text-decoration: none; }
+.wstatic .whint { word-break: break-word; text-align: left; }
 .wplus { font-size: 22px; line-height: 1; }
 .wtext { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .wmain { font-size: 15px; font-weight: 600; }

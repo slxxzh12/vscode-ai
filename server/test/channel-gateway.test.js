@@ -46,6 +46,53 @@ test('gateway inbox：消息落盘、ack 删除、长轮询等待新消息', asy
   assert.equal(createInbox(dir).list('weixin').length, 0);
 });
 
+test('gateway client startConsumer：跳过停机积压旧消息（只 ack 不投递）', async () => {
+  const dir = tmp('chgw-skip-');
+  const gwDir = path.join(dir, 'gateway');
+  fs.mkdirSync(gwDir, { recursive: true });
+  fs.writeFileSync(path.join(gwDir, 'gateway.json'), JSON.stringify({ pid: 1, port: 45678, token: 'tk', startedAt: Date.now(), dir, root: dir }), 'utf8');
+  const oldTs = Date.now() - 60000;
+  const futureTs = Date.now() + 60000;
+  const delivered = [];
+  const acked = [];
+  let inboxCalls = 0;
+  const jsonRes = (payload) => ({ ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) });
+  const fetchFn = (url, opts = {}) => {
+    const u = new URL(url);
+    if (u.pathname === '/health') return Promise.resolve(jsonRes({ ok: true }));
+    if (u.pathname === '/inbox') {
+      inboxCalls++;
+      if (inboxCalls === 1) {
+        return Promise.resolve(jsonRes({
+          ok: true,
+          channel: 'fake',
+          messages: [
+            { qid: 'q-old', ts: oldTs, msg: { userId: 'u1', conversationId: 'c1', text: 'old' } },
+            { qid: 'q-new', ts: futureTs, msg: { userId: 'u2', conversationId: 'c2', text: 'new' } },
+          ],
+        }));
+      }
+      return new Promise(() => {});
+    }
+    if (u.pathname === '/ack') {
+      const body = JSON.parse(String(opts.body || '{}'));
+      acked.push(...(body.ids || []));
+      return Promise.resolve(jsonRes({ ok: true, removed: acked.length }));
+    }
+    return Promise.reject(new Error(`unexpected ${u.pathname}`));
+  };
+  const gw = createChannelGateway({ dir, root: dir, fetchFn });
+  const consumer = gw.startConsumer('fake', (msg) => delivered.push(msg));
+  try {
+    await waitFor(() => delivered.length >= 1 && acked.length >= 2, 3000, 20);
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].text, 'new');
+    assert.deepEqual(acked.slice().sort(), ['q-new', 'q-old']);
+  } finally {
+    consumer.stop();
+  }
+});
+
 test('gateway daemon：独立进程收消息入队、server 拉取 ack、经网关发送回复', async () => {
   const root = tmp('chgw-root-');
   const dir = tmp('chgw-data-');

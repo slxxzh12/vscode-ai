@@ -1,6 +1,6 @@
 // 邮件接入通道实现（单文件：通道收发 + 配置解析 + 界面字段元数据都在这里）。
 // 发信：SMTP（HTML 正文 + cid 内嵌本地图片 + 附件）；收信：IMAP 轮询（先落盘队列，交给 server 处理）。
-// 授权方式：QQ/163 授权码、Gmail 应用专用密码、Outlook.com 应用密码等（均为“授权码/应用密码”，不是登录密码）。
+// 当前只支持 QQ 邮箱（授权码方式，不是登录密码）。
 // 配置优先级：环境变量 > 界面保存配置 > 用户目录 env/gitee-release.ini 的 [email] 块。
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,51 +23,14 @@ const MAX_POLL_BATCH = 50;
 const SEND_RETRY_STATE_FILE = 'email-state';
 
 const AUTHORIZATION_HINT = {
-  'zh-CN': '在对应邮箱设置中开启 POP3/IMAP/SMTP（或 IMAP）服务后生成授权码/应用密码，填到「授权码 / 应用专用密码」一栏；不要填登录密码。QQ 邮箱：设置 → 账号 → POP3/IMAP/SMTP 服务 → 生成授权码；163/126 邮箱：设置 → POP3/SMTP/IMAP → 开启服务 → 新增客户端授权密码；Gmail：设置 → 转发和 POP/IMAP 开启 IMAP，并开启两步验证后生成应用专用密码；Outlook.com：使用应用密码（若账号要求现代认证，需改用 OAuth2）。',
-  en: 'Enable POP3/IMAP/SMTP (or IMAP) in the mailbox settings and generate an auth code / app password, then put it in the Auth code / app password field; never use the login password. QQ Mail: Settings → Account → POP3/IMAP/SMTP service → generate auth code; 163/126: Settings → POP3/SMTP/IMAP → enable service → add client auth password; Gmail: enable IMAP in Settings → Forwarding and POP/IMAP, and generate an App Password after enabling 2-Step Verification; Outlook.com: use an app password (accounts requiring modern auth must use OAuth2).',
+  'zh-CN': 'QQ 邮箱：设置 → 账号 → POP3/IMAP/SMTP 服务 → 生成授权码，填到「授权码」一栏；不要填登录密码。',
+  en: 'QQ Mail: Settings → Account → POP3/IMAP/SMTP service → generate an auth code and put it in the Auth code field; never use the login password.',
 };
 
-const PROVIDERS = {
-  qq: {
-    label: { 'zh-CN': 'QQ 邮箱', en: 'QQ Mail' },
-    smtpHost: 'smtp.qq.com', smtpPort: 465, smtpSecure: true,
-    imapHost: 'imap.qq.com', imapPort: 993, imapSecure: true,
-  },
-  '163': {
-    label: { 'zh-CN': '163 邮箱', en: '163 Mail' },
-    smtpHost: 'smtp.163.com', smtpPort: 465, smtpSecure: true,
-    imapHost: 'imap.163.com', imapPort: 993, imapSecure: true,
-  },
-  '126': {
-    label: { 'zh-CN': '126 邮箱', en: '126 Mail' },
-    smtpHost: 'smtp.126.com', smtpPort: 465, smtpSecure: true,
-    imapHost: 'imap.126.com', imapPort: 993, imapSecure: true,
-  },
-  exmail: {
-    label: { 'zh-CN': '腾讯企业邮箱', en: 'Tencent Exmail' },
-    smtpHost: 'smtp.exmail.qq.com', smtpPort: 465, smtpSecure: true,
-    imapHost: 'imap.exmail.qq.com', imapPort: 993, imapSecure: true,
-  },
-  gmail: {
-    label: { 'zh-CN': 'Gmail', en: 'Gmail' },
-    smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpSecure: true,
-    imapHost: 'imap.gmail.com', imapPort: 993, imapSecure: true,
-  },
-  outlook: {
-    label: { 'zh-CN': 'Outlook.com', en: 'Outlook.com' },
-    smtpHost: 'smtp-mail.outlook.com', smtpPort: 587, smtpSecure: false,
-    imapHost: 'imap-mail.outlook.com', imapPort: 993, imapSecure: true,
-  },
-  icloud: {
-    label: { 'zh-CN': 'iCloud 邮箱', en: 'iCloud Mail' },
-    smtpHost: 'smtp.mail.me.com', smtpPort: 587, smtpSecure: false,
-    imapHost: 'imap.mail.me.com', imapPort: 993, imapSecure: true,
-  },
-  custom: {
-    label: { 'zh-CN': '自定义 SMTP/IMAP', en: 'Custom SMTP/IMAP' },
-    smtpHost: '', smtpPort: 465, smtpSecure: true,
-    imapHost: '', imapPort: 993, imapSecure: true,
-  },
+const QQ_PROVIDER = {
+  label: { 'zh-CN': 'QQ 邮箱', en: 'QQ Mail' },
+  smtpHost: 'smtp.qq.com', smtpPort: 465, smtpSecure: true,
+  imapHost: 'imap.qq.com', imapPort: 993, imapSecure: true,
 };
 
 function errText(e) { return String((e && e.message) || e || 'error'); }
@@ -85,35 +48,19 @@ function boolOr(v, fallback) {
   return fallback;
 }
 
-function inferProvider(mailbox) {
-  const domain = String(mailbox || '').toLowerCase().split('@')[1] || '';
-  if (!domain) return 'custom';
-  if (/^(qq|foxmail|vip\.qq)\.com$/.test(domain)) return 'qq';
-  if (/^exmail\.qq\.com$/.test(domain)) return 'exmail';
-  if (/^(163|yeah)\.(com|net)$/.test(domain)) return '163';
-  if (/^126\.com$/.test(domain)) return '126';
-  if (/^(gmail|googlemail)\.com$/.test(domain)) return 'gmail';
-  if (/^(outlook|hotmail|live|msn)\.com$/.test(domain)) return 'outlook';
-  if (/^(icloud|me|mac)\.com$/.test(domain)) return 'icloud';
-  return 'custom';
-}
-
 function resolveMailConfig(raw) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const mailbox = clean(c.mailbox || c.email || c.user || c.username, 200);
-  const explicit = clean(c.provider, 40).toLowerCase();
-  const provider = PROVIDERS[explicit] ? explicit : inferProvider(mailbox);
-  const preset = PROVIDERS[provider] || PROVIDERS.custom;
-  const smtpHost = clean(c.smtpHost, 200) || preset.smtpHost;
-  const smtpPort = intOr(c.smtpPort, preset.smtpPort || 465);
-  const smtpSecure = boolOr(c.smtpSecure, preset.smtpSecure !== undefined ? preset.smtpSecure : smtpPort === 465);
-  const imapHost = clean(c.imapHost, 200) || preset.imapHost;
-  const imapPort = intOr(c.imapPort, preset.imapPort || 993);
-  const imapSecure = boolOr(c.imapSecure, preset.imapSecure !== undefined ? preset.imapSecure : imapPort === 993);
+  const smtpHost = clean(c.smtpHost, 200) || QQ_PROVIDER.smtpHost;
+  const smtpPort = intOr(c.smtpPort, QQ_PROVIDER.smtpPort);
+  const smtpSecure = boolOr(c.smtpSecure, QQ_PROVIDER.smtpSecure);
+  const imapHost = clean(c.imapHost, 200) || QQ_PROVIDER.imapHost;
+  const imapPort = intOr(c.imapPort, QQ_PROVIDER.imapPort);
+  const imapSecure = boolOr(c.imapSecure, QQ_PROVIDER.imapSecure);
   const authCode = clean(c.authCode || c.password || c.pass || c.appPassword, 500);
   const pollIntervalMs = Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, intOr(c.pollIntervalMs, DEFAULT_POLL_MS)));
   return {
-    provider, mailbox, authCode,
+    provider: 'qq', mailbox, authCode,
     smtpHost, smtpPort, smtpSecure,
     imapHost, imapPort, imapSecure,
     pollIntervalMs,
@@ -350,92 +297,52 @@ function defaultCreateTransport(config) {
 }
 
 class EmailChannel extends BaseChannel {
-  constructor() {
+  constructor(opts = {}) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const id = clean(o.id, 64) || 'email';
+    const envBase = `DEVFLOW_${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
     super({
-      name: 'email',
-      section: 'email',
-      envKey: 'DEVFLOW_EMAIL_USER',
-      envSecret: 'DEVFLOW_EMAIL_AUTH_CODE',
-      configFileEnv: 'DEVFLOW_EMAIL_CONFIG_FILE',
-      watchMsEnv: 'DEVFLOW_EMAIL_WATCH_MS',
+      name: id,
+      section: clean(o.section, 64) || id,
+      envKey: o.envKey || `${envBase}_USER`,
+      envSecret: o.envSecret || `${envBase}_AUTH_CODE`,
+      configFileEnv: o.configFileEnv || `${envBase}_CONFIG_FILE`,
+      watchMsEnv: o.watchMsEnv || `${envBase}_WATCH_MS`,
       keyField: 'mailbox',
       secretField: 'authCode',
-      label: 'email',
+      label: clean(o.label, 64) || id,
       reconnect: true,
     });
-    this.id = 'email';
+    this.id = id;
     // 邮件通道能力标记：不按 3500 字切段、不发进度刷屏邮件、不发启动通知，支持回复附件
     this.capabilities = {
       noSplit: true,
       noProgress: true,
       noStartupNotice: true,
       attachments: true,
+      silentUnbound: true,
+      ignoreIncoming: true,
+      sendGapMs: 3000,
     };
     this.meta = {
-      title: { 'zh-CN': '邮件接入', en: 'Email' },
+      title: (o.title && typeof o.title === 'object') ? o.title : { 'zh-CN': '邮件接入', en: 'Email' },
       hint: {
-        'zh-CN': `通过邮箱收发消息：SMTP 发信（HTML 正文、cid 内嵌图片、附件），IMAP 轮询收信（可收图片/文件附件并交给 Agent 读取）。${AUTHORIZATION_HINT['zh-CN']} 会话里的 Agent 可调用 skill send_mail（.opencode/skills/send_mail/SKILL.md）随时主动发送带标题、正文和本地附件的邮件。首次启动只处理之后收到的新邮件，自己发出的邮件会自动忽略；可在下方「接口测试」检查 SMTP/IMAP 连接。`,
-        en: `Send and receive messages via email: SMTP for sending (HTML body, cid inline images, attachments), IMAP polling for receiving (downloads image/file attachments for the agent). ${AUTHORIZATION_HINT.en} Inside a session the agent can invoke the send_mail skill (.opencode/skills/send_mail/SKILL.md) to send mail with title, body and local attachments at any time. On first start only newly arriving mail is processed and the bot's own messages are ignored; use Interface test below to verify SMTP/IMAP connectivity.`,
+        'zh-CN': `通过 QQ 邮箱发送富文本/截图等邮件。${AUTHORIZATION_HINT['zh-CN']}`,
+        en: `Send rich content/screenshots via QQ Mail. ${AUTHORIZATION_HINT.en}`,
       },
       fields: [
         {
-          key: 'provider',
-          label: { 'zh-CN': '服务商', en: 'Provider' },
-          placeholder: { 'zh-CN': '自动识别（留空按邮箱域名判断）', en: 'Auto-detect from mailbox domain when empty' },
-          dataField: 'email-provider',
-          options: [
-            { value: 'qq', label: PROVIDERS.qq.label },
-            { value: '163', label: PROVIDERS['163'].label },
-            { value: '126', label: PROVIDERS['126'].label },
-            { value: 'exmail', label: PROVIDERS.exmail.label },
-            { value: 'gmail', label: PROVIDERS.gmail.label },
-            { value: 'outlook', label: PROVIDERS.outlook.label },
-            { value: 'icloud', label: PROVIDERS.icloud.label },
-            { value: 'custom', label: PROVIDERS.custom.label },
-          ],
-        },
-        {
           key: 'mailbox',
           label: { 'zh-CN': '邮箱地址', en: 'Mailbox address' },
-          placeholder: { 'zh-CN': '例如 you@qq.com / you@gmail.com / you@outlook.com', en: 'e.g. you@qq.com / you@gmail.com / you@outlook.com' },
+          placeholder: { 'zh-CN': '例如 you@qq.com', en: 'e.g. you@qq.com' },
           dataField: 'email-mailbox',
         },
         {
           key: 'authCode',
-          label: { 'zh-CN': '授权码 / 应用专用密码', en: 'Auth code / app password' },
-          placeholder: { 'zh-CN': '邮箱设置里生成的授权码或应用专用密码（不是登录密码）', en: 'Auth code or app password generated in mailbox settings (not the login password)' },
+          label: { 'zh-CN': '授权码', en: 'Auth code' },
+          placeholder: { 'zh-CN': 'QQ 邮箱设置里生成的授权码（不是登录密码）', en: 'Auth code generated in QQ Mail settings (not the login password)' },
           dataField: 'email-auth-code',
           secret: true,
-        },
-        {
-          key: 'smtpHost',
-          label: { 'zh-CN': 'SMTP 服务器（可选）', en: 'SMTP host (optional)' },
-          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
-          dataField: 'email-smtp-host',
-        },
-        {
-          key: 'smtpPort',
-          label: { 'zh-CN': 'SMTP 端口（可选）', en: 'SMTP port (optional)' },
-          placeholder: { 'zh-CN': '默认 465（SSL）；587 走 STARTTLS', en: 'Default 465 (SSL); 587 uses STARTTLS' },
-          dataField: 'email-smtp-port',
-        },
-        {
-          key: 'imapHost',
-          label: { 'zh-CN': 'IMAP 服务器（可选）', en: 'IMAP host (optional)' },
-          placeholder: { 'zh-CN': '留空按服务商默认；自定义时必填', en: 'Blank uses provider default; required for custom' },
-          dataField: 'email-imap-host',
-        },
-        {
-          key: 'imapPort',
-          label: { 'zh-CN': 'IMAP 端口（可选）', en: 'IMAP port (optional)' },
-          placeholder: { 'zh-CN': '默认 993（SSL）', en: 'Default 993 (SSL)' },
-          dataField: 'email-imap-port',
-        },
-        {
-          key: 'pollIntervalMs',
-          label: { 'zh-CN': '收信轮询间隔（毫秒，可选）', en: 'IMAP poll interval (ms, optional)' },
-          placeholder: { 'zh-CN': '默认 10000，最小 5000', en: 'Default 10000, minimum 5000' },
-          dataField: 'email-poll-ms',
         },
       ],
     };
@@ -455,7 +362,6 @@ class EmailChannel extends BaseChannel {
     return {
       mailbox: clean(sec.mailbox || sec.email || sec.user || sec.username, 200),
       authCode: clean(sec.auth_code || sec.authcode || sec.password || sec.pass || sec.app_password || sec.apppassword, 500),
-      provider: clean(sec.provider, 40),
       smtpHost: clean(sec.smtp_host || sec.smtphost, 200),
       smtpPort: clean(sec.smtp_port || sec.smtpport, 20),
       imapHost: clean(sec.imap_host || sec.imaphost, 200),
@@ -472,10 +378,8 @@ class EmailChannel extends BaseChannel {
       if (typeof v === 'string' && !v.trim()) continue;
       merged[k] = v;
     }
-    const c = resolveMailConfig(merged);
-    // 只回填识别出的服务商；主机/端口等默认值由 resolveMailConfig 在运行时推导，
-    // 避免把默认值写回界面配置导致切换服务商后仍沿用旧主机。
-    return { provider: c.provider };
+    // 主机/端口等默认值由 resolveMailConfig 在运行时推导，避免把默认值写回界面配置。
+    return { provider: 'qq' };
   }
 
   isConfigured(cfg) { return mailConfigured(cfg); }
@@ -508,7 +412,7 @@ class EmailChannel extends BaseChannel {
   stateFile(config, ctx = {}) {
     const base = String((ctx && ctx.dir) || path.join(os.tmpdir(), 'devflow-email'));
     const key = crypto.createHash('sha1').update(`${config.mailbox}|${config.imapHost}|${config.imapPort}`).digest('hex').slice(0, 16);
-    return path.join(base, SEND_RETRY_STATE_FILE, `${key}.json`);
+    return path.join(base, `${this.id}-state`, `${key}.json`);
   }
 
   readState(file) {
@@ -529,6 +433,7 @@ class EmailChannel extends BaseChannel {
   async connectClient(rawConfig, ctx = {}) {
     const c = resolveMailConfig(rawConfig);
     if (!EMAIL_RE.test(c.mailbox) || !c.authCode) throw new Error('email mailbox/authCode missing');
+    const imapAuth = { user: c.mailbox, pass: c.authCode };
     if (!c.imapHost) throw new Error('email imap host missing');
     const failKey = `${c.mailbox}|${c.imapHost}|${c.imapPort}|${c.authCode}`;
     if (this._failKey === failKey && Date.now() < this._failUntil) {
@@ -539,7 +444,7 @@ class EmailChannel extends BaseChannel {
       host: c.imapHost,
       port: c.imapPort,
       secure: !!c.imapSecure,
-      auth: { user: c.mailbox, pass: c.authCode },
+      auth: imapAuth,
       logger: false,
       connectionTimeout: 20000,
       greetingTimeout: 20000,
@@ -661,7 +566,7 @@ class EmailChannel extends BaseChannel {
     if (!list.length) return [];
     const base = String((ctx && ctx.dir) || path.join(os.tmpdir(), 'devflow-email'));
     const msgKey = crypto.createHash('sha1').update(String((parsed && parsed.messageId) || `${Date.now()}-${Math.random()}`)).digest('hex').slice(0, 16);
-    const dir = path.join(base, 'inbox', 'email', msgKey);
+    const dir = path.join(base, 'inbox', this.id, msgKey);
     const out = [];
     let total = 0;
     for (const att of list) {
@@ -748,7 +653,9 @@ class EmailChannel extends BaseChannel {
 
   async send({ conversationId, userId, text, extra, attachments } = {}) {
     const config = this.currentConfig();
-    if (!EMAIL_RE.test(config.mailbox) || !config.authCode) throw new Error('email mailbox/authCode missing');
+    if (!EMAIL_RE.test(config.mailbox) || !config.authCode) {
+      throw new Error('email mailbox/authCode missing');
+    }
     if (!config.smtpHost) throw new Error('email smtp host missing');
     const ex = extra && typeof extra === 'object' ? extra : {};
     const to = pickRecipient([ex.to, conversationId, userId]);
@@ -827,7 +734,6 @@ const instance = new EmailChannel();
 // 供单测直接验证纯逻辑（不需要真实 SMTP/IMAP）
 instance.internals = {
   resolveMailConfig,
-  inferProvider,
   buildEmailHtml,
   replaceLocalImages,
   collectOutgoingAttachments,

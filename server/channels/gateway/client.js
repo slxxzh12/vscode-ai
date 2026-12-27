@@ -165,9 +165,10 @@ export function createChannelGateway({
     return { ok: true };
   }
 
-  function startConsumer(channel, onMessage) {
+  function startConsumer(channel, onMessage, { skipBacklog = true } = {}) {
     let stopped = false;
     let aborter = null;
+    const startedAt = Date.now();
     const ch = String(channel || '').trim();
     const loop = async () => {
       let backoff = 400;
@@ -190,6 +191,8 @@ export function createChannelGateway({
           for (const it of msgs) {
             const qid = String(it?.qid || '');
             if (qid) ids.push(qid);
+            // 跳过 server 停机期间积压在队列里的旧消息（只 ack 不处理），避免重启后批量补发/群发
+            if (skipBacklog && Number(it?.ts) && Number(it.ts) < startedAt) continue;
             try { Promise.resolve(onMessage(it?.msg || {})).catch(() => {}); } catch { /* ignore */ }
           }
           if (ids.length) {

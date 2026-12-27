@@ -30,6 +30,9 @@ const msg = ref('');
 let msgTimer: any = null;
 
 const status = computed(() => api.config.value?.status);
+const MAIL_CHANNEL_IDS = new Set(['email', 'outlook']);
+const imChannels = computed(() => (form.value?.channels || []).filter((ch: any) => !MAIL_CHANNEL_IDS.has(String(ch?.id || '').toLowerCase())));
+const mailChannel = computed(() => (form.value?.channels || []).find((ch: any) => String(ch?.id || '').toLowerCase() === 'email') || null);
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
 const instanceInfo = computed(() => {
   const c = api.config.value;
@@ -231,7 +234,7 @@ function syncForm() {
     try { texts[ch.id] = JSON.stringify(ch.config || {}, null, 2); } catch { texts[ch.id] = '{}'; }
   }
   configJsonTexts.value = texts;
-  const ids = (c.channels || []).map((ch) => ch.id);
+  const ids = (c.channels || []).map((ch) => ch.id).filter((id) => !MAIL_CHANNEL_IDS.has(String(id || '').toLowerCase()));
   if (!activeChannelId.value || !ids.includes(activeChannelId.value)) activeChannelId.value = ids[0] || '';
 }
 
@@ -348,21 +351,12 @@ function statusTag(s: any) {
   if (s.error) return { text: `${t('channels.status.error')}: ${s.error}`, type: 'danger' as const };
   return { text: t('channels.status.stopped'), type: 'info' as const };
 }
-const CHANNEL_TAB_COLORS: Record<string, string> = {
-  dingtalk: '#1677ff',
-  weixin: '#07c160',
-  email: '#0284c7',
-  welink: '#7c3aed',
-  js: '#f59e0b',
-  custom: '#64748b',
-};
-function channelTabColor(id: string): string {
-  return CHANNEL_TAB_COLORS[String(id || '').toLowerCase()] || '#64748b';
-}
-function channelDotClass(id: string): string {
+function channelTabState(id: string): '' | 'running' | 'error' {
   const s = (status.value as any)?.channels?.[id];
-  if (s?.running) return 'running';
-  if (s?.error) return 'error';
+  if (!s) return '';
+  if (s.error) return 'error';
+  if (s.running) return 'running';
+  if (s.enabled && s.implemented !== false) return 'running';
   return '';
 }
 
@@ -482,12 +476,12 @@ function ifaceCheckText(c: any): string {
           </el-form-item>
         </el-form>
       </section>
-      <section v-if="form?.channels?.length" class="cv-card cv-channel-card">
+      <section v-if="imChannels.length" class="cv-card cv-channel-card">
         <el-tabs v-model="activeChannelId" class="cv-tabs">
-          <el-tab-pane v-for="ch in (form?.channels || [])" :key="ch.id" :name="ch.id">
+          <el-tab-pane v-for="ch in imChannels" :key="ch.id" :name="ch.id">
             <template #label>
-              <span class="cv-tab-label" :style="{ color: channelTabColor(ch.id) }" :title="statusTag(status?.channels?.[ch.id]).text">
-                <span class="cv-tab-dot" :class="channelDotClass(ch.id)"></span>
+              <span class="cv-tab-label" :title="statusTag(status?.channels?.[ch.id]).text">
+                <span v-if="channelTabState(ch.id)" class="cv-tab-dot" :class="channelTabState(ch.id)"></span>
                 <span>{{ pickText(ch.title, ch.titleKey) || ch.id }}</span>
               </span>
             </template>
@@ -664,6 +658,28 @@ function ifaceCheckText(c: any): string {
             </div>
           </el-tab-pane>
         </el-tabs>
+      </section>
+
+      <section v-if="mailChannel" class="cv-card cv-mail-card">
+        <div class="cv-card-title">{{ $t('channels.rich_mail.title') }}</div>
+        <div class="cv-hint">{{ $t('channels.rich_mail.hint') }}</div>
+        <div class="cv-row">
+          <span class="cv-label">{{ $t('channels.enabled') }}</span>
+          <el-switch v-model="mailChannel.enabled" />
+          <el-tag size="small" :type="statusTag(status?.channels?.[mailChannel.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[mailChannel.id]).text }}</el-tag>
+        </div>
+        <el-form label-position="top" size="small">
+          <el-form-item v-for="field in (mailChannel.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
+            <el-input
+              v-model="mailChannel.config[field.key]"
+              :type="field.secret ? 'password' : 'text'"
+              :show-password="!!field.secret"
+              :data-field="field.dataField || undefined"
+              :placeholder="fieldPlaceholder(mailChannel, field)"
+            />
+            <pre v-if="field.example" class="cv-field-example">{{ pickText(field.example) }}</pre>
+          </el-form-item>
+        </el-form>
       </section>
 
       <section class="cv-card">

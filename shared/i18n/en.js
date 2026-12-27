@@ -2683,6 +2683,8 @@ export const messages = {
   'channels.workdir.label': 'Default working directory',
   'channels.workdir.placeholder': 'Falls back to bound/current project directory when empty',
   'channels.workdir.browse': 'Browse',
+  'channels.rich_mail.title': 'Rich content sending',
+  'channels.rich_mail.hint': 'Note: complex content such as screenshots requires email sending to be configured',
   'channels.default_agent.label': 'Default startup agent',
   'channels.default_agent.placeholder': 'Uses system default agent when empty',
   'channels.conversations.title': 'Conversation working directories',

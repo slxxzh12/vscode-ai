@@ -2683,6 +2683,8 @@ export const messages = {
   'channels.workdir.label': '默认工作目录',
   'channels.workdir.placeholder': '未配置时回落到绑定项目/当前项目目录',
   'channels.workdir.browse': '选择目录',
+  'channels.rich_mail.title': '富文本发送',
+  'channels.rich_mail.hint': '说明：复杂截图等，需要配置邮箱发送',
   'channels.default_agent.label': '默认启动 Agent',
   'channels.default_agent.placeholder': '未设置时使用系统默认 Agent',
   'channels.conversations.title': '群会话工作目录',

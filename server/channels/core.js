@@ -121,12 +121,32 @@ export function createChannels({
     try { logger?.[level === 'error' ? 'warn' : 'info']?.(`[channel:${channel}] ${item.text}`); } catch { /* ignore */ }
   }
 
-  // 插件可在实例上声明 capabilities（如 email：noSplit/noProgress/noStartupNotice/attachments）
-  function channelCap(channel, key) {
+  // 插件可在实例上声明 capabilities（如 email：noSplit/noProgress/noStartupNotice/attachments/silentUnbound/sendGapMs）
+  function channelCapValue(channel, key) {
     try {
       const mod = store.channelModule ? store.channelModule(channel) : null;
-      return !!(mod && mod.capabilities && mod.capabilities[key]);
-    } catch { return false; }
+      return mod && mod.capabilities ? mod.capabilities[key] : undefined;
+    } catch { return undefined; }
+  }
+
+  function channelCap(channel, key) {
+    return !!channelCapValue(channel, key);
+  }
+
+  // 按通道串行化发送并保证最小发送间隔（capabilities.sendGapMs），避免触发平台频率风控
+  const sendChains = new Map();
+  function throttleSend(channel, fn) {
+    const gap = Number(channelCapValue(channel, 'sendGapMs')) || 0;
+    if (gap <= 0) return fn();
+    const st = sendChains.get(channel) || { tail: Promise.resolve(), lastAt: 0 };
+    sendChains.set(channel, st);
+    const run = st.tail.then(async () => {
+      const wait = st.lastAt + gap - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      try { await fn(); } finally { st.lastAt = Date.now(); }
+    });
+    st.tail = run.catch(() => {});
+    return run;
   }
 
   function normalizeOutgoingAttachments(raw) {
@@ -454,13 +474,13 @@ export function createChannels({
     }
     for (const part of chunks) {
       try {
-        await adapter.send({
+        await throttleSend(channel, () => adapter.send({
           conversationId: String(msg.conversationId || ''),
           userId: String(msg.userId || ''),
           text: part,
           extra: msg.extra && typeof msg.extra === 'object' ? msg.extra : {},
           ...(atts.length ? { attachments: atts } : {}),
-        });
+        }));
       } catch (e) {
         addLog(channel, 'warn', `send failed: ${errText(e)}`);
       }
@@ -1758,6 +1778,12 @@ export function createChannels({
     const msg = normalizeIncoming(rawMsg);
     const inAtts = incomingAttachments(msg);
     if (!msg.text && !inAtts.length) return;
+    // 插件声明 ignoreIncoming 时完全不处理入站消息（不建会话、不回信），
+    // 例如 email 只用于主动发信/附件测试，避免把广告/通知邮件当对话自动回复
+    if (channelCap(channel, 'ignoreIncoming')) {
+      addLog(channel, 'info', `skip incoming ${msg.userId}: ${String(msg.text || '[attachment]').slice(0, 80)}`);
+      return;
+    }
     if (isDuplicateMessage(channel, msg)) return;
     addLog(channel, 'info', `incoming ${msg.userId}: ${String(msg.text || '[attachment]').slice(0, 120)}`);
     if (!checkAccess(channel, msg)) {
@@ -1776,7 +1802,14 @@ export function createChannels({
       await reply(channel, msg, t('channels.bot.workdir_missing', { dir: project.root }));
       return;
     }
-    if (!project) { await reply(channel, msg, t('channels.bot.need_bind')); return; }
+    if (!project) {
+      if (channelCap(channel, 'silentUnbound')) {
+        addLog(channel, 'info', `skip unbound ${msg.userId}`);
+        return;
+      }
+      await reply(channel, msg, t('channels.bot.need_bind'));
+      return;
+    }
     const lockKey = conversationKey(channel, msg) || project.id;
     await enqueueProject(lockKey, async () => {
       try { await processChat(channel, msg, project, msg.text); } catch (e) { await reply(channel, msg, t('channels.bot.chat_failed', { msg: errText(e) })); }
@@ -1855,7 +1888,7 @@ export function createChannels({
       }
     }
     try {
-      const result = await mod.testInterface(merged);
+      const result = await mod.testInterface(merged, { dir, root });
       addLog(slot, 'info', `interface test ${result && result.ok ? 'ok' : 'failed'}`);
       return result && typeof result === 'object' ? result : { ok: false, code: 'bad_result' };
     } catch (e) {
