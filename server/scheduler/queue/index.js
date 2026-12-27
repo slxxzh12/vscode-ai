@@ -38,7 +38,7 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
   for (const name of ['partitionCount', 'enqueueTask', 'enqueueExternalJob', 'updateExternalJob', 'approve', 'reject', 'cancel', 'claim', 'complete', 'retry',
     'cleanupFinished', 'deleteExpired', 'cleanupExpired', 'cleanupByCleanTime', 'getRetentionDays', 'setRetentionDays', 'setJobPriority',
     'getRecordRetentionDays', 'setRecordRetentionDays', 'getOnceRetentionDays', 'setOnceRetentionDays',
-    'deleteTaskJobs', 'purgeTaskJobs', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
+    'deleteTaskJobs', 'purgeTaskJobs', 'discardQueuedJob', 'failRunningByWorker', 'recoverRunning', 'setPartitionCount', 'rehash', 'applyCallback',
     'getJob', 'listJobs', 'summary', 'partitionStats', 'parseParam',
     'periodStats', 'jobStats', 'reclassify', 'backfillCategories',
     'recordPrompt', 'getLatestPrompt', 'getPromptByHash', 'listPrompts', 'deleteTaskPrompts']) {

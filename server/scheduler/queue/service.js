@@ -59,6 +59,8 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
       traceId: task.traceId || null,
+      timerAt: Number(task.timerAt) > 0 ? Number(task.timerAt) : null,
+      schedule: task.schedule || null,
       agentId: task.agentId ? String(task.agentId) : null,
       ...(task.freshSession === true ? { freshSession: true } : {}),
     },
@@ -360,6 +362,10 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return repo.purgeTaskJobs(topic, taskId);
   }
 
+  async function discardQueuedJob(jobId) {
+    return repo.deleteJob(jobId);
+  }
+
   async function recordPrompt(taskId, prompt, { createIP = '', employeeId = '' } = {}) {
     const text = String(prompt ?? '');
     if (!text.trim()) return { skipped: true };
@@ -434,7 +440,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   return {
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, complete,
-    retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, failRunningByWorker, recoverRunning,
+    retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,

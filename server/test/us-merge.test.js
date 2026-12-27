@@ -98,6 +98,34 @@ test('us-merge：provider 配置可覆盖远端自动识别', async () => {
   assert.ok(calls.some((c) => c[0] === 'gh' && c[1] === 'pr' && c[2] === 'merge'));
 });
 
+test('us-merge：验证截图以 Markdown 图片附到 PR/MR 描述', async () => {
+  const requests = [];
+  const run = async (_cwd, bin, args) => {
+    if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://gitee.com/wglj/devflow.git\n', stderr: '' };
+    return { code: 1, stdout: '', stderr: '' };
+  };
+  const credential = async () => ({ username: 'wglj', password: 'tok' });
+  const readEnvToken = () => ({ token: '' });
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url, method: init.method || 'GET', body: init.body });
+    if (String(url).includes('/pulls?') && !init.method) return { ok: true, json: async () => [] };
+    if (String(url).endsWith('/pulls') && init.method === 'POST') {
+      return { ok: true, json: async () => ({ number: 8, html_url: 'https://gitee.com/wglj/devflow/pulls/8' }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const r = await mergeUsBranch({
+    codeDir: '/repo', branch: 'feature/zhangsan', us: 'US000001-2021-A',
+    title: 'feat(US000001): A', body: 'body', base: 'master', run, credential, readEnvToken, fetchFn, autoMerge: false,
+    screenshots: ['.devflow/verify/US000001-2021-A/01-home.png'],
+  });
+  assert.equal(r.ok, true);
+  const post = requests.find((x) => x.method === 'POST' && String(x.url).endsWith('/pulls'));
+  const body = JSON.parse(String(post.body)).body;
+  assert.ok(body.includes('## 验证截图'));
+  assert.ok(body.includes('![01-home.png](https://gitee.com/wglj/devflow/raw/feature%2Fzhangsan/.devflow/verify/US000001-2021-A/01-home.png)'));
+});
+
 test('us-merge：远端不受支持时返回错误', async () => {
   const run = async (_cwd, bin, args) => {
     if (bin === 'git' && args[0] === 'remote') return { code: 0, stdout: 'https://example.com/a/b.git\n', stderr: '' };

@@ -45,7 +45,7 @@ test('seed 配置：开发工作流首阶段为「基础环境检查」', () => 
 test('seed 配置：需求工作流阶段为 需求拆解→需求Review→架构评审→编写方案→方案提交门禁', () => {
   const req = seedWorkflows().find((w) => w.label === '需求工作流');
   assert.ok(req, '缺少需求工作流');
-  assert.deepEqual(req.stages.map((s) => s.label), ['需求拆解', '需求Review', '架构评审', '编写方案', '方案提交门禁']);
+  assert.deepEqual(req.stages.map((s) => s.label), ['需求拆解', '需求Review', '架构评审', '编写方案', '方案提交门禁', 'Push方案到服务器']);
 });
 
 test('seed 配置：开发工作流包含 提交/Push/合并 阶段且提示词含 push、MR、PR', () => {

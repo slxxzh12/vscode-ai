@@ -185,6 +185,7 @@ async function startWatcher(slot) {
         return store.effectiveChannel(slot);
       },
       root: ROOT,
+      dir: DIR,
       watchIntervalMs: 3000,
       logger: chLog,
       onMessage: (msg) => {
@@ -332,6 +333,7 @@ async function handleRequest(req, res) {
           userId: String(body.userId || ''),
           text: String(body.text || ''),
           extra: body.extra && typeof body.extra === 'object' ? body.extra : {},
+          attachments: Array.isArray(body.attachments) ? body.attachments : [],
         });
         return sendJson(res, 200, { ok: true });
       } catch (e) {

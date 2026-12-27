@@ -53,7 +53,7 @@ test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重�
 test('removeMissing：工作流消失则对应定时任务删除，其余保留、非本模块任务不动', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
   const dirA = mkWorkflow(root, '200_甲【Every：15s】');
-  mkWorkflow(root, '400_乙【Every：1m】');
+  mkWorkflow(root, '400_乙【Every：1s】');
   const store = memStore();
   // 一条非本模块管理的任务，删除时必须保留。
   store.ensureTask('manual_1', { name: 'manual', uniqueKey: 'user:manual' });
@@ -65,14 +65,14 @@ test('removeMissing：工作流消失则对应定时任务删除，其余保留�
   assert.equal(r.removed, 1);
   assert.equal(store.listTasks().length, 2);
   const keys = store.listTasks().map((x) => x.uniqueKey);
-  assert.ok(keys.some((k) => k === 'wftimer:400_乙【Every：1m】'));
+  assert.ok(keys.some((k) => k === 'wftimer:400_乙【Every：1s】'));
   assert.ok(keys.some((k) => k === 'user:manual'));
   assert.ok(!keys.some((k) => k === 'wftimer:200_甲【Every：15s】'));
 });
 
 test('Every 的 AI 工作流：只生成引导词 + 指向提示词目录（不拷贝），默认停用', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-ai-'));
-  const dir = mkWorkflow(root, '400_统计【Every：1m】', null);
+  const dir = mkWorkflow(root, '400_统计【Every：1s】', null);
   const store = memStore();
   const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'zh-CN' });
   assert.equal(r.created, 1);
@@ -88,7 +88,7 @@ test('Every 的 AI 工作流：只生成引导词 + 指向提示词目录（不�
 
 test('定时任务语言跟随默认语言，可生成英文引导词', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-ai-en-'));
-  const dir = mkWorkflow(root, '500_Stats【Every：1m】', null);
+  const dir = mkWorkflow(root, '500_Stats【Every：1s】', null);
   const store = memStore();
   const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'en' });
   assert.equal(r.created, 1);
@@ -96,4 +96,23 @@ test('定时任务语言跟随默认语言，可生成英文引导词', () => {
   assert.equal(t.language, 'en');
   assert.equal(t.workflowDir, dir);
   assert.ok(String(t.ai.prompt).includes('Guide'));
+});
+
+test('Timer 工作流：同步为一次性启用任务，到点入队后重扫不重复布防', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-timer-'));
+  const dir = mkWorkflow(root, '900_定时提醒【TraceId：tm1】【Timer：20261227090000】', null);
+  const store = memStore();
+  const r1 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'zh-CN' });
+  assert.equal(r1.created, 1);
+  const t = store.listTasks()[0];
+  assert.equal(t.once, true);
+  assert.equal(t.enabled, true);
+  assert.equal(t.workflowDir, dir);
+  assert.equal(t.timerAt, new Date(2026, 11, 27, 9, 0, 0, 0).getTime());
+  assert.equal(t.traceId, 'tm1');
+  // 模拟引擎按延迟任务机制入队后清空 timerAt：重扫不应再次布防
+  store.updateTask(t.id, { timerAt: null });
+  const r2 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, language: 'zh-CN' });
+  assert.equal(r2.updated, 0);
+  assert.equal(store.getTask(t.id).timerAt, null);
 });

@@ -19,7 +19,7 @@ import { ElConfigProvider } from 'element-plus';
 import { useServerQuit } from './useServerQuit';
 import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidAgent, parseVoidProject } from './deeplink';
 import ProxyHubView from './components/ProxyHubView.vue';
-import AppMarketView from './components/AppMarketView.vue';
+import MobileHubView from './components/MobileHubView.vue';
 import { useLocalSources } from './local/useLocalSources';
 import { useLocalDrop, type LocalDropPayload } from './local/useLocalDrop';
 import { MAX_DROP_FILES } from './local/localHandles';
@@ -1500,7 +1500,7 @@ onBeforeUnmount(() => {
       </template>
       <template v-else-if="rail === 'mobile'">
         <section class="center">
-          <AppMarketView />
+          <MobileHubView />
         </section>
       </template>
       <template v-else>

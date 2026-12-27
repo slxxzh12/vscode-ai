@@ -107,10 +107,11 @@ module.exports = {
     const after = await gw.request('GET', '/inbox?channel=fake');
     assert.equal(after.messages.length, 0);
 
-    await gw.send('fake', { conversationId: 'c1', userId: 'u1', text: '回复文本', extra: { msgId: 'm1' } });
+    await gw.send('fake', { conversationId: 'c1', userId: 'u1', text: '回复文本', extra: { msgId: 'm1' }, attachments: [{ path: '/tmp/a.pdf' }] });
     const sentFile = path.join(pluginDir, 'sent.jsonl');
     const sent = await waitFor(() => (fs.existsSync(sentFile) ? fs.readFileSync(sentFile, 'utf8') : ''));
     assert.match(sent, /回复文本/);
+    assert.match(sent, /a\.pdf/, '网关应透传 attachments');
   } finally {
     await gw.shutdown().catch(() => {});
     await sleep(300);

@@ -136,13 +136,15 @@ export function createChannelGateway({
   }
 
   async function send(channel, msg) {
+    const attachments = Array.isArray(msg?.attachments) ? msg.attachments : [];
     return request('POST', '/send', {
       channel,
       conversationId: String(msg?.conversationId || ''),
       userId: String(msg?.userId || ''),
       text: String(msg?.text || ''),
       extra: msg?.extra && typeof msg.extra === 'object' ? msg.extra : {},
-    }, { timeoutMs: 15000 });
+      ...(attachments.length ? { attachments } : {}),
+    }, { timeoutMs: 60000 });
   }
 
   async function reload() {

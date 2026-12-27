@@ -233,3 +233,66 @@ test('executor 启动时记录 Agent 元数据并在发现会话 ID 后挂账', 
   assert.equal(r.result.agentSessionId, 'ses_codegen_1');
   assert.equal(r.result.agentId, 'nga');
 });
+
+test('executor 按配置目录找到开发自验证环境：设置代码仓、注入退出条件上下文、发送邮件并把截图传给合并请求', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-verify-'));
+  const docs = path.join(root, 'docs', 'version');
+  const verifyDir = path.join(root, 'docs', 'verify');
+  const code = path.join(root, 'code');
+  const us = 'US000021-20261227-demo';
+  fs.mkdirSync(path.join(docs, us), { recursive: true });
+  fs.mkdirSync(verifyDir, { recursive: true });
+  fs.mkdirSync(code, { recursive: true });
+  fs.writeFileSync(path.join(verifyDir, '01-启动与验证.md'), '# 启动\n退出条件：全部通过\n');
+  const file = path.join(root, 'state.json');
+  const state = createStateStore({ file });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  let captured = null;
+  let setupArgs = null;
+  let emailArgs = null;
+  let mergeArgs = null;
+  const exec = createCodegenExecutor({
+    appDir: path.resolve('.'), workflowsDir: path.join(root, 'workflows_timer'), stateFor: () => state,
+    resolveBranchUser: () => 'u', now: () => 1000, docAuthorOf: async () => ({ name: 'a', email: 'a@example.com' }),
+    validatePregate: async () => ({ ok: true }),
+    git: {
+      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      commitAll: async () => ({ commit: 'c' }),
+      pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
+    },
+    applySelfVerify: async (args) => { setupArgs = args; return { ok: true, files: [{}], commands: [] }; },
+    sendEmailReport: async (args) => { emailArgs = args; return { ok: true }; },
+    merge: async (args) => { mergeArgs = args; return { ok: true, merged: true, provider: 'gitee', url: 'https://gitee.com/o/r/pulls/1' }; },
+  });
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false } },
+    job: { jobId: 'j_verify' },
+    runner: {
+      run: async (o) => {
+        captured = o.spec;
+        const shotDir = path.join(code, '.devflow', 'verify', us);
+        fs.mkdirSync(shotDir, { recursive: true });
+        fs.writeFileSync(path.join(shotDir, '01-home.png'), 'png');
+        return { exitCode: 0 };
+      },
+    },
+    logPath: path.join(root, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(path.resolve(setupArgs.verifyDir), path.resolve(verifyDir));
+  assert.ok(setupArgs.codeDir);
+  const ctx = captured.args.find((a) => String(a).startsWith('--context='));
+  assert.ok(ctx.includes('开发自验证目录'));
+  assert.ok(ctx.includes('01-启动与验证.md'));
+  assert.ok(ctx.includes('退出条件'));
+  assert.equal(path.resolve(captured.env.DEVFLOW_VERIFY_DIR), path.resolve(verifyDir));
+  assert.ok(captured.env.DEVFLOW_VERIFY_DOCS.includes('01-启动与验证.md'));
+  assert.ok(captured.env.DEVFLOW_VERIFY_SHOTS_DIR.endsWith(`.devflow/verify/${us}`) || captured.env.DEVFLOW_VERIFY_SHOTS_DIR.endsWith(path.join('.devflow', 'verify', us)));
+  assert.equal(emailArgs.to, 'a@example.com');
+  assert.ok(emailArgs.title.includes(us));
+  assert.ok(emailArgs.body.includes('01-启动与验证.md'));
+  assert.ok(emailArgs.body.includes('01-home.png'));
+  assert.equal(emailArgs.attachments.length, 1);
+  assert.ok(emailArgs.attachments[0].endsWith(path.join('.devflow', 'verify', us, '01-home.png')));
+  assert.deepEqual(mergeArgs.screenshots, [`.devflow/verify/${us}/01-home.png`]);
+});

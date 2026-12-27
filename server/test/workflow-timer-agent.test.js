@@ -31,13 +31,13 @@ function mkWorkflow(root, name) {
 
 test('workflow_timer 文件夹 .workflow.json 的 agent 写入定时任务，未写则用默认', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-agent-'));
-  const withAgent = mkWorkflow(root, '400_统计【Every：1m】');
-  mkWorkflow(root, '500_巡检【Every：2m】');
+  const withAgent = mkWorkflow(root, '400_统计【Every：1s】');
+  mkWorkflow(root, '500_巡检【Every：2s】');
   fs.writeFileSync(path.join(withAgent, '.workflow.json'), JSON.stringify({ agent: 'developer' }));
 
   const wfs = readTimerWorkflows(root, null, { language: 'zh-CN' });
-  const devWf = wfs.find((w) => w.id === '400_统计【Every：1m】');
-  const plainWf = wfs.find((w) => w.id === '500_巡检【Every：2m】');
+  const devWf = wfs.find((w) => w.id === '400_统计【Every：1s】');
+  const plainWf = wfs.find((w) => w.id === '500_巡检【Every：2s】');
   assert.equal(devWf.agent, 'developer');
   assert.equal(plainWf.agent, '');
 

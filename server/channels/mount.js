@@ -73,6 +73,21 @@ export function createChannelsMount({ channels, projects = null, root = process.
         const out = { status: r?.status === 'ok' ? 'ok' : 'failed', reply: String(r?.reply ?? '') };
         return sendJson(res, 200, out);
       }
+      if (p === '/api/channels/agent/send' && req.method === 'POST') {
+        if (!isLoopback(req)) return sendJson(res, 403, { error: 'local-only' });
+        const token = String(req.headers?.['x-df-channel-token'] || '').trim();
+        if (!token) return sendJson(res, 403, { error: 'channel-token-required' });
+        if (typeof channels.agentSend !== 'function') return sendJson(res, 501, { error: 'unsupported' });
+        const body = await readBody(req);
+        const r = await channels.agentSend({
+          token,
+          title: body?.title ?? body?.subject ?? '',
+          body: body?.body ?? body?.text ?? '',
+          attachments: Array.isArray(body?.attachments) ? body.attachments : [],
+        });
+        if (r && r.error) return sendJson(res, r.status || 400, { error: r.error });
+        return sendJson(res, 200, r || { ok: true });
+      }
       if (p === '/api/channels/test' && req.method === 'POST') {
         const body = await readBody(req);
         const channel = String(body?.channel || '').trim();

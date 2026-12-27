@@ -198,6 +198,65 @@ export function collectPiStats({ days = 60, home = os.homedir(), now = Date.now(
   };
 }
 
+// —— Codex：不走 CLI，解析 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl 的 token_usage_record ——
+export function isCodexFamily(cmd) {
+  return baseName(cmd) === 'codex';
+}
+
+function codexHome({ home = os.homedir(), env = process.env } = {}) {
+  return String(env.CODEX_HOME || '').trim() || path.join(home, '.codex');
+}
+
+export function collectCodexStats({ days = 60, home = os.homedir(), now = Date.now(), files = fs, env = process.env } = {}) {
+  const root = path.join(codexHome({ home, env }), 'sessions');
+  const cutoff = days > 0 ? now - days * 24 * 3600 * 1000 : 0;
+  const jsonl = [];
+  const walk = (dir, depth = 0) => {
+    if (depth > 6) return;
+    let entries;
+    try { entries = files.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p, depth + 1); continue; }
+      if (e.isFile?.() && e.name.endsWith('.jsonl')) jsonl.push(p);
+    }
+  };
+  walk(root);
+
+  const byModel = {};
+  let sessions = 0, messages = 0, input = 0, output = 0, cacheRead = 0, cacheWrite = 0;
+  for (const file of jsonl) {
+    let st;
+    try { st = files.statSync(file); } catch { continue; }
+    if (cutoff && Number(st.mtimeMs) < cutoff) continue;
+    sessions += 1;
+    let text;
+    try { text = files.readFileSync(file, 'utf8'); } catch { continue; }
+    for (const line of String(text).split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) continue;
+      let obj;
+      try { obj = JSON.parse(t); } catch { continue; }
+      const payload = obj && obj.payload ? obj.payload : {};
+      if (obj.type === 'event_msg' && payload.type === 'item_completed') {
+        const kind = payload.item && payload.item.type;
+        if (kind === 'UserMessage' || kind === 'AgentMessage') messages += 1;
+      }
+      if (obj.type !== 'token_usage_record') continue;
+      const usage = payload.usage || {};
+      const i = Number(usage.input_tokens) || 0;
+      const o = Number(usage.output_tokens) || 0;
+      input += i; output += o;
+      cacheRead += Number(usage.cached_input_tokens) || 0;
+      cacheWrite += Number(usage.cache_write_input_tokens) || 0;
+      const model = payload.model || 'unknown';
+      const m = byModel[model] || (byModel[model] = { input: 0, output: 0 });
+      m.input += i; m.output += o;
+    }
+  }
+  return { sessions, messages, input, output, cacheRead, cacheWrite, totalCost: null, byModel, days, collectedAt: now, source: 'codex-files' };
+}
+
 export function collectClaudeStats({ days = 60, home = os.homedir(), now = Date.now(), files = fs } = {}) {
   const root = path.join(home, '.claude', 'projects');
   const cutoff = days > 0 ? now - days * 24 * 3600 * 1000 : 0;
@@ -390,6 +449,15 @@ export function probeAgentStats({
       stderr: '', parsed: m, bin: '', args: [], durationMs: 0, collectedAt: m.collectedAt,
     });
   }
+  if (isCodexFamily(cmd) && !String(statsCmd || '').trim()) {
+    const m = collectCodexStats({ days, home });
+    return Promise.resolve({
+      agent: cmd, days, cmdline: 'scan ~/.codex/sessions/*/*/*.jsonl',
+      ok: true, error: '', code: null,
+      raw: `sessions=${m.sessions} messages=${m.messages} input=${m.input} output=${m.output}`,
+      stderr: '', parsed: m, bin: '', args: [], durationMs: 0, collectedAt: m.collectedAt,
+    });
+  }
   const spec = parseStatsCmd(statsCmd, days, { env })
     || { bin: resolveAgentBin(cmd, { env }), args: ['stats', '--days', String(days)] };
   const { bin, args } = wrapCmdBin(spec.bin, spec.args);   // .cmd/.bat 在 Windows 上必须经 cmd.exe
@@ -428,6 +496,9 @@ export function collectAgentStats({
   }
   if (isPiFamily(cmd) && !String(statsCmd || '').trim()) {
     return { agent: cmd, ...collectPiStats({ days, home }) };
+  }
+  if (isCodexFamily(cmd) && !String(statsCmd || '').trim()) {
+    return { agent: cmd, ...collectCodexStats({ days, home }) };
   }
   const spec = parseStatsCmd(statsCmd, days, { env })
     || { bin: resolveAgentBin(cmd, { env }), args: ['stats', '--days', String(days)] };

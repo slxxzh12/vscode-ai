@@ -7,6 +7,7 @@ import {
   buildResumeCommand, parseSessionList, pickOpencodeSession, discoverAgentSessionId, isOpencodeAgent,
   isClaudeAgent, pickClaudeSession, discoverClaudeSessionId, claudeProjectSlugs,
   isPiAgent, piSessionDirName, pickPiSession, discoverPiSessionId,
+  isCodexAgent, discoverCodexSessionId,
   newAgentSessionId, buildLaunchCommand, quoteShellArg, agentSupportsPromptArg, promptArgFor,
 } from '../agent-resume.js';
 
@@ -224,4 +225,51 @@ test('discoverAgentSessionId：resume="opencode" 时用 agent.cmd 执行 session
   const id = await discoverAgentSessionId({ agent: { id: 'nga', cmd: 'nga', resume: 'opencode' }, cwd: 'C:\\proj', since: 5000, run });
   assert.equal(id, 'ses_b');
   assert.equal(calls[0], 'nga session list --format json -n 30');
+});
+
+test('isCodexAgent：id/cmd/resume 命中 codex', () => {
+  assert.equal(isCodexAgent({ id: 'codex', cmd: 'codex.cmd' }), true);
+  assert.equal(isCodexAgent({ id: 'x', cmd: 'C:\\tools\\codex.exe' }), true);
+  assert.equal(isCodexAgent({ id: 'x', cmd: 'x', resume: 'codex' }), true);
+  assert.equal(isCodexAgent({ id: 'claude', cmd: 'claude' }), false);
+  assert.equal(isCodexAgent(null), false);
+});
+
+test('buildResumeCommand：codex 用 <cmd> resume <id>', () => {
+  const agent = { id: 'codex', cmd: 'codex.cmd' };
+  assert.equal(buildResumeCommand({ agent, agentSessionId: 'uuid-1' }), 'codex.cmd resume uuid-1');
+  assert.equal(buildResumeCommand({ agent, agentSessionId: null }), null);
+});
+
+test('codex 初始提示词用位置参数', () => {
+  const agent = { id: 'codex', cmd: 'codex.cmd' };
+  assert.equal(agentSupportsPromptArg(agent), true);
+  assert.equal(promptArgFor(agent, 'hi', 'linux'), " 'hi'");
+  assert.equal(buildLaunchCommand({ agent, prompt: 'hi' }), `codex.cmd${promptArgFor(agent, 'hi', process.platform)}`);
+});
+
+test('discoverCodexSessionId：从 ~/.codex/sessions/**/rollout-*.jsonl 取最接近 since 的会话 id', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-codex-resume-'));
+  const cwd = 'D:\\proj\\app';
+  const dir = path.join(home, '.codex', 'sessions', '2026', '12', '26');
+  fs.mkdirSync(dir, { recursive: true });
+  const t1 = Date.parse('2026-12-26T14:00:00.000Z');
+  const t2 = t1 + 30000;
+  const meta = (id, cwdValue, ts) => JSON.stringify({ type: 'session_meta', payload: { session_id: id, cwd: cwdValue, timestamp: new Date(ts).toISOString() } });
+  fs.writeFileSync(path.join(dir, 'rollout-1-u1.jsonl'), `${meta('u1', cwd, t1)}\n`);
+  fs.writeFileSync(path.join(dir, 'rollout-2-u2.jsonl'), `${meta('u2', cwd, t2)}\n`);
+  fs.writeFileSync(path.join(dir, 'rollout-3-u3.jsonl'), `${meta('u3', 'D:\\other', t2)}\n`);
+  assert.equal(discoverCodexSessionId({ cwd, since: t2 - 1000, home, now: t2 + 1000 }), 'u2');
+  assert.equal(discoverCodexSessionId({ cwd, since: t2 - 1000, home, now: t2 + 1000, exclude: ['u2'] }), 'u1');
+  assert.equal(discoverCodexSessionId({ cwd: 'D:\\none', since: t2, home, now: t2 + 1000 }), null);
+});
+
+test('discoverAgentSessionId：codex 走文件系统发现', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-codex-resume2-'));
+  const cwd = 'D:\\proj\\app';
+  const dir = path.join(home, '.codex', 'sessions', '2026', '12', '26');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'rollout-x.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { session_id: 'cx-9', cwd, timestamp: new Date().toISOString() } })}\n`);
+  const id = await discoverAgentSessionId({ agent: { id: 'codex', cmd: 'codex.cmd' }, cwd, since: 0, home });
+  assert.equal(id, 'cx-9');
 });

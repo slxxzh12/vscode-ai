@@ -1,0 +1,485 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { simpleParser } from 'mailparser';
+import { createChannelStore } from '../channels/store.js';
+import { createChannels } from '../channels/core.js';
+import { createChannelsMount } from '../channels/mount.js';
+import { setLocale } from '../i18n.js';
+
+setLocale('zh-CN');
+process.env.DEVFLOW_DINGTALK_CONFIG_FILE = path.join(os.tmpdir(), `df-no-dingtalk-${process.pid}.ini`);
+process.env.DEVFLOW_WEIXIN_CONFIG_FILE = path.join(os.tmpdir(), `df-no-weixin-${process.pid}.ini`);
+process.env.DEVFLOW_EMAIL_CONFIG_FILE = path.join(os.tmpdir(), `df-no-email-${process.pid}.ini`);
+delete process.env.DEVFLOW_EMAIL_USER;
+delete process.env.DEVFLOW_EMAIL_AUTH_CODE;
+
+const requireCjs = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const emailPlugin = requireCjs(path.join(ROOT, 'demo_plugins', 'msg', 'email.js'));
+const tmp = (prefix = 'ch-email-') => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('email 插件：服务商预设与自动识别（QQ / 163 / Gmail / Outlook.com / iCloud）', () => {
+  const missing = path.join(tmp(), 'missing.ini');
+  const resolve = (storedConfig, enabled = true) => emailPlugin.resolveConfig({
+    storedConfig, storedEnabled: enabled, enabledByUser: enabled, root: tmp(), envFile: missing,
+  });
+  const { resolveMailConfig } = emailPlugin.internals;
+  const qq = resolve({ provider: 'qq', mailbox: 'a@qq.com', authCode: 'code' });
+  assert.equal(qq.enabled, true);
+  assert.equal(qq.config.provider, 'qq');
+  const qqCfg = resolveMailConfig(qq.config);
+  assert.equal(qqCfg.smtpHost, 'smtp.qq.com');
+  assert.equal(qqCfg.smtpPort, 465);
+  assert.equal(qqCfg.smtpSecure, true);
+  assert.equal(qqCfg.imapHost, 'imap.qq.com');
+  assert.equal(qqCfg.imapPort, 993);
+  assert.equal(qqCfg.imapSecure, true);
+
+  const gmail = resolve({ provider: 'gmail', mailbox: 'a@gmail.com', authCode: 'app' });
+  const gmailCfg = resolveMailConfig(gmail.config);
+  assert.equal(gmailCfg.smtpHost, 'smtp.gmail.com');
+  assert.equal(gmailCfg.smtpPort, 465);
+  assert.equal(gmailCfg.imapHost, 'imap.gmail.com');
+  assert.equal(gmailCfg.imapPort, 993);
+
+  const outlook = resolve({ provider: 'outlook', mailbox: 'a@outlook.com', authCode: 'app' });
+  const outlookCfg = resolveMailConfig(outlook.config);
+  assert.equal(outlookCfg.smtpHost, 'smtp-mail.outlook.com');
+  assert.equal(outlookCfg.smtpPort, 587);
+  assert.equal(outlookCfg.smtpSecure, false);
+  assert.equal(outlookCfg.imapHost, 'imap-mail.outlook.com');
+  assert.equal(outlookCfg.imapPort, 993);
+
+  // 未显式选择服务商时按邮箱域名自动识别
+  const inferredGmail = resolve({ mailbox: 'b@gmail.com', authCode: 'app' });
+  assert.equal(inferredGmail.config.provider, 'gmail');
+  assert.equal(resolveMailConfig(inferredGmail.config).smtpHost, 'smtp.gmail.com');
+  const inferred163 = resolve({ mailbox: 'b@163.com', authCode: 'code' });
+  assert.equal(inferred163.config.provider, '163');
+  assert.equal(resolveMailConfig(inferred163.config).smtpHost, 'smtp.163.com');
+  const inferredOutlook = resolve({ mailbox: 'b@hotmail.com', authCode: 'app' });
+  assert.equal(inferredOutlook.config.provider, 'outlook');
+  assert.equal(resolveMailConfig(inferredOutlook.config).imapHost, 'imap-mail.outlook.com');
+
+  // 自定义主机/端口覆盖服务商默认值
+  const custom = resolve({ provider: 'custom', mailbox: 'a@example.com', authCode: 'code', smtpHost: 'smtp.example.com', smtpPort: '2525', imapHost: 'imap.example.com', imapPort: '1993' });
+  const customCfg = resolveMailConfig(custom.config);
+  assert.equal(customCfg.smtpHost, 'smtp.example.com');
+  assert.equal(customCfg.smtpPort, 2525);
+  assert.equal(customCfg.imapHost, 'imap.example.com');
+  assert.equal(customCfg.imapPort, 1993);
+
+  const noCreds = resolve({ provider: 'qq' }, false);
+  assert.equal(noCreds.enabled, false);
+  assert.equal(emailPlugin.isConfigured(noCreds.config), false);
+});
+
+test('邮件配置在消息接入（channel store）中可见：服务商下拉、授权码为密码项且脱敏保存', () => {
+  const dir = tmp();
+  const missing = path.join(tmp(), 'missing.ini');
+  const store = createChannelStore({ dir, root: ROOT, envFile: missing, logger: { info() {}, warn() {} } });
+  const pub = store.publicConfig();
+  assert.ok(pub.channels.some((c) => c.id === 'email'), '应自动发现 demo_plugins/msg/email.js');
+  const email = pub.channels.find((c) => c.id === 'email');
+  assert.equal(email.enabled, false);
+  const authField = (email.fields || []).find((f) => f.key === 'authCode');
+  assert.ok(authField && authField.secret === true, '授权码字段应为密码项');
+  const providerField = (email.fields || []).find((f) => f.key === 'provider');
+  assert.ok(Array.isArray(providerField.options) && providerField.options.length >= 4);
+  const values = providerField.options.map((o) => o.value);
+  for (const v of ['qq', 'gmail', 'outlook', '163']) assert.ok(values.includes(v), `应提供服务商 ${v}`);
+  assert.equal(email.hasTest, true);
+
+  store.update({ email: { enabled: true, config: { provider: 'gmail', mailbox: 'me@gmail.com', authCode: 'app-secret' } } });
+  const after = store.publicConfig().channels.find((c) => c.id === 'email');
+  assert.equal(after.enabled, true);
+  assert.equal(after.config.authCode, undefined, '授权码不应回传前端');
+  assert.equal(after.secretsSet.authCode, true);
+  assert.equal(after.config.provider, 'gmail');
+  assert.equal(after.config.smtpHost, undefined, '默认主机不写回界面配置，避免切换服务商残留');
+  const mailCfg = emailPlugin.internals.resolveMailConfig(store.effectiveChannel('email').config);
+  assert.equal(mailCfg.smtpHost, 'smtp.gmail.com');
+  assert.equal(mailCfg.imapHost, 'imap.gmail.com');
+  assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
+  // 再次保存空授权码不覆盖已保存值
+  store.update({ email: { enabled: true, config: { provider: 'gmail', mailbox: 'me@gmail.com', authCode: '' } } });
+  assert.equal(store.effectiveChannel('email').config.authCode, 'app-secret');
+});
+
+test('email 插件：send 生成 HTML、cid 内嵌本地图片、附件、线程头', async () => {
+  const dir = tmp();
+  const img = path.join(dir, 'chart.png');
+  const pdf = path.join(dir, 'report.pdf');
+  fs.writeFileSync(img, Buffer.from('fake-png-bytes'));
+  fs.writeFileSync(pdf, Buffer.from('fake-pdf-bytes'));
+  const oldConfig = emailPlugin.config;
+  const oldWatch = emailPlugin.watchCtx;
+  const oldCreate = emailPlugin.createTransport;
+  const sent = [];
+  try {
+    emailPlugin.watchCtx = null;
+    emailPlugin.config = { provider: 'qq', mailbox: 'bot@qq.com', authCode: 'auth-code' };
+    emailPlugin.createTransport = () => ({ sendMail: async (mail) => { sent.push(mail); return { ok: true }; } });
+    await emailPlugin.send({
+      conversationId: 'user@example.com',
+      userId: 'user@example.com',
+      text: `# 报告标题\n\n正文内容\n\n![图表](<${img}>)`,
+      extra: { subject: '本周报告', messageId: '<m2@example.com>', references: ['<m1@example.com>'] },
+      attachments: [pdf],
+    });
+    assert.equal(sent.length, 1);
+    const mail = sent[0];
+    assert.equal(mail.to, 'user@example.com');
+    assert.equal(mail.from.address, 'bot@qq.com');
+    assert.equal(mail.subject, 'Re: 本周报告');
+    assert.equal(mail.inReplyTo, '<m2@example.com>');
+    assert.ok(String(mail.references).includes('<m1@example.com>'));
+    assert.ok(String(mail.references).includes('<m2@example.com>'));
+    assert.equal(mail.headers['X-DevFlow-Bot'], '1');
+    assert.match(mail.html, /cid:df-img-/);
+    assert.match(mail.html, /<h1>报告标题<\/h1>/);
+    const inline = (mail.attachments || []).find((a) => a.cid);
+    assert.ok(inline && inline.path === img, '本地图片应作为 cid 内嵌附件');
+    const file = (mail.attachments || []).find((a) => !a.cid);
+    assert.ok(file && file.path === pdf && file.filename === 'report.pdf');
+    assert.ok(mail.text.includes('# 报告标题'));
+
+    await assert.rejects(
+      () => emailPlugin.send({ conversationId: 'not-an-email', userId: '', text: 'hi' }),
+      /recipient/,
+    );
+  } finally {
+    emailPlugin.config = oldConfig;
+    emailPlugin.watchCtx = oldWatch;
+    emailPlugin.createTransport = oldCreate;
+  }
+});
+
+test('email 插件：HTML 转换、引用裁剪等纯函数', () => {
+  const { htmlToText, stripQuotedReply, normalizeRefs } = emailPlugin.internals;
+  const text = htmlToText('<style>x{}</style><p>Hello <b>world</b></p><div>第二行</div>');
+  assert.ok(text.includes('Hello') && text.includes('world') && text.includes('第二行'));
+  assert.ok(!text.includes('<'));
+  assert.equal(stripQuotedReply('我的回答\n\n在 2026年1月1日 某人 写道：\n> 旧内容'), '我的回答');
+  assert.equal(stripQuotedReply('我的回答\n\nOn Mon, Jan 1, X wrote:\n> old'), '我的回答');
+  assert.deepEqual(normalizeRefs('<a@x> <b@x>'), ['<a@x>', '<b@x>']);
+});
+
+test('email 插件：解析入站邮件（发件人、线程、正文、附件落盘），忽略自身/机器人/自动回复', async () => {
+  const config = { provider: 'qq', mailbox: 'bot@qq.com', authCode: 'code' };
+  const dir = tmp();
+  const raw = [
+    'From: Alice <alice@example.com>',
+    'To: bot@qq.com',
+    'Subject: 图片请查收',
+    'Message-ID: <m2@example.com>',
+    'In-Reply-To: <m1@example.com>',
+    'References: <m0@example.com> <m1@example.com>',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="B1"',
+    '',
+    '--B1',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    '请看附件',
+    '',
+    '--B1',
+    'Content-Type: image/png; name="a.png"',
+    'Content-Disposition: attachment; filename="a.png"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    'aGVsbG8=',
+    '',
+    '--B1--',
+    '',
+  ].join('\r\n');
+  const parsed = await simpleParser(raw);
+  const built = await emailPlugin.buildIncomingMessage(parsed, config, { dir });
+  assert.ok(built && built.msg);
+  const msg = built.msg;
+  assert.equal(msg.userId, 'alice@example.com');
+  assert.equal(msg.conversationId, 'alice@example.com');
+  assert.equal(msg.text, '请看附件');
+  assert.equal(msg.extra.subject, '图片请查收');
+  assert.equal(msg.extra.messageId, '<m2@example.com>');
+  assert.equal(msg.extra.inReplyTo, '<m1@example.com>');
+  assert.deepEqual(msg.extra.references, ['<m0@example.com>', '<m1@example.com>']);
+  assert.equal(msg.extra.chatName, 'Alice');
+  assert.equal(msg.extra.attachments.length, 1);
+  assert.equal(msg.extra.attachments[0].kind, 'image');
+  assert.equal(msg.extra.attachments[0].mime, 'image/png');
+  assert.ok(fs.existsSync(msg.extra.attachments[0].path));
+  assert.equal(fs.readFileSync(msg.extra.attachments[0].path, 'utf8'), 'hello');
+  assert.ok(msg.extra.attachments[0].path.startsWith(path.join(dir, 'inbox', 'email')));
+
+  // 自己发给自己的回环
+  const selfRaw = 'From: bot@qq.com\r\nTo: bot@qq.com\r\nSubject: hi\r\n\r\nhello';
+  assert.equal((await emailPlugin.buildIncomingMessage(await simpleParser(selfRaw), config, { dir })).skip, 'self');
+  // 带机器人标记头的邮件
+  const botRaw = 'From: other@example.com\r\nTo: bot@qq.com\r\nX-DevFlow-Bot: 1\r\nSubject: hi\r\n\r\nhello';
+  assert.equal((await emailPlugin.buildIncomingMessage(await simpleParser(botRaw), config, { dir })).skip, 'bot-header');
+  // 自动回复
+  const autoRaw = 'From: other@example.com\r\nTo: bot@qq.com\r\nAuto-Submitted: auto-replied\r\nSubject: hi\r\n\r\naway';
+  assert.equal((await emailPlugin.buildIncomingMessage(await simpleParser(autoRaw), config, { dir })).skip, 'auto-submitted');
+  // 仅 HTML 正文转为纯文本
+  const htmlRaw = 'From: other@example.com\r\nTo: bot@qq.com\r\nSubject: html\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>world</b></p>';
+  const htmlBuilt = await emailPlugin.buildIncomingMessage(await simpleParser(htmlRaw), config, { dir });
+  assert.ok(htmlBuilt.msg && htmlBuilt.msg.text.includes('Hello') && htmlBuilt.msg.text.includes('world'));
+});
+
+class FakeSessionManager extends EventEmitter {
+  constructor() {
+    super();
+    this.sessions = new Map();
+    this.writes = [];
+    this.n = 0;
+    this.reply = { status: 'ok', reply: 'ok' };
+  }
+  async create(opts = {}) {
+    const s = { id: `s${++this.n}`, alive: true, ...opts };
+    this.sessions.set(s.id, s);
+    return s;
+  }
+  get(id) { return this.sessions.get(id) || null; }
+  write(id, data) {
+    this.writes.push({ id, data: String(data) });
+    const s = this.sessions.get(id);
+    if (!s) return false;
+    const m = String(data).match(/DF_DONE[:：]\\?"[、,，]\\?"([0-9a-f]+)/);
+    if (m) {
+      const idPart = m[1];
+      const startTok = `DFREPLYSTART${idPart}`;
+      const endTok = `DFREPLYEND${idPart}`;
+      const marker = `DF_DONE:${idPart}:0`;
+      setTimeout(() => this.emit('data', s, `${startTok}\r\n`), 5);
+      setTimeout(() => this.emit('data', s, `${JSON.stringify(this.reply)}\r\n${endTok}\r\n${marker}\r\n`), 20);
+    }
+    return true;
+  }
+  kill(id) {
+    const s = this.sessions.get(id);
+    if (s) s.alive = false;
+    this.sessions.delete(id);
+    return true;
+  }
+}
+
+function writeFakeEmailPlugin(root) {
+  const pluginDir = path.join(root, 'demo_plugins', 'msg');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'email.js'), `module.exports = {
+  id: 'email', name: 'email', implemented: true,
+  capabilities: { noSplit: true, noProgress: true, noStartupNotice: true, attachments: true },
+  meta: { title: { 'zh-CN': '邮件接入', en: 'Email' }, hint: '', fields: [] },
+  async start(ctx) { globalThis.__emailCtx = ctx; },
+  async stop() {},
+  async send(msg) { if (!globalThis.__emailSent) globalThis.__emailSent = []; globalThis.__emailSent.push(msg); },
+};`, 'utf8');
+}
+
+test('channels core + email 能力：不切段、入站附件注入 prompt、回复附件透传、agentSend 使用标题与正文', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  writeFakeEmailPlugin(root);
+  globalThis.__emailSent = [];
+  delete globalThis.__emailCtx;
+  const img = path.join(tmp(), 'in.png');
+  const att = path.join(tmp(), 'out.pdf');
+  fs.writeFileSync(img, Buffer.from('img'));
+  fs.writeFileSync(att, Buffer.from('pdf'));
+  const longReply = 'L'.repeat(4200);
+  const sm = new FakeSessionManager();
+  sm.reply = { status: 'ok', reply: longReply, attachments: [att] };
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({
+    dir, root, sessionManager: sm, projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 500, enableChannelGateway: false,
+  });
+  try {
+    await core.updateConfig({
+      accessMode: 'all',
+      bindings: [{ channel: 'email', userId: 'alice@example.com', projectId: 'p1' }],
+      email: { enabled: true, config: {} },
+    });
+    await core.start();
+    assert.equal(core.status().channels.email.running, true);
+    // 启动上下文应带上数据目录 dir
+    assert.ok(globalThis.__emailCtx && globalThis.__emailCtx.dir === dir);
+
+    // 仅带附件、无正文的入站消息也应处理，并把附件本地路径写进 prompt
+    const r = await core.simulateIncoming('email', {
+      userId: 'alice@example.com',
+      conversationId: 'alice@example.com',
+      text: '',
+      extra: { msgId: 'm-in-1', subject: '请分析', attachments: [{ kind: 'image', name: 'in.png', path: img, mime: 'image/png', size: 3 }] },
+    }, { forward: true });
+    assert.ok(sm.writes.some((w) => String(w.data).includes(img)), 'prompt 应包含附件本地路径');
+    assert.ok(sm.writes.some((w) => String(w.data).includes('附件')), 'prompt 应说明随消息发送的附件');
+    // 长回复不按 3500 字切段，且回复 JSON 里的 attachments 透传给通道
+    assert.equal(r.replies.length, 1);
+    assert.equal(r.replies[0].text, longReply);
+    assert.equal(globalThis.__emailSent.length, 1);
+    const sent = globalThis.__emailSent[0];
+    assert.equal(sent.text, longReply);
+    assert.equal(sent.conversationId, 'alice@example.com');
+    assert.equal(sent.extra.msgId, 'm-in-1');
+    assert.deepEqual(sent.attachments, [{ path: att }]);
+
+    // agentSend：用当前会话 token 发送文件，标题作为邮件主题、正文作为邮件正文、附件为本地路径
+    const sess = [...sm.sessions.values()][0];
+    const token = sess && sess.env && sess.env.DEVFLOW_CHANNEL_TOKEN;
+    assert.ok(token, '会话环境应注入通道 token');
+    const out = await core.agentSend({ token, title: '文件标题', body: '文件正文', attachments: [att] });
+    assert.deepEqual(out, { ok: true, channel: 'email', conversationId: 'alice@example.com', attachments: 1 });
+    const last = globalThis.__emailSent.at(-1);
+    assert.equal(last.text, '文件正文');
+    assert.equal(last.extra.subject, '文件标题');
+    assert.equal(last.conversationId, 'alice@example.com');
+    assert.deepEqual(last.attachments, [{ path: att }]);
+    assert.equal((await core.agentSend({ token: 'bad', title: 'x' })).error, 'bad-token');
+    assert.equal((await core.agentSend({ token, title: '', body: '', attachments: [] })).error, 'empty-message');
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent;
+    delete globalThis.__emailCtx;
+  }
+});
+
+test('channels core：通道 token 持久化，服务重启后 skill 仍可用旧 token 调用 agentSend', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  writeFakeEmailPlugin(root);
+  globalThis.__emailSent = [];
+  const att = path.join(tmp(), 'out.pdf');
+  fs.writeFileSync(att, 'pdf');
+  const sm = new FakeSessionManager();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core1 = createChannels({
+    dir, root, sessionManager: sm, projects,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 500, enableChannelGateway: false,
+  });
+  await core1.updateConfig({
+    accessMode: 'all',
+    bindings: [{ channel: 'email', userId: 'alice@example.com', projectId: 'p1' }],
+    email: { enabled: true, config: {} },
+  });
+  await core1.start();
+  await core1.simulateIncoming('email', { userId: 'alice@example.com', conversationId: 'alice@example.com', text: '你好', extra: { msgId: 'm1' } }, { forward: false });
+  const token = [...sm.sessions.values()][0].env.DEVFLOW_CHANNEL_TOKEN;
+  assert.ok(token);
+  await core1.stop();
+  globalThis.__emailSent = [];
+  const core2 = createChannels({
+    dir, root, logger: { info() {}, warn() {} }, enableChannelGateway: false,
+  });
+  await core2.start();
+  try {
+    const out = await core2.agentSend({ token, title: '重启后发送', body: '正文', attachments: [att] });
+    assert.equal(out.ok, true);
+    assert.equal(globalThis.__emailSent.length, 1);
+    assert.equal(globalThis.__emailSent[0].extra.subject, '重启后发送');
+    assert.deepEqual(globalThis.__emailSent[0].attachments, [{ path: att }]);
+  } finally {
+    await core2.stop();
+    delete globalThis.__emailSent;
+  }
+});
+
+test('channels core：开发工作流自验证完成后按邮件配置直接发送结果邮件（含附件）', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  writeFakeEmailPlugin(root);
+  globalThis.__emailSent = [];
+  const shot = path.join(tmp(), 'verify.png');
+  fs.writeFileSync(shot, 'png');
+  const core = createChannels({
+    dir, root, logger: { info() {}, warn() {} }, launchDelayMs: 0, enableChannelGateway: false,
+  });
+  try {
+    const skipped = await core.sendEmailReport({ title: 't', body: 'b', to: 'a@example.com' });
+    assert.equal(skipped.ok, false);
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.reason, 'email-not-configured');
+
+    await core.updateConfig({ email: { enabled: true, config: {} } });
+    await core.start();
+    const r = await core.sendEmailReport({
+      title: '[DevFlow] 自验证完成：US000001', body: '退出条件：全部满足', to: 'a@example.com', attachments: [shot],
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.to, 'a@example.com');
+    assert.equal(globalThis.__emailSent.length, 1);
+    const sent = globalThis.__emailSent[0];
+    assert.equal(sent.conversationId, 'a@example.com');
+    assert.equal(sent.text, '退出条件：全部满足');
+    assert.equal(sent.extra.subject, '[DevFlow] 自验证完成：US000001');
+    assert.deepEqual(sent.attachments, [{ path: shot }]);
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent;
+  }
+});
+
+function callMount(mount, { method = 'POST', path: p = '/', body = null, headers = {}, ip = '127.0.0.1' } = {}) {
+  const payload = body == null ? '' : JSON.stringify(body);
+  const req = body == null ? Readable.from([]) : Readable.from([Buffer.from(payload, 'utf8')]);
+  req.method = method;
+  req.url = p;
+  req.headers = { 'content-type': 'application/json', ...headers };
+  req.socket = { remoteAddress: ip };
+  const res = {
+    status: 0, headers: null, body: '',
+    writeHead(s, h) { this.status = s; this.headers = h; },
+    end(s) { if (s != null) this.body += String(s); },
+  };
+  return { req, res };
+}
+
+test('channels mount：/api/channels/agent/send 仅本机 + 通道 token，透传标题/正文/附件', async () => {
+  const calls = [];
+  const mount = createChannelsMount({
+    channels: {
+      agentSend: async (body) => {
+        calls.push(body);
+        if (body.token !== 'tk_ok') return { error: 'bad-token', status: 403 };
+        return { ok: true, channel: 'email', conversationId: 'u@example.com', attachments: body.attachments.length };
+      },
+    },
+    logger: { error() {} },
+  });
+  const noToken = callMount(mount, { path: '/api/channels/agent/send', body: { title: 't', body: 'b' } });
+  await mount(noToken.req, noToken.res);
+  assert.equal(noToken.res.status, 403);
+  assert.equal(JSON.parse(noToken.res.body).error, 'channel-token-required');
+
+  const remote = callMount(mount, { path: '/api/channels/agent/send', body: { title: 't' }, headers: { 'x-df-channel-token': 'tk_ok' }, ip: '10.0.0.8' });
+  await mount(remote.req, remote.res);
+  assert.equal(remote.res.status, 403);
+  assert.equal(JSON.parse(remote.res.body).error, 'local-only');
+
+  const ok = callMount(mount, {
+    path: '/api/channels/agent/send',
+    headers: { 'x-df-channel-token': 'tk_ok' },
+    body: { title: '文件标题', body: '文件正文', attachments: ['/tmp/a.pdf'] },
+  });
+  await mount(ok.req, ok.res);
+  assert.equal(ok.res.status, 200);
+  assert.equal(JSON.parse(ok.res.body).ok, true);
+  assert.deepEqual(calls.at(-1), { token: 'tk_ok', title: '文件标题', body: '文件正文', attachments: ['/tmp/a.pdf'] });
+
+  const bad = callMount(mount, { path: '/api/channels/agent/send', headers: { 'x-df-channel-token': 'nope' }, body: { title: 'x' } });
+  await mount(bad.req, bad.res);
+  assert.equal(bad.res.status, 403);
+  assert.equal(JSON.parse(bad.res.body).error, 'bad-token');
+});

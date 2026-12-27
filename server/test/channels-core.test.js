@@ -998,7 +998,7 @@ test('channels core：渠道启动即主动发群通知（带 Agent 与工作目
     dir, root, port: 33333, version: 'v-test-1',
     sessionManager: sm, scheduler: fakeScheduler(), projects: { listProjects: () => [] },
     resolveAgent: () => agents[0], listAgents: () => agents,
-    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400, startupNoticeDelayMs: 0,
   });
   await core.updateConfig({
     accessMode: 'all',
@@ -1026,6 +1026,38 @@ test('channels core：渠道启动即主动发群通知（带 Agent 与工作目
   assert.ok(notices.at(-1).text.includes('a2'));
   assert.ok(notices.at(-1).text.includes(dirB));
   await core.stop();
+});
+
+test('channels core：重启后等系统稳定再发启动通知，未稳定即停止时不再发', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const dirA = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  const sm = new FakeSessionManager();
+  const core = createChannels({
+    dir, root, sessionManager: sm, scheduler: fakeScheduler(), projects: { listProjects: () => [] },
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400, startupNoticeDelayMs: 120,
+  });
+  await core.updateConfig({
+    accessMode: 'all',
+    workDir: dirA,
+    conversations: [{ channel: 'custom', conversationId: 'c1', workDir: dirA }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await wait(50);
+  assert.equal(globalThis.__chSent.length, 0, '稳定等待期间不发启动通知');
+  await wait(150);
+  const notices = globalThis.__chSent.filter((m) => m.text.includes('自定义渠道已启动'));
+  assert.equal(notices.length, 1, '稳定后只发一次启动通知');
+  // 重载后未等稳定就停止（模拟快速重启），不应发出通知
+  globalThis.__chSent = [];
+  await core.updateConfig({ workDir: dirA });
+  await wait(40);
+  await core.stop();
+  await wait(150);
+  assert.equal(globalThis.__chSent.length, 0, '未稳定就停止时不发启动通知');
 });
 
 test('channels core：工作目录或 Agent 与已有会话不一致时强制新建 Agent 会话再回复', async () => {

@@ -87,6 +87,26 @@ test('POST 创建 / GET 列表 / PUT 更新 / DELETE', async () => {
   assert.equal(JSON.parse((await call(mount, 'GET', '/api/scheduler/tasks')).body).tasks.length, 0);
 });
 
+test('定时任务总开关 GET/POST 读写 enabled', async () => {
+  let enabled = true;
+  const store = new SchedulerStore({ dir: tmpDir() });
+  const queue = fakeQueue();
+  const engine = createEngine({ store, queue, now: () => 1000 });
+  const mount = createSchedulerMount({
+    engine, store, queue,
+    getMasterEnabled: () => enabled,
+    setMasterEnabled: (v) => { enabled = v === true; return { enabled }; },
+  });
+  const g1 = await call(mount, 'GET', '/api/scheduler/master-switch');
+  assert.equal(JSON.parse(g1.body).enabled, true);
+  const p = await call(mount, 'POST', '/api/scheduler/master-switch', { enabled: false });
+  assert.equal(p.status, 200);
+  assert.equal(JSON.parse(p.body).enabled, false);
+  assert.equal((await call(mount, 'GET', '/api/scheduler/master-switch')).body.includes('false'), true);
+  const bad = await call(mount, 'POST', '/api/scheduler/master-switch', { enabled: 'no' });
+  assert.equal(bad.status, 400);
+});
+
 test('创建非法任务返回 400', async () => {
   const { mount } = setup();
   const res = await call(mount, 'POST', '/api/scheduler/tasks', { name: 'a' });

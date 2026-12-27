@@ -66,6 +66,11 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return rows[0] || null;
   }
 
+  async function deleteJob(jobId) {
+    const r = await driver.run('DELETE FROM t_sched_job WHERE jobId=?', [jobId]);
+    return r.changes ? { ok: true } : { error: 'not-found' };
+  }
+
   async function listJobs({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, limit = 500, offset = 0 } = {}) {
     const { where, params } = buildJobWhere({ topic, jobId, taskIds, status, partitionId, groupName, traceId, category, from, to });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ? OFFSET ?`;
@@ -377,7 +382,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
   }
 
   return {
-    insertJob, updateJob, getJob, listJobs, claim, summary, partitionStats,
+    insertJob, updateJob, getJob, deleteJob, listJobs, claim, summary, partitionStats,
     periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,

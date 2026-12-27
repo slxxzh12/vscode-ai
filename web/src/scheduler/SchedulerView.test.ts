@@ -36,6 +36,33 @@ describe('SchedulerView', () => {
     expect(w.find('.report-view').exists()).toBe(true);
   });
 
+  it('最上面显示定时任务总开关，切换会调用后端并更新状态', async () => {
+    const calls: Array<{ url: string; method: string; body?: any }> = [];
+    let enabled = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      const method = init.method || 'GET';
+      calls.push({ url, method, body: init.body ? JSON.parse(init.body) : undefined });
+      if (url === '/api/scheduler/master-switch' && method === 'GET') return ok({ enabled });
+      if (url === '/api/scheduler/master-switch' && method === 'POST') { enabled = !!JSON.parse(init.body).enabled; return ok({ ok: true, enabled }); }
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });
+      if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
+      if (String(url).startsWith('/api/scheduler/jobs?')) return ok({ jobs: [] });
+      return ok({});
+    }));
+    const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.master-switch').exists()).toBe(true);
+    expect(w.find('.master-switch .master-label').text()).toMatch(/开启定时任务|Enable scheduled tasks/);
+    const sw = w.findComponent({ name: 'ElSwitch' });
+    expect(sw.exists()).toBe(true);
+    expect(sw.props('modelValue')).toBe(true);
+    await sw.vm.$emit('change', false);
+    await flushPromises();
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/master-switch' && c.body.enabled === false)).toBe(true);
+    expect(sw.props('modelValue')).toBe(false);
+    w.unmount();
+  });
+
   it('没有任务时显示空白提示，可直接选择目录新建（不弹聊天界面）', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });

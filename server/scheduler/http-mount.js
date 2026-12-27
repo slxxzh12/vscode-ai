@@ -10,7 +10,7 @@ import { jobTaskIdsOf } from './task-job-ids.js';
 
 const isDirPath = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
-export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}), projectResolver = null }) {
+export function createSchedulerMount({ engine, store, queue, logger = console, pickFolder = defaultPickFolder, operatorOf = () => ({}), projectResolver = null, getMasterEnabled = () => true, setMasterEnabled = null }) {
   const sendJson = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(obj));
@@ -47,6 +47,15 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
     try {
+      if (p === '/api/scheduler/master-switch' && req.method === 'GET') {
+        return sendJson(res, 200, { enabled: !!getMasterEnabled() });
+      }
+      if (p === '/api/scheduler/master-switch' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (typeof body?.enabled !== 'boolean') return sendJson(res, 400, { error: 'enabled-required' });
+        const out = typeof setMasterEnabled === 'function' ? await setMasterEnabled(body.enabled) : { enabled: body.enabled };
+        return sendJson(res, 200, { ok: true, enabled: !!(out && out.enabled) });
+      }
       if (p === '/api/scheduler/tasks' && req.method === 'GET') {
         const filter = String(url.searchParams.get('filter') || 'all');
         const pageSize = normPageSize(url.searchParams.get('pageSize'));

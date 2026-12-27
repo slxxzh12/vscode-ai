@@ -116,6 +116,52 @@ export function discoverPiSessionId({ cwd, since = 0, home = os.homedir(), env =
   return pickPiSession(entries, { since, slackMs, now, exclude });
 }
 
+// 内建 Codex 适配器（resume="codex"，或 id/cmd 本身就是 codex）：
+// 会话文件在 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl，首行 session_meta 带 session_id/cwd/timestamp；
+// 续接用 `<cmd> resume <id>`。
+export function isCodexAgent(agent) {
+  if (!agent) return false;
+  if (typeof agent.resume === 'string' && agent.resume.trim().toLowerCase() === 'codex') return true;
+  return String(agent.id || '').toLowerCase() === 'codex' || baseName(agent.cmd) === 'codex';
+}
+
+function codexBin(agent) {
+  return (typeof agent.cmd === 'string' && agent.cmd.trim()) || 'codex';
+}
+
+function codexHome({ home = os.homedir(), env = process.env } = {}) {
+  return String(env.CODEX_HOME || '').trim() || path.join(home, '.codex');
+}
+
+export function discoverCodexSessionId({ cwd, since = 0, home = os.homedir(), env = process.env, files = fs, now = Date.now(), slackMs = 60000, exclude = null } = {}) {
+  const root = path.join(codexHome({ home, env }), 'sessions');
+  const entries = [];
+  const walk = (dir, depth = 0) => {
+    if (depth > 6) return;
+    let names;
+    try { names = files.readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      const file = path.join(dir, n);
+      let st;
+      try { st = files.statSync(file); } catch { continue; }
+      if (st && typeof st.isDirectory === 'function' && st.isDirectory()) { walk(file, depth + 1); continue; }
+      if (!n.endsWith('.jsonl')) continue;
+      let meta = null;
+      try { meta = JSON.parse(readFirstLine(file, files)); } catch { continue; }
+      const payload = (meta && meta.payload) || {};
+      const id = payload.session_id || payload.id || (meta && meta.session_id) || '';
+      if (!id) continue;
+      if (payload.cwd && normDir(payload.cwd) !== normDir(cwd)) continue;
+      const iso = payload.timestamp || (meta && meta.timestamp);
+      let timestamp = iso ? Date.parse(iso) : NaN;
+      if (!Number.isFinite(timestamp)) timestamp = Number(st && st.mtimeMs);
+      entries.push({ id, timestamp });
+    }
+  };
+  walk(root);
+  return pickPiSession(entries, { since, slackMs, now, exclude });
+}
+
 // cwd → 项目目录名候选（不同版本转义方式略有差异，逐个试存在的）
 export function claudeProjectSlugs(cwd) {
   const c = String(cwd || '');
@@ -176,6 +222,9 @@ export function buildResumeCommand({ agent, agentSessionId } = {}) {
   if (isPiAgent(agent)) {
     return id ? `${piBin(agent)} --session ${id}` : null;
   }
+  if (isCodexAgent(agent)) {
+    return id ? `${codexBin(agent)} resume ${id}` : null;
+  }
   return null;
 }
 
@@ -198,14 +247,14 @@ export function quoteShellArg(text, platform = process.platform) {
 // Agent 是否支持「启动命令直接携带初始提示词」：opencode 系用 --prompt；Claude 系用位置参数。
 export function agentSupportsPromptArg(agent) {
   if (!agent) return false;
-  return isOpencodeAgent(agent) || isClaudeAgent(agent);
+  return isOpencodeAgent(agent) || isClaudeAgent(agent) || isCodexAgent(agent);
 }
 
 // 拼接初始提示词参数（不支持的 Agent 返回空串，由上层改为交互式输入）。
 export function promptArgFor(agent, prompt, platform = process.platform) {
   if (!prompt || !agent) return '';
   if (isOpencodeAgent(agent)) return ` --prompt ${quoteShellArg(prompt, platform)}`;
-  if (isClaudeAgent(agent)) return ` ${quoteShellArg(prompt, platform)}`;
+  if (isClaudeAgent(agent) || isCodexAgent(agent)) return ` ${quoteShellArg(prompt, platform)}`;
   return '';
 }
 
@@ -274,6 +323,9 @@ export async function discoverAgentSessionId({ agent, cwd, since, sinceActive = 
   }
   if (isPiAgent(agent)) {
     return discoverPiSessionId({ cwd, since, home, exclude });
+  }
+  if (isCodexAgent(agent)) {
+    return discoverCodexSessionId({ cwd, since, home, exclude });
   }
   return null;
 }

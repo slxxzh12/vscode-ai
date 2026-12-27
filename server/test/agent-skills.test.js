@@ -39,6 +39,16 @@ test('pi 映射到 <PI_CODING_AGENT_DIR>/skills', () => {
   });
 });
 
+test('codex 映射到 <CODEX_HOME>/skills', () => {
+  const dir = path.join(os.tmpdir(), 'df-codex-cfg');
+  withEnv('CODEX_HOME', dir, () => {
+    assert.equal(agentSkillsDir({ id: 'codex', cmd: 'codex.cmd' }), path.join(dir, 'skills'));
+  });
+  withEnv('CODEX_HOME', undefined, () => {
+    assert.equal(agentSkillsDir({ id: 'codex', cmd: 'codex.cmd' }), path.join(os.homedir(), '.codex', 'skills'));
+  });
+});
+
 test('未知 agent：有 skillsDir 用配置，没有则 null', () => {
   const dir = path.join(os.tmpdir(), 'nga-skills');
   assert.equal(agentSkillsDir({ id: 'nga', cmd: 'nga.cmd', skillsDir: dir }), path.resolve(dir));

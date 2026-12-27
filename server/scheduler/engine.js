@@ -5,7 +5,7 @@ const TICK_MS = 1000;
 // 频率 → 默认保留实例数（任务未单独设 cleanupKeep 时生效）；未列出的单位=0（按保留期清理，不主动删）。
 export const DEFAULT_KEEP_BY_UNIT = { second: 1, minute: 1 };
 
-export function createEngine({ store, queue, logger = console, now = () => Date.now(), tickMs = TICK_MS, onStop = null, createMachineId = null } = {}) {
+export function createEngine({ store, queue, logger = console, now = () => Date.now(), tickMs = TICK_MS, onStop = null, createMachineId = null, isMasterEnabled = null } = {}) {
   const nextAt = new Map();
   const listeners = new Set();
   let timer = null;
@@ -82,6 +82,7 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
 
   async function tick() {
     if (ticking) return;
+    if (typeof isMasterEnabled === 'function' && !isMasterEnabled()) return;
     ticking = true;
     try {
       const t = now();

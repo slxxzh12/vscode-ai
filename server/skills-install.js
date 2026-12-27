@@ -26,6 +26,16 @@ function isPiAgent(agent) {
   return id === 'pi' || agentCmd(agent) === 'pi' || String(agent?.resume || '').toLowerCase() === 'pi';
 }
 
+function isCodexAgent(agent) {
+  const id = String(agent?.id || '').toLowerCase();
+  return id === 'codex' || agentCmd(agent) === 'codex' || String(agent?.resume || '').toLowerCase() === 'codex';
+}
+
+export function codexHomeDir(env = process.env) {
+  const custom = String(env.CODEX_HOME || '').trim();
+  return custom ? path.resolve(custom) : path.join(os.homedir(), '.codex');
+}
+
 // Pi 的 agent 目录：默认 ~/.pi/agent（PI_CODING_AGENT_DIR 可覆盖），skills 在其下
 export function piAgentDir(env = process.env) {
   const custom = String(env.PI_CODING_AGENT_DIR || '').trim();
@@ -40,6 +50,7 @@ export function skillTargets(agents = []) {
   const opencodeRoot = opencodeConfigDir();
   const claudeRoot = path.join(os.homedir(), '.claude');
   const piRoot = piAgentDir();
+  const codexRoot = codexHomeDir();
   const list = [
     {
       id: 'opencode',
@@ -58,6 +69,12 @@ export function skillTargets(agents = []) {
       label: 'Pi',
       toolDir: piRoot,
       dir: path.join(piRoot, 'skills'),
+    },
+    {
+      id: 'codex',
+      label: 'Codex',
+      toolDir: codexRoot,
+      dir: path.join(codexRoot, 'skills'),
     },
   ];
   const byDir = new Map(list.map((t) => [path.resolve(t.dir), t]));
@@ -79,6 +96,9 @@ export function skillTargets(agents = []) {
     } else if (isPiAgent(agent)) {
       dir = path.join(piRoot, 'skills');
       toolDir = piRoot;
+    } else if (isCodexAgent(agent)) {
+      dir = path.join(codexRoot, 'skills');
+      toolDir = codexRoot;
     }
     if (!dir) continue;
     const key = path.resolve(dir);

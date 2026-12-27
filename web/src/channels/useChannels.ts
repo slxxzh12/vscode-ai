@@ -25,6 +25,7 @@ export interface ChannelStatusItem {
   enabled?: boolean; plugin?: ChannelPluginInfo;
 }
 export interface LocalizedText { [locale: string]: string }
+export interface ChannelFieldOption { value: string; label?: string | LocalizedText }
 export interface ChannelFieldDef {
   key: string;
   labelKey?: string;
@@ -34,6 +35,8 @@ export interface ChannelFieldDef {
   example?: string | LocalizedText;
   dataField?: string;
   secret?: boolean;
+  type?: string;
+  options?: ChannelFieldOption[];
 }
 export interface ChannelConfigItem {
   id: string;

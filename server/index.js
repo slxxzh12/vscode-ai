@@ -26,6 +26,7 @@ import { createCodegenExecutor } from './workflow-pipeline/executor.js';
 import { createInitExecutor } from './workflow-pipeline/init-executor.js';
 import { createDocAnalyzeExecutor } from './workflow-pipeline/doc-analyze-executor.js';
 import { createWorkflowPipelineMount } from './workflow-pipeline/mount.js';
+import { resolveVerifyDir } from './pipeline/self-verify.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
 import { buildDocsAgentsSection } from './docs-agents.js';
 import { createComposerPrefs } from './composer-prefs.js';
@@ -792,6 +793,17 @@ function buildWorkspace({ paths, port }) {
     return n || local;
   };
   const agentSessionRegistry = createAgentSessionRegistry({ file: path.join(paths.dir, 'agent-sessions.json'), logger: log });
+  // 流水线开发工作流：按配置的文档/方案/验证目录定位「开发自验证」测试启动环境。
+  const pipelineVerifyDir = (id, info = {}) => {
+    const ent = (() => { try { return pipelineRegistry.get(id) || {}; } catch { return {}; } })();
+    const solutionDir = String((info && (info.solutionDir || info.docsDir)) || ent.solutionDir || '').trim();
+    const ds = (() => { try { return docUpdateStore.read() || {}; } catch { return {}; } })();
+    return resolveVerifyDir({
+      solutionDir,
+      verifyPath: String(ds.verify?.path || '').trim(),
+      docsRoot: String(ds.base?.path || '').trim(),
+    });
+  };
   const runCodegen = createCodegenExecutor({
     appDir: path.join(__dirname, '..'),
     workflowsDir: paths.workflowsTimerDir,
@@ -799,6 +811,8 @@ function buildWorkspace({ paths, port }) {
     resolveBranchUser,
     resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     agentRegistry: agentSessionRegistry,
+    verifyDirFor: pipelineVerifyDir,
+    sendEmailReport: (payload) => (channels && typeof channels.sendEmailReport === 'function' ? channels.sendEmailReport(payload) : null),
     logger: log,
   });
   const runInit = createInitExecutor({
@@ -1705,6 +1719,7 @@ function buildWorkspace({ paths, port }) {
     aiBin: agentBin || agent?.cmd || 'opencode',
     resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
+    verifyDirFor: pipelineVerifyDir,
   });
 
   const postmanHistory = createPostmanHistory({ dir: paths.postmanDir });

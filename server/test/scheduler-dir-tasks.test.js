@@ -15,11 +15,11 @@ function tmpDir(prefix = 'sched-dir-') { return fs.mkdtempSync(path.join(os.tmpd
 function localTs(y, mo, d, h, mi, s = 0) { return new Date(y, mo - 1, d, h, mi, s, 0).getTime(); }
 
 test('scheduleMarker 与 parseFolderSchedule 互认 interval/daily', () => {
-  const iv = scheduleMarker({ mode: 'interval', interval: { every: 2, unit: 'hour' } });
+  const iv = scheduleMarker({ mode: 'interval', interval: { every: 2, unit: 'second' } });
   assert.match(iv, /Every/);
   const r1 = parseFolderSchedule(`巡检${iv}`);
   assert.equal(r1.kind, 'recurring');
-  assert.deepEqual(r1.schedule, { mode: 'interval', interval: { every: 2, unit: 'hour' } });
+  assert.deepEqual(r1.schedule, { mode: 'interval', interval: { every: 2, unit: 'second' } });
   const d = scheduleMarker({ mode: 'daily', daily: { at: '03:00', weekdays: [] } });
   assert.match(d, /Daily/);
   const r2 = parseFolderSchedule(`日报${d}`);
@@ -30,8 +30,8 @@ test('scheduleMarker 与 parseFolderSchedule 互认 interval/daily', () => {
 });
 
 test('parseFolderSchedule 识别标题 Timer 为延时任务并优先于周期标记', () => {
-  const marker = '【Timer：202612201030】';
-  const r = parseFolderSchedule(`发布${marker}【Daily：0900】`);
+  const marker = '【Timer：20261220103000】';
+  const r = parseFolderSchedule(`发布${marker}【Daily：09-00】`);
   assert.equal(r.kind, 'timer');
   assert.equal(r.marker, marker);
   assert.equal(r.timerAt, localTs(2026, 12, 20, 10, 30));
@@ -110,9 +110,9 @@ test('createDirTask 支持工作流：记录 workflowDir、描述列出步骤，
 test('scanTaskDirs 只扫直接子文件夹，识别 Timer/周期并标记过期', () => {
   const root = tmpDir();
   const now = localTs(2026, 12, 15, 12, 0);
-  const timerDir = path.join(root, '发布【Timer：202612151000】');
-  const futureDir = path.join(root, '未来【Timer：202612201030】');
-  const everyDir = path.join(root, `巡检${scheduleMarker({ mode: 'interval', interval: { every: 1, unit: 'hour' } })}`);
+  const timerDir = path.join(root, '发布【Timer：20261215100000】');
+  const futureDir = path.join(root, '未来【Timer：20261220103000】');
+  const everyDir = path.join(root, `巡检${scheduleMarker({ mode: 'interval', interval: { every: 1, unit: 'second' } })}`);
   const nested = path.join(root, 'sub', `深${scheduleMarker({ mode: 'daily', daily: { at: '04:00' } })}`);
   const invalidMarker = path.join(root, '普通目录');
   const noDesc = path.join(root, `缺描述${scheduleMarker({ mode: 'daily', daily: { at: '05:00' } })}`);
@@ -125,21 +125,21 @@ test('scanTaskDirs 只扫直接子文件夹，识别 Timer/周期并标记过期
   const found = scanTaskDirs(root, { now });
   const byName = new Map(found.map((x) => [x.folderName, x]));
   assert.equal(found.length, 3);
-  assert.equal(byName.get('发布【Timer：202612151000】').kind, 'timer');
-  assert.equal(byName.get('发布【Timer：202612151000】').expired, true);
-  assert.equal(byName.get('发布【Timer：202612151000】').timerAt, localTs(2026, 12, 15, 10, 0));
-  assert.equal(byName.get('未来【Timer：202612201030】').expired, false);
-  assert.equal(byName.get('未来【Timer：202612201030】').timerAt, localTs(2026, 12, 20, 10, 30));
+  assert.equal(byName.get('发布【Timer：20261215100000】').kind, 'timer');
+  assert.equal(byName.get('发布【Timer：20261215100000】').expired, true);
+  assert.equal(byName.get('发布【Timer：20261215100000】').timerAt, localTs(2026, 12, 15, 10, 0));
+  assert.equal(byName.get('未来【Timer：20261220103000】').expired, false);
+  assert.equal(byName.get('未来【Timer：20261220103000】').timerAt, localTs(2026, 12, 20, 10, 30));
   assert.equal(byName.get(everyDir.split(path.sep).pop()).kind, 'recurring');
-  assert.deepEqual(byName.get(everyDir.split(path.sep).pop()).schedule, { mode: 'interval', interval: { every: 1, unit: 'hour' } });
+  assert.deepEqual(byName.get(everyDir.split(path.sep).pop()).schedule, { mode: 'interval', interval: { every: 1, unit: 'second' } });
   assert.equal(byName.has('普通目录'), false);
   assert.equal(byName.has(noDesc.split(path.sep).pop()), false);
 });
 
 test('loadDirTasks 只导入勾选文件夹；Timer 建一次性延时任务，重扫不复活已完成任务', () => {
   const root = tmpDir();
-  const timerName = '发布【Timer：202612201030】';
-  const everyName = `巡检${scheduleMarker({ mode: 'interval', interval: { every: 1, unit: 'hour' } })}`;
+  const timerName = '发布【Timer：20261220103000】';
+  const everyName = `巡检${scheduleMarker({ mode: 'interval', interval: { every: 1, unit: 'second' } })}`;
   const timerDir = path.join(root, timerName);
   const everyDir = path.join(root, everyName);
   fs.mkdirSync(timerDir, { recursive: true });
@@ -176,7 +176,7 @@ test('loadDirTasks 只导入勾选文件夹；Timer 建一次性延时任务，�
   const everyTask = store.listTasks().find((x) => x.cwd === everyDir);
   assert.equal(everyTask.once, false);
   assert.equal(everyTask.enabled, true);
-  assert.deepEqual(everyTask.schedule, { mode: 'interval', interval: { every: 1, unit: 'hour' } });
+  assert.deepEqual(everyTask.schedule, { mode: 'interval', interval: { every: 1, unit: 'second' } });
 
   store.updateTask(everyTask.id, { enabled: false });
   fs.writeFileSync(path.join(everyDir, DESCRIPTION_FILE), 'run every v2');
@@ -190,7 +190,7 @@ test('loadDirTasks 只导入勾选文件夹；Timer 建一次性延时任务，�
 test('addTaskDir 持久化目录与勾选结果；loadSavedTaskDirs 只同步已勾选文件夹', () => {
   const store = new SchedulerStore({ dir: tmpDir('sched-store-') });
   const root = tmpDir();
-  const timerName = '发布【Timer：202612201030】';
+  const timerName = '发布【Timer：20261220103000】';
   const everyName = `巡检${scheduleMarker({ mode: 'daily', daily: { at: '03:00' } })}`;
   const timerDir = path.join(root, timerName);
   const everyDir = path.join(root, everyName);
@@ -328,13 +328,13 @@ test('createDirTask 周期任务文件夹名带首次执行时间 RunAt', () => 
     dir: project,
     name: '循环任务',
     skills: [],
-    schedule: { mode: 'interval', interval: { every: 2, unit: 'hour' } },
+    schedule: { mode: 'interval', interval: { every: 2, unit: 'second' } },
     language: 'zh-CN',
     store,
     now,
   });
   assert.ok(!r.error, r.error);
-  assert.equal(path.basename(r.folder), '循环任务【Every：2h】【RunAt：20261215_1400】');
+  assert.equal(path.basename(r.folder), '循环任务【Every：2s】【RunAt：20261215_1200】');
 });
 
 test('调度引擎对 once + timerAt 任务只入队一次并按延迟时间 notBefore', async () => {

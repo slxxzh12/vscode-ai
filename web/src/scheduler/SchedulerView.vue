@@ -58,6 +58,20 @@ watch(mainTab, (tab) => {
   if (tab !== 'jobs') clearSchedulerOpenUrl();
 });
 const cleanupOpen = ref(false);
+const masterSaving = ref(false);
+async function onMasterSwitchChange(v: boolean | string | number) {
+  const next = !!v;
+  if (masterSaving.value) return;
+  masterSaving.value = true;
+  state.error = '';
+  try {
+    await sched.setMasterSwitch(next);
+  } catch (e: any) {
+    state.error = t('sched.master.failed', { msg: String(e?.message || e) });
+  } finally {
+    masterSaving.value = false;
+  }
+}
 const filteredTasks = computed(() => state.tasks);
 // 分组展示：周期性任务 / 一次性任务
 const taskGroups = computed(() => {
@@ -769,6 +783,7 @@ onMounted(async () => {
     chatHideLeft.value = intent.hideInput;
     if (intent.run) void sendChat();
   }
+  void sched.loadMasterSwitch();
   await sched.refresh();
   const editIntent = pendingSchedulerEdit.value;
   if (editIntent) {
@@ -805,6 +820,18 @@ onBeforeUnmount(() => {
 <template>
   <div class="sched">
     <template v-if="!detailTask">
+    <div class="master-switch">
+      <el-switch
+        :model-value="state.masterEnabled"
+        :loading="masterSaving"
+        :data-testid="'scheduler-master-switch'"
+        @change="onMasterSwitchChange"
+      />
+      <span class="master-label">{{ $t('sched.master.label') }}</span>
+      <span class="master-hint" :class="{ off: !state.masterEnabled }">
+        {{ state.masterEnabled ? $t('sched.master.on') : $t('sched.master.off') }}
+      </span>
+    </div>
     <header class="bar">
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
@@ -1191,6 +1218,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .sched { display: flex; flex-direction: column; height: 100%; flex: 1; width: 100%; min-width: 0; background: var(--bg0, var(--bg1)); }
 .bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
+.master-switch { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--bd); background: var(--bg2); }
+.master-label { font-weight: 600; color: var(--tx); }
+.master-hint { font-size: 12px; color: var(--tx2); }
+.master-hint.off { color: var(--warn, #d97706); }
 .bar .spacer { flex: 1; }
 .bar .err { color: var(--warn, #e5534b); font-size: 12px; }
 .bar .task-filter { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 6px; font-size: 12px; }

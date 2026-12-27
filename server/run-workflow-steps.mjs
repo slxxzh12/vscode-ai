@@ -51,8 +51,16 @@ export function extractSessionId(text) {
   return '';
 }
 
-function withSession(args, session, flag = '--session') {
+export function withSession(args, session, flag = '--session') {
   if (!session) return args;
+  if (flag === 'codex') {
+    if (args.includes('resume')) return args;
+    const out = args.slice();
+    const at = out.indexOf('exec');
+    if (at >= 0) out.splice(at + 1, 0, 'resume', session);
+    else out.push('resume', session);
+    return out;
+  }
   if (args.includes(flag)) return args;
   if (flag === '--resume' && args.includes('--session-id')) return args;
   const out = args.slice();
@@ -286,7 +294,8 @@ if (isMain) {
   const argsTpl = arg('agent-args') || process.env.DEVFLOW_CODEGEN_ARGS || 'run {prompt}';
   const agentFamily = String(arg('agent-family') || process.env.DEVFLOW_CODEGEN_AGENT_FAMILY || '').trim().toLowerCase();
   const claudeFamily = agentFamily === 'claude';
-  const sessionFlag = claudeFamily ? '--resume' : '--session';
+  const codexFamily = agentFamily === 'codex';
+  const sessionFlag = claudeFamily ? '--resume' : (codexFamily ? 'codex' : '--session');
   let session = arg('session');
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
   const agentResultPath = arg('agent-result') || process.env.DEVFLOW_AGENT_RESULT_PATH || '';

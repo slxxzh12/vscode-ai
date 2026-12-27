@@ -136,6 +136,43 @@ function firstUrl(text) {
   return (String(text || '').match(/https?:\/\/[^\s]+/) || [])[0] || '';
 }
 
+const VERIFY_SHOTS_HEADING = '## \u9a8c\u8bc1\u622a\u56fe';
+
+function normalizeScreenshotPaths(list) {
+  const out = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const raw = typeof item === 'string' ? item : (item && typeof item === 'object' ? (item.path || item.rel || item.file || '') : '');
+    const rel = String(raw || '').replace(/\\/g, '/').replace(/^\.?\//, '').trim();
+    if (!rel || rel.split('/').some((seg) => !seg || seg === '..' || seg === '.')) continue;
+    if (!out.includes(rel)) out.push(rel);
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+export function buildScreenshotSection({ provider = '', host = '', owner = '', repo = '', branch = '', screenshots = [] } = {}) {
+  const list = normalizeScreenshotPaths(screenshots);
+  if (!list.length) return '';
+  const encodeBranch = encodeURIComponent(String(branch || ''));
+  const prefix = provider === 'gitlab'
+    ? `https://${host}/${owner}/${repo}/-/raw/${encodeBranch}/`
+    : `https://${host}/${owner}/${repo}/raw/${encodeBranch}/`;
+  const lines = ['', VERIFY_SHOTS_HEADING, ''];
+  for (const rel of list) {
+    const name = rel.split('/').pop() || rel;
+    const encodedPath = rel.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+    lines.push(`![${name.replace(/[[\]]/g, '_')}](${prefix}${encodedPath})`);
+  }
+  return lines.join('\n');
+}
+
+function composeMergeBody({ body, provider, info, branch, screenshots }) {
+  const base = String(body || '');
+  const section = buildScreenshotSection({
+    provider, host: info?.host || '', owner: info?.owner || '', repo: info?.repo || '', branch, screenshots,
+  });
+  return section ? `${base.replace(/\s+$/, '')}\n${section}` : base;
+}
+
 async function mergeGithub({ codeDir, branch, base, title, body, run, doMerge = true }) {
   let url = '';
   const list = await run(codeDir, 'gh', ['pr', 'list', '--head', branch, '--json', 'number,url,state']);
@@ -151,6 +188,8 @@ async function mergeGithub({ codeDir, branch, base, title, body, run, doMerge = 
     if (created.code !== 0) return { ok: false, provider: 'github', error: 'gh-create-failed', message: created.stderr.trim() };
     url = firstUrl(created.stdout);
     if (!url) return { ok: false, provider: 'github', error: 'gh-create-failed', message: created.stdout.trim() };
+  } else if (body && body.includes(VERIFY_SHOTS_HEADING.trim())) {
+    try { await run(codeDir, 'gh', ['pr', 'edit', url, '--body', body]); } catch { /* best-effort */ }
   }
   if (!doMerge) return { ok: true, provider: 'github', url, base, merged: false };
   const merged = await run(codeDir, 'gh', ['pr', 'merge', url, '--merge']);
@@ -167,6 +206,8 @@ async function mergeGitlab({ codeDir, branch, base, title, body, run, doMerge = 
     if (created.code !== 0) return { ok: false, provider: 'gitlab', error: 'glab-create-failed', message: created.stderr.trim() };
     url = firstUrl(created.stdout);
     if (!url) return { ok: false, provider: 'gitlab', error: 'glab-create-failed', message: created.stdout.trim() };
+  } else if (body && body.includes(VERIFY_SHOTS_HEADING.trim())) {
+    try { await run(codeDir, 'glab', ['mr', 'update', url, '--description', body]); } catch { /* best-effort */ }
   }
   if (!doMerge) return { ok: true, provider: 'gitlab', url, base, merged: false };
   const merged = await run(codeDir, 'glab', ['mr', 'merge', url, '--yes']);
@@ -223,6 +264,14 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
     number = data.number ?? null;
     url = String(data.html_url || data.url || '');
     if (!url || !number) return { ok: false, provider: 'gitee', error: 'gitee-create-failed' };
+  } else if (number && body && body.includes(VERIFY_SHOTS_HEADING.trim())) {
+    try {
+      await fetchFn(`${api}/pulls/${number}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: accessToken, body }),
+      });
+    } catch { /* best-effort */ }
   }
 
   if (!doMerge) return { ok: true, provider: 'gitee', url, base, merged: false };
@@ -250,7 +299,7 @@ async function mergeGitee({ codeDir, info, branch, base, title, body, run, crede
 export async function mergeUsBranch({
   codeDir, branch, us, title, body, base, autoMerge = true, provider = '',
   run = runProcess, credential = null, fetchFn = fetch, logger = console,
-  giteeToken = '', readEnvToken = readGiteeReleaseIni,
+  giteeToken = '', readEnvToken = readGiteeReleaseIni, screenshots = [],
 }) {
   const remote = await run(codeDir, 'git', ['remote', 'get-url', 'origin']);
   if (remote.code !== 0) return { ok: false, error: 'no-remote' };
@@ -263,7 +312,8 @@ export async function mergeUsBranch({
   if (!target) return { ok: false, error: 'no-default-branch' };
 
   const subject = String(title || `feat(${String(us).split('-')[0]}): ${us}`);
-  const text = String(body || `US: ${us}\nBranch: ${branch}\n`);
+  const baseBody = String(body || `US: ${us}\nBranch: ${branch}\n`);
+  const text = composeMergeBody({ body: baseBody, provider: effective, info, branch, screenshots });
   try {
     if (effective === 'github') return await mergeGithub({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });
     if (effective === 'gitlab') return await mergeGitlab({ codeDir, branch, base: target, title: subject, body: text, run, doMerge: autoMerge });

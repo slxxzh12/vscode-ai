@@ -27,6 +27,34 @@ test('到点入队而不是直接执行', async () => {
   e.stopAll();
 });
 
+test('定时任务总开关关闭时 tick 不自动入队，手动运行仍可入队', async () => {
+  const task = { id: 't1', name: 'a', enabled: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } };
+  const q = fakeQueue();
+  let on = false;
+  const e = createEngine({ store: fakeStore([task]), queue: q, now: () => 3600000, isMasterEnabled: () => on });
+  e.start();
+  await e.tick();
+  assert.equal(q.enq.length, 0);
+  const r = await e.manualRun('t1');
+  assert.equal(r.job.jobId, 'j1');
+  assert.equal(q.enq.length, 1);
+  on = true;
+  assert.ok(q.enq.length >= 1);
+  e.stopAll();
+});
+
+test('Timer 任务按延迟作业入队：createTime 为定时时间，到点前不被领取', async () => {
+  const timerAt = 3600000;
+  const task = { id: 't_timer', name: '提醒【Timer：2026-12-27-09：00】', enabled: true, once: true, timerAt, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } } };
+  const store = fakeStore([task]);
+  const q = fakeQueue();
+  const e = createEngine({ store, queue: q, now: () => 0 });
+  await e.tick();
+  assert.equal(q.enq.length, 1);
+  assert.equal(q.enq[0].opts.notBefore, timerAt);
+  assert.equal(q.enq[0].task.once, true);
+});
+
 test('manualRun 入队', async () => {
   const task = { id: 't1', name: 'a', enabled: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } };
   const q = fakeQueue();

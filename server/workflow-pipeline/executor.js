@@ -10,7 +10,8 @@ import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.j
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { readWorkflowMeta } from '../workflow-store.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
-import { findCodegenWorkflow } from './subtask.js';
+import { findCodegenWorkflow, safeUs } from './subtask.js';
+import { applySelfVerifySetup, listVerifyDocs, resolveVerifyDir, buildVerifyDocsHint, listVerifyImages, verifyShotsDir } from '../pipeline/self-verify.js';
 
 function commitMessageFor(us) {
   const scope = String(us).split(/[-/]/)[0] || 'codegen';
@@ -42,6 +43,7 @@ export function createCodegenExecutor({
   git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidatePregate,
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
+  verifyDirFor = () => '', applySelfVerify = applySelfVerifySetup, sendEmailReport = null,
 } = {}) {
   return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, agentId = '', opencodeDataDir, stateFile = '' }) {
     const c = task.codegen || {};
@@ -91,6 +93,73 @@ export function createCodegenExecutor({
     const prep = await git.prepareWorkOnBase(codeDir, { base, allowDirty: resumeDirty });
     if (prep.error) return fail(prep.error);
 
+    // 3.5) 通过流水线配置的目录找到「开发自验证」环境（测试启动环境），先按 verify.config.json 设置代码仓
+    const verifyDir = (() => {
+      const given = String(c.verifyDir || '').trim();
+      if (given) { try { if (fs.statSync(given).isDirectory()) return given; } catch { /* fall through */ } }
+      try {
+        const resolved = typeof verifyDirFor === 'function' ? verifyDirFor(id, { docsDir, codeDir }) : '';
+        if (resolved) return String(resolved);
+      } catch { /* fall through */ }
+      return resolveVerifyDir({ solutionDir: docsDir });
+    })();
+    const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
+    const shotsDir = verifyShotsDir(codeDir, us);
+    const logInfo = (text) => { try { logger?.info?.(text); } catch { /* ignore */ } };
+    logInfo(`[codegen] ${us} 开发自验证目录=${verifyDir || '（未配置）'}，验证文档=${verifyDocs.length ? verifyDocs.join(', ') : '（无）'}，截图目录=${shotsDir}`);
+    const shotAbsPaths = (list) => (Array.isArray(list) ? list : [])
+      .map((rel) => path.join(shotsDir, String(rel || '').replace(/\//g, path.sep)))
+      .filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+    const notifyVerifyEmail = async (ok, extra = {}) => {
+      if (typeof sendEmailReport !== 'function') return;
+      const stage = String(extra.stage || (ok ? '自验证完成' : '自验证失败'));
+      const errorText = String(extra.error || '');
+      const shots = Array.isArray(extra.screenshots) ? extra.screenshots : [];
+      const lines = [
+        `方案：${us}`,
+        `代码仓：${codeDir}`,
+        `文档仓：${docsDir}`,
+        `阶段：${stage}`,
+        `结果：${ok ? '通过' : '失败'}`,
+        `开发自验证目录：${verifyDir || '（未配置）'}`,
+        '验证文档：',
+        ...(verifyDocs.length ? verifyDocs.map((d) => `- ${verifyDir}/${d}`) : ['- （无）']),
+        ...(shots.length ? ['验证截图：', ...shots.map((s) => `- ${s}`)] : []),
+        ...(errorText ? [`失败原因：${errorText}`] : []),
+        `时间：${new Date(now()).toISOString()}`,
+      ];
+      try {
+        const r = await sendEmailReport({
+          title: `[DevFlow] ${ok ? '自验证完成' : '自验证失败'}：${us}`,
+          body: lines.join('\n'),
+          attachments: shotAbsPaths(shots),
+          to: String(author.email || '').trim(),
+        });
+        if (r && r.ok) logInfo(`[codegen] ${us} 自验证邮件已发送：${r.to || recipientOf(r) || ''}`);
+        else if (r && r.skipped) logInfo(`[codegen] ${us} 跳过自验证邮件：${r.reason || 'skipped'}`);
+        else if (r && r.error) logInfo(`[codegen] ${us} 自验证邮件发送失败：${r.error}`);
+      } catch (e) { try { logger?.warn?.('verify email failed', (e && e.message) || e); } catch { /* ignore */ } }
+    };
+    function recipientOf(r) { return String((r && (r.to || r.recipient)) || ''); }
+    let verifySetup = null;
+    if (verifyDir) {
+      try {
+        verifySetup = await applySelfVerify({ verifyDir, codeDir });
+      } catch (e) {
+        verifySetup = { ok: false, error: String((e && e.message) || e) };
+      }
+      if (verifySetup && verifySetup.ok === false) {
+        const err = `self-verify-setup:${verifySetup.error || 'failed'}`;
+        logInfo(`[codegen] ${us} 自验证环境设置失败：${err}`);
+        await notifyVerifyEmail(false, { stage: '自验证环境设置', error: err });
+        return fail(err);
+      }
+      logInfo(`[codegen] ${us} 自验证环境设置完成：文件 ${(verifySetup?.files || []).length} 个，命令 ${(verifySetup?.commands || []).length} 条`);
+    }
+    const verifyHint = verifyDir || verifyDocs.length
+      ? buildVerifyDocsHint({ verifyDir, docs: verifyDocs, setup: verifySetup, shotsDir })
+      : '';
+
     // 4) AI 步骤（优先用入队时生成的子工作流快照）
     const provider = String(c.provider || 'auto').trim().toLowerCase() || 'auto';
     const workflowDelivery = provider === 'workflow';
@@ -99,7 +168,7 @@ export function createCodegenExecutor({
     const subtaskDir = String(c.subtaskDir || '').trim();
     const useSubtask = !!subtaskDir && fs.existsSync(subtaskDir);
     const codegenWf = useSubtask ? null : findCodegenWorkflow(workflowsDir);
-    const ctxText = [
+    const ctxLines = [
       `本次方案：${us}`,
       `文档仓：${docsDir}`,
       `代码仓：${codeDir}`,
@@ -107,7 +176,9 @@ export function createCodegenExecutor({
       `代码托管/交付方式：${provider}`,
       `自动合并：${c.autoMerge !== false ? '是' : '否'}`,
       `提交者分支用户：${branchUser || '（由工作流从方案提交者 git 用户名解析）'}`,
-    ].join('\n');
+    ];
+    if (verifyDir) ctxLines.push(`开发自验证目录：${verifyDir}`);
+    const ctxText = ctxLines.join('\n') + (verifyHint ? `\n\n${verifyHint}` : '');
     const retryNote = (Number(prevItem.attempts) || 0) > 0 && prevItem.error
       ? `\n\n上次执行失败（error=${prevItem.error}），当前是自动重试：请先检查当前工作区已有改动与 git 状态，沿着已有进度继续完成并修复该失败原因，不要从头重复已完成工作。`
       : '';
@@ -205,7 +276,7 @@ export function createCodegenExecutor({
         ...baseArgs,
         `--us=${us}`, `--docs-dir=${docsDir}`, `--code-dir=${codeDir}`,
         `--cwd=${codeDir}`,
-        ...(useSubtask && !workflowDelivery ? (retryNote ? [`--context=${ctxText}${retryNote}`] : []) : [`--context=${ctxText}${retryNote}`]),
+        ...(useSubtask && !workflowDelivery ? ((retryNote || verifyHint) ? [`--context=${ctxText}${retryNote}`] : []) : [`--context=${ctxText}${retryNote}`]),
         `--agent-args=${agentArgsTpl}`,
       ],
       cwd: codeDir,
@@ -217,6 +288,9 @@ export function createCodegenExecutor({
         ...(agentFamily ? { DEVFLOW_CODEGEN_AGENT_FAMILY: agentFamily } : {}),
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),
+        ...(verifyDir ? { DEVFLOW_VERIFY_DIR: verifyDir } : {}),
+        ...(verifyDocs.length ? { DEVFLOW_VERIFY_DOCS: verifyDocs.join(';') } : {}),
+        DEVFLOW_VERIFY_SHOTS_DIR: shotsDir,
         ...(workflowDelivery ? {
           DEVFLOW_GIT_PROVIDER: provider,
           DEVFLOW_PIPELINE_US: us,
@@ -236,11 +310,16 @@ export function createCodegenExecutor({
     }
     await runDiscovery();
     if (ai.spawnError || ai.timedOut || ai.exitCode !== 0) {
+      const err = ai.timedOut ? 'timeout' : (ai.spawnError ? 'spawn-error' : `ai-failed(exit=${ai.exitCode})`);
+      await notifyVerifyEmail(false, { stage: '开发与自验证', error: err });
       const sessionInfo = discoveredSessionId
         ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' }
         : {};
       return fail(ai.timedOut ? 'timeout' : 'ai-failed', sessionInfo);
     }
+    const screenshots = listVerifyImages(shotsDir);
+    logInfo(`[codegen] ${us} 开发与自验证完成，验证截图=${screenshots.length ? screenshots.join(', ') : '（无）'}`);
+    await notifyVerifyEmail(true, { stage: '开发与自验证完成', screenshots });
 
     // 5) 收尾：workflow 模式由工作流提示词/脚本完成提交、Push、PR/MR、合并；其余由执行器确定性地完成
     if (workflowDelivery) {
@@ -293,8 +372,11 @@ export function createCodegenExecutor({
     if (pushed.error) return fail(pushed.error);
     const branch = pushed.target;
     const autoMerge = c.autoMerge !== false;
+    const screenshotRelPaths = screenshots.map((rel) => `.devflow/verify/${safeUs(us)}/${rel}`);
+    logInfo(`[codegen] ${us} 发起合并，附验证截图 ${screenshotRelPaths.length} 张`);
     const m = await merge({
       codeDir, branch, us, base, autoMerge, logger,
+      screenshots: screenshotRelPaths,
       ...(provider !== 'auto' ? { provider } : {}),
     });
     let mergeStatus = null;

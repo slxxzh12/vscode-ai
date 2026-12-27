@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   normalizeSelfVerifyConfig, readSelfVerifyConfig, applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt,
+  resolveVerifyDir, buildVerifyDocsHint, verifyShotsDir, listVerifyImages,
 } from '../pipeline/self-verify.js';
 
 function tmpDir(prefix = 'df-self-verify-') {
@@ -117,4 +118,40 @@ test('buildSelfVerifyPrompt：包含代码仓/验证目录、验证 Markdown 列
   assert.ok(p.includes('执行 setup 命令 2 条'));
   assert.ok(/不要编造验证通过/.test(p));
   assert.ok(/不要执行 git commit/.test(p));
+  assert.ok(p.includes('退出条件'));
+  assert.ok(p.includes('自验证退出条件'));
+});
+
+test('resolveVerifyDir：从方案目录同级 verify 或配置路径找到开发自验证目录', () => {
+  const root = tmpDir('df-rv-');
+  const sol = path.join(root, 'docs', 'version');
+  fs.mkdirSync(sol, { recursive: true });
+  assert.equal(resolveVerifyDir({ solutionDir: sol }), '');
+  const sibling = path.join(root, 'docs', 'verify');
+  fs.mkdirSync(sibling, { recursive: true });
+  assert.equal(resolveVerifyDir({ solutionDir: sol }), sibling);
+  assert.equal(resolveVerifyDir({ solutionDir: path.join(root, 'nope'), verifyPath: sibling }), sibling);
+  const explicit = path.join(root, 'explicit-verify');
+  fs.mkdirSync(explicit, { recursive: true });
+  assert.equal(resolveVerifyDir({ solutionDir: sol, verifyPath: explicit }), explicit);
+});
+
+test('buildVerifyDocsHint / verifyShotsDir / listVerifyImages：列出验证文档、退出条件与截图', () => {
+  const root = tmpDir('df-hint-');
+  const code = path.join(root, 'code');
+  const shots = verifyShotsDir(code, 'US000001-demo');
+  fs.mkdirSync(path.join(shots, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(shots, '01-home.png'), 'x');
+  fs.writeFileSync(path.join(shots, 'sub', '02-detail.jpg'), 'x');
+  fs.writeFileSync(path.join(shots, 'notes.txt'), 'x');
+  assert.deepEqual(listVerifyImages(shots), ['01-home.png', 'sub/02-detail.jpg']);
+  const hint = buildVerifyDocsHint({
+    verifyDir: 'V', docs: ['01-验证.md'], shotsDir: shots,
+    setup: { ok: true, files: [{}], commands: [] },
+  });
+  assert.ok(hint.includes('开发自验证目录：V'));
+  assert.ok(hint.includes('V/01-验证.md'));
+  assert.ok(hint.includes('退出条件'));
+  assert.ok(hint.includes(shots.replace(/\\/g, '/')));
+  assert.ok(hint.includes('验证截图'));
 });

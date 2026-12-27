@@ -42,6 +42,28 @@ test('createSubtaskWorkflow：复制全部步骤、替换 100 为任务提示词
   assert.match(r.workflowId, /^\d{8}_\d{6}_[0-9a-f]{6}$/);
 });
 
+test('createSubtaskWorkflow：任务提示词包含开发自验证文档、退出条件与验证截图目录', () => {
+  const src = mkSource();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sub-verify-'));
+  const docsDir = path.join(root, 'docs', 'version');
+  const codeDir = path.join(root, 'code');
+  fs.mkdirSync(docsDir, { recursive: true });
+  const verifyDir = path.join(root, 'docs', 'verify');
+  fs.mkdirSync(verifyDir, { recursive: true });
+  fs.writeFileSync(path.join(verifyDir, '01-启动与验证.md'), '# 验证\n');
+  const r = createSubtaskWorkflow({
+    subtaskRoot: root, sourceWorkflowDir: src, repoId: 'repo_a',
+    us: 'US000001-verify', docsDir, codeDir, base: 'master',
+    verifyDir, verifyDocs: ['01-启动与验证.md'],
+  });
+  assert.ok(r.dir, r.error);
+  const text = fs.readFileSync(path.join(r.dir, '100_任务提示词.md'), 'utf8');
+  assert.ok(text.includes(verifyDir.replace(/\\/g, '/')));
+  assert.ok(text.includes('01-启动与验证.md'));
+  assert.ok(text.includes('退出条件'));
+  assert.ok(text.includes(path.join(codeDir, '.devflow', 'verify', 'US000001-verify').replace(/\\/g, '/')));
+});
+
 test('safeUs：把 / 转成 _', () => {
   assert.equal(safeUs('F0001-a/US000002-b'), 'F0001-a_US000002-b');
 });

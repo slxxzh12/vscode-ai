@@ -8,6 +8,7 @@ import { renderRemoteMarkdown } from '../markdown';
 
 const JS_SKILL_PATH = '.opencode/skills/void_js_channel/SKILL.md';
 const QUEUE_SKILL_PATH = '.opencode/skills/void_queue_task/SKILL.md';
+const MAIL_SKILL_PATH = '.opencode/skills/send_mail/SKILL.md';
 
 const api = useChannels();
 const form = ref<any>(null);
@@ -350,6 +351,7 @@ function statusTag(s: any) {
 const CHANNEL_TAB_COLORS: Record<string, string> = {
   dingtalk: '#1677ff',
   weixin: '#07c160',
+  email: '#0284c7',
   welink: '#7c3aed',
   js: '#f59e0b',
   custom: '#64748b',
@@ -376,6 +378,13 @@ function pickText(value: any, key?: string): string {
 function fieldPlaceholder(ch: any, field: any): string {
   if (field.secret && ch.secretsSet && ch.secretsSet[field.key]) return t('channels.secret_keep_ph');
   return pickText(field.placeholder, field.placeholderKey);
+}
+function onChannelFieldChange(ch: any, field: any) {
+  // 切换服务商时清掉自定义主机/端口覆盖，避免沿用上一个服务商的默认值
+  if (!field || field.key !== 'provider' || !ch || !ch.config) return;
+  for (const k of ['smtpHost', 'smtpPort', 'imapHost', 'imapPort']) {
+    if (k in ch.config) ch.config[k] = '';
+  }
 }
 function channelTestConfig(ch: any): Record<string, any> {
   const out: Record<string, any> = {};
@@ -439,7 +448,7 @@ function ifaceCheckText(c: any): string {
       </div>
     </div>
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
-    <div class="cv-hint cv-skill-hint">{{ $t('channels.skill_paths_hint', { jsSkill: JS_SKILL_PATH, queueSkill: QUEUE_SKILL_PATH }) }}</div>
+    <div class="cv-hint cv-skill-hint">{{ $t('channels.skill_paths_hint', { jsSkill: JS_SKILL_PATH, queueSkill: QUEUE_SKILL_PATH, mailSkill: MAIL_SKILL_PATH }) }}</div>
     <div class="cv-body">
       <section v-if="form" class="cv-card">
         <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
@@ -489,7 +498,23 @@ function ifaceCheckText(c: any): string {
             </div>
             <el-form label-position="top" size="small">
               <el-form-item v-for="field in (ch.fields || [])" :key="field.key" :label="pickText(field.label, field.labelKey)">
+                <el-select
+                  v-if="field.options && field.options.length"
+                  v-model="ch.config[field.key]"
+                  class="cv-field-select"
+                  :data-field="field.dataField || undefined"
+                  :placeholder="fieldPlaceholder(ch, field)"
+                  @change="onChannelFieldChange(ch, field)"
+                >
+                  <el-option
+                    v-for="opt in field.options"
+                    :key="opt.value"
+                    :label="pickText(opt.label) || opt.value"
+                    :value="opt.value"
+                  />
+                </el-select>
                 <el-input
+                  v-else
                   v-model="ch.config[field.key]"
                   :type="field.secret ? 'password' : 'text'"
                   :show-password="!!field.secret"
@@ -757,6 +782,7 @@ function ifaceCheckText(c: any): string {
 .cv-js-skill { margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
 .cv-js-skill-body { border: 1px solid var(--bd); border-radius: 6px; padding: 8px; background: var(--bg3); display: flex; flex-direction: column; gap: 6px; }
 .cv-field-example { margin: 6px 0 0; padding: 6px 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--tx2); }
+.cv-field-select { width: 100%; max-width: 420px; }
 .cv-add { align-self: flex-start; }
 .cv-iface-test { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
 .cv-iface-result { display: flex; flex-direction: column; gap: 4px; }

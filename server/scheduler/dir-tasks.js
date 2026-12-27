@@ -25,7 +25,7 @@ const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function timerMarkerOf(label) {
   const markers = [...String(label || '').matchAll(/\u3010([^\u3011]+)\u3011/g)].map((m) => m[1].trim());
   for (const m of markers) {
-    if (/^Timer\s*[:\uff1a]\s*\d{12,14}$/i.test(m)) return `\u3010${m}\u3011`;
+    if (/^Timer\s*[:\uff1a]\s*.+$/i.test(m)) return `\u3010${m}\u3011`;
   }
   return '';
 }
@@ -51,10 +51,9 @@ export function parseFolderSchedule(folderName) {
   }
   const weekly = parseWeekly(label);
   if (weekly) {
-    const day = DAY_CODE[weekly.weekdays[0]] || 'Mon';
     return {
       kind: 'recurring',
-      marker: `\u3010Weekly\uff1a${day}-${String(weekly.at).replace(':', '')}\u3011`,
+      marker: `\u3010Weekly\uff1a${weekly.weekdays[0]}-${String(weekly.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: weekly.at, weekdays: weekly.weekdays } },
     };
   }
@@ -62,7 +61,7 @@ export function parseFolderSchedule(folderName) {
   if (monthly) {
     return {
       kind: 'recurring',
-      marker: `\u3010Monthly\uff1a${monthly.day}-${String(monthly.at).replace(':', '')}\u3011`,
+      marker: `\u3010Monthly\uff1a${monthly.day}-${String(monthly.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: monthly.at, weekdays: [] } },
     };
   }
@@ -70,7 +69,7 @@ export function parseFolderSchedule(folderName) {
   if (daily) {
     return {
       kind: 'recurring',
-      marker: `\u3010Daily\uff1a${String(daily.at).replace(':', '')}\u3011`,
+      marker: `\u3010Daily\uff1a${String(daily.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: daily.at, weekdays: [] } },
     };
   }
@@ -90,17 +89,17 @@ export function scheduleMarker(schedule) {
   if (schedule.mode === 'interval') {
     const every = Number(schedule.interval && schedule.interval.every);
     const unit = String((schedule.interval && schedule.interval.unit) || '');
-    if (!(every > 0) || !UNIT_CODE[unit]) return '';
-    return `\u3010Every\uff1a${every}${UNIT_CODE[unit]}\u3011`;
+    if (!(every > 0) || unit !== 'second') return '';
+    return `\u3010Every\uff1a${every}s\u3011`;
   }
   if (schedule.mode === 'daily') {
     const at = String((schedule.daily && schedule.daily.at) || '');
     if (!/^\d{2}:\d{2}$/.test(at)) return '';
     const weekdays = Array.isArray(schedule.daily.weekdays) ? schedule.daily.weekdays : [];
-    if (weekdays.length === 1 && DAY_CODE[Number(weekdays[0])]) {
-      return `\u3010Weekly\uff1a${DAY_CODE[Number(weekdays[0])]}-${at.replace(':', '')}\u3011`;
+    if (weekdays.length === 1 && Number(weekdays[0]) >= 1 && Number(weekdays[0]) <= 7) {
+      return `\u3010Weekly\uff1a${Number(weekdays[0])}-${at.replace(':', '：')}\u3011`;
     }
-    return `\u3010Daily\uff1a${at.replace(':', '')}\u3011`;
+    return `\u3010Daily\uff1a${at.replace(':', '：')}\u3011`;
   }
   return '';
 }

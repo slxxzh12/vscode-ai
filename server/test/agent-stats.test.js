@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { parseStats, parseNum, parseStatsCmd, collectAgentStats, probeAgentStats, resolveAgentBin, ensureAgentOnPath, isClaudeFamily, collectClaudeStats, isPiFamily, collectPiStats, resolveStatsCwd, readStatsFile, refreshStatsOutput } from '../collaboration/agent-stats.js';
+import { parseStats, parseNum, parseStatsCmd, collectAgentStats, probeAgentStats, resolveAgentBin, ensureAgentOnPath, isClaudeFamily, collectClaudeStats, isPiFamily, collectPiStats, isCodexFamily, collectCodexStats, resolveStatsCwd, readStatsFile, refreshStatsOutput } from '../collaboration/agent-stats.js';
 
 function claudeHome(linesByFile) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-claude-'));
@@ -18,6 +18,16 @@ function claudeHome(linesByFile) {
 function piHome(linesByFile) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-pi-'));
   const dir = path.join(home, '.pi', 'agent', 'sessions', '--D--proj-app--');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, lines] of Object.entries(linesByFile)) {
+    fs.writeFileSync(path.join(dir, name), lines.join('\n'), 'utf8');
+  }
+  return home;
+}
+
+function codexHome(linesByFile) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'df-codex-'));
+  const dir = path.join(home, '.codex', 'sessions', '2026', '12', '26');
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, lines] of Object.entries(linesByFile)) {
     fs.writeFileSync(path.join(dir, name), lines.join('\n'), 'utf8');
@@ -150,6 +160,48 @@ test('probeAgentStats：pi 返回文件解析结果且 ok', async () => {
   assert.equal(r.parsed.input, 11);
   assert.equal(r.parsed.output, 4);
   assert.match(r.cmdline, /\.pi/);
+});
+
+test('isCodexFamily：codex 命中，其余不命中', () => {
+  assert.equal(isCodexFamily('codex'), true);
+  assert.equal(isCodexFamily('codex.cmd'), true);
+  assert.equal(isCodexFamily('C:\\tools\\codex.exe'), true);
+  assert.equal(isCodexFamily('opencode'), false);
+  assert.equal(isCodexFamily('claude'), false);
+});
+
+test('collectCodexStats：解析 ~/.codex/sessions/**/rollout-*.jsonl 的 token_usage_record', () => {
+  const home = codexHome({
+    'rollout-1.jsonl': [
+      JSON.stringify({ type: 'session_meta', payload: { session_id: 's1', cwd: 'D:\\proj', timestamp: new Date().toISOString() } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage' } } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage' } } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'Reasoning' } } }),
+      JSON.stringify({ type: 'token_usage_record', payload: { model: 'deepseek-flash', usage: { input_tokens: 100, output_tokens: 20, cached_input_tokens: 5, cache_write_input_tokens: 2 } } }),
+      JSON.stringify({ type: 'token_usage_record', payload: { model: 'deepseek-flash', usage: { input_tokens: 30, output_tokens: 10 } } }),
+    ],
+  });
+  const m = collectCodexStats({ home, days: 60 });
+  assert.equal(m.sessions, 1);
+  assert.equal(m.messages, 2);
+  assert.equal(m.input, 130);
+  assert.equal(m.output, 30);
+  assert.equal(m.cacheRead, 5);
+  assert.equal(m.cacheWrite, 2);
+  assert.deepEqual(m.byModel['deepseek-flash'], { input: 130, output: 30 });
+});
+
+test('collectAgentStats：codex 走本机日志解析，不启 CLI', async () => {
+  const home = codexHome({
+    'rollout-a.jsonl': [JSON.stringify({ type: 'token_usage_record', payload: { model: 'm', usage: { input_tokens: 7, output_tokens: 3 } } })],
+  });
+  let spawned = false;
+  const r = await collectAgentStats({ cmd: 'codex.cmd', home, execFileFn: () => { spawned = true; throw new Error('should not spawn'); } });
+  assert.equal(spawned, false);
+  assert.equal(r.agent, 'codex.cmd');
+  assert.equal(r.sessions, 1);
+  assert.equal(r.input, 7);
+  assert.equal(r.output, 3);
 });
 
 test('collectAgentStats：claudecode 走本机日志解析，不启 CLI', async () => {
@@ -312,7 +364,7 @@ test('probeAgentStats：只跑一次，返回命令行 + 原文 + 解析结果',
   assert.equal(calls, 1);
   assert.equal(r.ok, true);
   assert.equal(r.error, '');
-  assert.match(r.cmdline, /opencode stats --days 7$/);
+  assert.match(r.cmdline, /opencode(?:\.exe)? stats --days 7$/);
   assert.equal(r.raw, SAMPLE);
   assert.equal(r.parsed.sessions, 21);
   assert.equal(r.parsed.input, 8200000);

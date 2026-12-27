@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildSteps, runAgentStep, extractSessionId } from '../run-workflow-steps.mjs';
+import { buildSteps, runAgentStep, extractSessionId, withSession } from '../run-workflow-steps.mjs';
 
 test('buildSteps：按 until 截止并注入 context', () => {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rws-')), '100_wf');
@@ -62,6 +62,17 @@ test('extractSessionId：只认 JSON 事件行，忽略正文/测试源码片段
   assert.equal(extractSessionId('plain text'), '');
   assert.equal(extractSessionId(`  assert.equal(extractSessionId('{"type":"text","sessionID":"ses_a"}\\n'), 'ses_a');`), '');
   assert.equal(extractSessionId('log: {"sessionID":"ses_fake"} inline'), '');
+});
+
+test('withSession：codex 在 exec 后插入 resume <id>，已存在 resume 不重复', () => {
+  assert.deepEqual(
+    withSession(['exec', '--skip-git-repo-check', 'hi'], 'sid-1', 'codex'),
+    ['exec', 'resume', 'sid-1', '--skip-git-repo-check', 'hi'],
+  );
+  assert.deepEqual(
+    withSession(['exec', 'resume', 'sid-1', 'hi'], 'sid-2', 'codex'),
+    ['exec', 'resume', 'sid-1', 'hi'],
+  );
 });
 
 test('run-workflow-steps 多步骤复用同一 sessionId 并写状态文件', () => {

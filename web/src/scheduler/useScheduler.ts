@@ -64,6 +64,7 @@ export function useScheduler(terminal?: TerminalLike) {
     taskPage: 1,
     taskPageSize: 50,
     taskFilter: 'all' as 'all' | 'once' | 'recurring',
+    masterEnabled: true,
     loading: false,
     error: '',
   });
@@ -129,6 +130,18 @@ export function useScheduler(terminal?: TerminalLike) {
         queued: d.queued || 0, pending: d.pending || 0,
       };
     } catch { /* 汇总失败不影响任务列表 */ }
+  }
+  async function loadMasterSwitch() {
+    try {
+      const d = await api('GET', '/api/scheduler/master-switch');
+      if (typeof d?.enabled === 'boolean') state.masterEnabled = d.enabled;
+    } catch { /* keep current */ }
+  }
+  async function setMasterSwitch(enabled: boolean) {
+    const d = await api('POST', '/api/scheduler/master-switch', { enabled: !!enabled });
+    if (typeof d?.enabled === 'boolean') state.masterEnabled = d.enabled;
+    await refresh();
+    return state.masterEnabled;
   }
   async function loadAiCommands() {
     try {
@@ -198,5 +211,5 @@ export function useScheduler(terminal?: TerminalLike) {
     unsubs.push(terminal.on(SchedulerS2C.SCHED_RUN_END, onAny));
   }
 
-  return { state, refresh, goTaskPage, setTaskPageSize, setTaskFilter, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadAiCommands, pickFile, pickFolder, importManifests, scanProjectSkills, scanTaskDirs, createDirTask, addTaskDir, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
+  return { state, refresh, goTaskPage, setTaskPageSize, setTaskFilter, createTask, updateTask, removeTask, runNow, stopTask, loadJobs, loadJobLog, loadTaskPrompts, loadSummary, loadMasterSwitch, setMasterSwitch, loadAiCommands, pickFile, pickFolder, importManifests, scanProjectSkills, scanTaskDirs, createDirTask, addTaskDir, loadCleanupConfig, saveCleanupConfig, cleanupRecords, cleanupOnceTasks, dispose: () => unsubs.forEach((u) => u()) };
 }

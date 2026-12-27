@@ -42,7 +42,56 @@ export function createScheduler({
   let cleanupTimer = null;
   const ONCE_TTL_MS = 15 * 24 * 60 * 60 * 1000;
 
-  const engine = createEngine({ store, queue, logger, onStop: (id) => consumer?.stopTask(id), createMachineId: machineId });
+  // 定时任务总开关：关闭后调度引擎不再自动入队（手动运行不受影响），状态落盘。
+  const masterSwitchFile = path.join(dir, 'scheduler-switch.json');
+  let masterEnabled = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(masterSwitchFile, 'utf8'));
+    if (raw && typeof raw.enabled === 'boolean') masterEnabled = raw.enabled;
+  } catch { /* default enabled */ }
+  function getMasterEnabled() { return masterEnabled === true; }
+  async function setMasterEnabled(value) {
+    const next = value === true;
+    const was = masterEnabled;
+    masterEnabled = next;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(masterSwitchFile, JSON.stringify({ enabled: masterEnabled, updatedAt: Date.now() }, null, 2) + '\n', 'utf8');
+    } catch (e) { logger?.warn?.('scheduler switch save failed', (e && e.message) || e); }
+    // 关闭总开关：撤掉队列中尚未执行的定时作业（延迟任务同样以 createTime 入队），
+    // 已到点的 Timer 任务把 timerAt 还给任务定义，重新开启后由调度引擎再次布防。
+    if (!masterEnabled && was) {
+      try {
+        const jobs = await queue.listJobs({ status: 0, limit: 5000 });
+        let discarded = 0;
+        for (const job of jobs) {
+          let snap = {};
+          try { snap = JSON.parse(job.paramStr || '{}'); } catch { continue; }
+          if (snap.trigger !== 'schedule') continue;
+          const snapTask = snap.task || {};
+          const timerAt = Number(snapTask.timerAt) || 0;
+          if (timerAt > 0 && snapTask.id) {
+            try { store.updateTask(snapTask.id, { timerAt }); } catch { /* ignore */ }
+          }
+          try {
+            const r = await queue.discardQueuedJob?.(job.jobId);
+            if (r && !r.error) discarded += 1;
+          } catch { /* ignore */ }
+        }
+        if (discarded) logger?.info?.(`scheduler switch off: discarded ${discarded} queued scheduled job(s)`);
+      } catch (e) { logger?.warn?.('scheduler switch cancel queued failed', (e && e.message) || e); }
+    }
+    try {
+      if (masterEnabled) engine.refreshAll();
+      engine.notifyTasksChanged();
+    } catch { /* ignore */ }
+    return { enabled: masterEnabled };
+  }
+
+  const engine = createEngine({
+    store, queue, logger, onStop: (id) => consumer?.stopTask(id), createMachineId: machineId,
+    isMasterEnabled: () => masterEnabled,
+  });
 
   async function continueWorkflowJob(jobId) {
     const job = await queue.getJob(jobId);
@@ -212,7 +261,10 @@ export function createScheduler({
     return c;
   }
 
-  const mount = createSchedulerMount({ engine, store, queue, logger, operatorOf, projectResolver });
+  const mount = createSchedulerMount({
+    engine, store, queue, logger, operatorOf, projectResolver,
+    getMasterEnabled, setMasterEnabled,
+  });
   const agentMount = createAgentTasksMount({
     store, engine, queue, logger, operatorOf, isLocal, verifyChannelToken, onChannelTaskCreated,
     verifyJobToken: (jobId, token) => (consumer ? consumer.verifyJobToken(jobId, token) : false),
@@ -227,6 +279,7 @@ export function createScheduler({
   });
   return {
     store, engine, queue, mount, agentMount, jobsMount, start, stop, syncQueueConfig,
+    getMasterEnabled, setMasterEnabled,
     getRole: () => role,
     get registry() { return registry; }, get consumer() { return consumer; },
   };

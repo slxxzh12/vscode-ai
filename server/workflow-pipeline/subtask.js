@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowHintIntoDir } from '../workflow-guard.js';
+import { buildVerifyDocsHint, verifyShotsDir } from '../pipeline/self-verify.js';
 
 // US 引用里的 /、\ 与 Windows 非法字符转成 _，避免多级目录 / 路径穿越。
 export function safeUs(us) {
@@ -67,10 +68,10 @@ function copyTree(from, to) {
 }
 
 // 生成给 AI 的任务提示词（路径 + 指令；中文属工作流提示词数据，非 UI 文案）。
-export function subtaskPrompt({ us, docsDir, codeDir, base }) {
+export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null }) {
   const slash = (p) => String(p || '').replace(/\\/g, '/');
   const usDir = slash(path.join(docsDir, us));
-  return [
+  const lines = [
     '# 本次任务',
     '',
     '本次只处理下面这一个方案，禁止修改其它方案目录或无关代码。',
@@ -82,12 +83,15 @@ export function subtaskPrompt({ us, docsDir, codeDir, base }) {
     '',
     '请先阅读方案目录下的 方案设计.md、验收清单.md（及其引用的文件），理解需求后再按后续步骤执行。',
     '',
-  ].join('\n');
+  ];
+  const hint = buildVerifyDocsHint({ verifyDir, docs: verifyDocs, setup, shotsDir: verifyShotsDir(codeDir, us) });
+  if (hint) lines.push('', hint, '');
+  return lines.join('\n');
 }
 
 // 复制 sourceWorkflowDir 全部文件到 <subtaskRoot>/<repoId>/<safeUs>/<stamp>_<hash>/，
 // 删除复制来的 100_*.md，写入生成的 100_任务提示词.md。
-export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, now = Date.now } = {}) {
+export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, now = Date.now } = {}) {
   if (!subtaskRoot || !sourceWorkflowDir || !us) return { error: 'bad-args' };
   if (!fs.existsSync(sourceWorkflowDir)) return { error: 'no-source' };
   const at = typeof now === 'function' ? now() : now;
@@ -102,7 +106,7 @@ export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, 
         if (/^100_.*\.md$/i.test(name)) fs.rmSync(path.join(d, name), { force: true });
       }
     }
-    const prompt = subtaskPrompt({ us, docsDir, codeDir, base });
+    const prompt = subtaskPrompt({ us, docsDir, codeDir, base, verifyDir, verifyDocs, setup });
     for (const d of promptTargets) {
       fs.writeFileSync(path.join(d, '100_任务提示词.md'), prompt, 'utf8');
       writeWorkflowHintIntoDir(d, dir, codeDir);

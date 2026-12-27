@@ -13,7 +13,7 @@ import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { getSolutionLatest } from '../pipeline/solution-meta.js';
-import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt } from '../pipeline/self-verify.js';
+import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt, resolveVerifyDir } from '../pipeline/self-verify.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { t } from '../i18n.js';
 
@@ -149,7 +149,16 @@ export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console, today = () => localYmd(),
   runCodegen = null, aiBin = 'opencode', resolveAgent = null, opencodeDataDir = null,
+  verifyDirFor = null,
 }) {
+  const resolveVerify = (id, entry = null) => {
+    try {
+      const ent = entry || registry.get(id) || {};
+      const given = typeof verifyDirFor === 'function' ? verifyDirFor(id, ent) : '';
+      if (given) return String(given);
+      return resolveVerifyDir({ solutionDir: String(ent.solutionDir || '').trim() });
+    } catch { return ''; }
+  };
   const runtimeAiBin = (agentId = '') => {
     try {
       const r = typeof resolveAgent === 'function' ? resolveAgent(agentId) : null;
@@ -272,10 +281,13 @@ export function createWorkflowPipelineMount({
     try { prevSnap = prevJob && prevJob.paramStr ? JSON.parse(prevJob.paramStr) : {}; } catch { prevSnap = {}; }
     const prevCg = prevSnap && prevSnap.task && prevSnap.task.codegen ? prevSnap.task.codegen : {};
     let subtaskDir = String(prevCg.subtaskDir || '').trim();
+    const verifyDir = String(prevCg.verifyDir || '').trim() || resolveVerify(id, entry);
+    const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
     if (!subtaskDir || !fs.existsSync(subtaskDir)) {
       const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
       const sub = createSubtaskWorkflow({
         subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+        verifyDir, verifyDocs,
       });
       if (sub.error) return null;
       subtaskDir = sub.dir;
@@ -289,7 +301,7 @@ export function createWorkflowPipelineMount({
       us, docsDir, codeDir,
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
       provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
-      uniqueKey, partitionId, subtaskDir,
+      uniqueKey, partitionId, subtaskDir, verifyDir,
       ...(start > 0 ? { workflowStart: start } : {}),
     });
     const jobId = 'j_' + crypto.randomBytes(8).toString('hex');
@@ -429,6 +441,7 @@ export function createWorkflowPipelineMount({
         base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
         provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
+        verifyDir: c.verifyDir || '',
         ...(Number.isInteger(c.workflowStart) && c.workflowStart >= 0 ? { workflowStart: c.workflowStart } : {}),
       },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
@@ -527,8 +540,11 @@ export function createWorkflowPipelineMount({
     }
     if (!docsDir) return { error: 'bad-args' };
     const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
+    const verifyDir = resolveVerify(id, entry);
+    const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
     const sub = createSubtaskWorkflow({
       subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+      verifyDir, verifyDocs,
     });
     if (sub.error) return { error: sub.error, message: sub.message };
     // 同仓串行：分区按「代码仓路径」固定，跨仓不同分区可并行；同一方案稳定一个 uniqueKey 去重。
@@ -540,7 +556,7 @@ export function createWorkflowPipelineMount({
       us, docsDir, codeDir,
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
       provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
-      uniqueKey, partitionId, subtaskDir: sub.dir,
+      uniqueKey, partitionId, subtaskDir: sub.dir, verifyDir,
     });
     // 方案标题里的【Timer：YYYYMMDDHHmm[ss]】作为延迟入队时间：到点前作业不被领取。
     const timerAt = timerAtEarly;

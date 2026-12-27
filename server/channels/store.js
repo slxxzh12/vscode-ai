@@ -52,6 +52,10 @@ function loadChannelDefs(root, logger = console) {
           example: (f && f.example) || '',
           dataField: clean(f && f.dataField, 120),
           secret: !!(f && f.secret === true),
+          type: clean(f && f.type, 20),
+          options: Array.isArray(f && f.options)
+            ? f.options.map((o) => ({ value: clean(o && o.value, 120), label: (o && o.label) || '' })).filter((o) => o.value)
+            : [],
         })).filter((f) => f.key),
         module: raw,
       });
@@ -59,7 +63,7 @@ function loadChannelDefs(root, logger = console) {
       logger?.warn?.('channel plugin load failed', file, (e && e.message) || e);
     }
   }
-  const order = ['dingtalk', 'weixin', 'welink', 'js'];
+  const order = ['dingtalk', 'weixin', 'email', 'welink', 'js'];
   const rank = (id) => {
     const i = order.indexOf(String(id || '').toLowerCase());
     return i === -1 ? order.length : i;

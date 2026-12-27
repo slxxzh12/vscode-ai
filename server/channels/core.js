@@ -17,6 +17,8 @@ const LOG_MAX = 200;
 const TUI_NOISE_RE = /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2800-\u28FF\u2B1D]/g;
 const DONE_TAIL_CHARS = 16384;
 const RESTORE_BOOT_MS = 20000;
+// 重启/重载后先等系统稳定一段时间再发启动通知，避免快速重启期间反复往群里发消息
+const STARTUP_NOTICE_DELAY_MS = 20000;
 function stripTuiNoise(s) { return String(s || '').replace(TUI_NOISE_RE, ''); }
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const CHAT_MAX_LEN = 3500;
@@ -45,6 +47,7 @@ export function createChannels({
   launchDelayMs = 1200,
   restoreDelayMs = 1600,
   restoreReadyTimeoutMs = RESTORE_BOOT_MS,
+  startupNoticeDelayMs = STARTUP_NOTICE_DELAY_MS,
   turnIdleMs = 180000,
   turnReplyIdleMs = 5000,
   turnMaxMs = 30 * 60 * 1000,
@@ -76,6 +79,30 @@ export function createChannels({
     : null;
   for (const id of store.channelIds()) states[id] = { running: false, error: null, implemented: null, pluginPath: '' };
   const tokens = new Map();
+  const tokensFile = path.join(dir, 'channel-tokens.json');
+  (function loadTokens() {
+    try {
+      if (!fs.existsSync(tokensFile)) return;
+      const o = JSON.parse(fs.readFileSync(tokensFile, 'utf8'));
+      const now = Date.now();
+      for (const [k, v] of Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})) {
+        if (!v || typeof v !== 'object' || !Number(v.expiresAt) || Number(v.expiresAt) <= now) continue;
+        tokens.set(k, v);
+      }
+    } catch { /* ignore */ }
+  })();
+  function persistTokens() {
+    try {
+      const now = Date.now();
+      const out = {};
+      for (const [k, v] of tokens) {
+        if (v && Number(v.expiresAt) > now) out[k] = v;
+        else tokens.delete(k);
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(tokensFile, JSON.stringify(out), 'utf8');
+    } catch { /* ignore */ }
+  }
   const seenMsgIds = new Map();
   const projectLocks = new Map();
   const activeTurns = new Map();
@@ -93,6 +120,50 @@ export function createChannels({
     if (logs.length > LOG_MAX) logs.shift();
     try { logger?.[level === 'error' ? 'warn' : 'info']?.(`[channel:${channel}] ${item.text}`); } catch { /* ignore */ }
   }
+
+  // 插件可在实例上声明 capabilities（如 email：noSplit/noProgress/noStartupNotice/attachments）
+  function channelCap(channel, key) {
+    try {
+      const mod = store.channelModule ? store.channelModule(channel) : null;
+      return !!(mod && mod.capabilities && mod.capabilities[key]);
+    } catch { return false; }
+  }
+
+  function normalizeOutgoingAttachments(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const it of raw) {
+      if (typeof it === 'string') {
+        const p = it.trim();
+        if (p) out.push({ path: p });
+      } else if (it && typeof it === 'object' && typeof it.path === 'string' && it.path.trim()) {
+        out.push({ ...it, path: it.path.trim() });
+      }
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+
+  function incomingAttachments(msg) {
+    const list = msg && msg.extra && Array.isArray(msg.extra.attachments) ? msg.extra.attachments : [];
+    const out = [];
+    for (const it of list) {
+      if (typeof it === 'string' && it.trim()) out.push({ path: it.trim(), kind: '', name: '', mime: '', size: 0 });
+      else if (it && typeof it === 'object' && typeof it.path === 'string' && it.path.trim()) {
+        out.push({
+          path: it.path.trim(),
+          kind: String(it.kind || '').trim(),
+          name: String(it.name || '').trim(),
+          mime: String(it.mime || '').trim(),
+          size: Number(it.size) || 0,
+        });
+      }
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+
+  function oneLine(s) { return String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ').trim(); }
 
   function slotConfig(slot) {
     const eff = store.effectiveChannel(slot);
@@ -192,6 +263,7 @@ export function createChannels({
           config: info.config,
           getConfig: () => store.effectiveChannel(slot),
           root,
+          dir,
           logger: chLog,
           onMessage,
           onState: (st) => {
@@ -207,6 +279,9 @@ export function createChannels({
       }
       await plugin.start({
         config: info.config,
+        getConfig: () => store.effectiveChannel(slot),
+        root,
+        dir,
         logger: chLog,
         onMessage,
       });
@@ -225,7 +300,7 @@ export function createChannels({
 
   async function stopSlot(slot) {
     if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
-    startupPending.delete(slot);
+    dropStartupNotice(slot);
     startupLastTryAt.delete(slot);
     const consumer = gatewayConsumers.get(slot);
     if (consumer) {
@@ -335,6 +410,7 @@ export function createChannels({
   function issueToken(ctx) {
     const token = 'ch_' + crypto.randomBytes(16).toString('hex');
     tokens.set(token, { ...ctx, expiresAt: Date.now() + TOKEN_TTL_MS });
+    persistTokens();
     return token;
   }
 
@@ -343,7 +419,7 @@ export function createChannels({
     if (!t) return null;
     const hit = tokens.get(t);
     if (!hit) return null;
-    if (hit.expiresAt <= Date.now()) { tokens.delete(t); return null; }
+    if (hit.expiresAt <= Date.now()) { tokens.delete(t); persistTokens(); return null; }
     return { ...hit };
   }
 
@@ -356,12 +432,17 @@ export function createChannels({
     return store.isAllowed(channel, msg);
   }
 
-  async function sendRaw(channel, msg, text, meta = null) {
-    const parts = splitMessageText(text, CHAT_MAX_LEN);
-    if (!parts.length) return;
+  async function sendRaw(channel, msg, text, meta = null, attachments = null) {
+    if (meta && meta.kind === 'progress' && channelCap(channel, 'noProgress')) return;
+    const rawText = String(text == null ? '' : text);
+    const noSplit = channelCap(channel, 'noSplit');
+    const parts = noSplit ? (rawText ? [rawText] : []) : splitMessageText(rawText, CHAT_MAX_LEN);
+    const atts = channelCap(channel, 'attachments') ? normalizeOutgoingAttachments(attachments) : [];
+    if (!parts.length && !atts.length) return;
+    const chunks = parts.length ? parts : [''];
     const sink = typeof msg?._replySink === 'function' ? msg._replySink : null;
     if (sink) {
-      for (const part of parts) {
+      for (const part of chunks) {
         try { sink(part, meta); } catch { /* ignore */ }
       }
       if (msg._noForward) return;
@@ -371,13 +452,14 @@ export function createChannels({
       if (!sink) addLog(channel, 'warn', 'channel adapter not running, reply skipped');
       return;
     }
-    for (const part of parts) {
+    for (const part of chunks) {
       try {
         await adapter.send({
           conversationId: String(msg.conversationId || ''),
           userId: String(msg.userId || ''),
           text: part,
           extra: msg.extra && typeof msg.extra === 'object' ? msg.extra : {},
+          ...(atts.length ? { attachments: atts } : {}),
         });
       } catch (e) {
         addLog(channel, 'warn', `send failed: ${errText(e)}`);
@@ -415,24 +497,44 @@ export function createChannels({
     });
   }
 
+  function dropStartupNotice(slot) {
+    const cur = startupPending.get(slot);
+    if (cur && cur.timer) clearTimeout(cur.timer);
+    startupPending.delete(slot);
+  }
+
   function queueStartupNotice(slot) {
-    startupPending.set(slot, { sent: new Set(), warned: false, attempts: 0 });
+    if (channelCap(slot, 'noStartupNotice')) return;
+    dropStartupNotice(slot);
     startupLastTryAt.delete(slot);
+    const delay = Math.max(0, Number(startupNoticeDelayMs) || 0);
+    const pending = { sent: new Set(), warned: false, attempts: 0, readyAt: Date.now() + delay, timer: null };
+    if (delay > 0) {
+      pending.timer = setTimeout(() => {
+        if (startupPending.get(slot) !== pending) return;
+        pending.timer = null;
+        void flushStartupNotice(slot);
+      }, delay);
+      pending.timer.unref?.();
+    }
+    startupPending.set(slot, pending);
   }
 
   async function flushStartupNotice(slot) {
     const pending = startupPending.get(slot);
     if (!pending || startupBusy.has(slot)) return;
+    if (Number(pending.readyAt || 0) > Date.now()) return;
+    const dropPending = () => { if (startupPending.get(slot) === pending) dropStartupNotice(slot); };
     const st = states[slot];
     if (!st || !st.running) return;
     const adapter = adapters.get(slot);
     if (!adapter || typeof adapter.send !== 'function') return;
     const targets = startupNoticeTargets(slot);
-    if (!targets.length) { startupPending.delete(slot); return; }
+    if (!targets.length) { dropPending(); return; }
     const remain = targets.filter((cid) => !pending.sent.has(cid));
-    if (!remain.length) { startupPending.delete(slot); return; }
+    if (!remain.length) { dropPending(); return; }
     if (pending.attempts >= 60) {
-      startupPending.delete(slot);
+      dropPending();
       addLog(slot, 'warn', 'startup notice skipped after retries');
       return;
     }
@@ -460,7 +562,7 @@ export function createChannels({
         }
       }
       if (startupPending.get(slot) === pending && targets.every((cid) => pending.sent.has(cid))) {
-        startupPending.delete(slot);
+        dropPending();
         addLog(slot, 'info', `startup notice sent (${targets.length})`);
       }
     } finally {
@@ -1413,8 +1515,19 @@ export function createChannels({
     const parts = [];
     if (firstTurn) parts.push(t('channels.bot.prompt_header', { channel, project: project.id, tool }));
     parts.push(String(text).replace(/\r/g, ' ').replace(/\n+/g, ' '));
+    const inAtts = incomingAttachments(msg);
+    if (inAtts.length) {
+      const list = inAtts.map((a) => {
+        const bits = [oneLine(a.path)];
+        if (a.kind) bits.push(oneLine(a.kind));
+        if (a.name) bits.push(oneLine(a.name));
+        return bits.join(' ');
+      }).join(', ');
+      parts.push(t('channels.bot.prompt_attachments', { list }));
+    }
     const [m0, mid, m2] = marker.split(':');
     parts.push(t('channels.bot.reply_format'));
+    if (channelCap(channel, 'attachments')) parts.push(t('channels.bot.reply_attachments'));
     parts.push(t('channels.bot.prompt_marker', { a: `${m0}:`, b: mid, c: `:${m2}` }));
     return parts.join(' ');
   }
@@ -1494,12 +1607,14 @@ export function createChannels({
       const cleaned = cleanReply(turn.raw, prompt, marker);
       const parsed = extraText ? null : (extractReplyJsonByMarker(turn.raw, marker) || extractReplyJson(cleaned) || trailingReplyJson(turn.raw));
       let out;
+      let outAttachments = [];
       let replyStatus = extraText ? 'failed' : 'ok';
       if (extraText) {
         out = extraText;
       } else if (parsed) {
         const replyText = String(parsed.reply == null ? '' : parsed.reply).trim();
         const status = String(parsed.status || '').trim().toLowerCase();
+        if (Array.isArray(parsed.attachments)) outAttachments = parsed.attachments;
         if (status === 'failed') replyStatus = 'failed';
         if (replyText) out = replyText;
         else if (status === 'failed') out = t('channels.bot.reply_failed');
@@ -1517,7 +1632,7 @@ export function createChannels({
       if (msgRecord) {
         try { store.updateMessage(msgRecord.id, { answer: out, repliedAt: Date.now(), sessionId, status: 'done' }); } catch { /* ignore */ }
       }
-      try { await sendRaw(channel, msg, out, { final: true, status: replyStatus }); } finally { resolveDone(); }
+      try { await sendRaw(channel, msg, out, { final: true, status: replyStatus }, outAttachments); } finally { resolveDone(); }
     };
     turn.stop = () => finish(t('channels.bot.stop_req'));
     activeTurns.set(turnKey, turn);
@@ -1641,9 +1756,10 @@ export function createChannels({
 
   const handleIncoming = async (channel, rawMsg) => {
     const msg = normalizeIncoming(rawMsg);
-    if (!msg.text) return;
+    const inAtts = incomingAttachments(msg);
+    if (!msg.text && !inAtts.length) return;
     if (isDuplicateMessage(channel, msg)) return;
-    addLog(channel, 'info', `incoming ${msg.userId}: ${msg.text.slice(0, 120)}`);
+    addLog(channel, 'info', `incoming ${msg.userId}: ${String(msg.text || '[attachment]').slice(0, 120)}`);
     if (!checkAccess(channel, msg)) {
       addLog(channel, 'warn', `denied ${channel}/${msg.userId}/${msg.conversationId}`);
       await reply(channel, msg, t('channels.bot.denied'));
@@ -1772,6 +1888,60 @@ export function createChannels({
     await sendRaw(origin.channel, { userId: origin.userId, conversationId: origin.conversationId, extra: origin.extra }, text);
   }
 
+  // 供通道会话里的 Agent（skill）主动发送一条带标题/正文/附件的消息到当前会话
+  async function sendAgentMessage({ token, title, body, attachments } = {}) {
+    const ctx = verifyToken(token);
+    if (!ctx) return { error: 'bad-token', status: 403 };
+    const channel = String(ctx.channel || '').trim();
+    const conversationId = String(ctx.conversationId || ctx.userId || '').trim();
+    if (!channel || !conversationId) return { error: 'bad-context', status: 400 };
+    const titleText = String(title == null ? '' : title).trim();
+    const bodyText = String(body == null ? '' : body).trim();
+    const atts = normalizeOutgoingAttachments(attachments);
+    if (!titleText && !bodyText && !atts.length) return { error: 'empty-message', status: 400 };
+    if (!adapters.get(channel)) return { error: 'channel-not-running', status: 409 };
+    const isEmail = channel === 'email';
+    const text = isEmail ? bodyText : [titleText, bodyText].filter(Boolean).join('\n\n');
+    const extra = isEmail ? { subject: titleText } : {};
+    await sendRaw(channel, { userId: ctx.userId, conversationId, extra }, text, { agentSend: true }, atts);
+    return { ok: true, channel, conversationId, attachments: channelCap(channel, 'attachments') ? atts.length : 0 };
+  }
+
+  // 开发工作流自验证完成后主动发送邮件通知：仅在「消息接入」中配置并启用了邮件通道时发送，
+  // 收件人优先显式 to（如方案提交者邮箱），其次邮件配置的 recipient/to、已绑定的邮件会话、邮箱本身。
+  async function sendEmailReport({ title, body, attachments = [], to = '' } = {}) {
+    const eff = store.effectiveChannel('email');
+    const mod = store.channelModule?.('email');
+    const configured = !!(eff && eff.enabled && mod && (typeof mod.isConfigured !== 'function' || mod.isConfigured(eff.config)));
+    if (!configured) return { ok: false, skipped: true, reason: 'email-not-configured' };
+    const cfg = eff.config || {};
+    const convs = (store.raw()?.conversations || [])
+      .filter((c) => c && c.channel === 'email' && String(c.conversationId || '').trim())
+      .map((c) => String(c.conversationId).trim());
+    const candidates = [to, cfg.recipient, cfg.to, ...convs, cfg.mailbox]
+      .map((x) => String(x || '').replace(/[\r\n]+/g, '').trim())
+      .filter(Boolean);
+    const recipient = candidates.find((x) => /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/.test(x));
+    if (!recipient) return { ok: false, skipped: true, reason: 'email-recipient-missing' };
+    const adapter = adapters.get('email');
+    if (!adapter) return { ok: false, skipped: true, reason: 'email-not-running' };
+    try {
+      const atts = normalizeOutgoingAttachments(attachments);
+      await adapter.send({
+        conversationId: recipient,
+        userId: recipient,
+        text: String(body == null ? '' : body),
+        extra: { to: recipient, subject: String(title == null ? '' : title) },
+        ...(atts.length ? { attachments: atts } : {}),
+      });
+      addLog('email', 'info', `report mail sent to ${recipient}`);
+      return { ok: true, to: recipient };
+    } catch (e) {
+      addLog('email', 'warn', `report mail failed: ${errText(e)}`);
+      return { ok: false, error: errText(e) };
+    }
+  }
+
   // 对外暴露：挂载 HTTP 所需的验证与状态
   const api = {
     store,
@@ -1787,6 +1957,8 @@ export function createChannels({
     simulateIncoming,
     testChannel,
     jsRequest,
+    agentSend: sendAgentMessage,
+    sendEmailReport,
     handleSchedulerEvent,
     sessionNameFor,
     messages: (opts) => store.listMessages(opts),

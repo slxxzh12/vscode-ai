@@ -9,6 +9,12 @@ function piAgentDir() {
   return custom ? path.resolve(custom) : path.join(os.homedir(), '.pi', 'agent');
 }
 
+// Codex 配置目录：默认 ~/.codex（CODEX_HOME 可覆盖）
+function codexHomeDir() {
+  const custom = String(process.env.CODEX_HOME || '').trim();
+  return custom ? path.resolve(custom) : path.join(os.homedir(), '.codex');
+}
+
 // agent 的 skills 目录：内置映射（opencode/claudecode/pi）+ skillsDir 配置覆盖；无法确定返回 null（不可选）
 export function agentSkillsDir(agent) {
   const id = String(agent?.id || '').toLowerCase();
@@ -21,6 +27,9 @@ export function agentSkillsDir(agent) {
   }
   if (id === 'pi' || cmd === 'pi' || String(agent?.resume || '').toLowerCase() === 'pi') {
     return path.join(piAgentDir(), 'skills');
+  }
+  if (id === 'codex' || cmd === 'codex' || String(agent?.resume || '').toLowerCase() === 'codex') {
+    return path.join(codexHomeDir(), 'skills');
   }
   const custom = agent?.skillsDir && String(agent.skillsDir).trim();
   return custom ? path.resolve(custom) : null;
