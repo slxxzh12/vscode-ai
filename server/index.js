@@ -2134,6 +2134,65 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   // 配置类接口永远可用（不依赖档案）
+  // 系统清理等入口：把固定源工作流（workflows_timer 下的系统清理工作流）加载为会话临时工作流
+  if (url.pathname === '/api/workflows-temp' && req.method === 'POST') {
+    if (!ws) { res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'not-ready' })); return; }
+    const body = await readJsonBody(req);
+    const sessionId = String(body?.sessionId || '').trim();
+    const lang = String(body?.lang || '');
+    if (!sessionId) { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'bad-args' })); return; }
+    const sess = ws.sessionManager?.get?.(sessionId) || null;
+    if (!sess) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'session-not-found' })); return; }
+    const isEn = /^en/i.test(lang);
+    const roots = [];
+    if (paths?.workflowsTimerDir) {
+      roots.push(path.join(paths.workflowsTimerDir, isEn ? 'en' : 'zh-CN'));
+      roots.push(path.join(paths.workflowsTimerDir, isEn ? 'zh-CN' : 'en'));
+      roots.push(paths.workflowsTimerDir);
+    }
+    roots.push(path.join(WORKFLOW_TIMER_SEED_DIR, isEn ? 'en' : 'zh-CN'));
+    roots.push(path.join(WORKFLOW_TIMER_SEED_DIR, isEn ? 'zh-CN' : 'en'));
+    roots.push(WORKFLOW_TIMER_SEED_DIR);
+    let src = '';
+    for (const root of roots) {
+      let names = [];
+      try { names = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { continue; }
+      for (const name of names) {
+        const dir = path.join(root, name);
+        try {
+          const meta = JSON.parse(fs.readFileSync(path.join(dir, '.workflow.json'), 'utf8'));
+          if (meta && meta.diskClean) { src = dir; break; }
+        } catch { /* next */ }
+      }
+      if (src) break;
+    }
+    if (!src) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'workflow-not-found' })); return; }
+    const wfName = path.basename(src);
+    try {
+      const root = path.join(paths.dir, 'temp', `session_${safeName(sessionId, 'session')}`);
+      const dest = path.join(root, wfName);
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.mkdirSync(root, { recursive: true });
+      const copyDir = (from, to) => {
+        fs.mkdirSync(to, { recursive: true });
+        for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+          const s = path.join(from, e.name);
+          const d = path.join(to, e.name);
+          if (e.isDirectory()) copyDir(s, d);
+          else if (e.isFile()) fs.copyFileSync(s, d);
+        }
+      };
+      copyDir(src, dest);
+      try { sess.workflowDir = root; sess.workflowId = wfName; } catch { /* ignore */ }
+      try { ws.sessionLedger?.upsert?.({ id: sessionId, workflowDir: root, workflowId: wfName }); } catch { /* ignore */ }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, workflowId: wfName, dir: dest, root }));
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: String((e && e.message) || e) }));
+    }
+    return;
+  }
   if (url.pathname === '/api/workflows-xml' && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId') || '';
     const projectId = url.searchParams.get('projectId') || '';

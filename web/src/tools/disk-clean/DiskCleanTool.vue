@@ -73,7 +73,7 @@ function startAgentAnalysis() {
   const dir = String(overview.value?.home || '').trim();
   if (!dir) { dc.error.value = t('diskclean.agent_need_home'); return; }
   dc.error.value = '';
-  requestAgentRun(dir, agentPrompt.value, { draft: true });
+  requestAgentRun(dir, agentPrompt.value, { workflow: true });
 }
 
 async function copyAgentPrompt() {

@@ -141,6 +141,12 @@ function isExpired(u: AuthUser): boolean {
 function fmtTime(ms: number): string {
   return ms > 0 ? new Date(ms).toLocaleString() : '-';
 }
+function fmtShortTime(ms: number): string {
+  if (!(ms > 0)) return '-';
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 function addrText(u: AuthUser): string {
   const host = String(u.host || '').trim();
   const port = Number(u.port) || 0;
@@ -553,32 +559,32 @@ async function submitSecret() {
         :default-sort="{ prop: 'lastActiveAt', order: 'descending' }"
         @sort-change="onSortChange"
       >
-        <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" min-width="120" sortable="custom">
+        <el-table-column :label="$t('auth.col.employee_id')" prop="employeeId" width="92" sortable="custom">
           <template #default="{ row }">
             <span class="empid">{{ row.employeeId }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.hostname')" prop="hostname" min-width="140" sortable="custom">
+        <el-table-column :label="$t('auth.col.hostname')" prop="hostname" min-width="96" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">
             <span>{{ row.hostname || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.version')" prop="version" min-width="140" sortable="custom">
+        <el-table-column :label="$t('auth.col.version')" prop="version" min-width="96" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">
             <span>{{ row.version || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.address')" prop="_address" min-width="170" sortable="custom">
+        <el-table-column :label="$t('auth.col.address')" prop="_address" min-width="118" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">
             <span>{{ addrText(row) || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.user')" prop="_user" min-width="150" sortable="custom">
+        <el-table-column :label="$t('auth.col.user')" prop="_user" min-width="84" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">
             <span>{{ row.name || row.username || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.groups')" prop="_groups" min-width="160" sortable="custom">
+        <el-table-column :label="$t('auth.col.groups')" prop="_groups" min-width="96" sortable="custom">
           <template #default="{ row }">
             <template v-if="(row.groups || []).length">
               <el-tag v-for="g in row.groups" :key="g" size="small" class="grptag">{{ g }}</el-tag>
@@ -586,7 +592,7 @@ async function submitSecret() {
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.status')" prop="_status" width="100" sortable="custom">
+        <el-table-column :label="$t('auth.col.status')" prop="_status" width="78" sortable="custom">
           <template #default="{ row }">
             <el-tag v-if="row.revoked" type="danger" size="small">{{ $t('auth.status.revoked') }}</el-tag>
             <el-tag v-else-if="isExpired(row)" type="warning" size="small">{{ $t('auth.status.expired') }}</el-tag>
@@ -594,7 +600,7 @@ async function submitSecret() {
             <el-tag v-else type="success" size="small">{{ $t('auth.status.enabled') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.online')" prop="_online" width="96" sortable="custom">
+        <el-table-column :label="$t('auth.col.online')" prop="_online" width="70" sortable="custom">
           <template #default="{ row }">
             <span class="online-cell" :title="row.lastSeenAt ? fmtTime(row.lastSeenAt) : ''">
               <span class="online-dot" :class="{ on: !!row.online }" />
@@ -602,30 +608,30 @@ async function submitSecret() {
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.last_active')" prop="lastActiveAt" min-width="170" sortable="custom">
+        <el-table-column :label="$t('auth.col.last_active')" prop="lastActiveAt" width="106" sortable="custom">
           <template #default="{ row }">
-            <span>{{ fmtTime(row.lastActiveAt) }}</span>
+            <span :title="fmtTime(row.lastActiveAt)">{{ fmtShortTime(row.lastActiveAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.expires')" prop="exp" min-width="170" sortable="custom">
+        <el-table-column :label="$t('auth.col.expires')" prop="exp" width="106" sortable="custom">
           <template #default="{ row }">
             <el-tooltip :content="fmtExp(row.exp)" placement="top">
-              <span :class="{ dim: isExpired(row) }">{{ fmtExp(row.exp) }}</span>
+              <span :class="{ dim: isExpired(row) }">{{ row.exp > 0 ? fmtShortTime(row.exp * 1000) : fmtExp(row.exp) }}</span>
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.last_login')" prop="lastLoginAt" min-width="150" sortable="custom">
+        <el-table-column :label="$t('auth.col.last_login')" prop="lastLoginAt" width="106" sortable="custom">
           <template #default="{ row }">
-            <span class="muted">{{ fmtTime(row.lastLoginAt) }}</span>
+            <span class="muted" :title="fmtTime(row.lastLoginAt)">{{ fmtShortTime(row.lastLoginAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.uses')" prop="uses" min-width="120" align="center" sortable="custom">
+        <el-table-column :label="$t('auth.col.uses')" prop="uses" width="96" align="center" sortable="custom">
           <template #default="{ row }">
             <span>{{ row.uses }}</span>
-            <span class="muted"> / {{ fmtTime(row.lastRunAt) }}</span>
+            <span class="muted" :title="fmtTime(row.lastRunAt)"> / {{ fmtShortTime(row.lastRunAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.actions')" min-width="360">
+        <el-table-column :label="$t('auth.col.actions')" width="286" fixed="right">
           <template #default="{ row }">
             <div class="actions">
               <el-button link size="small" type="primary" data-action="edit-auth-user" @click="openEdit(row)">
@@ -815,7 +821,9 @@ async function submitSecret() {
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }
 .online-dot.on { background: #2ecc71; opacity: 1; box-shadow: 0 0 0 3px rgba(46, 204, 113, .16); }
 .dim { color: var(--tx4); }
-.actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.actions :deep(.el-button) { padding: 0; margin-left: 0; height: 20px; font-size: 12px; }
+.actions :deep(.el-switch) { height: 18px; }
 .pager { flex: none; display: flex; justify-content: flex-end; }
 .token-hint { color: var(--tx4); font-size: 12px; margin-bottom: 8px; line-height: 1.6; }
 .invite-hint { margin-top: 12px; }

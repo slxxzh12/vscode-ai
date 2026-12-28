@@ -24,7 +24,6 @@ import type { DocSource } from '../tools/doc/docSource';
 import TextToolBody from '../tools/text/TextToolBody.vue';
 import Base64Tool from '../tools/base64/Base64Tool.vue';
 import AgentCleanup from '../tools/disk-clean/AgentCleanup.vue';
-import TempDirHint from '../tools/disk-clean/TempDirHint.vue';
 import DiskCleanTool from '../tools/disk-clean/DiskCleanTool.vue';
 import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
@@ -59,7 +58,7 @@ import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
 import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
-import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingAgentDraft, clearPendingAgentDraft, pendingWorkflowRun, clearPendingWorkflowRun } from '../uiIntents';
+import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingAgentDraft, clearPendingAgentDraft, pendingAgentWorkflow, clearPendingAgentWorkflow, pendingWorkflowRun, clearPendingWorkflowRun, requestWorkflowRun } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
 
 const props = defineProps<{
@@ -968,6 +967,28 @@ watch(pendingAgentDraft, async (v) => {
   queuedAgentDraft.value = v;
   await nextTick();
   await startAgent(true);
+});
+watch(pendingAgentWorkflow, async (v) => {
+  if (!v) return;
+  clearPendingAgentWorkflow();
+  settingsOpen.value = false;
+  await nextTick();
+  await startAgent(true);
+  const sid = agentSid.value;
+  if (!sid) return;
+  try {
+    const r = await fetch('/api/workflows-temp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: sid, lang: locale.value }),
+    }).then((x) => x.json()) as { ok?: boolean; workflowId?: string; dir?: string };
+    if (!r?.ok || !r.workflowId) return;
+    await loadWorkflows();
+    wfKind.value = r.workflowId;
+    const first = curWf.value.stages[0];
+    if (first) activeStage.value = first.id;
+    requestWorkflowRun({ sessionId: sid, workflowId: r.workflowId, workflowPath: r.dir || '' });
+  } catch { /* ignore */ }
 });
 watch(agentCliReady, (ready) => {
   if (!ready) return;
@@ -2513,7 +2534,6 @@ onBeforeUnmount(() => {
           <template v-else-if="settingsTab === 'cleanup'">
             <div class="cleanwrap">
               <AgentCleanup />
-              <TempDirHint class="block-gap" />
               <div class="clean-block"><DiskCleanTool /></div>
             </div>
           </template>
@@ -2866,7 +2886,7 @@ onBeforeUnmount(() => {
 .ahint { margin-left: auto; color: var(--tx6); font-size: 11px; }
 .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; background: var(--bg2); border-top: 1px solid var(--bd2); flex: none; overflow: hidden; box-sizing: border-box; }
 .composer.min { padding-bottom: 6px; }
-.cbar { flex: none; display: flex; align-items: center; gap: 8px; height: 26px; cursor: row-resize; user-select: none; }
+.cbar { flex: none; display: flex; align-items: center; gap: 4px 8px; min-height: 26px; flex-wrap: wrap; cursor: row-resize; user-select: none; }
 .cbar button, .cbar select { cursor: pointer; }
 .clabel { color: var(--tx3); font-size: 11px; }
 .cstart { padding: 2px 14px; }
@@ -2888,8 +2908,8 @@ onBeforeUnmount(() => {
 .cauto input { margin: 0; cursor: pointer; }
 .cauto .cnt { color: var(--ac2); }
 .cprog { position: absolute; left: 10px; bottom: 4px; height: 2px; background: var(--ac2); border-radius: 2px; transition: width .95s linear; pointer-events: none; }
-.wfbtns { display: flex; gap: 0; flex: none; align-items: stretch; border-bottom: 2px solid transparent; }
-.wfbtn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--tx3); padding: 2px 12px 3px; cursor: pointer; font-size: 11px; }
+.wfbtns { display: flex; gap: 0; flex: 0 1 auto; min-width: 0; align-items: stretch; flex-wrap: wrap; border-bottom: 2px solid transparent; }
+.wfbtn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--tx3); padding: 2px 10px 3px; cursor: pointer; font-size: 11px; white-space: nowrap; flex: none; }
 .wfbtn:hover { color: var(--tx1); }
 .wfbtn.on { color: var(--ac2); border-bottom-color: var(--ac2); font-weight: 700; }
 .wfbtn.edit { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; color: var(--warn2); border: 1px solid color-mix(in srgb, var(--warn2) 60%, transparent); background: color-mix(in srgb, var(--warn2) 12%, transparent); border-radius: 4px; }
@@ -2900,7 +2920,7 @@ onBeforeUnmount(() => {
 .wfbtn.wfreload:disabled { opacity: .6; cursor: default; }
 .wfbtn.wfreload.busy .ico { animation: wfspin .8s linear infinite; }
 @keyframes wfspin { to { transform: rotate(360deg); } }
-.wfbtn.wfpath { display: inline-flex; align-items: center; gap: 4px; max-width: 300px; padding: 2px 8px; border: 1px solid var(--bd); border-radius: 4px; color: var(--tx3); }
+.wfbtn.wfpath { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 260px; padding: 2px 8px; border: 1px solid var(--bd); border-radius: 4px; color: var(--tx3); }
 .wfbtn.wfpath:hover { color: var(--tx1); border-color: var(--ac2); }
 .wfbtn.wfpath .ico { flex: none; }
 .wfbtn.wfpath .wfp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -1795,7 +1795,10 @@ export function createChannels({
     const cli = `node "${root.replace(/\\/g, '/')}/server/channels/queue-cli.mjs"`;
     const tool = t('channels.bot.prompt_tool', { cli });
     const parts = [];
-    if (firstTurn) parts.push(t('channels.bot.prompt_header', { channel, project: project.id, tool }));
+    if (firstTurn) {
+      parts.push(t('channels.bot.prompt_header', { channel, project: project.id, tool }));
+      parts.push(t('channels.bot.prompt_async'));
+    }
     parts.push(String(text).replace(/\r/g, ' ').replace(/\n+/g, ' '));
     const inAtts = incomingAttachments(msg);
     if (inAtts.length) {

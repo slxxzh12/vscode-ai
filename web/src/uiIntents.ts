@@ -39,11 +39,15 @@ export function requestRunTab(runId: string, label: string) { pendingRun.value =
 export function clearPendingRun() { pendingRun.value = null; }
 
 // 敏感信息扫描/磁盘清理等 → 用提示词启动 Agent：App 负责把目录加成项目并选中，TerminalView 负责新开 Agent 并发送或填入提示词
-export const pendingAgentRun = ref<{ dir: string; prompt: string; draft?: boolean } | null>(null);
-export function requestAgentRun(dir: string, prompt: string, opts: { draft?: boolean } = {}) {
-  pendingAgentRun.value = { dir, prompt, draft: !!opts.draft };
+export const pendingAgentRun = ref<{ dir: string; prompt: string; draft?: boolean; workflow?: boolean } | null>(null);
+export function requestAgentRun(dir: string, prompt: string, opts: { draft?: boolean; workflow?: boolean } = {}) {
+  pendingAgentRun.value = { dir, prompt, draft: !!opts.draft, workflow: !!opts.workflow };
 }
 export function clearPendingAgentRun() { pendingAgentRun.value = null; }
+// 为当前会话创建临时工作流并直接进入工作流状态（如系统清理分析）
+export const pendingAgentWorkflow = ref('');
+export function requestAgentWorkflow(text: string) { pendingAgentWorkflow.value = text; }
+export function clearPendingAgentWorkflow() { pendingAgentWorkflow.value = ''; }
 export const pendingAgentPrompt = ref('');
 export function requestAgentPrompt(text: string) { pendingAgentPrompt.value = text; }
 export function clearPendingAgentPrompt() { pendingAgentPrompt.value = ''; }

@@ -269,21 +269,19 @@ function closeTab(name: string | number) {
 </template>
 
 <style scoped>
-.aibody-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.aitabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.aitabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: auto; }
-.aitabs :deep(.el-tab-pane) { height: 100%; }
+.aibody-wrap { height: 100%; min-height: 0; overflow: auto; }
+.aitabs { display: block; }
+.aitabs :deep(.el-tabs__content) { overflow: visible; }
+.aitabs :deep(.el-tab-pane) { height: auto; }
 .pluginform { padding: 4px 2px; }
 .pluginform-actions { margin-top: 10px; }
-.aibody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; height: 100%; min-height: 0; overflow: auto; padding: 6px 8px; box-sizing: border-box; align-content: start; }
+.aibody { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px; box-sizing: border-box; }
 .aicard { min-width: 0; }
-.aicard.config { grid-column: 1 / -1; }
-.aicard.users, .aicard.plugins { min-height: 0; height: 100%; display: flex; flex-direction: column; }
-.aicard.authcard { grid-column: 1 / -1; height: auto; }
-.aicard.users :deep(.el-card__body), .aicard.plugins :deep(.el-card__body) { flex: 1; min-height: 0; overflow: auto; }
+.aicard.users, .aicard.plugins { display: block; }
+.aicard.users :deep(.el-card__body), .aicard.plugins :deep(.el-card__body) { overflow: visible; }
 .aicard :deep(.el-card__header) { padding: 5px 10px; }
 .aicard :deep(.el-card__body) { padding: 8px 10px; }
-.head { display: flex; align-items: center; gap: 10px; }
+.head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .title { display: flex; align-items: center; gap: 8px; flex: 1; font-weight: 600; color: var(--tx1); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tx4); flex: none; }
 .dot.running { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .18); }
@@ -295,7 +293,7 @@ function closeTab(name: string | number) {
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 12px; }
 .actions { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
 .msg { color: var(--err); font-size: 12px; }
-.accessbar { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
+.accessbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); }
 .accessbar .urllink { color: inherit; text-decoration: none; }
 .accessbar .urllink:hover code { color: var(--ac2); border-color: var(--ac2); }
 .accessbar code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--tx3); background: var(--bg2); border: 1px solid var(--bd); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }
@@ -309,7 +307,5 @@ function closeTab(name: string | number) {
 .runform :deep(.el-form-item) { margin-bottom: 8px; }
 @media (max-width: 1100px) {
   .aibody { grid-template-columns: 1fr; grid-template-rows: auto; }
-  .aicard.config { grid-column: auto; }
-  .aicard.users, .aicard.plugins { height: auto; }
 }
 </style>

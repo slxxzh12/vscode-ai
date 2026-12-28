@@ -43,7 +43,7 @@ import { useLedgerSessions } from './ledgerSessions';
 import { pickRecentSessions, type RecentSession } from './recentSessions';
 import type { SessionExtra } from './sessionTree';
 import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, saveRecentTabs } from './restorePrefs';
-import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, requestAgentDraft, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
+import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, requestAgentDraft, requestAgentWorkflow, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
 import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
@@ -1135,7 +1135,8 @@ watch(pendingAgentRun, async (v) => {
     selectProject(proj.id);
     rail.value = 'explorer';
     await nextTick();
-    if (v.draft) requestAgentDraft(v.prompt);
+    if (v.workflow) requestAgentWorkflow(v.prompt);
+    else if (v.draft) requestAgentDraft(v.prompt);
     else requestAgentPrompt(v.prompt);
   } catch (e) {
     alert(t('top.add_folder_failed', { msg: (e as Error).message || String(e) }));

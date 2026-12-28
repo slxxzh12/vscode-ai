@@ -961,38 +961,6 @@ function ifaceCheckText(c: any): string {
     <div v-if="msg" class="cv-msg">{{ msg }}</div>
     <div class="cv-hint cv-skill-hint">{{ $t('channels.skill_paths_hint', { jsSkill: JS_SKILL_PATH, queueSkill: QUEUE_SKILL_PATH, mailSkill: MAIL_SKILL_PATH }) }}</div>
     <div class="cv-body">
-      <section v-if="form && activeChannelId === 'js'" class="cv-card">
-        <div class="cv-card-title">{{ $t('channels.workdir.title') }}</div>
-        <el-form label-position="top" size="small">
-          <el-form-item :label="$t('channels.workdir.label')">
-            <div class="cv-pick-row">
-              <el-select
-                v-model="form.workDir"
-                filterable
-                allow-create
-                default-first-option
-                clearable
-                :placeholder="$t('channels.workdir.placeholder')"
-                :title="form.workDir"
-              >
-                <el-option v-for="p in workDirOptions(form.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
-              </el-select>
-              <el-button size="small" @click="pickWorkDir()">{{ $t('channels.workdir.browse') }}</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item :label="$t('channels.default_agent.label')">
-            <el-select
-              v-model="form.defaultAgent"
-              class="cv-agent-select"
-              clearable
-              filterable
-              :placeholder="$t('channels.default_agent.placeholder')"
-            >
-              <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </section>
       <section v-if="imChannels.length" class="cv-card cv-channel-card">
         <el-tabs v-model="activeChannelId" class="cv-tabs">
           <el-tab-pane v-for="ch in imChannels" :key="ch.id" :name="ch.id">
@@ -1129,6 +1097,45 @@ function ifaceCheckText(c: any): string {
                   @click.prevent="openSession(currentGroupSession(ch.id).sessionId, p)"
                 >{{ p }}</a>
               </div>
+              <div v-if="ch.id === 'js' && form" class="cv-group-settings">
+                <div class="cv-group-settings-head">
+                  <span class="cv-card-title">{{ $t('channels.workdir.title') }}</span>
+                  <el-button size="small" type="primary" :loading="busy" class="cv-group-save" @click="saveAll">{{ $t('common.save') }}</el-button>
+                </div>
+                <div class="cv-group-settings-grid">
+                  <div class="cv-group-setting">
+                    <div class="cv-hint">{{ $t('channels.default_agent.label') }}</div>
+                    <el-select
+                      v-model="form.defaultAgent"
+                      size="small"
+                      clearable
+                      filterable
+                      class="cv-group-setting-select"
+                      :placeholder="$t('channels.default_agent.placeholder')"
+                    >
+                      <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
+                    </el-select>
+                  </div>
+                  <div class="cv-group-setting cv-group-setting-wide">
+                    <div class="cv-hint">{{ $t('channels.workdir.label') }}</div>
+                    <div class="cv-pick-row" :title="form.workDir">
+                      <el-select
+                        v-model="form.workDir"
+                        size="small"
+                        filterable
+                        allow-create
+                        default-first-option
+                        clearable
+                        :placeholder="$t('channels.workdir.placeholder')"
+                        :title="form.workDir"
+                      >
+                        <el-option v-for="p in workDirOptions(form.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
+                      </el-select>
+                      <el-button size="small" @click="pickWorkDir()">{{ $t('channels.workdir.browse') }}</el-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
               <div v-if="ch.id !== 'js'" class="cv-group-settings">
                 <div class="cv-group-settings-head">
                   <span class="cv-card-title">{{ $t('channels.sim.group_settings') }}</span>
@@ -1191,7 +1198,16 @@ function ifaceCheckText(c: any): string {
               </el-collapse>
               <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
                 <div v-for="m in simChatItems(ch.id)" :key="m.id" class="cv-chat-row" :class="m.role">
-                  <span v-if="m.role === 'assistant'" class="cv-avatar cv-avatar-bot" aria-hidden="true">
+                  <button
+                    v-if="m.role === 'assistant'"
+                    type="button"
+                    class="cv-avatar cv-avatar-bot"
+                    :class="{ clickable: !!m.sessionId }"
+                    :disabled="!m.sessionId"
+                    :title="m.sessionId ? $t('channels.sim.open_session') : ''"
+                    :aria-label="m.sessionId ? $t('channels.sim.open_session') : ''"
+                    @click="m.sessionId && openSession(m.sessionId, (m.workflowPaths || []).slice(-1)[0] || '')"
+                  >
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <rect x="4" y="8" width="16" height="11" rx="3" />
                       <path d="M12 8V5.5" />
@@ -1200,7 +1216,7 @@ function ifaceCheckText(c: any): string {
                       <circle cx="15" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
                       <path d="M9.6 16.4h4.8" />
                     </svg>
-                  </span>
+                  </button>
                   <div v-if="m.role === 'user' && m.failed" class="cv-user-actions">
                     <el-button
                       circle
@@ -1531,7 +1547,9 @@ function ifaceCheckText(c: any): string {
 .cv-chat > :first-child { margin-top: auto; }
 .cv-chat-row { display: flex; flex: none; align-items: flex-start; gap: 6px; }
 .cv-chat-row.user { justify-content: flex-end; align-items: center; gap: 6px; }
-.cv-avatar { width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--bd); background: var(--bg2); }
+.cv-avatar { width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--bd); background: var(--bg2); padding: 0; }
+.cv-avatar.clickable { cursor: pointer; }
+.cv-avatar.clickable:hover { border-color: var(--ac2); color: var(--ac2); }
 .cv-avatar svg { display: block; }
 .cv-avatar-bot { color: var(--ac2); border-color: color-mix(in srgb, var(--ac2) 40%, transparent); background: color-mix(in srgb, var(--ac2) 14%, transparent); }
 .cv-avatar-user { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 14%, transparent); }
