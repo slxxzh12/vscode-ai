@@ -35,6 +35,7 @@ import { useVersion } from '../useVersion';
 import { useSkillsInstall } from '../useSkillsInstall';
 import { useUpgrade, refreshUpgrade, clearUpgrade } from '../useUpgrade';
 import { autoCheckUpgrade, setAutoCheckUpgrade, upgradeAsked, setUpgradeAsked } from '../upgradePrefs';
+import { useSelfUpgrade, upgradeStatusText } from '../useSelfUpgrade';
 import { canRestart, restartHintKey, planConfirm, type PortRuntimeState } from './portRestart';
 import { getFileAssoc, setFileAssoc } from '../fileAssoc';
 import { buildChips, appendText, type Chip } from '../phaseChips';
@@ -469,6 +470,14 @@ async function installSkillsFromSettings() {
 }
 const { version: appVersion, appDir } = useVersion();
 const { upgrade: upgradeInfo, loading: upgradeLoading, checkNow } = useUpgrade();
+const {
+  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
+} = useSelfUpgrade();
+const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
+const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
+function onSelfUpgrade() {
+  void startSelfUpgrade();
+}
 const checkOpen = ref(false);
 const checkResult = ref<typeof upgradeInfo.value>(null);
 const checkErr = ref('');
@@ -487,6 +496,12 @@ async function runCheckNow() {
 }
 function openReleases() {
   window.open(checkResult.value?.url || RELEASES_URL, '_blank', 'noopener');
+}
+function disableUpgradeCheck() {
+  setAutoCheckUpgrade(false);
+  setUpgradeAsked(true);
+  clearUpgrade();
+  checkOpen.value = false;
 }
 const serverPort = ref<number | null>(null);
 const loadedPort = ref<number | null>(null);
@@ -2519,7 +2534,15 @@ onBeforeUnmount(() => {
               </div>
               <div class="aboutrow"><span class="aboutk"></span>
                 <button class="upgbtn" :disabled="upgradeLoading" @click="runCheckNow">{{ upgradeLoading ? $t('upgrade.checking') : $t('upgrade.check_now') }}</button>
+                <button
+                  v-if="upgradeInfo?.hasUpdate"
+                  class="upgbtn upgnow"
+                  :disabled="selfUpgradeBusy || upgradeInfo?.canUpgrade === false"
+                  :title="upgradeInfo?.canUpgrade === false ? (upgradeInfo?.upgradeMessage || '') : ''"
+                  @click="onSelfUpgrade"
+                >{{ selfUpgradeBusy ? $t('upgrade.upgrading') : $t('upgrade.now') }}</button>
               </div>
+              <div v-if="selfUpgradeProgress || selfUpgradeErr" class="cfghint" :class="{ warn: !!selfUpgradeErr }">{{ selfUpgradeErr || selfUpgradeProgress }}</div>
             </div>
             <div class="setsec">
               <div class="settitle">{{ $t('term.about.contacts') }}</div>
@@ -2820,8 +2843,15 @@ onBeforeUnmount(() => {
     :has-update="!!checkResult?.hasUpdate"
     :checking="upgradeLoading"
     :error="checkErr"
+    :can-upgrade="checkResult?.canUpgrade !== false"
+    :upgrade-tip="checkResult?.upgradeMessage || ''"
+    :upgrading="selfUpgradeBusy"
+    :status-text="selfUpgradeProgress"
+    :upgrade-error="selfUpgradeErr"
     @close="checkOpen = false"
     @open-releases="openReleases"
+    @upgrade="onSelfUpgrade"
+    @disable-check="disableUpgradeCheck"
   />
 </template>
 

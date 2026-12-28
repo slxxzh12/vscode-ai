@@ -63,7 +63,7 @@ function loadChannelDefs(root, logger = console) {
       logger?.warn?.('channel plugin load failed', file, (e && e.message) || e);
     }
   }
-  const order = ['dingtalk', 'weixin', 'email', 'welink', 'js'];
+  const order = ['welink', 'dingtalk', 'weixin', 'email', 'js'];
   const rank = (id) => {
     const i = order.indexOf(String(id || '').toLowerCase());
     return i === -1 ? order.length : i;

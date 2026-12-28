@@ -28,6 +28,8 @@ const ifaceBusy = ref<Record<string, boolean>>({});
 const busy = ref(false);
 const msg = ref('');
 let msgTimer: any = null;
+const SECRET_MASK = '******';
+const secretEditing = ref<Record<string, boolean>>({});
 
 const status = computed(() => api.config.value?.status);
 const MAIL_CHANNEL_IDS = new Set(['email', 'outlook']);
@@ -55,6 +57,83 @@ function mailAuthPlaceholder(ch: any, provider: string): string {
 function setDefaultMailProvider(ch: any, provider: string) {
   if (!ch?.config) return;
   ch.config.provider = provider;
+}
+function secretEditKey(chId: string, fieldKey: string): string {
+  return `${String(chId || '')}:${String(fieldKey || '')}`;
+}
+function isSecretEditing(chId: string, fieldKey: string): boolean {
+  return !!secretEditing.value[secretEditKey(chId, fieldKey)];
+}
+function setSecretEditing(chId: string, fieldKey: string, editing: boolean) {
+  const key = secretEditKey(chId, fieldKey);
+  if (editing) {
+    secretEditing.value = { ...secretEditing.value, [key]: true };
+    return;
+  }
+  if (!secretEditing.value[key]) return;
+  const next = { ...secretEditing.value };
+  delete next[key];
+  secretEditing.value = next;
+}
+function selectSecretInput(e: any) {
+  const el = (e?.target || e?.srcElement || null) as HTMLInputElement | null;
+  if (!el || typeof el.select !== 'function') return;
+  const select = () => { try { el.select(); } catch { /* ignore */ } };
+  select();
+  void nextTick(select);
+}
+function isSecretMaskValue(v: any): boolean {
+  return String(v ?? '') === SECRET_MASK;
+}
+function secretInputType(ch: any, field: any): string {
+  if (!field?.secret) return 'text';
+  const masked = isSecretMaskValue(ch?.config?.[field.key]);
+  return masked && !isSecretEditing(ch?.id, field?.key) ? 'text' : 'password';
+}
+function secretShowPassword(ch: any, field: any): boolean {
+  if (!field?.secret) return false;
+  const masked = isSecretMaskValue(ch?.config?.[field.key]);
+  return !(masked && !isSecretEditing(ch?.id, field?.key));
+}
+function onSecretFocus(ch: any, field: any, e: any) {
+  if (!field?.secret || !isSecretMaskValue(ch?.config?.[field?.key])) return;
+  setSecretEditing(ch?.id, field.key, true);
+  selectSecretInput(e);
+}
+function onSecretBlur(ch: any, field: any) {
+  if (!field?.secret) return;
+  const val = ch?.config?.[field.key];
+  if (ch?.secretsSet?.[field.key] && (String(val ?? '') === '' || isSecretMaskValue(val))) {
+    if (ch.config) ch.config[field.key] = SECRET_MASK;
+  }
+  setSecretEditing(ch?.id, field?.key, false);
+}
+function mailAuthValue(ch: any, provider: string): string {
+  return String(ch?.config?.[`${provider}AuthCode`] ?? '');
+}
+function mailAuthInputType(ch: any, provider: string): string {
+  const key = `${provider}AuthCode`;
+  const masked = mailAuthValue(ch, provider) === SECRET_MASK;
+  return masked && !isSecretEditing(ch?.id, key) ? 'text' : 'password';
+}
+function mailAuthShowPassword(ch: any, provider: string): boolean {
+  const key = `${provider}AuthCode`;
+  const masked = mailAuthValue(ch, provider) === SECRET_MASK;
+  return !(masked && !isSecretEditing(ch?.id, key));
+}
+function onMailAuthFocus(ch: any, provider: string, e: any) {
+  const key = `${provider}AuthCode`;
+  if (!isSecretMaskValue(ch?.config?.[key])) return;
+  setSecretEditing(ch?.id, key, true);
+  selectSecretInput(e);
+}
+function onMailAuthBlur(ch: any, provider: string) {
+  const key = `${provider}AuthCode`;
+  const val = ch?.config?.[key];
+  if (ch?.secretsSet?.[key] && (String(val ?? '') === '' || isSecretMaskValue(val))) {
+    if (ch.config) ch.config[key] = SECRET_MASK;
+  }
+  setSecretEditing(ch?.id, key, false);
 }
 const messages = computed<ChannelMessageItem[]>(() => api.messages.value || []);
 const messagePage = ref(1);
@@ -553,6 +632,7 @@ async function runSimulate(id: string) {
 function syncForm() {
   const c = api.config.value;
   if (!c) return;
+  secretEditing.value = {};
   const configured = (c.conversations || []).map((x) => ({ ...x, agentId: x.agentId || '', observed: false }));
   const seen = new Set(configured.map((x) => `${x.channel}:${x.conversationId}`));
   const observed = (c.conversationSessions || [])
@@ -587,6 +667,11 @@ function syncForm() {
       if (mail.secretsSet[`${p.id}AuthCode`] == null) mail.secretsSet[`${p.id}AuthCode`] = false;
     }
     if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) { mailTab.value = prov; mailTabInit = true; }
+  }
+  for (const ch of form.value.channels || []) {
+    for (const field of ch.fields || []) {
+      if (field.secret && ch.secretsSet?.[field.key]) ch.config[field.key] = SECRET_MASK;
+    }
   }
   for (const ch of c.channels || []) {
     ensureSimForm(ch.id);
@@ -726,7 +811,7 @@ async function saveAll() {
         const val = ch.config ? ch.config[field.key] : '';
         if (field.secret) {
           const s = String(val ?? '');
-          if (s) cfgObj[field.key] = s;
+          if (s && !isSecretMaskValue(s)) cfgObj[field.key] = s;
         } else {
           cfgObj[field.key] = typeof val === 'string' ? val.trim() : val;
         }
@@ -810,7 +895,7 @@ function channelTestConfig(ch: any): Record<string, any> {
     const val = ch.config ? ch.config[field.key] : '';
     if (field.secret) {
       const s = String(val ?? '');
-      if (s) out[field.key] = s;
+      if (s && !isSecretMaskValue(s)) out[field.key] = s;
     } else {
       out[field.key] = typeof val === 'string' ? val.trim() : val;
     }
@@ -934,10 +1019,12 @@ function ifaceCheckText(c: any): string {
                 <el-input
                   v-else
                   v-model="ch.config[field.key]"
-                  :type="field.secret ? 'password' : 'text'"
-                  :show-password="!!field.secret"
+                  :type="secretInputType(ch, field)"
+                  :show-password="secretShowPassword(ch, field)"
                   :data-field="field.dataField || undefined"
                   :placeholder="fieldPlaceholder(ch, field)"
+                  @focus="onSecretFocus(ch, field, $event)"
+                  @blur="onSecretBlur(ch, field)"
                 />
                 <pre v-if="field.example" class="cv-field-example">{{ pickText(field.example) }}</pre>
               </el-form-item>
@@ -1217,10 +1304,12 @@ function ifaceCheckText(c: any): string {
             <el-form-item :label="$t('channels.mail.auth_code')">
               <el-input
                 v-model="mailChannel.config[`${p.id}AuthCode`]"
-                type="password"
-                show-password
+                :type="mailAuthInputType(mailChannel, p.id)"
+                :show-password="mailAuthShowPassword(mailChannel, p.id)"
                 :data-field="`email-${p.id}-auth-code`"
                 :placeholder="mailAuthPlaceholder(mailChannel, p.id)"
+                @focus="onMailAuthFocus(mailChannel, p.id, $event)"
+                @blur="onMailAuthBlur(mailChannel, p.id)"
               />
             </el-form-item>
           </el-form>

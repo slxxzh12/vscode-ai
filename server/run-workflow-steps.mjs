@@ -152,6 +152,10 @@ function killTree(child) {
 // 运行一步 Agent；若长时间无输出则杀掉并从同一命令重试，避免卡死。
 const DEFAULT_CONTINUE_PROMPT = '请先汇报当前进展与已完成的结果；如果遇到异常或卡住请说明原因；然后继续执行当前步骤，不要停下来等待用户输入，直到完成当前步骤。';
 
+export function isTransientAgentFailure(text) {
+  return /Transport:|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EPIPE|socket hang up|socket connection was closed|event stream disconnected|Timed out connecting to server/i.test(String(text || ''));
+}
+
 export function runAgentStep({
   agent, args, cwd, label = '',
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
@@ -268,13 +272,13 @@ export function runAgentStep({
         if (killedForRetry || finished) return;
         stopIdle();
         finished = true;
-        resolve({ error: e, status: 1, restarts });
+        resolve({ error: e, status: 1, restarts, outputTail: tailText(2000) });
       });
       child.on('close', (code) => {
         stopIdle();
         if (killedForRetry || finished) return;
         finished = true;
-        resolve({ status: typeof code === 'number' ? code : 1, restarts });
+        resolve({ status: typeof code === 'number' ? code : 1, restarts, outputTail: tailText(2000) });
       });
     }
 
@@ -305,6 +309,8 @@ if (isMain) {
   const idleMs = Number(arg('idle-continue-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || process.env.DEVFLOW_CODEGEN_IDLE_MS || DEFAULT_IDLE_CONTINUE_MS);
   const heartbeatMs = Number(arg('heartbeat-ms') || process.env.DEVFLOW_CODEGEN_HEARTBEAT_MS || idleMs || 0);
   const maxRestarts = Number(arg('max-continue-retries') || process.env.DEVFLOW_CODEGEN_MAX_RETRIES || DEFAULT_MAX_CONTINUE_RETRIES);
+  const transientRetries = Math.max(0, Number(arg('transient-retries') || process.env.DEVFLOW_CODEGEN_TRANSIENT_RETRIES || 0) || 0);
+  const transientRetryDelayMs = Math.max(0, Number(arg('transient-retry-delay-ms') || process.env.DEVFLOW_CODEGEN_TRANSIENT_RETRY_DELAY_MS || 5000) || 0);
   const resultWaitMs = Math.max(0, Number(arg('result-wait-ms') || process.env.DEVFLOW_CODEGEN_RESULT_WAIT_MS || DEFAULT_RESULT_WAIT_MS));
   const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
@@ -433,12 +439,31 @@ if (isMain) {
         state.updatedAt = Date.now();
         writeState(stateFile, state);
       };
-      const args = makeArgs(withResultContract(withDirHint(i, step.prompt)));
-      const retryArgs = makeArgs(withResultContract(continuePrompt));
-      const r = await runAgentStep({
-        agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
-        resultPath: agentResultPath, heartbeatMs, sessionFlag,
-      });
+      let r;
+      let transientAttempt = 0;
+      for (;;) {
+        if (transientAttempt > 0) {
+          session = '';
+          try { if (sessionFile) fs.rmSync(sessionFile, { force: true }); } catch { /* ignore */ }
+          state.sessionId = '';
+          state.updatedAt = Date.now();
+          writeState(stateFile, state);
+          sessionBuf = '';
+        }
+        const args = makeArgs(withResultContract(withDirHint(i, step.prompt)));
+        const retryArgs = makeArgs(withResultContract(continuePrompt));
+        r = await runAgentStep({
+          agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
+          resultPath: agentResultPath, heartbeatMs, sessionFlag,
+        });
+        if (r && !r.error && r.status !== 0 && transientAttempt < transientRetries && isTransientAgentFailure(r.outputTail)) {
+          transientAttempt += 1;
+          console.error(`[run-workflow] 第 ${i + 1} 步疑似连接中断（exit ${r.status}），${transientRetryDelayMs}ms 后重置会话重试 ${transientAttempt}/${transientRetries}`);
+          if (transientRetryDelayMs > 0) await sleep(transientRetryDelayMs);
+          continue;
+        }
+        break;
+      }
       if (r.error) {
         state.status = 'failed';
         state.error = r.error.message || String(r.error);

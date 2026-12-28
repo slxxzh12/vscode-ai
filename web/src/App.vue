@@ -26,7 +26,8 @@ import LocalDropOverlay from './local/LocalDropOverlay.vue';
 import LocalSidebar from './local/LocalSidebar.vue';
 import { useVersion } from './useVersion';
 import { useUpgrade, shouldPopup, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
-import { upgradeAsked } from './upgradePrefs';
+import { upgradeAsked, setAutoCheckUpgrade, setUpgradeAsked } from './upgradePrefs';
+import { useSelfUpgrade, upgradeStatusText } from './useSelfUpgrade';
 import UpgradeDialog from './components/UpgradeDialog.vue';
 import VoidLogo from './components/VoidLogo.vue';
 import SkillsInstallDialog from './components/SkillsInstallDialog.vue';
@@ -88,7 +89,12 @@ const activeToolTab = computed(() => (center.active.value?.kind === 'tool' ? cen
 const activeTool = computed(() => activeToolTab.value?.tool as ToolId | undefined);
 const projectsApi = useProjects();
 const { version: appVersion, loadVersion } = useVersion();
-const { upgrade: upgradeInfo, loadUpgrade } = useUpgrade();
+const { upgrade: upgradeInfo, loadUpgrade, clearUpgrade } = useUpgrade();
+const {
+  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
+} = useSelfUpgrade();
+const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
+const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
 const showUpgrade = ref(false);
 const { status: skillsStatus, installing: skillsInstalling, loadSkillsStatus, installMissingSkills } = useSkillsInstall();
 const showSkillsInstall = ref(false);
@@ -178,11 +184,27 @@ let upgradeTimer: ReturnType<typeof setInterval> | null = null;
 let clientHeartbeat: ReturnType<typeof startClientHeartbeat> | null = null;
 function openUpgrade() {
   void refreshUpgrade();                              // 打开时重新拉最新版本
+  showUpgrade.value = true;
+}
+function upgradeGo() {
+  void refreshUpgrade();
   const u = upgradeOpenTarget(upgradeInfo.value);     // releases 页面，始终最新，不固定版本
   if (u) window.open(u, '_blank', 'noopener');
+  markUpgradePopup();
+  showUpgrade.value = false;
+}
+function upgradeStart() {
+  markUpgradePopup();
+  void startSelfUpgrade();
+}
+function upgradeDisableCheck() {
+  setAutoCheckUpgrade(false);
+  setUpgradeAsked(true);
+  try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ }
+  clearUpgrade();
+  showUpgrade.value = false;
 }
 function markUpgradePopup() { try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ } }
-function upgradeGo() { openUpgrade(); markUpgradePopup(); showUpgrade.value = false; }
 function upgradeClose() { markUpgradePopup(); showUpgrade.value = false; }
 function upgradeSkip() { try { localStorage.setItem(UPGRADE_SKIP_KEY, upgradeInfo.value?.latest || ''); } catch { /* ignore */ } showUpgrade.value = false; }
 function maybeUpgradePopup() {
@@ -1531,7 +1553,22 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <LocalDropOverlay v-if="localDragging" />
-    <UpgradeDialog :open="showUpgrade" :current="appVersion" :latest="upgradeInfo?.latest || ''" :download-url="upgradeInfo?.downloadUrl || ''" @go="upgradeGo" @close="upgradeClose" @skip="upgradeSkip" />
+    <UpgradeDialog
+      :open="showUpgrade"
+      :current="appVersion"
+      :latest="upgradeInfo?.latest || ''"
+      :download-url="upgradeInfo?.downloadUrl || ''"
+      :can-upgrade="upgradeInfo?.canUpgrade !== false"
+      :upgrade-tip="upgradeInfo?.upgradeMessage || ''"
+      :upgrading="selfUpgradeBusy"
+      :status-text="selfUpgradeProgress"
+      :error="selfUpgradeErr"
+      @go="upgradeGo"
+      @upgrade="upgradeStart"
+      @disable-check="upgradeDisableCheck"
+      @close="upgradeClose"
+      @skip="upgradeSkip"
+    />
     <SkillsInstallDialog :open="showSkillsInstall" :targets="skillsDialogTargets" :installing="skillsInstalling" @install="installSkillsNow" @close="showSkillsInstall = false" />
     <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" :need-api-key="opencodeNeedApiKey" @install="installOpencodeNow" @open-llm="openLlmFromOpencode" @close="closeOpencodeInstall" />
     <WorkflowAutoRunDialog v-if="workflowAutoRunNotice" :notice="workflowAutoRunNotice" @open="openWorkflowAutoRunJob" @close="closeWorkflowAutoRun" />

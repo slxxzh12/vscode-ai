@@ -14,6 +14,7 @@ import {
   fetchCodeRepos,
   applyCodeRepos,
   getRepoGitInfo,
+  resolveGitCredentialsFile,
 } from '../pipeline/code-repo-fetch.js';
 
 function tmpBase() {
@@ -32,7 +33,9 @@ function makeGit({ repos = new Map(), pull = { code: 0, stdout: '', stderr: '' }
   async function git(args, opts = {}) {
     calls.push({ args, opts });
     if (args[0] === '-C' && args[2] === 'rev-parse') {
-      return repos.has(args[1]) ? { code: 0, stdout: '.git', stderr: '' } : { code: 128, stdout: '', stderr: 'not a git repository' };
+      if (!repos.has(args[1])) return { code: 128, stdout: '', stderr: 'not a git repository' };
+      if (args[3] === '--show-toplevel') return { code: 0, stdout: path.resolve(args[1]), stderr: '' };
+      return { code: 0, stdout: '.git', stderr: '' };
     }
     if (args[0] === '-C' && args[2] === 'remote') {
       return repos.has(args[1]) ? { code: 0, stdout: repos.get(args[1]), stderr: '' } : { code: 1, stdout: '', stderr: '' };
@@ -406,7 +409,11 @@ test('applyCodeRepos: same-origin existing repo fetches/checkouts/pulls branch; 
   const calls = [];
   const git = async (args, opts = {}) => {
     calls.push(args);
-    if (args[0] === '-C' && args[2] === 'rev-parse') return repos.has(args[1]) ? { code: 0, stdout: '.git', stderr: '' } : { code: 128, stdout: '', stderr: '' };
+    if (args[0] === '-C' && args[2] === 'rev-parse') {
+      if (!repos.has(args[1])) return { code: 128, stdout: '', stderr: '' };
+      if (args[3] === '--show-toplevel') return { code: 0, stdout: path.resolve(args[1]), stderr: '' };
+      return { code: 0, stdout: '.git', stderr: '' };
+    }
     if (args[0] === '-C' && args[2] === 'remote') return { code: 0, stdout: repos.get(args[1]) || '', stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
@@ -423,6 +430,21 @@ test('applyCodeRepos: same-origin existing repo fetches/checkouts/pulls branch; 
   assert.ok(calls.some((a) => a[0] === 'fetch' && a.includes('origin') && a.includes('dev')));
   assert.ok(calls.some((a) => a[0] === 'checkout' && a.includes('dev')));
   assert.ok(calls.some((a) => a[0] === 'pull' && a.includes('origin') && a.includes('dev')));
+});
+
+test('resolveGitCredentialsFile 优先读取 DEVFLOW_ENV_DIR/env/git-credentials', () => {
+  const dir = tmpBase();
+  fs.mkdirSync(path.join(dir, 'env'), { recursive: true });
+  const file = path.join(dir, 'env', 'git-credentials');
+  fs.writeFileSync(file, 'placeholder\n', 'utf8');
+  const prev = process.env.DEVFLOW_ENV_DIR;
+  process.env.DEVFLOW_ENV_DIR = dir;
+  try {
+    assert.equal(resolveGitCredentialsFile(), file);
+  } finally {
+    if (prev === undefined) delete process.env.DEVFLOW_ENV_DIR;
+    else process.env.DEVFLOW_ENV_DIR = prev;
+  }
 });
 
 test('getRepoGitInfo returns origin and current branch', async () => {

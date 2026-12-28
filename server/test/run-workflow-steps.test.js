@@ -371,6 +371,63 @@ test('run-workflow-steps：Agent 中途退出未写结果时不推进，定期�
   }
 });
 
+test('run-workflow-steps：连接中断类失败会重置会话并自动重试当前步', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-transient-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'STEP_A');
+  const callsFile = path.join(root, 'calls.jsonl');
+  const stateFile = path.join(root, 'state.json');
+  const agentScript = path.join(root, 'fake-agent.cjs');
+  fs.writeFileSync(agentScript, `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    const si = args.indexOf('--session');
+    const session = si >= 0 ? args[si + 1] : '';
+    const prompt = args[args.length - 1];
+    const calls = ${JSON.stringify(callsFile)};
+    let n = 0; try { n = fs.readFileSync(calls, 'utf8').trim().split(/\\r?\\n/).length; } catch {}
+    fs.appendFileSync(calls, JSON.stringify({ n, session, prompt }) + '\\n');
+    if (n === 0) {
+      console.log(JSON.stringify({ type: 'text', sessionID: 'ses_old', text: 'partial' }));
+      console.error('Error: Transport: ECONNRESET: The socket connection was closed unexpectedly');
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ type: 'text', sessionID: 'ses_new', text: 'done' }));
+  `);
+  const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
+  delete childEnv.DEVFLOW_CODEGEN_TRANSIENT_RETRIES;
+  delete childEnv.DEVFLOW_CODEGEN_TRANSIENT_RETRY_DELAY_MS;
+  const r = spawnSync(process.execPath, [
+    script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`, `--state=${stateFile}`,
+    '--transient-retries=2', '--transient-retry-delay-ms=10',
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...childEnv,
+      DEVFLOW_CODEGEN_AGENT: process.execPath,
+      DEVFLOW_CODEGEN_ARGS: `${agentScript} {prompt}`,
+      DEVFLOW_CODEGEN_IDLE_MS: '60000',
+    },
+  });
+  try {
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const calls = fs.readFileSync(callsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].prompt, /STEP_A/);
+    assert.match(calls[1].prompt, /STEP_A/, '重试应重新执行当前步骤而不是跳过');
+    assert.equal(calls[1].session, '', '连接中断重试应重置会话');
+    assert.match(r.stderr, /连接中断.*重试 1\/2/);
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(state.status, 'done');
+    assert.equal(state.completedThrough, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('runAgentStep：空闲超时自动重启同一步直到完成', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-idle-'));
   const counter = path.join(dir, 'count.txt');

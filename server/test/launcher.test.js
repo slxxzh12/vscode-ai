@@ -4,6 +4,23 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { makeLaunchPs1, makeStartVbs, makeStopVbs, makeStopBat, makeLaunchSh, makeStartCommand } = require('../../scripts/launcher.js');
 
+test('launch.ps1 支持版本升级：探测旧版本端口、调用退出接口、等待退出后再启动新版本', () => {
+  const ps = makeLaunchPs1({ port: 22222 });
+  assert.match(ps, /function Get-VoidServerInfo/);
+  assert.match(ps, /\/api\/version/);
+  assert.match(ps, /function Invoke-VoidExit/);
+  assert.match(ps, /\/api\/server\/exit/);
+  assert.match(ps, /\/api\/server\/quit/);
+  assert.match(ps, /function Wait-VoidPortClosed/);
+  assert.ok(!ps.includes('runtime.json'), '只检查期望端口，不探测其他端口');
+  assert.match(ps, /\$action = 'upgrade'/);
+  assert.match(ps, /Invoke-VoidExit \$upgradePort/);
+  assert.match(ps, /Wait-VoidPortClosed \$upgradePort/);
+  assert.match(ps, /\$oldRootRe/);
+  assert.match(ps, /if \(Test-Port \$desired\) \{ \$si = Get-VoidServerInfo \$desired \}/, '版本检查只针对期望端口');
+  assert.match(ps, /Compare-VoidVersion \$si\.version \$curVer/);
+});
+
 test('launch.ps1 含 desired/running 双端口与 -Plan 钩子', () => {
   const ps = makeLaunchPs1({ port: 22222 });
   assert.match(ps, /param\(\[switch\]\$NoBrowser, \[switch\]\$NoShortcut, \[switch\]\$Plan/);
@@ -11,8 +28,8 @@ test('launch.ps1 含 desired/running 双端口与 -Plan 钩子', () => {
   assert.match(ps, /'data\\runtime-port\.txt'/);
   assert.match(ps, /\$desired/);
   assert.match(ps, /\$running/);
-  assert.match(ps, /PLAN desired=\{0\} running=\{1\} alive=\{2\} action=\{3\}/);
-  assert.match(ps, /-f \$desired, \$running, \[int\]\$alive, \$action/);
+  assert.match(ps, /PLAN desired=\{0\} running=\{1\} alive=\{2\} action=\{3\} cur=\{4\} old=\{5\} oldPort=\{6\} openPort=\{7\}/);
+  assert.match(ps, /-f \$desired, \$running, \[int\]\$alive, \$action, \$curVer, \$oldVer, \$upgradePort, \$openPort/);
   assert.match(ps, /访问地址: http:\/\/127\.0\.0\.1:\{0\}\//);
   assert.match(ps, /-f \$running/);
   assert.match(ps, /-f \$openPort/);
@@ -136,6 +153,17 @@ test('launch.sh 含 desired 优先、nc 存活探测与 --plan 钩子', () => {
   assert.match(sh, /exec "\$DIR\/runtime\/node" "server\/index\.js"/);
   assert.match(sh, /访问地址: \$URL/);
   assert.match(sh, /访问地址: http:\/\/127\.0\.0\.1:\$\{RUNNING\}/);
+});
+
+test('launch.sh 支持版本升级：探测版本、调用退出接口并在端口释放后启动新版本', () => {
+  const sh = makeLaunchSh({ port: 22222 });
+  assert.match(sh, /\/api\/version/);
+  assert.match(sh, /\/api\/server\/exit/);
+  assert.match(sh, /\/api\/server\/quit/);
+  assert.match(sh, /ACTION="upgrade"/);
+  assert.ok(!sh.includes('runtime.json'), '只检查期望端口，不探测其他端口');
+  assert.match(sh, /ver_cmp/);
+  assert.match(sh, /oldPort=\$\{OLD_PORT\}/);
 });
 
 test('start.command 只转发到 launch.sh', () => {

@@ -4,6 +4,8 @@ import { autoCheckUpgrade, upgradeAsked } from './upgradePrefs';
 export interface UpgradeInfo {
   ok: boolean; current: string; latest: string; hasUpdate: boolean;
   url: string; downloadUrl: string; checkedAt: number; stale?: boolean; error?: string;
+  canUpgrade?: boolean; upgradeReason?: string; upgradeMessage?: string;
+  assetName?: string; assetUrl?: string;
 }
 
 const upgrade = ref<UpgradeInfo | null>(null);
@@ -70,4 +72,4 @@ export function shouldPopup(
   return !last || now - last >= interval;
 }
 
-export function useUpgrade() { return { upgrade, loading, loadUpgrade, refreshUpgrade, checkNow }; }
+export function useUpgrade() { return { upgrade, loading, loadUpgrade, refreshUpgrade, checkNow, clearUpgrade }; }

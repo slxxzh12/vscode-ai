@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
 import { detectDocsDir, detectDocDefaults } from '../pipeline/doc-defaults.js';
 import {
-  detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, normalizeBranch, extractRepoUrls, fetchCodeRepos, applyCodeRepos,
+  detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, normalizeBranch, extractRepoUrls, fetchCodeRepos, applyCodeRepos, getRepoGitInfo,
 } from '../pipeline/code-repo-fetch.js';
 import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
 import { buildReadmePrompt, buildReposDetectPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
@@ -199,7 +199,8 @@ function dedupeUrls(list) {
 }
 
 export function createInitExecutor({
-  logger = console, fetchRepos = fetchCodeRepos, applyRepos = applyCodeRepos, resolveAgent = () => null, workflowsDir = '',
+  logger = console, fetchRepos = fetchCodeRepos, applyRepos = applyCodeRepos, inspectRepo = getRepoGitInfo,
+  resolveAgent = () => null, workflowsDir = '',
   agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
   return async function runInit({
@@ -211,6 +212,7 @@ export function createInitExecutor({
     const warnings = [];
     const errors = [];
     let sessionInfo = {};
+    let workflowPath = '';
     const progressDir = ctx && ctx.outputDir ? String(ctx.outputDir) : '';
     const writeProgress = () => {
       if (!progressDir) return;
@@ -355,38 +357,56 @@ export function createInitExecutor({
         codeDir: effectiveCodeDir, repos: repoResults, error: null,
       });
     } else {
-      const repoEntries = urls.map((u) => ({ url: u, branch: manualBranches.get(normalizeRemote(u)) || '' }));
-      const useBranch = repoEntries.some((r) => !!r.branch);
-      const r = useBranch
-        ? await applyRepos(base, repoEntries, { logger })
-        : await fetchRepos(base, urls, { logger });
-      if (!r.ok) {
-        const err = r.error || 'clone-failed';
-        errors.push(`clone: ${err}`);
-        pushPhase({ id: 'clone', status: 'failed', codeDir: r.path || codeDir, repos: [], error: err });
+      let baseMatchesSingle = false;
+      if (urls.length === 1) {
+        let info = null;
+        try { info = await inspectRepo(base); } catch { info = null; }
+        baseMatchesSingle = !!(info && info.isRepo && info.origin && normalizeRemote(info.origin) === normalizeRemote(urls[0]));
+        if (baseMatchesSingle) {
+          effectiveCodeDir = base;
+          repoResults = [{
+            url: urls[0], name: '.', branch: info.branch || null, path: base,
+            action: 'exists', reason: null, error: null, originMismatch: false,
+          }];
+          pushPhase({ id: 'clone', status: 'done', codeDir: effectiveCodeDir, repos: repoResults, error: null });
+        }
+      }
+      if (baseMatchesSingle) {
+        // 文档仓本身已是同源 git 仓库：直接复用根目录，不再重复 clone 到 <base>/code。
       } else {
-        repoResults = Array.isArray(r.results) ? r.results : [];
-        legacyCodeRepo = !!r.legacyCodeRepo;
-        effectiveCodeDir = r.codeDir || codeDir;
-        const failed = repoResults.filter((x) => x && x.action === 'failed');
-        for (const f of failed) errors.push(`clone ${f.name || f.url || ''}: ${f.error || 'failed'}`.trim());
-        pushPhase({
-          id: 'clone',
-          status: failed.length ? 'failed' : 'done',
-          codeDir: effectiveCodeDir,
-          repos: repoResults.map((x) => ({
-            url: x.url || null,
-            name: x.name || null,
-            branch: x.branch || null,
-            path: x.path || null,
-            action: x.action || 'failed',
-            reason: x.reason || null,
-            originMismatch: !!x.originMismatch,
-            error: x.error || null,
-            ...(x.message ? { message: sanitizeErr(x.message) } : {}),
-          })),
-          error: failed.length ? 'some-repos-failed' : null,
-        });
+        const repoEntries = urls.map((u) => ({ url: u, branch: manualBranches.get(normalizeRemote(u)) || '' }));
+        const useBranch = repoEntries.some((r) => !!r.branch);
+        const r = useBranch
+          ? await applyRepos(base, repoEntries, { logger })
+          : await fetchRepos(base, urls, { logger });
+        if (!r.ok) {
+          const err = r.error || 'clone-failed';
+          errors.push(`clone: ${err}`);
+          pushPhase({ id: 'clone', status: 'failed', codeDir: r.path || codeDir, repos: [], error: err });
+        } else {
+          repoResults = Array.isArray(r.results) ? r.results : [];
+          legacyCodeRepo = !!r.legacyCodeRepo;
+          effectiveCodeDir = r.codeDir || codeDir;
+          const failed = repoResults.filter((x) => x && x.action === 'failed');
+          for (const f of failed) errors.push(`clone ${f.name || f.url || ''}: ${f.error || 'failed'}`.trim());
+          pushPhase({
+            id: 'clone',
+            status: failed.length ? 'failed' : 'done',
+            codeDir: effectiveCodeDir,
+            repos: repoResults.map((x) => ({
+              url: x.url || null,
+              name: x.name || null,
+              branch: x.branch || null,
+              path: x.path || null,
+              action: x.action || 'failed',
+              reason: x.reason || null,
+              originMismatch: !!x.originMismatch,
+              error: x.error || null,
+              ...(x.message ? { message: sanitizeErr(x.message) } : {}),
+            })),
+            error: failed.length ? 'some-repos-failed' : null,
+          });
+        }
       }
     }
 
@@ -464,6 +484,7 @@ export function createInitExecutor({
           pushPhase({ id: 'generate', status: 'failed', error: err });
         }
         if (wf) {
+          workflowPath = wf.dir;
           const agentCfg = resolveAgentCfg();
           const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
           const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
@@ -529,6 +550,7 @@ export function createInitExecutor({
               `--session-file=${sessionFile}`,
               `--agent=${agentBin}`,
               `--agent-args=${argsTpl}`,
+              '--transient-retries=3',
             ],
             cwd: base,
             env: {
@@ -576,7 +598,12 @@ export function createInitExecutor({
     return {
       ok,
       error: ok ? null : errors[0],
-      result: { ok, base, phases, warnings, errors, ...(gitProvider ? { gitProvider } : {}), ...sessionInfo },
+      result: {
+        ok, base, phases, warnings, errors,
+        ...(workflowPath ? { workflowPath } : {}),
+        ...(gitProvider ? { gitProvider } : {}),
+        ...sessionInfo,
+      },
     };
   };
 }

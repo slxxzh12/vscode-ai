@@ -61,6 +61,7 @@ test('普通命令：输出作为 prompt 再执行 AI，并写回成功与报告
   const resultJson = JSON.parse(fs.readFileSync(store.reportPath(path.join(task.id, 'j1', 'result.json')), 'utf8'));
   assert.equal(resultJson.status, 'success');
   assert.equal(resultJson.statusCode, 1);
+  assert.notEqual(resultJson.statusText, 'running');
   assert.equal(resultJson.agentResult.status, 'success');
   assert.equal(resultJson.agentResultStatus, 'success');
   assert.equal(resultJson.reportId, 'j1');

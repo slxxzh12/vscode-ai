@@ -66,6 +66,19 @@ test('spawnRestart：Windows 用新控制台里的助手等本进程退出，并
   assert.deepEqual(calls[1], { unref: true });
 });
 
+test('spawnRestart：可指定 nextAppDir 退出后拉起新版本目录的启动入口', () => {
+  const appDir = tmpApp({ withBat: true });
+  const nextDir = tmpApp({ withBat: true });
+  fs.mkdirSync(path.join(nextDir, 'script'), { recursive: true });
+  fs.writeFileSync(path.join(nextDir, 'script', 'start-hidden.vbs'), '', 'utf8');
+  const calls = [];
+  const fakeSpawn = (bin, args, opts) => { calls.push({ bin, args, opts }); return { unref() {} }; };
+  spawnRestart({ appDir, nextAppDir: nextDir, pid: 4321, platform: 'win32', spawnFn: fakeSpawn });
+  const { args, opts } = calls[0];
+  assert.ok(args.join(' ').includes(path.join(nextDir, 'script', 'start-hidden.vbs')));
+  assert.equal(opts.cwd, nextDir);
+});
+
 test('spawnRestart：旧包没有隐藏入口时回退 start.bat', () => {
   const appDir = tmpApp({ withBat: true });
   const calls = [];

@@ -110,6 +110,7 @@ import { findPidsOnPort, killPids, isPortFree } from './port-conflict.js';
 import { VERSION } from './version.js';
 import { createNotice } from './notice.js';
 import { createUpgradeChecker } from './upgrade.js';
+import { createSelfUpgrader } from './self-upgrade.js';
 import { createPostmanHistory } from './postman-history.js';
 import { createNavicatCrypto } from './navicat-crypto.js';
 import { createNavicatStore } from './navicat-store.js';
@@ -139,7 +140,18 @@ import { validateCustomDir } from './disk-clean/validate.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = createLogger('[server]');
 const notice = createNotice();
-const upgradeChecker = createUpgradeChecker({ currentVersion: VERSION });
+const UPGRADE_BUNDLED_OPENCODE = (() => {
+  try {
+    return fs.existsSync(path.join(APP_DIR, 'opencode', 'opencode.exe'))
+      || fs.existsSync(path.join(APP_DIR, 'opencode', 'opencode'));
+  } catch { return false; }
+})();
+const upgradeChecker = createUpgradeChecker({
+  currentVersion: VERSION,
+  platform: process.platform,
+  arch: process.arch,
+  bundledOpencode: UPGRADE_BUNDLED_OPENCODE,
+});
 let configFile = resolveActiveConfigFile(APP_DIR, resolvePort());
 // 包内自带的默认工作流目录（种子）：只读展示 / 恢复默认的来源，避免多处内联路径漂移
 const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
@@ -153,6 +165,20 @@ const HOST = resolveBindHost({
 });
 const PORT = resolvePort();
 const PORT_SOURCE = validPort(process.env.DEVFLOW_PORT) ? 'env' : (readPortFile() ? 'file' : 'default');
+const selfUpgrader = createSelfUpgrader({
+  appDir: APP_DIR,
+  version: VERSION,
+  getPort: () => actualPort || PORT,
+  check: () => upgradeChecker.check(true),
+  env: process.env,
+  platform: process.platform,
+  launchNext: ({ targetDir }) => {
+    spawnRestart({ appDir: APP_DIR, nextAppDir: targetDir, pid: process.pid, platform: process.platform });
+    log.info('self upgrade prepared: ' + targetDir + '; exiting so the new version can start');
+    setTimeout(() => quitAfterKill({ sessionManager: ws?.sessionManager, logger: log }), 400);
+  },
+  logger: log,
+});
 setLocale(BOOT_CFG.server.language);
 const NODE = instanceName();
 // 所有内建附加端口从主端口连续向上排：主端口+1 LLM 中转、+2 反向代理、+3 站点、+4 通道网关
@@ -2404,13 +2430,34 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/version' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ version: VERSION, appDir: APP_DIR }));
+    res.end(JSON.stringify({ version: VERSION, appDir: APP_DIR, port: actualPort || PORT, pid: process.pid }));
     return;
   }
   if (url.pathname === '/api/upgrade' && req.method === 'GET') {
     const r = await upgradeChecker.check(url.searchParams.get('refresh') === '1');
+    const g = selfUpgrader.guard();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(r));
+    res.end(JSON.stringify({ ...r, canUpgrade: g.ok, upgradeReason: g.code || '', upgradeMessage: g.message || '' }));
+    return;
+  }
+  if (url.pathname === '/api/upgrade/status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(selfUpgrader.status()));
+    return;
+  }
+  if (url.pathname === '/api/upgrade/start' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    try {
+      const st = await selfUpgrader.start();
+      res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(st));
+    } catch (e) {
+      const code = String((e && e.code) || 'upgrade-failed');
+      const status = (code === 'env-port-pinned' || code === 'not-packaged') ? 409
+        : (code === 'no-update' || code === 'no-asset') ? 400 : 500;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ...selfUpgrader.status(), error: code, message: String((e && e.message) || e) }));
+    }
     return;
   }
   if (url.pathname === '/api/notice' && req.method === 'GET') {
@@ -2466,6 +2513,15 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: true, quitting: true }));
     log.info('quit requested; killing all opencode processes then exiting');
+    setTimeout(() => quitAfterKill({ sessionManager: ws?.sessionManager, logger: log }), 150);
+    return;
+  }
+  // 升级切换专用退出接口：新版本启动器探测到旧版本端口后调用，旧版本退出后由启动器拉起新版本
+  if (url.pathname === '/api/server/exit' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, exiting: true }));
+    log.info('exit requested for upgrade; killing all opencode processes then exiting');
     setTimeout(() => quitAfterKill({ sessionManager: ws?.sessionManager, logger: log }), 150);
     return;
   }

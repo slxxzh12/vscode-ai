@@ -357,40 +357,79 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
   // 从包内 .opencode/workflows 补齐默认工作流：同名工作流只解压一次（不覆盖、不重复），
   // 数据目录里没有的新工作流才复制进来。
   // 升级兼容：同名默认工作流若是旧的多级目录结构，先删除再复制新的 2 级结构。
-  function seedFromDir() {
-    if (!seedDir || !fs.existsSync(seedDir)) return false;
-    const layoutFile = path.join(dir, '.layout');
-    let layout = '';
-    try { layout = fs.readFileSync(layoutFile, 'utf8').trim(); } catch { /* first run */ }
-    const upgrade = layout !== '2';
-    const existing = new Map(listDirs(dir).map((name) => [stripPrefix(name), name]));
+  // 包内种子按语言分目录（zh-CN/en/...）存放时，逐语言目录比较，避免已有语言目录
+  // 直接跳过导致后续新增的默认工作流（如 500_文档初始化）永远补不进数据目录。
+  function seedOneRoot(seedRoot, localRoot, upgrade) {
+    const existing = new Map(listDirs(localRoot).map((name) => [stripPrefix(name), name]));
     let copied = false;
-    for (const name of listDirs(seedDir)) {
+    for (const name of listDirs(seedRoot)) {
+      if (isLangDirName(name)) continue;
       const label = stripPrefix(name);
       const localName = existing.get(label);
       if (localName) {
         // 只在升级时删除旧的多级默认工作流；之后保留用户编辑，不再覆盖。
         if (!upgrade) continue;
-        const localDir = path.join(dir, localName);
+        const localDir = path.join(localRoot, localName);
         if (listDirs(localDir).length === 0) continue;
         try {
           fs.rmSync(localDir, { recursive: true, force: true });
-          copyTree(path.join(seedDir, name), localDir);
+          copyTree(path.join(seedRoot, name), localDir);
           copied = true;
         } catch (e) {
           logger?.warn?.('workflow upgrade reseed failed', localName, (e && e.message) || e);
         }
         continue;
       }
-      const to = path.join(dir, name);
+      const to = path.join(localRoot, name);
       if (fs.existsSync(to)) continue;
       try {
-        copyTree(path.join(seedDir, name), to);
+        copyTree(path.join(seedRoot, name), to);
         existing.set(label, name);
         copied = true;
       } catch (e) {
         logger?.warn?.('workflow seed copy failed', name, (e && e.message) || e);
       }
+    }
+    return copied;
+  }
+
+  function seedFromDir() {
+    if (!seedDir || !fs.existsSync(seedDir)) return false;
+    const layoutFile = path.join(dir, '.layout');
+    let layout = '';
+    try { layout = fs.readFileSync(layoutFile, 'utf8').trim(); } catch { /* first run */ }
+    const upgrade = layout !== '2';
+    let copied = false;
+    const seedTopDirs = listDirs(seedDir);
+    const seedLangDirs = seedTopDirs.filter(isLangDirName);
+    if (seedLangDirs.length) {
+      for (const lang of seedLangDirs) {
+        const localLang = path.join(dir, lang);
+        try { fs.mkdirSync(localLang, { recursive: true }); } catch { continue; }
+        if (seedOneRoot(path.join(seedDir, lang), localLang, upgrade)) copied = true;
+      }
+      // 语言目录之外的分组目录（如 workflows_timer/inner）：按目录内工作流逐项补齐
+      for (const name of seedTopDirs) {
+        if (isLangDirName(name)) continue;
+        const seedEntry = path.join(seedDir, name);
+        const localEntry = path.join(dir, name);
+        if (hasDirectMd(seedEntry)) {
+          if (!fs.existsSync(localEntry)) {
+            try { copyTree(seedEntry, localEntry); copied = true; } catch (e) {
+              logger?.warn?.('workflow seed copy failed', name, (e && e.message) || e);
+            }
+          } else if (upgrade) {
+            try { fs.rmSync(localEntry, { recursive: true, force: true }); copyTree(seedEntry, localEntry); copied = true; } catch (e) {
+              logger?.warn?.('workflow upgrade reseed failed', name, (e && e.message) || e);
+            }
+          }
+        } else {
+          try { fs.mkdirSync(localEntry, { recursive: true }); } catch { continue; }
+          if (seedOneRoot(seedEntry, localEntry, upgrade)) copied = true;
+        }
+      }
+    } else {
+      copied = seedOneRoot(seedDir, dir, upgrade);
     }
     if (upgrade) {
       try { fs.writeFileSync(layoutFile, '2\n', 'utf8'); } catch { /* best-effort */ }

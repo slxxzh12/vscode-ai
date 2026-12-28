@@ -21,22 +21,23 @@ export function restartGuard({ appDir, envPort = process.env.DEVFLOW_PORT, platf
 // Windows 注意：助手不能带 windowsHide（=CREATE_NO_WINDOW），否则它仍挂在服务的控制台上，
 // 服务一退、控制台一关助手就被一起杀掉，导致「旧实例退了、新实例没起」。
 // 用 `cmd /c start /min` 让助手跑在独立的新控制台里，从而活过本进程退出。
-export function spawnRestart({ appDir, pid = process.pid, platform = process.platform, spawnFn = spawn } = {}) {
-  const hidden = path.join(appDir, 'script', 'start-hidden.vbs');
+export function spawnRestart({ appDir, nextAppDir = appDir, pid = process.pid, platform = process.platform, spawnFn = spawn } = {}) {
+  const targetDir = nextAppDir || appDir;
+  const hidden = path.join(targetDir, 'script', 'start-hidden.vbs');
   const wscript = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32', 'wscript.exe') : 'wscript.exe';
   const launch = fs.existsSync(hidden)
     ? `Start-Process -FilePath '${wscript}' -ArgumentList '//nologo','"${hidden}"'`
-    : `Start-Process -FilePath '${path.join(appDir, 'start.bat')}'`;
+    : `Start-Process -FilePath '${path.join(targetDir, 'start.bat')}'`;
   const wait = `Wait-Process -Id ${pid} -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; ${launch}`;
   const child = platform === 'win32'
     ? spawnFn('cmd.exe', [
         '/c', 'start', '""', '/min',
         'powershell.exe', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', wait,
-      ], { cwd: appDir, detached: true, stdio: 'ignore' })
+      ], { cwd: targetDir, detached: true, stdio: 'ignore' })
     : spawnFn('sh', [
         '-c',
-        `while kill -0 ${pid} 2>/dev/null; do sleep 0.3; done; open "${path.join(appDir, 'start.command')}"`,
-      ], { cwd: appDir, detached: true, stdio: 'ignore' });
+        `while kill -0 ${pid} 2>/dev/null; do sleep 0.3; done; open "${path.join(targetDir, 'start.command')}"`,
+      ], { cwd: targetDir, detached: true, stdio: 'ignore' });
   if (child && typeof child.unref === 'function') child.unref();
   return true;
 }
