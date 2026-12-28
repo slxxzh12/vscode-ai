@@ -23,10 +23,9 @@ pull: true
 enqueue: true
 ```
 
-## Task cleanup (automatic queue cleanup, no configuration needed)
+## Task cleanup (max retention)
 
-- S-level (second-level schedules, such as this folder's 15s scan): cleaned up **1 hour** after enqueue once finished.
-- Minute-level tasks: cleaned up **1 day** after enqueue once finished.
-- Hour-level / normal tasks: cleaned up **30 days** after enqueue once finished.
-- Day-level and above (daily/weekly/monthly, `Every:Nd`): cleaned up **90 days** after enqueue once finished.
-- The task queue scans **once every hour** and removes completed tasks that have reached their cleanup time, avoiding too much history affecting scheduling.
+- Folder names may include a cleanup marker, such as this folder's 【Clean：30m】: the max retention is 30 minutes (the save/cleanup time is visible in the folder name and configurable when creating a directory task).
+- Without 【Clean：…】 the default follows the schedule granularity: second-level **30 minutes**, minute-level **1 day**, hour-level **30 days**, day-level and above **90 days**.
+- Each queue job records its max retention and expiry cleanup time on enqueue; only finished (success/failed) jobs past expiry are deleted.
+- The task queue scans **every 30 minutes** and removes finished jobs that have reached their cleanup time, avoiding too much history affecting scheduling.

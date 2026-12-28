@@ -367,6 +367,9 @@ export function createWorkflowPipelineMount({
     const clean = sanitizeInitRepos(reposInput, urlsInput);
     if (clean.error) return { error: clean.error };
     const task = ensureInitTask(resolved, clean.repos);
+    // 同一 base（同一 taskId / uniqueKey）已有排队、待审或运行中的初始化作业时直接复用，不再新建。
+    const existing = await findActiveInitJob(task.id);
+    if (existing) return { ok: true, deduped: true, jobId: existing.jobId, taskId: task.id };
     const partitionCount = await scheduler.queue.partitionCount();
     const partitionId = hashPartition(scheduler.queue.topic, `init:${normBasePath(resolved)}`, partitionCount);
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });

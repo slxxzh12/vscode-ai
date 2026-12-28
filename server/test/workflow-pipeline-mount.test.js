@@ -422,6 +422,30 @@ test('POST /api/pipeline/init 同 base 活跃作业去重；GET status 返回阶
   assert.equal(notFound.code, 404);
 });
 
+test('POST /api/pipeline/init 已有运行中/排队中作业时直接复用，不再新建入队', async () => {
+  for (const status of [0, 3, 4]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init-active-'));
+    const base = path.join(dir, 'docs-base');
+    fs.mkdirSync(base, { recursive: true });
+    let enqCalls = 0;
+    const existing = { jobId: `j_active_${status}`, taskId: 'wpi_x', status, createTime: 10, result: '{}' };
+    const { scheduler, state } = initScheduler(dir, {
+      enqueueTask: async () => { enqCalls += 1; return { job: { jobId: 'j_new' } }; },
+      listJobs: async () => [existing],
+      getJob: async (id) => (id === existing.jobId ? existing : null),
+    });
+    const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+    const res = fakeRes();
+    await mount(req('POST', '/api/pipeline/init', { base }), res);
+    assert.equal(res.code, 200);
+    assert.equal(res.body.deduped, true, `status=${status} 应去重`);
+    assert.equal(res.body.jobId, existing.jobId);
+    assert.equal(enqCalls, 0, `status=${status} 不应再调用 enqueueTask`);
+    const task = [...state.tasks.values()][0] || {};
+    assert.ok(task.uniqueKey && task.uniqueKey.startsWith('init:'));
+  }
+});
+
 test('GET /api/pipeline/init/status 运行中读取 init-progress.json', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init3-'));
   const base = path.join(dir, 'docs-base');

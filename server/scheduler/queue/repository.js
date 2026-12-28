@@ -96,10 +96,10 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
       const row = rows[0];
       if (!row) return null;
       await tx.run(
-        'UPDATE t_sched_job SET status=3, workIP=?, activeKey=NULL, lastUpdateTime=?, startTime=?, category=? WHERE jobId=?',
+        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=?',
         [hostport, now, now, category, row.jobId],
       );
-      return { ...row, status: 3, workIP: hostport, activeKey: null, lastUpdateTime: now, startTime: now, category };
+      return { ...row, status: 3, workIP: hostport, lastUpdateTime: now, startTime: now, category };
     });
   }
 

@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { readTimerWorkflows, timerWorkflowToTask, timerWorkflowTaskId } from './workflow-timer.js';
+import { parseRetention } from './scheduler/retention.js';
+import { RENAMED_WORKFLOW_DIRS } from './workflow-aliases.js';
 import { normLang, resolveLangRoot } from './workflow-store.js';
 import { tLang, getLocale } from './i18n.js';
 
@@ -26,6 +28,22 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
     logger?.warn?.('timer workflow read failed', (e && e.message) || e);
     return { created, updated, skipped, removed };
   }
+  const renamedOldId = (id) => {
+    for (const [oldId, newId] of Object.entries(RENAMED_WORKFLOW_DIRS)) {
+      if (newId === id) return oldId;
+    }
+    return '';
+  };
+  const inheritedEnabledOf = (wfId, isTimer) => {
+    if (isTimer) return true;
+    const oldId = renamedOldId(wfId);
+    if (!oldId) return false;
+    try {
+      const oldTask = store.getTask(timerWorkflowTaskId({ id: oldId }));
+      if (oldTask && typeof oldTask.enabled === 'boolean') return oldTask.enabled;
+    } catch { /* ignore */ }
+    return false;
+  };
   const seen = new Set();
   for (const wf of list) {
     const key = 'wftimer:' + wf.id;
@@ -33,6 +51,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
     // 带随附脚本的周期检查工作流：直接跑脚本（不喂 AI）。
     const script = Array.isArray(wf.bundledScripts) && wf.bundledScripts[0];
     const isTimer = Number(wf.timerAt) > 0;
+    const retentionMs = wf.retentionMs || parseRetention(wf.label || wf.id || '') || null;
     if (script && (isTimer || wf.interval || wf.daily || wf.weekly || wf.monthly)) {
       const id = timerWorkflowTaskId(wf);
       const schedule = isTimer
@@ -46,12 +65,13 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
       const quoted = `"${process.execPath}" "${script}"${port ? ` --port=${port}` : ''}`;
       const input = {
         name: wf.label || wf.id || 'timer check',
-        enabled: isTimer, type: 'shell', noAi: true, language: taskLanguage,
+        enabled: inheritedEnabledOf(wf.id, isTimer), type: 'shell', noAi: true, language: taskLanguage,
         command: process.platform === 'win32' ? `& ${quoted}` : quoted,
         workflowDir: path.join(resolveLangRoot(dir, taskLanguage), wf.id),
         entryFile: script,
         entryArgs: port ? [`--port=${port}`] : [],
         schedule, uniqueKey: key,
+        ...(retentionMs ? { retentionMs } : {}),
         ...(isTimer ? { once: true, timerAt: Number(wf.timerAt) } : {}),
       };
       seen.add(key);
@@ -67,9 +87,10 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
           || existing.language !== input.language
           || existing.command !== input.command || !sameJson(existing.schedule, input.schedule) || existing.uniqueKey !== input.uniqueKey
           || existing.workflowDir !== input.workflowDir || existing.entryFile !== input.entryFile || !sameJson(existing.entryArgs, input.entryArgs)
+          || (Number(existing.retentionMs) || 0) !== (Number(retentionMs) || 0)
           || !!existing.once !== isTimer || (Number(existing.timerAt) || 0) !== (Number(desiredTimerAt) || 0);
         if (changed) {
-          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, language: input.language, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey, workflowDir: input.workflowDir, entryFile: input.entryFile, entryArgs: input.entryArgs, ...(isTimer ? { once: true, timerAt: desiredTimerAt } : {}) });
+          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, language: input.language, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey, workflowDir: input.workflowDir, entryFile: input.entryFile, entryArgs: input.entryArgs, retentionMs: retentionMs || null, ...(isTimer ? { once: true, timerAt: desiredTimerAt } : {}) });
           updated += 1;
         }
       }
@@ -79,8 +100,9 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
     if (!m) { skipped += 1; continue; }
     const wfDir = path.join(resolveLangRoot(dir, taskLanguage), wf.id);
     m.input.workflowDir = wfDir;
-    // 一次性定时工作流默认启用（到点执行）；周期工作流沿用默认停用、由用户手动开启
-    m.input.enabled = isTimer;
+    // 一次性定时工作流默认启用（到点执行）；周期工作流沿用默认停用、由用户手动开启；
+    // 默认工作流改名时继承旧任务的启停状态，避免升级后已开启的默认任务被停掉。
+    m.input.enabled = inheritedEnabledOf(wf.id, isTimer);
     m.input.language = taskLanguage;
     // 只生成一个引导词，指向共享提示词目录；不拷贝重复提示词。
     const guide = [
@@ -106,6 +128,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
         || !sameJson(existing.schedule, m.input.schedule) || existing.uniqueKey !== m.input.uniqueKey
         || existing.workflowDir !== m.input.workflowDir
         || (m.input.traceId || '') !== (existing.traceId || '')
+        || (Number(existing.retentionMs) || 0) !== (Number(retentionMs) || 0)
         || !!existing.once !== isTimer || (Number(existing.timerAt) || 0) !== (Number(desiredTimerAt) || 0);
       if (changed) {
         store.updateTask(m.id, {
@@ -115,6 +138,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
           schedule: m.input.schedule,
           uniqueKey: m.input.uniqueKey,
           workflowDir: m.input.workflowDir,
+          retentionMs: retentionMs || null,
           ...(m.input.traceId ? { traceId: m.input.traceId } : {}),
           ...(isTimer ? { once: true, timerAt: desiredTimerAt } : { once: false }),
         });

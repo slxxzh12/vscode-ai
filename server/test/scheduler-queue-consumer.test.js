@@ -270,6 +270,56 @@ test('一次性任务把最近一次 session 绑定回衍生它的定时任务',
   assert.equal(store.getTask(timer.id).lastSessionId, 'ses_bound');
 });
 
+test('AI 任务无动作被 nudge 时用同一 session 重新发送继续提示词', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'nudge-ai', type: 'ai', ai: { source: 'prompt', prompt: 'do it' },
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  const specs = [];
+  let resolveFirst = null;
+  let completed = null;
+  const queue = {
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed = { id, ...r }; },
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jn1', status: 3, result: null }),
+  };
+  const runner = {
+    run: async ({ spec, onData }) => {
+      specs.push(spec);
+      if (specs.length === 1) {
+        onData?.('{"type":"text","sessionID":"ses_n1"}\n');
+        await new Promise((resolve) => { resolveFirst = resolve; });
+        return { exitCode: null, timedOut: false, durationMs: 1, stdout: '' };
+      }
+      try {
+        const ctx = JSON.parse(fs.readFileSync(spec.env.DEVFLOW_RUN_CONTEXT, 'utf8'));
+        fs.writeFileSync(ctx.agentResultPath, JSON.stringify({ status: 'success', summary: 'ok' }), 'utf8');
+      } catch { /* ignore */ }
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+    },
+    stop: () => { try { resolveFirst?.(); } catch { /* ignore */ } return true; },
+  };
+  const consumer = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', pollMs: 999999,
+  });
+  const running = consumer.execute({ jobId: 'jn1', paramStr: JSON.stringify(snap), maxRunMilliSecond: 60000 });
+  for (let i = 0; i < 50 && !specs.length; i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(specs.length, 1);
+  assert.equal(await consumer.nudgeJob('jn1', { prompt: 'continue' }), true);
+  await running;
+  assert.equal(specs.length, 2);
+  const si = specs[1].args.indexOf('--session');
+  assert.ok(si > 0, '续跑应带同一 session');
+  assert.equal(specs[1].args[si + 1], 'ses_n1');
+  assert.ok(specs[1].args.join(' ').includes('继续执行') || specs[1].args.join(' ').includes('Continue executing'));
+  assert.equal(completed?.status, 1);
+});
+
 test('AI 任务缺少固定格式结果时后台追问；返回 failed 时即使 exit 0 也判失败', async () => {
   const dir = tmp();
   const store = new SchedulerStore({ dir });

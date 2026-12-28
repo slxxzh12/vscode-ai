@@ -30,9 +30,9 @@ function mkWorkflow(root, name, js = 'check.js') {
   return dir;
 }
 
-test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重扫不重复更新', () => {
+test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重扫不重复更新；清理标记生效', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
-  mkWorkflow(root, '200_检查【Every：15s】');
+  mkWorkflow(root, '200_检查【Every：15s】【Clean：30m】');
   const store = memStore();
   const r1 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
   assert.equal(r1.created, 1);
@@ -40,6 +40,7 @@ test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重�
   assert.equal(t.type, 'shell');
   assert.equal(t.noAi, true);
   assert.equal(t.enabled, false);
+  assert.equal(t.retentionMs, 30 * 60 * 1000);
   assert.match(t.command, /check\.js/);
   // Windows 经 powershell -Command 执行，带引号的可执行路径必须以 `&` 调用运算符开头，
   // 否则路径含中文/全角字符时会被解析成裸字符串而报 ParserError。
@@ -68,6 +69,26 @@ test('removeMissing：工作流消失则对应定时任务删除，其余保留�
   assert.ok(keys.some((k) => k === 'wftimer:400_乙【Every：1s】'));
   assert.ok(keys.some((k) => k === 'user:manual'));
   assert.ok(!keys.some((k) => k === 'wftimer:200_甲【Every：15s】'));
+});
+
+test('默认工作流改名后同步新任务继承旧任务启停状态，并移除旧任务', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-rename-'));
+  const oldId = '200_开发工作流【Every：15s】';
+  const newId = '200_开发工作流【Every：15s】【Clean：30m】';
+  mkWorkflow(root, oldId);
+  const store = memStore();
+  syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  const oldTask = store.listTasks().find((x) => x.uniqueKey === `wftimer:${oldId}`);
+  assert.ok(oldTask);
+  store.updateTask(oldTask.id, { enabled: true });
+  fs.renameSync(path.join(root, oldId), path.join(root, newId));
+  const r = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} }, removeMissing: true });
+  assert.equal(r.created, 1);
+  assert.equal(r.removed, 1);
+  const newTask = store.listTasks().find((x) => x.uniqueKey === `wftimer:${newId}`);
+  assert.ok(newTask);
+  assert.equal(newTask.enabled, true);
+  assert.equal(newTask.retentionMs, 30 * 60 * 1000);
 });
 
 test('Every 的 AI 工作流：只生成引导词 + 指向提示词目录（不拷贝），默认停用', () => {

@@ -26,6 +26,8 @@ export interface SchedulerTask {
   partitionId?: number | null;
   traceId?: string | null;
   maxRunMilliSecond?: number | null;
+  retentionMs?: number | null;
+  cleanupKeep?: number | null;
   groupName?: string | null;
   createdAt: number;
   updatedAt: number;
@@ -78,6 +80,8 @@ export interface SchedulerJob {
   paramStr?: string;
   result?: string | null;
   maxRunMilliSecond?: number;
+  cleanTime?: number | null;
+  retentionMs?: number | null;
 }
 
 export interface SchedulerRunContext {

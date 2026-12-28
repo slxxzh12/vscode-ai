@@ -196,6 +196,23 @@ const dirTaskSkillLoading = ref(false);
 const dirTaskWorkflowLoading = ref(false);
 const dirTaskSaving = ref(false);
 const dirTaskSchedule = ref<any>({ mode: 'interval', interval: { every: 1, unit: 'day' }, daily: { at: '09:30' } });
+const RETENTION_UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 };
+const dirTaskRetention = ref<any>({ every: 30, unit: 'minute' });
+const dirTaskRetentionTouched = ref(false);
+function defaultDirTaskRetention(schedule: any) {
+  if (schedule?.mode === 'interval') {
+    const unit = schedule.interval?.unit;
+    if (unit === 'second') return { every: 30, unit: 'minute' };
+    if (unit === 'minute') return { every: 1, unit: 'day' };
+    if (unit === 'day') return { every: 90, unit: 'day' };
+    return { every: 30, unit: 'day' };
+  }
+  return { every: 90, unit: 'day' };
+}
+watch(dirTaskSchedule, (s) => {
+  if (dirTaskRetentionTouched.value) return;
+  dirTaskRetention.value = defaultDirTaskRetention(s);
+}, { deep: true });
 const dirTaskSelectable = computed(() => dirTaskCandidates.value.filter((c) => !c.expired));
 const dirTaskAllChecked = computed(() => {
   const list = dirTaskSelectable.value;
@@ -234,6 +251,8 @@ async function prepareDirTask(dir: string, listOnly = false) {
     if (list.length || listOnly) return;
     dirTaskName.value = t('sched.dir_task.default_name', { name: dirBaseName(dir) });
     dirTaskSchedule.value = { mode: 'interval', interval: { every: 1, unit: 'day' }, daily: { at: '09:30' } };
+    dirTaskRetentionTouched.value = false;
+    dirTaskRetention.value = defaultDirTaskRetention(dirTaskSchedule.value);
     dirTaskSkillLoading.value = true;
     dirTaskWorkflowLoading.value = true;
     try {
@@ -279,6 +298,7 @@ function closeDirTask() {
   dirTaskSelected.value = [];
   dirTaskAgent.value = '';
   dirTaskSaving.value = false;
+  dirTaskRetentionTouched.value = false;
 }
 async function addTaskDirFromHeader() {
   state.error = '';
@@ -339,6 +359,8 @@ async function saveDirTask() {
   const schedule = mode === 'interval'
     ? { mode: 'interval', interval: { every: Math.max(1, Number(dirTaskSchedule.value.interval.every) || 1), unit: dirTaskSchedule.value.interval.unit } }
     : { mode: 'daily', daily: { at: dirTaskSchedule.value.daily.at, weekdays: [] } };
+  const retentionEvery = Math.max(1, Number(dirTaskRetention.value.every) || 1);
+  const retentionMs = retentionEvery * (RETENTION_UNIT_MS[dirTaskRetention.value.unit] || 60_000);
   dirTaskSaving.value = true;
   state.error = '';
   try {
@@ -352,6 +374,7 @@ async function saveDirTask() {
       skills: selected,
       workflow: dirTaskWorkflow.value,
       schedule,
+      retentionMs,
     });
     closeDirTask();
   } catch (e: any) {
@@ -941,7 +964,17 @@ onBeforeUnmount(() => {
             <label v-else class="inline">{{ $t('sched.field.at') }}
               <input type="time" v-model="dirTaskSchedule.daily.at" class="time" />
             </label>
+            <label class="inline">{{ $t('sched.field.retention') }}
+              <input type="number" min="1" v-model.number="dirTaskRetention.every" class="num" @change="dirTaskRetentionTouched = true" />
+              <select v-model="dirTaskRetention.unit" class="unit" @change="dirTaskRetentionTouched = true">
+                <option value="second">{{ $t('sched.unit.second') }}</option>
+                <option value="minute">{{ $t('sched.unit.minute') }}</option>
+                <option value="hour">{{ $t('sched.unit.hour') }}</option>
+                <option value="day">{{ $t('sched.unit.day') }}</option>
+              </select>
+            </label>
           </div>
+          <div class="dim">{{ $t('sched.field.retention_hint') }}</div>
           <div class="dir-task-acts">
             <button @click="closeDirTask">{{ $t('sched.dir_task.cancel') }}</button>
             <button class="primary" :disabled="dirTaskSaving || (!dirTaskSelected.length && !dirTaskWorkflow)" @click="saveDirTask">{{ $t('sched.dir_task.save') }}</button>

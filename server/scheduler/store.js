@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManifest, isDir } from './manifest.js';
 import { traceIdFromTitle, parseTitleMarkers } from './trace-id.js';
 import { MAX_RUN_MS } from './limits.js';
+import { parseRetention, normalizeRetentionMs } from './retention.js';
 
 const TYPES = new Set(['shell', 'ai', 'docs', 'codegen', 'init', 'docscan']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
@@ -139,6 +140,7 @@ export class SchedulerStore {
       enabled: input.enabled !== false,
       once: !!input.once,
       deleteAfter: Number(input.deleteAfter) > 0 ? Number(input.deleteAfter) : null,
+      retentionMs: normalizeRetentionMs(input.retentionMs) || parseRetention(input.name) || null,
       projectId: input.projectId || null,
       cwd: input.cwd || null,
       runCwd: input.runCwd || null,
@@ -276,6 +278,14 @@ export class SchedulerStore {
       merged.timerAt = parseTitleMarkers(merged.name).timerAt || null;
     }
     if (merged.maxRunMilliSecond) merged.maxRunMilliSecond = Math.min(MAX_RUN_MS, Number(merged.maxRunMilliSecond));
+    if (Object.prototype.hasOwnProperty.call(patch, 'retentionMs')) {
+      merged.retentionMs = normalizeRetentionMs(patch.retentionMs);
+    } else if (patch.name !== undefined) {
+      const fromName = parseRetention(merged.name);
+      if (fromName) merged.retentionMs = fromName;
+    } else if (merged.retentionMs === undefined) {
+      merged.retentionMs = null;
+    }
     if (this._cwdMissing(merged)) return { error: 'cwd-missing' };
     if (this._dirConflict(merged)) return { error: 'dir-taken' };
     const moved = !this._sameDir(prev, merged);

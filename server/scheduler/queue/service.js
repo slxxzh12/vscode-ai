@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { hashPartition } from './partition.js';
 import { traceIdFromTitle } from '../trace-id.js';
 import { clampMaxRun } from '../limits.js';
+import { resolveRetentionMs } from '../retention.js';
 import { classifyPeriod } from '@devflow/shared/peak-window';
 import { removeTaskTempFromJob } from '../temp-dir.js';
 import {
@@ -19,21 +20,11 @@ function workflowPathOf(task) {
   return s || null;
 }
 
-// 任务清理窗口（按调度粒度）：秒级(S级) +1 小时；分钟级 +1 天；天级及以上(每天/每周/每月、Every:Nd) +90 天；其它 +30 天。
-const CLEAN_HOUR_MS = 60 * 60 * 1000;
+// 任务清理窗口（最长保存时间）：任务显式配置 retentionMs 时优先；否则按调度粒度给默认值
+// （秒级 30 分钟、分钟级 1 天、小时级 30 天、天级及以上 90 天）。
 const CLEAN_DAY_MS = 24 * 60 * 60 * 1000;
 export function cleanWindowMs(task) {
-  const sch = task && task.schedule;
-  if (!sch) return 30 * CLEAN_DAY_MS;
-  if (sch.mode === 'interval' && sch.interval) {
-    const unit = String(sch.interval.unit || '');
-    if (unit === 'second') return CLEAN_HOUR_MS;
-    if (unit === 'minute') return CLEAN_DAY_MS;
-    if (unit === 'day') return 90 * CLEAN_DAY_MS;
-    return 30 * CLEAN_DAY_MS; // hour 及其它
-  }
-  // daily/weekly/monthly 等按天/周/月的调度
-  return 90 * CLEAN_DAY_MS;
+  return resolveRetentionMs(task);
 }
 
 export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
@@ -61,6 +52,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
       traceId: task.traceId || null,
       timerAt: Number(task.timerAt) > 0 ? Number(task.timerAt) : null,
+      retentionMs: Number(task.retentionMs) > 0 ? Number(task.retentionMs) : null,
       schedule: task.schedule || null,
       agentId: task.agentId ? String(task.agentId) : null,
       ...(task.freshSession === true ? { freshSession: true } : {}),
@@ -115,6 +107,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       const sid = await previousSessionForTrace(resolvedTraceId);
       if (sid) effectiveTask = { ...task, ai: { ...(task.ai || {}), sessionId: sid } };
     }
+    const retentionMs = cleanWindowMs(effectiveTask);
     const job = {
       jobId: 'j_' + crypto.randomBytes(8).toString('hex'),
       parentJobId: parentJobId || null,
@@ -123,7 +116,8 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       taskId: task.id,
       partitionId,
       uniqueKey,
-      activeKey: status === S.QUEUED ? uniqueKey : null,
+      // uniqueKey 覆盖排队、待审、运行中：只要作业仍活跃就阻止同 key 再入队。
+      activeKey: uniqueKey,
       classname: 'scheduler.task',
       methodName: task.type,
       paramStr: JSON.stringify(buildSnapshot(effectiveTask, trigger, scheduledAt, createMachineId)),
@@ -139,8 +133,9 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       lastUpdateTime: at,
       createMachineId: createMachineId || null,
       onlyLocal: task.onlyLocal ? 1 : 0,
-      // 到期清理时间（点）：到点且已结束的作业会被清理，避免大量历史作业拖累调度。
-      cleanTime: at + cleanWindowMs(effectiveTask),
+      // 最长保存时间（毫秒）与到期清理时间（点）：到点且已结束的作业会被清理，避免大量历史作业拖累调度。
+      retentionMs,
+      cleanTime: at + retentionMs,
     };
     const r = await repo.insertJob(job);
     if (r.error) return { error: r.error };
@@ -185,7 +180,9 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   async function applyCallback(jobId, patch = {}) {
     const job = await repo.getJob(jobId);
     if (!job || job.status !== S.RUNNING) return { error: 'not-running' };
-    const r = await repo.updateJob(jobId, { ...patch, lastUpdateTime: now() });
+    const next = { ...patch };
+    if (Number(next.status) === S.SUCCESS || Number(next.status) === S.FAILED) next.activeKey = null;
+    const r = await repo.updateJob(jobId, { ...next, lastUpdateTime: now() });
     return r.error ? r : { ok: true };
   }
 
@@ -222,6 +219,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       lastUpdateTime: at,
       startTime: at,
       category: classify(at),
+      retentionMs: 30 * CLEAN_DAY_MS,
       cleanTime: at + 30 * CLEAN_DAY_MS,
       createMachineId: job.createMachineId || null,
       onlyLocal: 0,

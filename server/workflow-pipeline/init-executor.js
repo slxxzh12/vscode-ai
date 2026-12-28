@@ -556,6 +556,7 @@ export function createInitExecutor({
             env: {
               ...AGENT_ENV,
               ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+              ...(progressDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(progressDir, 'continue-nudge.json') } : {}),
             },
           };
           try {

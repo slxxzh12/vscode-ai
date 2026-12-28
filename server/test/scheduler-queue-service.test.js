@@ -46,23 +46,34 @@ test('定时入队：排队状态、快照、partition', async () => {
   await driver.close();
 });
 
-test('需审批任务进入待审；批准恢复 activeKey', async () => {
+test('需审批任务进入待审时也占用 activeKey；批准后保持 activeKey', async () => {
   const { svc, driver } = await setup();
   const t2 = { ...task, approvalRequired: true, uniqueKey: 'k1' };
   const { job } = await svc.enqueueTask(t2, { trigger: 'schedule', createMachineId: 'm1' });
   assert.equal(job.status, 4);
-  assert.equal(job.activeKey, null);
+  assert.equal(job.activeKey, 'k1');
+  assert.equal((await svc.enqueueTask(t2, { trigger: 'schedule', createMachineId: 'm1' })).error, 'unique-conflict');
   const ok = await svc.approve(job.jobId);
   assert.equal(ok.job.status, 0);
   assert.equal(ok.job.activeKey, 'k1');
+  assert.equal((await svc.enqueueTask(t2, { trigger: 'schedule', createMachineId: 'm1' })).error, 'unique-conflict');
   await driver.close();
 });
 
-test('uniqueKey 只在排队时冲突', async () => {
+test('uniqueKey 在排队和运行中都阻止重复入队，完成后释放', async () => {
   const { svc, driver } = await setup();
   const t2 = { ...task, uniqueKey: 'same' };
-  assert.ok((await svc.enqueueTask(t2, { trigger: 'schedule' })).job);
+  const first = (await svc.enqueueTask(t2, { trigger: 'schedule' })).job;
+  assert.equal(first.activeKey, 'same');
   assert.equal((await svc.enqueueTask(t2, { trigger: 'schedule' })).error, 'unique-conflict');
+  const claimed = await svc.claim({ partitionId: first.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
+  assert.equal(claimed.jobId, first.jobId);
+  assert.equal(claimed.activeKey, 'same');
+  assert.equal((await svc.enqueueTask(t2, { trigger: 'schedule' })).error, 'unique-conflict');
+  await svc.complete(first.jobId, { status: 1, runtime: 1, workIP: 'w:1', result: {} });
+  const next = await svc.enqueueTask(t2, { trigger: 'schedule' });
+  assert.ok(next.job);
+  assert.equal(next.job.activeKey, 'same');
   await driver.close();
 });
 
@@ -148,11 +159,13 @@ test('traceId 默认取标题 【...】 编号，取不到回退 UUID', async ()
   await driver.close();
 });
 
-test('入队写入 cleanTime：秒级 +1h、分钟级 +1天、小时级 +30天、天级 +90天', async () => {
+test('入队写入 retentionMs/cleanTime：秒级 +30m、分钟级 +1天、小时级 +30天、天级 +90天，显式 retentionMs 优先', async () => {
   const { svc, driver } = await setup();
   const sec = (await svc.enqueueTask({ ...task, id: 's1', schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } } })).job;
-  assert.equal(sec.cleanTime, 1000 + 3600000);
+  assert.equal(sec.retentionMs, 30 * 60 * 1000);
+  assert.equal(sec.cleanTime, 1000 + 30 * 60 * 1000);
   const min = (await svc.enqueueTask({ ...task, id: 'm1', schedule: { mode: 'interval', interval: { every: 1, unit: 'minute' } } })).job;
+  assert.equal(min.retentionMs, 86400000);
   assert.equal(min.cleanTime, 1000 + 86400000);
   const hour = (await svc.enqueueTask({ ...task, id: 'h1' })).job; // 基准 task 是每 1 小时
   assert.equal(hour.cleanTime, 1000 + 30 * 86400000);
@@ -160,11 +173,15 @@ test('入队写入 cleanTime：秒级 +1h、分钟级 +1天、小时级 +30天�
   assert.equal(day.cleanTime, 1000 + 90 * 86400000);
   const daily = (await svc.enqueueTask({ ...task, id: 'dl1', schedule: { mode: 'daily', daily: { at: '09:00', weekdays: [] } } })).job;
   assert.equal(daily.cleanTime, 1000 + 90 * 86400000);
+  const explicit = (await svc.enqueueTask({ ...task, id: 'x1', retentionMs: 10 * 60 * 1000 })).job;
+  assert.equal(explicit.retentionMs, 10 * 60 * 1000);
+  assert.equal(explicit.cleanTime, 1000 + 10 * 60 * 1000);
+  assert.equal(JSON.parse(explicit.paramStr).task.retentionMs, 10 * 60 * 1000);
   // 未结束的不清理
   assert.equal(await svc.cleanupByCleanTime({ at: 1000 + 4000000 }), 0);
   // 结束后到点才清理
   await svc.complete(sec.jobId, { status: 1, runtime: 1, workIP: 'w', result: {} });
-  assert.ok((await svc.cleanupByCleanTime({ at: 1000 + 3600000 + 1 })) >= 1);
+  assert.ok((await svc.cleanupByCleanTime({ at: 1000 + 30 * 60 * 1000 + 1 })) >= 1);
   assert.ok(await svc.get(hour.jobId));
   await driver.close();
 });

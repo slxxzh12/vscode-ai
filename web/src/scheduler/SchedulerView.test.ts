@@ -167,6 +167,7 @@ describe('SchedulerView', () => {
     expect(post!.body.agent).toBe('developer');
     expect(post!.body.skills.map((s: any) => s.id)).toEqual(['.opencode/skills/alpha']);
     expect(post!.body.schedule).toEqual({ mode: 'daily', daily: { at: '03:00', weekdays: [] } });
+    expect(post!.body.retentionMs).toBe(90 * 86400000);
     expect(w.find('.dir-task-modal').exists()).toBe(false);
     w.unmount();
   });

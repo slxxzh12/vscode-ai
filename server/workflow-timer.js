@@ -4,10 +4,12 @@ import path from 'node:path';
 import { readWorkflowsDir, normLang, resolveLangRoot, readWorkflowMeta } from './workflow-store.js';
 import { getLocale } from './i18n.js';
 import { parseTitleMarkers } from './scheduler/trace-id.js';
+import { parseRetention } from './scheduler/retention.js';
 
 // 定时工作流库（workflows_timer）：与 workflows 同样的 2 级结构，工作流「目录名」可带标记：
 //   【Timer：YYYYMMDDHHmmss】 一次性到点执行（保留解析，执行接线暂缓）
 //   【Every：1h】/【Every：30m】/【Every：2h】/【Every：1d】 周期执行（映射成调度周期任务）
+//   【Clean：30m】 最长保存/清理时间（任务完成后到期清理；缺省按调度粒度默认值）
 // 全角冒号；时间按本地时间。展示名 label 保持原样（标题里就带日期/周期）。
 const UNIT_ALIAS = {
   s: 'second', sec: 'second', second: 'second', seconds: 'second',
@@ -91,6 +93,7 @@ export function readTimerWorkflows(dir, logger = null, { markedOnly = false, lan
       ...w,
       resolvedLanguage: normLang(w.language) || requested,
       traceId, timerAt, bundledScripts, agent,
+      retentionMs: parseRetention(label),
       interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label),
     };
   });
@@ -126,6 +129,7 @@ export function timerWorkflowToTask(wf) {
     .join('\n\n');
   if (!prompt.trim()) return null;
   const language = wf.resolvedLanguage || normLang(wf.language) || '';
+  const retentionMs = wf.retentionMs || parseRetention(wf.label || wf.id || '');
   return {
     id: timerWorkflowTaskId(wf),
     input: {
@@ -133,6 +137,7 @@ export function timerWorkflowToTask(wf) {
       enabled: true,
       type: 'ai',
       ...(language ? { language } : {}),
+      ...(retentionMs ? { retentionMs } : {}),
       ai: { source: 'prompt', prompt, ...(wf.agent ? { agent: wf.agent } : {}) },
       schedule,
       uniqueKey: 'wftimer:' + wf.id,

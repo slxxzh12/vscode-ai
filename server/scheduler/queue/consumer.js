@@ -164,7 +164,29 @@ export function createConsumer({
   const loops = new Map();
   const running = new Map();
   const callbacks = new Map();
+  const controls = new Map();
   let stopped = false;
+
+  // 监控发现任务长时间无动作时触发“继续执行”：脚本型任务写 nudge 文件，
+  // 直接 AI 任务终止当前子进程并用同一会话 + 继续提示词重启。
+  async function nudgeJob(jobId, { prompt = '' } = {}) {
+    const id = String(jobId || '');
+    const ctl = controls.get(id);
+    if (!ctl) return false;
+    if (ctl.type === 'file' && ctl.file) {
+      try {
+        fs.mkdirSync(path.dirname(ctl.file), { recursive: true });
+        const tmp = `${ctl.file}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), prompt: String(prompt || '') }, null, 2), 'utf8');
+        fs.renameSync(tmp, ctl.file);
+        return true;
+      } catch { return false; }
+    }
+    if (ctl.type === 'direct' && typeof ctl.trigger === 'function') {
+      try { return ctl.trigger({ prompt: String(prompt || '') }) !== false; } catch { return false; }
+    }
+    return false;
+  }
 
   function issueCallback(jobId) {
     const token = crypto.randomUUID();
@@ -228,6 +250,8 @@ export function createConsumer({
     const logPath = store.logPath(logFile);
     const deadline = job.maxRunMilliSecond > 0 ? startedAt + job.maxRunMilliSecond : Infinity;
     const remaining = () => Math.max(1, deadline - now());
+    const nudgeFile = path.join(ctx.outputDir, 'continue-nudge.json');
+    controls.set(job.jobId, { type: 'file', file: nudgeFile });
 
     running.set(job.jobId, run);
     let status = S.FAILED;
@@ -247,6 +271,41 @@ export function createConsumer({
           await queue.applyCallback(job.jobId, { result: JSON.stringify({ ...prev, ngaSessionId }) });
         } catch { /* best-effort */ }
       })();
+    };
+    // 普通 AI 任务（不经过 run-workflow-steps）的无动作续跑：监控 nudge 时终止当前进程，
+    // 定期用同一 sessionId 重新发送“继续执行”提示词（带结果约定），直到完成或任务总超时。
+    const runDirectAiWithNudge = async ({ buildSpec }) => {
+      let attempt = 0;
+      for (;;) {
+        let nudged = false;
+        let settled = false;
+        const trigger = () => {
+          if (settled) return false;
+          nudged = true;
+          try { runner.stop(job.jobId); } catch { /* ignore */ }
+          return true;
+        };
+        controls.set(job.jobId, { type: 'direct', trigger });
+        const sessionId = String(ngaSessionId || (task.ai && task.ai.sessionId) || '');
+        const continueText = tLang(task.language, 'sched.prompt.continue_nudge');
+        const spec = buildSpec({ attempt, sessionId, continueText });
+        const res = await runner.run({
+          runId: job.jobId,
+          spec,
+          logPath,
+          timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
+          onData: captureSessionId,
+        });
+        settled = true;
+        if (!nudged || res.timedOut || res.spawnError) return res;
+        try {
+          const cur = queue.getJob ? await queue.getJob(job.jobId) : null;
+          if (cur && cur.status != null && Number(cur.status) !== S.RUNNING) return res;
+        } catch { /* best-effort */ }
+        if (Number.isFinite(deadline) && remaining() <= 1) return res;
+        attempt += 1;
+        try { fs.appendFileSync(logPath, `[nudge] monitor requested continue, resend prompt with same session (attempt ${attempt})\n`, 'utf8'); } catch { /* ignore */ }
+      }
     };
     try {
       if (task.type === 'docs') {
@@ -315,15 +374,23 @@ export function createConsumer({
           } else {
             const taskWorkflowPath = writeTaskWorkflowFile({ tempRoot, cwd, task, prompt });
             const promptFile = writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language));
-            const aiRes = await runner.run({
-              runId: job.jobId,
-              spec: buildSpawnSpec({ type: 'ai', language: task.language, ai: { source: 'prompt' } }, {
-                cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
-                runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
-              }),
-              logPath,
-              timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
-              onData: captureSessionId,
+            const aiRes = await runDirectAiWithNudge({
+              buildSpec: ({ attempt, sessionId, continueText }) => {
+                if (attempt > 0) {
+                  const continuePrompt = promptWithOutput(continueText, ctx, task.language);
+                  return buildSpawnSpec(
+                    { type: 'ai', language: task.language, ai: { source: 'prompt', prompt: continuePrompt, ...(sessionId ? { sessionId } : {}) } },
+                    {
+                      cwd, aiPrompt: continuePrompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
+                      runContextPath: ctx.contextPath, jobCallback: callback, jsonFormat: true,
+                    },
+                  );
+                }
+                return buildSpawnSpec({ type: 'ai', language: task.language, ai: { source: 'prompt' } }, {
+                  cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
+                  runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
+                });
+              },
             });
             status = aiRes.spawnError || aiRes.timedOut || aiRes.exitCode !== 0 ? S.FAILED : S.SUCCESS;
             result = {
@@ -434,6 +501,7 @@ export function createConsumer({
           const wfEnv = {
             ...AGENT_ENV,
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
+            DEVFLOW_CONTINUE_NUDGE_FILE: path.join(ctx.outputDir, 'continue-nudge.json'),
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),
             ...(ctx.contextPath ? { DEVFLOW_RUN_CONTEXT: ctx.contextPath } : {}),
             ...(ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: ctx.agentResultPath } : {}),
@@ -488,15 +556,28 @@ export function createConsumer({
         } else prompt = task.ai?.prompt || '';
         const taskWorkflowPath = !(task.ai && task.ai.workflowDir) ? writeTaskWorkflowFile({ tempRoot, cwd, task, prompt }) : '';
         const promptFile = task.ai?.source === 'prompt' ? writePromptFile(ctx.promptPath, promptWithOutput(prompt, ctx, task.language)) : null;
-        const aiRes = await runner.run({
-          runId: job.jobId,
-          spec: buildSpawnSpec(task, {
-            cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
-            runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
-          }),
-          logPath,
-          timeoutMs: Number.isFinite(deadline) ? remaining() : 0,
-          onData: captureSessionId,
+        const aiRes = await runDirectAiWithNudge({
+          buildSpec: ({ attempt, sessionId, continueText }) => {
+            if (attempt > 0) {
+              const continuePrompt = promptWithOutput(continueText, ctx, task.language);
+              const continueTask = {
+                ...task, type: 'ai',
+                ai: {
+                  ...(task.ai && typeof task.ai === 'object' ? task.ai : {}),
+                  source: 'prompt', commandName: '', prompt: continuePrompt,
+                  ...(sessionId ? { sessionId } : {}),
+                },
+              };
+              return buildSpawnSpec(continueTask, {
+                cwd, aiPrompt: continuePrompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
+                runContextPath: ctx.contextPath, jobCallback: callback, jsonFormat: true,
+              });
+            }
+            return buildSpawnSpec(task, {
+              cwd, aiPrompt: prompt, aiBin: effAiBin, agent: agentCfg, opencodeDataDir,
+              runContextPath: ctx.contextPath, jobCallback: callback, promptFilePath: promptFile, jsonFormat: true,
+            });
+          },
         });
         status = aiRes.spawnError || aiRes.timedOut || aiRes.exitCode !== 0 ? S.FAILED : S.SUCCESS;
         result = {
@@ -520,6 +601,7 @@ export function createConsumer({
       if (ngaSessionId) result.ngaSessionId = ngaSessionId;
       running.delete(job.jobId);
       callbacks.delete(job.jobId);
+      controls.delete(job.jobId);
     }
 
     // 一次性任务：本次执行完成后打完成标记，清理期按当前保留天数计算（成功/失败/中止都算）。
@@ -712,5 +794,5 @@ export function createConsumer({
     try { return !!(runner && typeof runner.isRunning === 'function' && runner.isRunning(id)); } catch { return false; }
   }
 
-  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
+  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, nudgeJob, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
 }

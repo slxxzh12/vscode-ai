@@ -44,7 +44,7 @@ export function createScheduler({
 
   // 定时任务总开关：关闭后调度引擎不再自动入队（手动运行不受影响），状态落盘。
   const masterSwitchFile = path.join(dir, 'scheduler-switch.json');
-  let masterEnabled = true;
+  let masterEnabled = false;
   try {
     const raw = JSON.parse(fs.readFileSync(masterSwitchFile, 'utf8'));
     if (raw && typeof raw.enabled === 'boolean') masterEnabled = raw.enabled;
@@ -176,8 +176,8 @@ export function createScheduler({
     }
 
     if (role !== 'master') return;
-    // 按每条作业自带的 cleanTime 清理：到点（S级秒级任务 +1h、其它 +30d）且已结束的作业删除，
-    // 避免历史作业过多拖累调度。每小时扫描一次。
+    // 按每条作业自带的 cleanTime 清理：自定义最长保存时间优先，默认秒级 30m、分钟级 1d、小时级 30d、天级 90d；
+    // 到点且已结束（成功/失败）的作业删除，避免历史作业过多拖累调度。每 30 分钟扫描一次。
     try {
       const deleted = await queue.cleanupByCleanTime({ at });
       if (deleted) logger?.info?.(`scheduler expired jobs cleaned ${deleted} (cleanTime)`);
@@ -224,7 +224,7 @@ export function createScheduler({
       await queue.recordPrompt(task.id, prompt, defaultOperator || {}).catch(() => {});
     }
     if (!cleanupTimer) {
-      cleanupTimer = setInterval(() => { void cleanupExpiredOnce(); }, 60 * 60 * 1000);
+      cleanupTimer = setInterval(() => { void cleanupExpiredOnce(); }, 30 * 60 * 1000);
       cleanupTimer.unref?.();
     }
     for (const id of store.removedTaskIds) await queue.purgeTaskJobs(id);

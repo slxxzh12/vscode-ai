@@ -45,7 +45,7 @@ export function createCodegenExecutor({
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
   verifyDirFor = () => '', applySelfVerify = applySelfVerifySetup, sendEmailReport = null,
 } = {}) {
-  return async function runCodegen({ task, job, runner, logPath, remaining, aiBin, agentId = '', opencodeDataDir, stateFile = '' }) {
+  return async function runCodegen({ task, job, runner, ctx = null, logPath, remaining, aiBin, agentId = '', opencodeDataDir, stateFile = '' }) {
     const c = task.codegen || {};
     const { id, us, docsDir, codeDir } = c;
     const base = c.base || 'master';
@@ -288,6 +288,7 @@ export function createCodegenExecutor({
         ...(agentFamily ? { DEVFLOW_CODEGEN_AGENT_FAMILY: agentFamily } : {}),
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),
+        ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(String(ctx.outputDir), 'continue-nudge.json') } : {}),
         ...(verifyDir ? { DEVFLOW_VERIFY_DIR: verifyDir } : {}),
         ...(verifyDocs.length ? { DEVFLOW_VERIFY_DOCS: verifyDocs.join(';') } : {}),
         DEVFLOW_VERIFY_SHOTS_DIR: shotsDir,

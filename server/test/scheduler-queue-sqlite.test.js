@@ -35,12 +35,16 @@ test('插入 / 领取 / 完成', async () => {
   await driver.close();
 });
 
-test('activeKey 唯一冲突只在排队时生效', async () => {
+test('activeKey 在排队和运行中保持唯一，完成后释放', async () => {
   const { repo, driver } = await setup();
   await repo.insertJob(job('j1', { uniqueKey: 'k', activeKey: 'k' }));
   assert.deepEqual(await repo.insertJob(job('j2', { uniqueKey: 'k', activeKey: 'k' })), { error: 'unique-conflict' });
-  await repo.updateJob('j1', { status: 3, activeKey: null });
-  assert.deepEqual(await repo.insertJob(job('j3', { uniqueKey: 'k', activeKey: 'k' })), { ok: true });
+  const claimed = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 2 });
+  assert.equal(claimed.jobId, 'j1');
+  assert.equal(claimed.activeKey, 'k');
+  assert.deepEqual(await repo.insertJob(job('j3', { uniqueKey: 'k', activeKey: 'k' })), { error: 'unique-conflict' });
+  await repo.updateJob('j1', { status: 1, activeKey: null });
+  assert.deepEqual(await repo.insertJob(job('j4', { uniqueKey: 'k', activeKey: 'k' })), { ok: true });
   await driver.close();
 });
 

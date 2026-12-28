@@ -2,6 +2,54 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgentTaskMonitor } from '../monitor/agent-task-monitor.js';
 
+test('agent-task-monitor：本地运行中任务长时间无动作时先定时 nudge 让 Agent 继续，不立即判失败', async () => {
+  const now = Date.now();
+  const nudges = [];
+  const updated = [];
+  const quietSince = now - 3 * 60 * 1000;
+  const queue = {
+    topic: 'scheduler.jobs',
+    listJobs: async () => ([
+      {
+        jobId: 'j_quiet', taskId: 't_quiet', status: 3, workIP: '127.0.0.1:33333', methodName: 'init',
+        createTime: quietSince, startTime: quietSince, lastUpdateTime: quietSince,
+        maxRunMilliSecond: 3600000, parentJobId: null, result: '{}',
+        paramStr: JSON.stringify({ task: { type: 'init', name: '初始化任务' } }),
+      },
+    ]),
+    repo: {
+      updateJob: async (id, patch) => { updated.push({ id, patch }); },
+      listWorkers: async () => [],
+    },
+    retry: async () => ({ job: { jobId: 'retry' } }),
+  };
+  let stopped = false;
+  const scheduler = {
+    queue,
+    store: { logFileFor: () => ({}), logPath: () => '' },
+    consumer: {
+      isJobRunning: () => true,
+      nudgeJob: async (id, payload) => { nudges.push({ id, payload }); return true; },
+      stopJob: async () => { stopped = true; return true; },
+    },
+    registry: { list: async () => [] },
+  };
+  const mon = createAgentTaskMonitor({
+    scheduler, channels: null, hostport: '127.0.0.1:33333', stateFile: '', intervalMs: 100000,
+    nudgeIdleMs: 60 * 1000, nudgeIntervalMs: 60 * 1000, pauseMs: 5 * 60 * 1000, nudgeMax: 5,
+  });
+  const st = await mon.scan();
+  const job = st.schedulerJobs.find((j) => j.jobId === 'j_quiet');
+  assert.ok(job);
+  assert.equal(job.state, 'nudging');
+  assert.equal(job.nudgeCount, 1);
+  assert.equal(nudges.length, 1);
+  assert.equal(nudges[0].id, 'j_quiet');
+  assert.equal(stopped, false);
+  assert.ok(!updated.some((u) => u.id === 'j_quiet' && u.patch.status === 2));
+  assert.ok(st.lastActions.some((a) => a.action === 'nudge#1'));
+});
+
 test('agent-task-monitor：记录最近进行中任务，忽略未来任务，孤儿作业失败并重试一次', async () => {
   const now = Date.now();
   const updated = [];

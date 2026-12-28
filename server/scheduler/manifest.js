@@ -60,6 +60,7 @@ export function toManifest(task, dir, runtime = null) {
     enabled: task.enabled !== false,
     once: !!task.once,
     deleteAfter: Number(task.deleteAfter) > 0 ? Number(task.deleteAfter) : null,
+    retentionMs: Number(task.retentionMs) > 0 ? Number(task.retentionMs) : null,
     schedule: task.schedule,
   };
   if (Number(task.completedAt) > 0) m.completedAt = Number(task.completedAt);
@@ -89,6 +90,7 @@ export function fromManifest(obj, dir) {
     enabled: obj.enabled !== false,
     once: !!obj.once,
     deleteAfter: Number(obj.deleteAfter) > 0 ? Number(obj.deleteAfter) : null,
+    retentionMs: Number(obj.retentionMs) > 0 ? Number(obj.retentionMs) : null,
     type: obj.type,
     schedule: obj.schedule,
     cwd: dir,

@@ -428,6 +428,35 @@ test('run-workflow-steps：连接中断类失败会重置会话并自动重试�
   }
 });
 
+test('runAgentStep：监控 nudge 文件写入后立即要求 Agent 继续执行', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-nudge-'));
+  const first = path.join(dir, 'first.js');
+  const retry = path.join(dir, 'retry.js');
+  const nudgeFile = path.join(dir, 'continue-nudge.json');
+  fs.writeFileSync(first, 'console.log("first-run"); setTimeout(() => {}, 10000);\n', 'utf8');
+  fs.writeFileSync(retry, 'console.log("continued-by-nudge"); process.exit(0);\n', 'utf8');
+  const chunks = [];
+  const out = { write: (c) => { chunks.push(String(c)); return true; } };
+  const err = { write: () => true };
+  const timer = setTimeout(() => {
+    try { fs.writeFileSync(nudgeFile, JSON.stringify({ at: Date.now() }), 'utf8'); } catch { /* ignore */ }
+  }, 300);
+  try {
+    const r = await runAgentStep({
+      agent: process.execPath, args: [first], retryArgs: [retry], cwd: dir, label: '第 1 步',
+      idleMs: 0, maxRestarts: 2, out, err, nudgeFile,
+    });
+    assert.equal(r.status, 0);
+    assert.equal(r.restarts, 1);
+    const text = chunks.join('');
+    assert.ok(text.includes('收到监控继续执行提示'));
+    assert.ok(text.includes('continued-by-nudge'));
+  } finally {
+    clearTimeout(timer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('runAgentStep：空闲超时自动重启同一步直到完成', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-idle-'));
   const counter = path.join(dir, 'count.txt');

@@ -26,6 +26,7 @@ export interface DirTaskCandidate {
   marker: string;
   timerAt: number | null;
   schedule: any;
+  retentionMs?: number | null;
   expired?: boolean;
   existing?: boolean;
   existingTaskId?: string | null;
@@ -64,7 +65,7 @@ export function useScheduler(terminal?: TerminalLike) {
     taskPage: 1,
     taskPageSize: 50,
     taskFilter: 'all' as 'all' | 'once' | 'recurring',
-    masterEnabled: true,
+    masterEnabled: false,
     loading: false,
     error: '',
   });
@@ -172,7 +173,7 @@ export function useScheduler(terminal?: TerminalLike) {
   function scanTaskDirs(dir: string): Promise<{ dir: string; found: number; tasks: DirTaskCandidate[] }> {
     return api('POST', '/api/scheduler/scan-task-dirs', { dir });
   }
-  async function createDirTask(input: { dir: string; name: string; agent?: string; skills: any[]; workflow?: DirTaskWorkflow | null; schedule: any }) {
+  async function createDirTask(input: { dir: string; name: string; agent?: string; skills: any[]; workflow?: DirTaskWorkflow | null; schedule: any; retentionMs?: number | null }) {
     const d = await api('POST', '/api/scheduler/dir-task', input);
     await refresh();
     return d;

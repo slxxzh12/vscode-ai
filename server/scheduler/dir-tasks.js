@@ -7,6 +7,7 @@ import { safeName, readWorkflowMeta, readWorkflowsDir, resolveLangRoot } from '.
 import { localWorkflowDirs } from '../workflow-local.js';
 import { parseEvery, parseDaily, parseWeekly, parseMonthly } from '../workflow-timer.js';
 import { parseTitleMarkers } from './trace-id.js';
+import { parseRetention, retentionMarker, defaultRetentionMs, normalizeRetentionMs } from './retention.js';
 import { computeNextRun } from './schedule.js';
 import { getLocale, tLang } from '../i18n.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
@@ -32,6 +33,7 @@ function timerMarkerOf(label) {
 
 export function parseFolderSchedule(folderName) {
   const label = String(folderName || '');
+  const retentionMs = parseRetention(label);
   const timerAt = parseTitleMarkers(label).timerAt;
   if (timerAt != null) {
     return {
@@ -39,6 +41,7 @@ export function parseFolderSchedule(folderName) {
       marker: timerMarkerOf(label),
       timerAt,
       schedule: null,
+      retentionMs,
     };
   }
   const every = parseEvery(label);
@@ -47,6 +50,7 @@ export function parseFolderSchedule(folderName) {
       kind: 'recurring',
       marker: `\u3010Every\uff1a${every.every}${UNIT_CODE[every.unit]}\u3011`,
       schedule: { mode: 'interval', interval: { every: every.every, unit: every.unit } },
+      retentionMs,
     };
   }
   const weekly = parseWeekly(label);
@@ -55,6 +59,7 @@ export function parseFolderSchedule(folderName) {
       kind: 'recurring',
       marker: `\u3010Weekly\uff1a${weekly.weekdays[0]}-${String(weekly.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: weekly.at, weekdays: weekly.weekdays } },
+      retentionMs,
     };
   }
   const monthly = parseMonthly(label);
@@ -63,6 +68,7 @@ export function parseFolderSchedule(folderName) {
       kind: 'recurring',
       marker: `\u3010Monthly\uff1a${monthly.day}-${String(monthly.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: monthly.at, weekdays: [] } },
+      retentionMs,
     };
   }
   const daily = parseDaily(label);
@@ -71,6 +77,7 @@ export function parseFolderSchedule(folderName) {
       kind: 'recurring',
       marker: `\u3010Daily\uff1a${String(daily.at).replace(':', '：')}\u3011`,
       schedule: { mode: 'daily', daily: { at: daily.at, weekdays: [] } },
+      retentionMs,
     };
   }
   return null;
@@ -289,6 +296,7 @@ export function scanTaskDirs(dir, { now = Date.now() } = {}) {
       marker: parsed.marker,
       timerAt: parsed.kind === 'timer' ? parsed.timerAt : null,
       schedule: parsed.kind === 'timer' ? null : parsed.schedule,
+      retentionMs: parsed.retentionMs || null,
       expired: parsed.kind === 'timer' ? parsed.timerAt <= now : false,
       agent: folderAgentOf(folder),
       descriptionFile,
@@ -332,6 +340,7 @@ export function loadDirTasks({ dir, folders = null, store, language = '', meta =
     const runCwd = resolveRunCwd(item.folder, manifest);
     const isTimer = item.kind === 'timer';
     const schedule = isTimer ? TIMER_FALLBACK_SCHEDULE : item.schedule;
+    const retentionMs = normalizeRetentionMs(item.retentionMs) || null;
     const agent = item.agent || '';
     const rawWfDir = String((manifest.ai && manifest.ai.workflowDir) || manifest.workflowDir || '').trim();
     const wfDir = rawWfDir ? (path.isAbsolute(rawWfDir) ? rawWfDir : path.resolve(item.folder, rawWfDir)) : '';
@@ -340,6 +349,7 @@ export function loadDirTasks({ dir, folders = null, store, language = '', meta =
       name: taskName,
       enabled: true,
       once: isTimer,
+      retentionMs,
       type: 'ai',
       ...(lang ? { language: lang } : {}),
       cwd: item.folder,
@@ -384,10 +394,12 @@ export function loadDirTasks({ dir, folders = null, store, language = '', meta =
           || !sameJson(existing.ai, input.ai) || !sameJson(existing.schedule, input.schedule)
           || existing.uniqueKey !== input.uniqueKey
           || (existing.language || '') !== (input.language || '')
+          || (Number(existing.retentionMs) || 0) !== (Number(retentionMs) || 0)
           || (Number(existing.timerAt) || 0) !== (Number(desiredTimerAt) || 0);
         if (changed && typeof store.updateTask === 'function') {
           const patch = {
             name: input.name, type: 'ai', once: isTimer,
+            retentionMs,
             cwd: input.cwd, runCwd: input.runCwd,
             filePath: input.filePath, workflowDir: input.workflowDir || null, ai: input.ai, schedule: input.schedule,
             uniqueKey: input.uniqueKey, language: input.language || null,
@@ -401,6 +413,7 @@ export function loadDirTasks({ dir, folders = null, store, language = '', meta =
     tasks.push({
       id: taskId, name: taskName, folder: item.folder,
       schedule, marker: item.marker, kind: item.kind,
+      retentionMs,
       timerAt: isTimer ? item.timerAt : null,
     });
   }
@@ -503,13 +516,15 @@ function formatRunAt(ts) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
-export function createDirTask({ dir, name, skills = [], workflow = null, workflowDir = '', schedule, agent = '', language = '', store, meta = {}, now = Date.now() } = {}) {
+export function createDirTask({ dir, name, skills = [], workflow = null, workflowDir = '', schedule, retentionMs = null, agent = '', language = '', store, meta = {}, now = Date.now() } = {}) {
   const root = String(dir || '');
   if (!isDir(root)) return { error: 'bad-dir' };
   const displayName = String(name || '').trim();
   if (!displayName) return { error: 'name-required' };
   const marker = scheduleMarker(schedule);
   if (!marker) return { error: 'bad-schedule' };
+  const retention = normalizeRetentionMs(retentionMs) || parseRetention(displayName) || defaultRetentionMs(schedule);
+  const cleanMarker = retentionMarker(retention);
   const rawWfDir = String((workflow && workflow.dir) || workflowDir || '').trim();
   const wfDir = rawWfDir ? path.resolve(rawWfDir) : '';
   if (wfDir && !isDir(wfDir)) return { error: 'bad-dir' };
@@ -520,7 +535,7 @@ export function createDirTask({ dir, name, skills = [], workflow = null, workflo
   const base = safeName(displayName, 'task').slice(0, 60);
   const nextRunAt = computeNextRun(schedule, now);
   const runAtMarker = Number.isFinite(nextRunAt) ? `【RunAt：${formatRunAt(nextRunAt)}】` : '';
-  const folder = path.join(parent, `${base}${marker}${runAtMarker}`);
+  const folder = path.join(parent, `${base}${marker}${cleanMarker}${runAtMarker}`);
   if (fs.existsSync(folder)) return { error: 'folder-exists' };
   const descriptionFile = path.join(folder, DESCRIPTION_FILE);
   const readmeFile = path.join(folder, README_FILE);
@@ -538,6 +553,7 @@ export function createDirTask({ dir, name, skills = [], workflow = null, workflo
       name: displayName,
       enabled: true,
       once: false,
+      retentionMs: retention,
       type: 'ai',
       ...(language ? { language } : {}),
       cwd: folder,
@@ -558,7 +574,7 @@ export function createDirTask({ dir, name, skills = [], workflow = null, workflo
       try { fs.rmSync(folder, { recursive: true, force: true }); } catch { /* ignore */ }
       return { error: r.error };
     }
-    return { task: r.task, folder, parentDir: path.dirname(folder), descriptionFile, marker, agent: agentName, workflowDir: wfDir || undefined };
+    return { task: r.task, folder, parentDir: path.dirname(folder), descriptionFile, marker, retentionMs: retention, cleanupMarker: cleanMarker, agent: agentName, workflowDir: wfDir || undefined };
   } catch (e) {
     try { fs.rmSync(folder, { recursive: true, force: true }); } catch { /* ignore */ }
     return { error: 'create-failed', message: String((e && e.message) || e) };

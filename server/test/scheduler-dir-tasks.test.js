@@ -265,7 +265,7 @@ test('createDirTask 的 agent 写入 .workflow.json（不拼到文件夹名）�
   const now = localTs(2026, 12, 15, 12, 0);
   const r = createDirTask({ dir: project, name: '开发任务', agent: 'developer', skills: [], schedule, language: 'zh-CN', store, now });
   assert.ok(!r.error, r.error);
-  assert.equal(path.basename(r.folder), `开发任务${scheduleMarker(schedule)}【RunAt：20261216_0300】`);
+  assert.equal(path.basename(r.folder), `开发任务${scheduleMarker(schedule)}【Clean：90d】【RunAt：20261216_0300】`);
   const meta = JSON.parse(fs.readFileSync(path.join(r.folder, '.workflow.json'), 'utf8'));
   assert.deepEqual(meta, { agent: 'developer' });
   assert.equal(store.getTask(r.task.id).ai.agent, 'developer');
@@ -294,7 +294,8 @@ test('createDirTask 在所选目录同级创建带周期标记文件夹与描述
   });
   assert.ok(!r.error, r.error);
   assert.equal(path.dirname(r.folder), parent);
-  assert.equal(path.basename(r.folder), `每日巡检${scheduleMarker(schedule)}【RunAt：20261216_0300】`);
+  assert.equal(path.basename(r.folder), `每日巡检${scheduleMarker(schedule)}【Clean：90d】【RunAt：20261216_0300】`);
+  assert.equal(r.task.retentionMs, 90 * 86400000);
   assert.ok(fs.existsSync(path.join(r.folder, DESCRIPTION_FILE)));
   assert.ok(fs.existsSync(path.join(r.folder, 'README.md')));
   const readme = fs.readFileSync(path.join(r.folder, 'README.md'), 'utf8');
@@ -334,7 +335,34 @@ test('createDirTask 周期任务文件夹名带首次执行时间 RunAt', () => 
     now,
   });
   assert.ok(!r.error, r.error);
-  assert.equal(path.basename(r.folder), '循环任务【Every：2s】【RunAt：20261215_1200】');
+  assert.equal(path.basename(r.folder), '循环任务【Every：2s】【Clean：30m】【RunAt：20261215_1200】');
+  assert.equal(store.getTask(r.task.id).retentionMs, 30 * 60 * 1000);
+});
+
+test('createDirTask 支持显式 retentionMs，文件夹名体现 【Clean：…】 并可被扫描解析', () => {
+  const parent = tmpDir();
+  const project = path.join(parent, 'repo');
+  fs.mkdirSync(project, { recursive: true });
+  const store = new SchedulerStore({ dir: tmpDir('sched-store-') });
+  const now = localTs(2026, 12, 15, 12, 0);
+  const r = createDirTask({
+    dir: project,
+    name: '扫描仓',
+    skills: [],
+    schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } },
+    retentionMs: 45 * 60 * 1000,
+    language: 'zh-CN',
+    store,
+    now,
+  });
+  assert.ok(!r.error, r.error);
+  assert.equal(path.basename(r.folder), '扫描仓【Every：15s】【Clean：45m】【RunAt：20261215_1200】');
+  assert.equal(r.retentionMs, 45 * 60 * 1000);
+  assert.equal(store.getTask(r.task.id).retentionMs, 45 * 60 * 1000);
+  const scanned = scanTaskDirs(parent, { now });
+  assert.equal(scanned.length, 1);
+  assert.equal(scanned[0].retentionMs, 45 * 60 * 1000);
+  assert.equal(scanned[0].schedule.interval.every, 15);
 });
 
 test('调度引擎对 once + timerAt 任务只入队一次并按延迟时间 notBefore', async () => {

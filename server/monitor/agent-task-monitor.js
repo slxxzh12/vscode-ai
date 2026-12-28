@@ -19,12 +19,17 @@ export function createAgentTaskMonitor({
   windowMs = 60 * 60 * 1000,
   queuedStuckMs = 5 * 60 * 1000,
   pauseMs = 5 * 60 * 1000,
+  nudgeIdleMs = 2 * 60 * 1000,
+  nudgeIntervalMs = 2 * 60 * 1000,
+  nudgeMax = 5,
+  nudgePrompt = '',
   autoRetry = true,
   onJobEnd = () => {},
 } = {}) {
   let timer = null;
   let started = false;
   let scanning = false;
+  const nudgeStates = new Map();
   const state = {
     updatedAt: 0,
     windowMs,
@@ -39,7 +44,7 @@ export function createAgentTaskMonitor({
 
   function addAction(kind, id, action, detail = '') {
     const now = Date.now();
-    const dup = state.lastActions.some((x) => x && x.kind === kind && x.id === String(id || '') && x.action === action && now - Number(x.at || 0) < 5 * 60 * 1000);
+    const dup = state.lastActions.some((x) => x && x.kind === kind && x.id === String(id || '') && x.action === action && x.detail === String(detail || '').slice(0, 500) && now - Number(x.at || 0) < 5 * 60 * 1000);
     if (dup) return;
     const item = { at: now, kind, id: String(id || ''), action: String(action || ''), detail: String(detail || '').slice(0, 500) };
     state.lastActions.push(item);
@@ -135,6 +140,7 @@ export function createAgentTaskMonitor({
         .filter((w) => w && (w.online === true || w.status === 1))
         .map((w) => String(w.hostport || '')),
     );
+    const seenNudge = new Set();
     for (const job of jobs) {
       if (!job) continue;
       const status = Number(job.status);
@@ -176,8 +182,47 @@ export function createAgentTaskMonitor({
       };
       if (isRunning) {
         if (localRunning) {
+          seenNudge.add(job.jobId);
           const quietMs = lastActivityAt ? now - lastActivityAt : now - (startTime || createTime);
-          if (quietMs >= pauseMs) {
+          const isAgentJob = type === 'ai' || type === 'init' || type === 'codegen' || type === 'docscan'
+            || (type === 'shell' && task.noAi !== true);
+          let ns = nudgeStates.get(job.jobId);
+          if (!ns) {
+            ns = { lastActivityAt: lastActivityAt || startTime || createTime, lastNudgeAt: 0, count: 0, unavailable: false };
+            nudgeStates.set(job.jobId, ns);
+          }
+          if (lastActivityAt && lastActivityAt > ns.lastActivityAt) {
+            ns.lastActivityAt = lastActivityAt;
+            ns.count = 0;
+            ns.unavailable = false;
+          }
+          const canNudge = isAgentJob && scheduler.consumer
+            && typeof scheduler.consumer.nudgeJob === 'function'
+            && Number(nudgeIdleMs) > 0 && Number(nudgeMax) > 0;
+          const nudgeGap = Math.max(0, Number(nudgeIntervalMs) || Number(nudgeIdleMs) || 0);
+          const dueNudge = canNudge && !ns.unavailable
+            && quietMs >= Number(nudgeIdleMs)
+            && ns.count < Number(nudgeMax)
+            && (!ns.lastNudgeAt || now - ns.lastNudgeAt >= nudgeGap);
+          if (dueNudge) {
+            let ok = false;
+            try {
+              ok = await scheduler.consumer.nudgeJob(job.jobId, { prompt: nudgePrompt, quietMs });
+            } catch { ok = false; }
+            if (ok) {
+              ns.lastNudgeAt = now;
+              ns.count += 1;
+              item.state = 'nudging';
+              item.nudgeCount = ns.count;
+              addAction('scheduler', job.jobId, `nudge#${ns.count}`, `quiet=${Math.round(quietMs / 1000)}s task=${job.taskId}`);
+            } else {
+              ns.unavailable = true;
+            }
+          }
+          const canStillNudge = canNudge && !ns.unavailable;
+          const nudgeExhausted = !canStillNudge || ns.count >= Number(nudgeMax);
+          if (ns.count > 0) item.nudgeCount = ns.count;
+          if (quietMs >= pauseMs && nudgeExhausted) {
             item.state = 'paused';
             const stopped = await (async () => {
               try { await scheduler.consumer.stopJob(job.jobId); return true; } catch { return false; }
@@ -196,6 +241,9 @@ export function createAgentTaskMonitor({
               const newJob = await failJobAndMaybeRetry(job, task, 'paused');
               if (newJob) item.retryJobId = newJob;
             }
+          } else if (item.state === 'running' && ns.count > 0) {
+            item.state = 'nudging';
+            item.nudgeCount = ns.count;
           }
         } else {
           const ownerOnline = !!(job.workIP && String(job.workIP) !== String(hostport) && onlineWorkers.has(String(job.workIP)));
@@ -213,6 +261,9 @@ export function createAgentTaskMonitor({
         }
       }
       out.push(item);
+    }
+    for (const id of [...nudgeStates.keys()]) {
+      if (!seenNudge.has(id)) nudgeStates.delete(id);
     }
     return out;
   }

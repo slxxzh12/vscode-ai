@@ -7,7 +7,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT_SRC = fileURLToPath(new URL('../../.opencode/workflows_timer/zh-CN/200_开发工作流【Every：15s】/100_检查并加任务.js', import.meta.url));
+const SCRIPT_SRC = fileURLToPath(new URL('../../.opencode/workflows_timer/zh-CN/200_开发工作流【Every：15s】【Clean：30m】/100_检查并加任务.js', import.meta.url));
 
 function tmp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 

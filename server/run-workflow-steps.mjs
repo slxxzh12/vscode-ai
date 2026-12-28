@@ -161,11 +161,17 @@ export function runAgentStep({
   idleMs = DEFAULT_IDLE_CONTINUE_MS, maxRestarts = DEFAULT_MAX_CONTINUE_RETRIES,
   out = process.stdout, err = process.stderr, now = Date.now, onData = null,
   sessionFile = '', retryArgs = null, resultPath = '', heartbeatMs = 0, sessionFlag = '--session',
+  nudgeFile = '',
 } = {}) {
   return new Promise((resolve) => {
     let restarts = 0;
     let finished = false;
     const hbMs = Number(heartbeatMs) > 0 ? Number(heartbeatMs) : Number(idleMs) || 0;
+    const readNudgeStamp = () => {
+      if (!nudgeFile) return 0;
+      try { return fs.statSync(nudgeFile).mtimeMs || 0; } catch { return 0; }
+    };
+    let lastNudgeSeen = readNudgeStamp();
 
     function start() {
       let spawnArgs = restarts > 0 && Array.isArray(retryArgs) && retryArgs.length ? retryArgs : args;
@@ -189,12 +195,14 @@ export function runAgentStep({
       let lastOutput = now();
       let idleTimer = null;
       let heartbeatTimer = null;
+      let nudgeTimer = null;
       let killedForRetry = false;
       let successSeen = false;
       let outputTail = '';
       const stopIdle = () => {
         if (idleTimer) { clearInterval(idleTimer); idleTimer = null; }
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+        if (nudgeTimer) { clearInterval(nudgeTimer); nudgeTimer = null; }
       };
       const tailText = (limit = 300) => {
         const clean = outputTail.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ').trim();
@@ -255,6 +263,19 @@ export function runAgentStep({
           }
         }, Math.max(50, hbMs));
       }
+      // 外部监控触发：监控发现长时间无动作时写入 nudgeFile，这里立刻要求 Agent 继续执行。
+      if (nudgeFile) {
+        nudgeTimer = setInterval(() => {
+          if (finished || killedForRetry) return;
+          const stamp = readNudgeStamp();
+          if (!stamp || stamp <= lastNudgeSeen) return;
+          lastNudgeSeen = stamp;
+          if (resultOk()) { successSeen = true; stopIdle(); return; }
+          try { out.write(`[run-workflow] ${label} 收到监控继续执行提示\n`); } catch { /* ignore */ }
+          askContinue('监控触发继续执行');
+        }, 500);
+        nudgeTimer.unref?.();
+      }
 
       child.stdout?.on('data', (c) => {
         lastOutput = now();
@@ -302,6 +323,7 @@ if (isMain) {
   const sessionFlag = claudeFamily ? '--resume' : (codexFamily ? 'codex' : '--session');
   let session = arg('session');
   const sessionFile = arg('session-file') || process.env.DEVFLOW_CODEGEN_SESSION_FILE || '';
+  const nudgeFile = arg('nudge-file') || process.env.DEVFLOW_CONTINUE_NUDGE_FILE || '';
   const agentResultPath = arg('agent-result') || process.env.DEVFLOW_AGENT_RESULT_PATH || '';
   const promptLogFile = arg('prompt-log') || process.env.DEVFLOW_PROMPT_LOG || '';
   const stateFile = arg('state');
@@ -312,7 +334,7 @@ if (isMain) {
   const transientRetries = Math.max(0, Number(arg('transient-retries') || process.env.DEVFLOW_CODEGEN_TRANSIENT_RETRIES || 0) || 0);
   const transientRetryDelayMs = Math.max(0, Number(arg('transient-retry-delay-ms') || process.env.DEVFLOW_CODEGEN_TRANSIENT_RETRY_DELAY_MS || 5000) || 0);
   const resultWaitMs = Math.max(0, Number(arg('result-wait-ms') || process.env.DEVFLOW_CODEGEN_RESULT_WAIT_MS || DEFAULT_RESULT_WAIT_MS));
-  const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || DEFAULT_CONTINUE_PROMPT;
+  const continuePrompt = arg('continue-prompt') || process.env.DEVFLOW_CODEGEN_CONTINUE_PROMPT || tLang(language, 'sched.prompt.continue_nudge') || DEFAULT_CONTINUE_PROMPT;
   if (!dir || !workflow) { console.error('缺少 --dir 或 --workflow'); process.exit(2); }
 
   const steps = buildSteps(dir, workflow, { until, context, language });
@@ -454,7 +476,7 @@ if (isMain) {
         const retryArgs = makeArgs(withResultContract(continuePrompt));
         r = await runAgentStep({
           agent, args, retryArgs, cwd, label: `第 ${i + 1} 步`, idleMs, maxRestarts, sessionFile, onData,
-          resultPath: agentResultPath, heartbeatMs, sessionFlag,
+          resultPath: agentResultPath, heartbeatMs, sessionFlag, nudgeFile,
         });
         if (r && !r.error && r.status !== 0 && transientAttempt < transientRetries && isTransientAgentFailure(r.outputTail)) {
           transientAttempt += 1;
@@ -501,7 +523,7 @@ if (isMain) {
           const askRes = await runAgentStep({
             agent, args: askArgs, retryArgs: askArgs, cwd,
             label: `第 ${i + 1} 步结果续跑`, idleMs, maxRestarts, sessionFile, onData,
-            resultPath: agentResultPath, heartbeatMs, sessionFlag,
+            resultPath: agentResultPath, heartbeatMs, sessionFlag, nudgeFile,
           });
           if (askRes.error) {
             state.status = 'failed';

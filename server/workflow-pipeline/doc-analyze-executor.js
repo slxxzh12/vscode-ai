@@ -205,6 +205,7 @@ export function createDocAnalyzeExecutor({
       env: {
         ...AGENT_ENV,
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+        ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
       },
     };
     let res;

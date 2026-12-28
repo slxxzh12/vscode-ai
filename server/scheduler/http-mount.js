@@ -265,6 +265,7 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
           workflow: body && body.workflow && typeof body.workflow === 'object' ? body.workflow : null,
           workflowDir: body && typeof body.workflowDir === 'string' ? body.workflowDir : '',
           schedule: body && body.schedule,
+          retentionMs: body && body.retentionMs,
           language: getLocale(),
           store,
           meta,
@@ -275,7 +276,7 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
         }
         engine.reschedule(r.task);
         engine.notifyTasksChanged();
-        return sendJson(res, 200, { task: await withNext(r.task), folder: r.folder, parentDir: r.parentDir, descriptionFile: r.descriptionFile, workflowDir: r.workflowDir || null });
+        return sendJson(res, 200, { task: await withNext(r.task), folder: r.folder, parentDir: r.parentDir, descriptionFile: r.descriptionFile, retentionMs: r.retentionMs || null, workflowDir: r.workflowDir || null });
       }
       if (p === '/api/scheduler/task-dirs' && req.method === 'GET') {
         return sendJson(res, 200, { dirs: readTaskDirs(store) });
