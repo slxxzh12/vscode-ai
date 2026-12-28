@@ -6,6 +6,9 @@ import { applyCodeRepos } from '../pipeline/code-repo-fetch.js';
 import {
   buildDocAnalyzePrompt, parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos, stripAnsi,
 } from '../pipeline/doc-analyze-agent.js';
+import {
+  DOC_AUDIT_WF_NAME, DOC_AUDIT_WRITE_WF_NAME, parseAuditReport, parseAuditWriteResult,
+} from '../pipeline/doc-audit-agent.js';
 import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { AGENT_ENV } from '../agent-env.js';
 import { resolveAgentRunArgsTemplate } from '../agent-run-args.js';
@@ -41,6 +44,23 @@ export function findDocScanWorkflowDir({ workflowsDir = '' } = {}) {
     roots.push(path.join(workflowsDir, 'en', DOC_SCAN_WF_NAME));
   }
   roots.push(...WF_SEED_ROOTS);
+  for (const dir of roots) {
+    if (isDir(dir) && hasMd(dir)) return dir;
+  }
+  return '';
+}
+
+// 查找文档梳理工作流（report / write）：优先数据目录 workflows_timer/inner，再回退包内种子目录。
+export function findAuditWorkflowDir({ workflowsDir = '', name = DOC_AUDIT_WF_NAME } = {}) {
+  const roots = [];
+  if (workflowsDir) {
+    roots.push(path.join(workflowsDir, 'inner', name));
+    roots.push(path.join(workflowsDir, name));
+    roots.push(path.join(workflowsDir, 'zh-CN', name));
+    roots.push(path.join(workflowsDir, 'en', name));
+  }
+  roots.push(path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', 'inner', name));
+  roots.push(path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', name));
   for (const dir of roots) {
     if (isDir(dir) && hasMd(dir)) return dir;
   }
@@ -84,6 +104,20 @@ export function prepareDocScanWorkflow({ sourceDir, destRoot, base, docsDir, out
   return { dir: wfDir, parentDir: destRoot, name: DOC_SCAN_WF_NAME };
 }
 
+export function prepareAuditWorkflow({
+  sourceDir, destRoot, name = DOC_AUDIT_WF_NAME, vars = {},
+} = {}) {
+  const wfDir = path.join(destRoot, name);
+  copyTree(sourceDir, wfDir);
+  for (const fileName of fs.readdirSync(wfDir)) {
+    if (!fileName.toLowerCase().endsWith('.md')) continue;
+    const file = path.join(wfDir, fileName);
+    const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, renderTemplate(text, vars), 'utf8');
+  }
+  return { dir: wfDir, parentDir: destRoot, name };
+}
+
 function readSessionId({ stateFile, sessionFile, stdout } = {}) {
   let sid = '';
   try {
@@ -118,7 +152,8 @@ export function createDocAnalyzeExecutor({
     if (!base || !isDir(base)) {
       return { ok: false, error: 'bad-base', result: { ok: false, base: base || '', error: 'bad-base' } };
     }
-    const mode = task?.docscan?.mode === 'apply' ? 'apply' : 'detect';
+    const rawMode = String(task?.docscan?.mode || '');
+    const mode = ['apply', 'audit', 'audit-write'].includes(rawMode) ? rawMode : 'detect';
     const timeoutFor = () => {
       try {
         const v = Number(remaining());
@@ -162,6 +197,122 @@ export function createDocAnalyzeExecutor({
         ...(gitProvider ? { gitProvider } : {}),
       };
       return { ok, error: ok ? null : errors[0], result };
+    }
+
+    if (mode === 'audit' || mode === 'audit-write') {
+      const docsDir = detectDocsDir(base);
+      const docsPath = path.join(base, docsDir);
+      const codeRaw = String(task?.docscan?.codePath || '').trim();
+      const codePath = codeRaw ? path.resolve(codeRaw) : path.join(base, 'code');
+      if (!isDir(codePath)) {
+        return { ok: false, error: 'no-code', result: { ok: false, base, error: 'no-code' } };
+      }
+      const knowledgePath = String(task?.docscan?.slots?.knowledge || '').trim() || path.join(docsPath, 'knowledge');
+      const agentsFile = path.join(base, 'AGENTS.md');
+      const outDir = ctx && ctx.outputDir ? String(ctx.outputDir) : fs.mkdtempSync(path.join(path.dirname(logPath || base), 'df-docaudit-'));
+      try { fs.mkdirSync(outDir, { recursive: true }); } catch { /* ignore */ }
+      const safeJob = String(job?.jobId || 'docaudit').replace(/[^A-Za-z0-9_-]/g, '_');
+      const outFile = path.join(base, `.devflow-doc-audit-${safeJob}.json`);
+      const reportFile = path.join(base, `.devflow-doc-audit-report-${safeJob}.json`);
+      try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+      if (mode === 'audit-write') {
+        const report = task?.docscan?.report && typeof task.docscan.report === 'object' ? task.docscan.report : {};
+        try { fs.writeFileSync(reportFile, JSON.stringify(report, null, 2), 'utf8'); } catch { /* ignore */ }
+      } else {
+        try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
+      }
+      const wfName = mode === 'audit' ? DOC_AUDIT_WF_NAME : DOC_AUDIT_WRITE_WF_NAME;
+      const sourceDir = findAuditWorkflowDir({ workflowsDir, name: wfName });
+      if (!sourceDir) {
+        try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
+        return { ok: false, error: 'no-workflow', result: { ok: false, base, error: 'no-workflow' } };
+      }
+      const stateFile = path.join(outDir, 'workflow-state.json');
+      const sessionFile = logPath
+        ? path.join(path.dirname(logPath), `${job?.jobId || wfName}.session`)
+        : path.join(outDir, `${job?.jobId || wfName}.session`);
+      let wf;
+      try {
+        wf = prepareAuditWorkflow({
+          sourceDir,
+          destRoot: path.join(outDir, 'workflows'),
+          name: wfName,
+          vars: {
+            base, docsPath, codePath, knowledgePath, agentsFile,
+            reportFile: mode === 'audit-write' ? reportFile : '',
+            outFile,
+          },
+        });
+      } catch (e) {
+        try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
+        const err = sanitizeErr(e && e.message ? e.message : e);
+        return { ok: false, error: err, result: { ok: false, base, error: err } };
+      }
+      const agentCfg = (() => { try { return resolveAgent(agentId); } catch { return null; } })();
+      const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
+      const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
+      const spec = {
+        bin: process.execPath,
+        args: [
+          RUN_WORKFLOW_STEPS,
+          `--dir=${wf.parentDir}`,
+          `--workflow=${wf.name}`,
+          `--cwd=${base}`,
+          `--state=${stateFile}`,
+          `--session-file=${sessionFile}`,
+          `--agent=${agentBin}`,
+          `--agent-args=${argsTpl}`,
+        ],
+        cwd: base,
+        env: {
+          ...AGENT_ENV,
+          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+          ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
+        },
+      };
+      let res;
+      try {
+        res = await runner.run({ runId: job?.jobId || wfName, spec, logPath, timeoutMs: timeoutFor() });
+      } catch (e) {
+        try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
+        const err = sanitizeErr(e && e.message ? e.message : e);
+        return { ok: false, error: err, result: { ok: false, base, error: err } };
+      }
+      const sid = readSessionId({ stateFile, sessionFile, stdout: res?.stdout });
+      const sessionInfo = sid ? { agentSessionId: sid, ...(agentCfg?.id ? { agentId: String(agentCfg.id) } : {}) } : {};
+      let rawText = '';
+      try {
+        if (fs.existsSync(outFile)) rawText = String(fs.readFileSync(outFile, 'utf8') || '');
+      } catch { rawText = ''; }
+      if (!rawText) rawText = String(res?.stdout || '');
+      try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
+      if (res?.spawnError || res?.timedOut || (res?.exitCode !== undefined && res?.exitCode !== null && res.exitCode !== 0)) {
+        const err = res?.timedOut ? 'timeout' : (res?.spawnError ? sanitizeErr(res.spawnError) : 'agent-failed');
+        return { ok: false, error: err, result: { ok: false, base, error: err, ...sessionInfo } };
+      }
+      if (mode === 'audit') {
+        const report = parseAuditReport(rawText);
+        if (!report) {
+          return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', ...sessionInfo } };
+        }
+        const result = { ok: true, error: null, base, docsPath, codePath, report, ...sessionInfo };
+        return { ok: true, error: null, result };
+      }
+      const writeRes = parseAuditWriteResult(rawText);
+      if (!writeRes) {
+        return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', ...sessionInfo } };
+      }
+      const ok = writeRes.ok !== false;
+      const result = {
+        ok,
+        error: ok ? null : 'write-failed',
+        base, docsPath, codePath,
+        summary: writeRes.summary,
+        updatedFiles: writeRes.updatedFiles,
+        ...sessionInfo,
+      };
+      return { ok, error: ok ? null : 'write-failed', result };
     }
 
     const outDir = ctx && ctx.outputDir ? String(ctx.outputDir) : fs.mkdtempSync(path.join(path.dirname(logPath || base), 'df-docscan-'));

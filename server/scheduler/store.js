@@ -64,8 +64,9 @@ export function validateTask(input) {
   if (t.type === 'docscan') {
     const ds = t.docscan || {};
     if (!String(ds.base || '').trim()) return { error: 'docscan.base required' };
-    if (ds.mode !== 'detect' && ds.mode !== 'apply') return { error: 'docscan.mode must be detect|apply' };
+    if (!['detect', 'apply', 'audit', 'audit-write'].includes(ds.mode)) return { error: 'docscan.mode must be detect|apply|audit|audit-write' };
     if (ds.repos !== undefined && !Array.isArray(ds.repos)) return { error: 'docscan.repos must be array' };
+    if (ds.report !== undefined && (typeof ds.report !== 'object' || ds.report === null || Array.isArray(ds.report))) return { error: 'docscan.report must be object' };
   }
   const sc = t.schedule || {};
   if (sc.mode !== 'interval' && sc.mode !== 'daily') return { error: 'schedule.mode must be interval|daily' };

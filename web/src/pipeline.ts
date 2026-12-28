@@ -169,6 +169,7 @@ export interface InitPhase {
   skipped?: number;
   agents?: unknown;
   rules?: { copied?: number; skipped?: number };
+  sessionId?: string;
 }
 
 export interface InitJobResult {
@@ -178,6 +179,8 @@ export interface InitJobResult {
   warnings?: string[];
   errors?: string[];
   gitProvider?: string;
+  agentSessionId?: string;
+  agentId?: string;
 }
 
 export interface InitStartResult {
@@ -258,12 +261,57 @@ export interface DocAnalyzeApplyResult {
   gitProvider?: string;
 }
 
+export interface DocAuditIssue {
+  doc: string;
+  issue: string;
+  suggestion: string;
+}
+
+export interface DocAuditUtil {
+  path: string;
+  purpose: string;
+}
+
+export interface DocAuditProposedChange {
+  file: string;
+  reason: string;
+}
+
+export interface DocAuditReport {
+  summary: string;
+  docsIssues: DocAuditIssue[];
+  utils: DocAuditUtil[];
+  reuseGuidelines: string[];
+  proposedChanges: DocAuditProposedChange[];
+}
+
+export interface DocAuditResult {
+  ok?: boolean;
+  error?: string | null;
+  base?: string;
+  docsPath?: string;
+  codePath?: string;
+  report?: DocAuditReport;
+  summary?: string;
+  updatedFiles?: string[];
+  agentSessionId?: string;
+  agentId?: string;
+}
+
 export interface DocAnalyzeStatusResult {
   jobId?: string;
   taskId?: string | null;
   status?: number;
-  result?: DocAnalyzeDetectResult & DocAnalyzeApplyResult;
+  result?: DocAnalyzeDetectResult & DocAnalyzeApplyResult & DocAuditResult;
   error?: string;
+}
+
+export function startDocAudit(base: string, codePath?: string): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/doc-analyze/audit', codePath ? { base, codePath } : { base });
+}
+
+export function applyDocAudit(base: string, report: DocAuditReport, codePath?: string): Promise<InitStartResult> {
+  return api('POST', '/api/pipeline/doc-analyze/audit/apply', { base, report, ...(codePath ? { codePath } : {}) });
 }
 
 export function startDocAnalyze(base: string): Promise<InitStartResult> {

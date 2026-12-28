@@ -385,8 +385,12 @@ export function createWorkflowPipelineMount({
     const store = scheduler.store;
     const resolved = path.resolve(String(base || '').trim());
     const tid = docScanTaskId(resolved, mode);
+    const nameKey = mode === 'apply' ? 'pipeline.docscan_apply_task_name'
+      : mode === 'audit' ? 'pipeline.docscan_audit_task_name'
+        : mode === 'audit-write' ? 'pipeline.docscan_audit_write_task_name'
+          : 'pipeline.docscan_task_name';
     const input = {
-      name: mode === 'apply' ? t('pipeline.docscan_apply_task_name') : t('pipeline.docscan_task_name'),
+      name: t(nameKey),
       enabled: true, once: true, type: 'docscan',
       docscan: { base: resolved, mode, ...extra },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
@@ -433,6 +437,21 @@ export function createWorkflowPipelineMount({
     const list = sanitizeApplyRepos(repos);
     if (!list) return { error: 'bad-repos' };
     return enqueueDocScan(baseInput, 'apply', { repos: list, slots: sanitizeApplySlots(slots) });
+  }
+
+  function sanitizeAuditCodePath(base, codePath) {
+    const raw = String(codePath || '').trim();
+    if (raw) return path.resolve(raw);
+    return path.join(path.resolve(String(base || '').trim()), 'code');
+  }
+
+  async function enqueueDocAudit(baseInput, codePath) {
+    return enqueueDocScan(baseInput, 'audit', { codePath: sanitizeAuditCodePath(baseInput, codePath) });
+  }
+
+  async function enqueueDocAuditApply(baseInput, report, codePath) {
+    const rep = report && typeof report === 'object' && !Array.isArray(report) ? report : {};
+    return enqueueDocScan(baseInput, 'audit-write', { codePath: sanitizeAuditCodePath(baseInput, codePath), report: rep });
   }
 
   function ensureCodegenTask(id, c) {
@@ -673,6 +692,18 @@ export function createWorkflowPipelineMount({
         if (r.error) return sendJson(res, r.error === 'bad-base' || r.error === 'bad-repos' ? 400 : 500, r);
         return sendJson(res, 200, r);
       }
+      if (p === '/api/pipeline/doc-analyze/audit' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await enqueueDocAudit(body?.base, body?.codePath);
+        if (r.error) return sendJson(res, r.error === 'bad-base' ? 400 : 500, r);
+        return sendJson(res, 200, r);
+      }
+      if (p === '/api/pipeline/doc-analyze/audit/apply' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await enqueueDocAuditApply(body?.base, body?.report, body?.codePath);
+        if (r.error) return sendJson(res, r.error === 'bad-base' ? 400 : 500, r);
+        return sendJson(res, 200, r);
+      }
       if (p === '/api/pipeline/doc-analyze/status' && req.method === 'GET') {
         const jobId = String(url.searchParams.get('jobId') || '').trim();
         const base = String(url.searchParams.get('base') || '').trim();
@@ -683,14 +714,18 @@ export function createWorkflowPipelineMount({
           try { job = scheduler.queue.getJob ? await scheduler.queue.getJob(jobId) : null; } catch { job = null; }
         } else {
           const resolved = path.resolve(base);
-          const ids = [docScanTaskId(resolved, 'detect'), docScanTaskId(resolved, 'apply')];
+          const ids = ['detect', 'apply', 'audit', 'audit-write'].map((m) => docScanTaskId(resolved, m));
           try {
             const rows = scheduler.queue.listJobs ? await scheduler.queue.listJobs({ taskIds: ids, limit: 20 }) : [];
             job = (rows || []).slice().sort((a, b) => (Number(b.createTime) || 0) - (Number(a.createTime) || 0))[0] || null;
           } catch { job = null; }
         }
         if (!job) return sendJson(res, 404, { error: 'not-found' });
-        const result = parseJobResult(job);
+        let result = parseJobResult(job);
+        if (!String(result.agentSessionId || result.ngaSessionId || result.sessionId || '').trim()) {
+          const sid = sessionIdOfJob(job.taskId, job.jobId, job);
+          if (sid) result = { ...result, agentSessionId: sid };
+        }
         return sendJson(res, 200, {
           jobId: job.jobId,
           taskId: job.taskId || null,

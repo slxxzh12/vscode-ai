@@ -100,7 +100,7 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('文档仓根目录选中 docs 结尾自动提升到上一级并同步下方目录', async () => {
+  it('文档仓根目录选中 docs 结尾自动提升到上一级，弹窗选默认后创建并同步下方目录', async () => {
     const fn = vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
@@ -117,6 +117,7 @@ describe('CodeStats 代码生成流水线', () => {
             workflow: 'D:/repo/docs/learn', experience: 'D:/repo/docs/memory',
             skills: 'D:/repo/.opencode/skills', rules: 'D:/repo/.opencode/rules',
           },
+          created: ['D:/repo/docs/knowledge'],
           detected: {},
         });
       }
@@ -133,6 +134,7 @@ describe('CodeStats 代码生成流水线', () => {
               { id: 'generate', status: 'done' },
             ],
             warnings: [], errors: [],
+            agentSessionId: 'ses_init_agent', agentId: 'opencode',
           },
         });
       }
@@ -144,7 +146,8 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const onOpenSession = vi.fn();
+    const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const inputs = w.findAll('.docinput');
@@ -155,8 +158,17 @@ describe('CodeStats 代码生成流水线', () => {
     await flushPromises();
     await flushPromises();
     expect((baseInput!.element as HTMLInputElement).value).toBe('D:/repo');
+    expect(fn.mock.calls.some((c) => String(c[0]).startsWith('/api/pipeline/defaults'))).toBe(false);
+    const dlg = document.body.querySelector('.base-choice');
+    expect(dlg).toBeTruthy();
+    const defaultBtn = dlg!.querySelector('.base-choice-default') as HTMLButtonElement;
+    expect(defaultBtn).toBeTruthy();
+    defaultBtn.click();
+    await flushPromises();
+    await flushPromises();
     const call = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/defaults'));
     expect(String(call?.[0])).toContain('root=D%3A%2Frepo');
+    expect(String(call?.[0])).toContain('create=1');
     const values = w.findAll('.docinput').map((i) => (i.element as HTMLInputElement).value);
     expect(values).toContain('D:/repo/docs/knowledge');
     expect(values).toContain('D:/repo/docs/version');
@@ -182,6 +194,12 @@ describe('CodeStats 代码生成流水线', () => {
     await flushPromises();
     expect(w.find('.initprogress').exists()).toBe(true);
     expect(w.find('.initprogress').text()).toContain('Initialization progress');
+    await flushPromises();
+    const enterBtn = document.body.querySelector('.init-agent-enter') as HTMLButtonElement;
+    expect(enterBtn).toBeTruthy();
+    expect(document.body.textContent).toContain('ses_init_agent');
+    enterBtn.click();
+    expect(onOpenSession).toHaveBeenCalledWith('ses_init_agent', 'opencode');
     w.unmount();
   });
 
@@ -409,6 +427,12 @@ describe('CodeStats AI 识别目录', () => {
       }
       if (u.startsWith('/api/pipeline/doc-analyze/status')) {
         detectCalls.push(u);
+        if (u.includes('j_audit_write')) {
+          return ok({ jobId: 'j_audit_write', taskId: 'ds_auditw', status: 1, result: { ok: true, base: 'D:/repo', updatedFiles: ['D:/repo/docs/knowledge/代码工具与复用规范.md'], agentSessionId: 'ses_write' } });
+        }
+        if (u.includes('j_audit')) {
+          return ok({ jobId: 'j_audit', taskId: 'ds_audita', status: 1, result: { ok: true, base: 'D:/repo', codePath: 'D:/repo/code', agentSessionId: 'ses_audit', agentId: 'opencode', report: { summary: 'docs check', docsIssues: [{ doc: 'docs/knowledge/a.md', issue: 'stale', suggestion: 'update' }], utils: [{ path: 'src/utils', purpose: 'helpers' }], reuseGuidelines: ['prefer utils'], proposedChanges: [{ file: 'docs/knowledge/代码工具与复用规范.md', reason: 'record utils' }] } } });
+        }
         if (u.includes('j_apply')) {
           return ok({ jobId: 'j_apply', taskId: 'ds_apply', status: 1, result: { ok: true, base: 'D:/repo', codePath: 'D:/repo/code', repos: [{ url: 'https://example.com/a/repo.git', name: 'repo', branch: 'main', path: 'D:/repo/code/repo', action: 'cloned' }], errors: [] } });
         }
@@ -419,6 +443,12 @@ describe('CodeStats AI 识别目录', () => {
           repos: [{ url: 'https://example.com/a/repo.git', branch: 'main', name: 'repo', targetDir: 'D:/repo/code/repo', localPath: null, exists: false }],
           errors: [],
         } });
+      }
+      if (u.startsWith('/api/pipeline/doc-analyze/audit/apply') && init?.method === 'POST') {
+        return ok({ ok: true, jobId: 'j_audit_write', taskId: 'ds_auditw', deduped: false });
+      }
+      if (u.startsWith('/api/pipeline/doc-analyze/audit') && init?.method === 'POST') {
+        return ok({ ok: true, jobId: 'j_audit', taskId: 'ds_audita', deduped: false });
       }
       if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
         return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
@@ -459,6 +489,103 @@ describe('CodeStats AI 识别目录', () => {
     expect(watchPosts[0]).toEqual({ enabled: true });
     expect(w.find('.doc-applied').exists()).toBe(true);
     expect(w.find('.doc-applied').text()).toContain('D:/repo/docs/knowledge');
+
+    // apply 完成后自动发起文档梳理，报告弹窗后再确认写入
+    await flushPromises();
+    await flushPromises();
+    const auditPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/doc-analyze/audit' && c[1]?.method === 'POST');
+    expect(auditPost).toBeTruthy();
+    const auditDlg = document.body.querySelector('.audit-dlg');
+    expect(auditDlg).toBeTruthy();
+    expect(auditDlg!.textContent).toContain('src/utils');
+    expect(auditDlg!.textContent).toContain('prefer utils');
+    (document.body.querySelector('.audit-confirm-write') as HTMLButtonElement).click();
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    const writePost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/doc-analyze/audit/apply' && c[1]?.method === 'POST');
+    expect(writePost).toBeTruthy();
+    expect(JSON.parse(String(writePost?.[1]?.body)).report.summary).toBe('docs check');
+    expect(w.find('.audit-hint').text()).toContain('1');
+    expect(w.find('.doc-applied').text()).toContain('代码工具与复用规范.md');
     w.unmount();
+  });
+
+  it('选择文档仓后弹窗选 AI 识别：显示转圈和可点击会话，识别结果路径可编辑', async () => {
+    vi.useFakeTimers();
+    try {
+      let statusCalls = 0;
+      const onOpenSession = vi.fn();
+      const fn = vi.fn(async (url: string, init?: any) => {
+        const u = String(url);
+        if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/old', selected: true } });
+        if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+        if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+        if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+        if (u.startsWith('/api/pipeline/init/status')) return ok({});
+        if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+          statusCalls += 1;
+          if (statusCalls === 1) {
+            return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, result: { agentSessionId: 'ses_live', agentId: 'opencode' } });
+          }
+          return ok({
+            jobId: 'j_ai', taskId: 'ds_doc', status: 1,
+            result: {
+              ok: true, base: 'D:/repo', codePath: 'D:/repo/code',
+              slots: { code: 'D:/repo/code', knowledge: 'D:/repo/docs/knowledge', solution: '', workflow: '', experience: '', skills: '', rules: '' },
+              sources: { code: 'default', knowledge: 'ai' },
+              repos: [],
+              errors: [],
+              agentSessionId: 'ses_live', agentId: 'opencode',
+            },
+          });
+        }
+        if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+          return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
+        }
+        return ok({});
+      });
+      vi.stubGlobal('fetch', fn);
+      const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
+      await flushPromises();
+      await flushPromises();
+
+      const baseInput = w.findAll('.docinput').find((i) => (i.element as HTMLInputElement).value === 'D:/old');
+      expect(baseInput).toBeTruthy();
+      await baseInput!.setValue('D:/repo');
+      await baseInput!.trigger('change');
+      await flushPromises();
+      await flushPromises();
+
+      const dlg = document.body.querySelector('.base-choice');
+      expect(dlg).toBeTruthy();
+      (dlg!.querySelector('.base-choice-ai') as HTMLButtonElement).click();
+      await flushPromises();
+      await flushPromises();
+      await flushPromises();
+
+      const detectPost = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/doc-analyze') && !String(c[0]).includes('status') && !String(c[0]).includes('apply') && c[1]?.method === 'POST');
+      expect(detectPost).toBeTruthy();
+      expect(JSON.parse(String(detectPost?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
+      expect(w.find('.ai-spinner').exists()).toBe(true);
+      const link = w.find('.ai-session-link');
+      expect(link.exists()).toBe(true);
+      expect(link.text()).toContain('ses_live');
+      await link.trigger('click');
+      expect(onOpenSession).toHaveBeenCalledWith('ses_live', 'opencode');
+
+      await vi.advanceTimersByTimeAsync(1600);
+      await flushPromises();
+      await flushPromises();
+      expect(w.find('.ai-spinner').exists()).toBe(false);
+      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
+      const slotInputs = Array.from(document.body.querySelectorAll('.ai-slot-row input')) as HTMLInputElement[];
+      const values = slotInputs.map((i) => i.value);
+      expect(values).toContain('D:/repo/docs/knowledge');
+      expect(values).toContain('D:/repo/code');
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

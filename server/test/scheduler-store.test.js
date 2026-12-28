@@ -295,7 +295,9 @@ test('validateTask docscan validation and persistence', () => {
   assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'detect' }, schedule }).ok);
   assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'apply', repos: [] }, schedule }).ok);
   assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { mode: 'detect' }, schedule }).error, 'docscan.base required');
-  assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'x' }, schedule }).error, 'docscan.mode must be detect|apply');
+  assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'x' }, schedule }).error, 'docscan.mode must be detect|apply|audit|audit-write');
+  assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'audit' }, schedule }).ok);
+  assert.ok(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'audit-write', report: { summary: 'x' } }, schedule }).ok);
   assert.equal(validateTask({ name: 'scan', type: 'docscan', docscan: { base: tmpDir(), mode: 'apply', repos: 'x' }, schedule }).error, 'docscan.repos must be array');
 
   const dir = tmpDir();

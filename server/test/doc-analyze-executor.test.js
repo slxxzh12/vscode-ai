@@ -152,3 +152,79 @@ test('apply: repo failures mark result failed but still update AGENTS.md', async
   assert.equal(r.result.errors.length, 1);
   assert.equal(r.result.agentsMd.updated, true);
 });
+
+test('audit: runs audit workflow via runner, returns report JSON and cleans temp file', async () => {
+  const dir = tmp('df-docaudit-');
+  const base = path.join(dir, 'base');
+  const codePath = path.join(base, 'code');
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  fs.mkdirSync(path.join(codePath, 'src', 'utils'), { recursive: true });
+  fs.writeFileSync(path.join(codePath, 'src', 'utils', 'date.js'), 'export function fmt() {}\n', 'utf8');
+  const outputDir = path.join(dir, 'out');
+  fs.mkdirSync(outputDir, { recursive: true });
+  const outFile = path.join(base, '.devflow-doc-audit-j_audit.json');
+  let seenArgs = [];
+  const runner = {
+    run: async ({ spec }) => {
+      seenArgs = spec.args;
+      fs.writeFileSync(outFile, JSON.stringify({
+        summary: 'docs need util update',
+        docsIssues: [{ doc: 'docs/knowledge/a.md', issue: 'stale', suggestion: 'update' }],
+        utils: [{ path: 'src/utils/date.js', purpose: 'date format' }],
+        reuseGuidelines: ['prefer existing utils', 'extract shared code'],
+        proposedChanges: [{ file: 'docs/knowledge/代码工具与复用规范.md', reason: 'record utils' }],
+      }), 'utf8');
+      return { exitCode: 0, stdout: '', timedOut: false };
+    },
+  };
+  const exec = createDocAnalyzeExecutor({ logger: null, workflowsDir: '' });
+  const r = await exec({
+    task: { docscan: { base, mode: 'audit', codePath } },
+    job: { jobId: 'j_audit' }, runner, ctx: { outputDir }, logPath: path.join(dir, 'logs', 'x.log'),
+    remaining: () => 1000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.report.summary, 'docs need util update');
+  assert.equal(r.result.report.utils[0].path, 'src/utils/date.js');
+  assert.equal(r.result.report.reuseGuidelines.length, 2);
+  assert.ok(seenArgs.includes('--workflow=code_pipeline_audit'));
+  assert.equal(fs.existsSync(outFile), false, 'temp audit output should be removed');
+});
+
+test('audit-write: passes report file to workflow and returns updated files', async () => {
+  const dir = tmp('df-docauditw-');
+  const base = path.join(dir, 'base');
+  const codePath = path.join(base, 'code');
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  fs.mkdirSync(codePath, { recursive: true });
+  const outputDir = path.join(dir, 'out');
+  fs.mkdirSync(outputDir, { recursive: true });
+  const outFile = path.join(base, '.devflow-doc-audit-j_write.json');
+  const reportFile = path.join(base, '.devflow-doc-audit-report-j_write.json');
+  let seenReport = null;
+  let seenArgs = [];
+  const runner = {
+    run: async ({ spec }) => {
+      seenArgs = spec.args;
+      seenReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+      fs.writeFileSync(outFile, JSON.stringify({ ok: true, summary: 'updated', updatedFiles: ['docs/knowledge/代码工具与复用规范.md'] }), 'utf8');
+      return { exitCode: 0, stdout: '', timedOut: false };
+    },
+  };
+  const report = {
+    summary: 's', docsIssues: [], utils: [{ path: 'src/utils', purpose: 'helpers' }],
+    reuseGuidelines: ['prefer utils'], proposedChanges: [],
+  };
+  const exec = createDocAnalyzeExecutor({ logger: null, workflowsDir: '' });
+  const r = await exec({
+    task: { docscan: { base, mode: 'audit-write', codePath, report } },
+    job: { jobId: 'j_write' }, runner, ctx: { outputDir }, logPath: path.join(dir, 'logs', 'x.log'),
+    remaining: () => 1000,
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.result.updatedFiles, ['docs/knowledge/代码工具与复用规范.md']);
+  assert.equal(seenReport.summary, 's');
+  assert.ok(seenArgs.includes('--workflow=code_pipeline_audit_write'));
+  assert.equal(fs.existsSync(reportFile), false, 'temp report input should be removed');
+  assert.equal(fs.existsSync(outFile), false);
+});

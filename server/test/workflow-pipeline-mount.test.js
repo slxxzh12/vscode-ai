@@ -540,6 +540,28 @@ test('POST /api/pipeline/doc-analyze/apply validates repos and enqueues apply wi
   assert.deepEqual(Object.keys(task.docscan.slots), ['knowledge']);
 });
 
+test('POST /api/pipeline/doc-analyze/audit 与 audit/apply 入队 docscan 任务并带 codePath/report', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docaudit-'));
+  const base = path.join(dir, 'docs-base');
+  const code = path.join(base, 'code');
+  fs.mkdirSync(code, { recursive: true });
+  const { scheduler, state } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze/audit', { base, codePath: code }), res);
+  assert.equal(res.code, 200);
+  const t1 = state.enqueued[0].task;
+  assert.equal(t1.type, 'docscan');
+  assert.equal(t1.docscan.mode, 'audit');
+  assert.equal(t1.docscan.codePath, path.resolve(code));
+  const res2 = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze/audit/apply', { base, codePath: code, report: { summary: 'x', utils: [] } }), res2);
+  assert.equal(res2.code, 200);
+  const t2 = state.enqueued[1].task;
+  assert.equal(t2.docscan.mode, 'audit-write');
+  assert.equal(t2.docscan.report.summary, 'x');
+});
+
 test('GET /api/pipeline/doc-analyze/status returns job result and handles errors', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-status-'));
   const base = path.join(dir, 'docs-base');
@@ -569,4 +591,16 @@ test('GET /api/pipeline/doc-analyze/status returns job result and handles errors
   const nf = fakeRes();
   await mount(req('GET', '/api/pipeline/doc-analyze/status?jobId=j_nope'), nf);
   assert.equal(nf.code, 404);
+
+  // 运行中作业从 <jobId>.session 读取实时会话 ID 并附带在 result 中
+  fs.writeFileSync(path.join(dir, 'j_dsrun.session'), 'ses_live', 'utf8');
+  const runningJob = { jobId: 'j_dsrun', taskId: 'ds_x', status: 3, result: '{}' };
+  const runningScheduler = initScheduler(dir, {
+    getJob: async (id) => (id === 'j_dsrun' ? runningJob : null),
+  }).scheduler;
+  const mount2 = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler: runningScheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const runningRes = fakeRes();
+  await mount2(req('GET', '/api/pipeline/doc-analyze/status?jobId=j_dsrun'), runningRes);
+  assert.equal(runningRes.code, 200);
+  assert.equal(runningRes.body.result.agentSessionId, 'ses_live');
 });

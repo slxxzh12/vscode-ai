@@ -6,7 +6,7 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
 import { detectDocDefaults, defaultDocPaths, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
@@ -208,6 +208,19 @@ const initErrors = ref<string[]>([]);
 const initJobId = ref('');
 const initTaskId = ref('');
 const initBasePath = ref('');
+const initAgentDialogOpen = ref(false);
+const initAgentSessionId = ref('');
+const initAgentId = ref('');
+function initSessionIdOf(res: InitJobResult | null | undefined): string {
+  const fromPhase = (res?.phases || []).find((p) => p.id === 'generate' && p.sessionId)?.sessionId || '';
+  return String(res?.agentSessionId || fromPhase || '').trim();
+}
+function openInitAgentSession() {
+  const sid = initAgentSessionId.value.trim();
+  if (!sid) return;
+  initAgentDialogOpen.value = false;
+  props.onOpenSession?.(sid, initAgentId.value || undefined);
+}
 let initGen = 0;
 const INIT_PHASE_IDS: InitPhase['id'][] = ['readme', 'clone', 'init', 'generate'];
 function defaultInitPhases(): InitPhase[] {
@@ -365,6 +378,11 @@ async function finalizeInit(final: InitJobResult | null, persist: boolean) {
   docInitHint.value = errs.length ? t('codestat.docs.init_job_failed', { count: errs.length }) : t('codestat.docs.init_job_done');
   if (errs.length) docError.value = errs.join('; ');
   if (warns.length && !errs.length) codeFetchHint.value = warns.join('; ');
+  const initSid = initSessionIdOf(final);
+  if (initSid) {
+    initAgentSessionId.value = initSid;
+    initAgentId.value = String(final?.agentId || '');
+  }
   if (!persist) return;
   await persistDocState();
   try {
@@ -382,6 +400,7 @@ async function finalizeInit(final: InitJobResult | null, persist: boolean) {
       docState.value = next;
     }
   } catch { /* ignore refresh failure */ }
+  if (initSid) initAgentDialogOpen.value = true;
 }
 function openInitTask() {
   if (!initJobId.value && !initTaskId.value) return;
@@ -504,6 +523,9 @@ const aiAnalyzeRunning = ref(false);
 const aiAnalyzeJobId = ref('');
 const aiAnalyzeTaskId = ref('');
 const aiAnalyzeBase = ref('');
+const aiAnalyzeSessionId = ref('');
+const aiAnalyzeAgentId = ref('');
+const baseChoiceOpen = ref(false);
 const aiDialogOpen = ref(false);
 const aiSlots = ref<Record<string, AiSlotRow>>(emptyAiSlots());
 const aiRepos = ref<AiRepoRow[]>([]);
@@ -532,10 +554,20 @@ async function pollDocAnalyze(jobId: string, gen: number): Promise<(DocAnalyzeDe
   for (;;) {
     if (gen !== aiGen) return null;
     const s = await getDocAnalyzeStatus({ jobId });
+    if (gen !== aiGen) return null;
+    const res = (s.result || {}) as (DocAnalyzeDetectResult & DocAnalyzeApplyResult);
+    const sid = String(res.agentSessionId || '').trim();
+    if (sid) aiAnalyzeSessionId.value = sid;
+    if (res.agentId) aiAnalyzeAgentId.value = String(res.agentId);
     const st = Number(s.status);
-    if (st !== 0 && st !== 3 && st !== 4) return (s.result || {}) as (DocAnalyzeDetectResult & DocAnalyzeApplyResult);
+    if (st !== 0 && st !== 3 && st !== 4) return res;
     await sleep(1500);
   }
+}
+function openAiAnalyzeSession() {
+  const sid = aiAnalyzeSessionId.value.trim();
+  if (!sid) return;
+  props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined);
 }
 function openAiDialog(res: DocAnalyzeDetectResult) {
   const slots = emptyAiSlots();
@@ -597,6 +629,8 @@ async function runDocAnalyze() {
   aiAnalyzeBase.value = root;
   aiAnalyzeJobId.value = '';
   aiAnalyzeTaskId.value = '';
+  aiAnalyzeSessionId.value = '';
+  aiAnalyzeAgentId.value = '';
   try {
     await persistDocState();
     const r = await startDocAnalyze(root);
@@ -612,6 +646,8 @@ async function runDocAnalyze() {
     aiAnalyzeJobId.value = jobId;
     const result = await pollDocAnalyze(jobId, gen);
     if (!result || gen !== aiGen) return;
+    if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
+    if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
     if (!result.ok) {
       docError.value = aiErrText(result.error || (result.errors && result.errors[0]) || 'agent-failed');
       return;
@@ -694,10 +730,158 @@ async function confirmAiDialog() {
       docHint.value = t('codestat.docs.ai_analyze_apply_done');
     }
     await enableWatchAfterAnalyze();
+    if (result.ok !== false && !errs.length) {
+      void runDocAudit(root, String(result.codePath || docState.value.code.path || '').trim());
+    }
   } catch (e: any) {
     if (gen === aiGen) docError.value = aiErrText(e?.message || String(e));
   } finally {
     if (gen === aiGen) { aiApplyRunning.value = false; aiAnalyzeRunning.value = false; }
+  }
+}
+
+// —— 文档梳理（audit 报告 + 确认后 audit-write 写入）——
+const auditRunning = ref(false);
+const auditWriteRunning = ref(false);
+const auditJobId = ref('');
+const auditTaskId = ref('');
+const auditSessionId = ref('');
+const auditAgentId = ref('');
+const auditError = ref('');
+const auditHint = ref('');
+const auditReport = ref<DocAuditReport | null>(null);
+const auditWriteResult = ref<DocAuditResult | null>(null);
+const auditBase = ref('');
+const auditCodePath = ref('');
+const auditDialogOpen = ref(false);
+let auditGen = 0;
+function auditErrText(code: string): string {
+  const c = String(code || '').trim();
+  if (c === 'no-code') return t('codestat.docs.audit_err_no_code');
+  if (c === 'no-workflow') return t('codestat.docs.audit_err_no_workflow');
+  if (c === 'bad-json') return t('codestat.docs.audit_err_bad_json');
+  if (c === 'timeout') return t('codestat.docs.audit_err_timeout');
+  if (c === 'agent-failed') return t('codestat.docs.audit_err_agent_failed');
+  return t('codestat.docs.audit_err_generic', { msg: c });
+}
+function emptyAuditReport(): DocAuditReport {
+  return { summary: '', docsIssues: [], utils: [], reuseGuidelines: [], proposedChanges: [] };
+}
+async function pollAudit(jobId: string, gen: number): Promise<DocAuditResult | null> {
+  for (;;) {
+    if (gen !== auditGen) return null;
+    const s = await getDocAnalyzeStatus({ jobId });
+    if (gen !== auditGen) return null;
+    const res = (s.result || {}) as DocAuditResult;
+    const sid = String(res.agentSessionId || '').trim();
+    if (sid) auditSessionId.value = sid;
+    if (res.agentId) auditAgentId.value = String(res.agentId);
+    const st = Number(s.status);
+    if (st !== 0 && st !== 3 && st !== 4) return res;
+    await sleep(1500);
+  }
+}
+function openAuditSession() {
+  const sid = auditSessionId.value.trim();
+  if (!sid) return;
+  props.onOpenSession?.(sid, auditAgentId.value || undefined);
+}
+function openAuditTask() {
+  if (!auditJobId.value && !auditTaskId.value) return;
+  requestSchedulerOpen({
+    ...(auditTaskId.value ? { taskId: auditTaskId.value } : {}),
+    ...(auditJobId.value ? { jobId: auditJobId.value } : {}),
+  });
+}
+async function runDocAudit(baseInput?: string, codePathInput?: string) {
+  const root = normalizeDocRoot(String(baseInput ?? docState.value.base.path ?? '').trim());
+  if (!root) { auditError.value = t('codestat.docs.defaults_need_root'); return; }
+  if (auditRunning.value || auditWriteRunning.value) return;
+  auditGen += 1;
+  const gen = auditGen;
+  auditRunning.value = true;
+  auditError.value = '';
+  auditHint.value = '';
+  auditReport.value = null;
+  auditWriteResult.value = null;
+  auditJobId.value = '';
+  auditTaskId.value = '';
+  auditSessionId.value = '';
+  auditAgentId.value = '';
+  auditBase.value = root;
+  auditCodePath.value = String(codePathInput || docState.value.code.path || '').trim();
+  try {
+    const r = await startDocAudit(root, auditCodePath.value || undefined);
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) auditTaskId.value = String(r.taskId);
+    let jobId = String(r.jobId || '');
+    if (!jobId && r.deduped) {
+      const st = await getDocAnalyzeStatus({ base: root });
+      jobId = String(st.jobId || '');
+      if (st.taskId) auditTaskId.value = String(st.taskId);
+    }
+    if (!jobId) throw new Error('no-job');
+    auditJobId.value = jobId;
+    const result = await pollAudit(jobId, gen);
+    if (!result || gen !== auditGen) return;
+    if (result.agentSessionId) auditSessionId.value = String(result.agentSessionId);
+    if (result.agentId) auditAgentId.value = String(result.agentId);
+    if (result.ok === false || result.error) {
+      auditError.value = auditErrText(result.error || 'agent-failed');
+      return;
+    }
+    auditReport.value = result.report && typeof result.report === 'object' ? result.report : emptyAuditReport();
+    if (result.codePath) auditCodePath.value = String(result.codePath);
+    auditDialogOpen.value = true;
+    auditHint.value = t('codestat.docs.audit_done');
+  } catch (e: any) {
+    if (gen === auditGen) auditError.value = auditErrText(e?.message || String(e));
+  } finally {
+    if (gen === auditGen) auditRunning.value = false;
+  }
+}
+async function confirmAuditWrite() {
+  if (auditWriteRunning.value || !auditReport.value) return;
+  const root = normalizeDocRoot(auditBase.value || docState.value.base.path || '');
+  if (!root) return;
+  auditGen += 1;
+  const gen = auditGen;
+  auditDialogOpen.value = false;
+  auditWriteRunning.value = true;
+  auditError.value = '';
+  auditHint.value = '';
+  auditWriteResult.value = null;
+  auditJobId.value = '';
+  auditTaskId.value = '';
+  auditSessionId.value = '';
+  auditAgentId.value = '';
+  try {
+    const r = await applyDocAudit(root, auditReport.value, auditCodePath.value || undefined);
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) auditTaskId.value = String(r.taskId);
+    let jobId = String(r.jobId || '');
+    if (!jobId && r.deduped) {
+      const st = await getDocAnalyzeStatus({ base: root });
+      jobId = String(st.jobId || '');
+      if (st.taskId) auditTaskId.value = String(st.taskId);
+    }
+    if (!jobId) throw new Error('no-job');
+    auditJobId.value = jobId;
+    const result = await pollAudit(jobId, gen);
+    if (!result || gen !== auditGen) return;
+    if (result.agentSessionId) auditSessionId.value = String(result.agentSessionId);
+    if (result.agentId) auditAgentId.value = String(result.agentId);
+    auditWriteResult.value = result;
+    if (result.ok === false || result.error) {
+      auditError.value = t('codestat.docs.audit_write_failed', { msg: result.error || 'failed' });
+      return;
+    }
+    const files = Array.isArray(result.updatedFiles) ? result.updatedFiles : [];
+    auditHint.value = files.length ? t('codestat.docs.audit_write_done_files', { n: files.length }) : t('codestat.docs.audit_write_done');
+  } catch (e: any) {
+    if (gen === auditGen) auditError.value = t('codestat.docs.audit_write_failed', { msg: String(e?.message || e) });
+  } finally {
+    if (gen === auditGen) auditWriteRunning.value = false;
   }
 }
 
@@ -706,10 +890,18 @@ async function onBaseChange() {
   if (docState.value.base.path !== root) docState.value.base.path = root;
   if (!root) return;
   docState.value.base.selected = true;
-  await autoFillFromBase(root);
-  if (!String(docState.value.verify.path || '').trim()) await fillDefaultVerifyPath(root);
+  lastPromptedRoot = root;
   await persistDocState();
   await autoNamePipeline(root);
+  baseChoiceOpen.value = true;
+}
+function chooseBaseDefaults() {
+  baseChoiceOpen.value = false;
+  void applyDocDefaults();
+}
+function chooseBaseAiAnalyze() {
+  baseChoiceOpen.value = false;
+  void runDocAnalyze();
 }
 
 async function pickDocDir(slot: DocSlot | 'base') {
@@ -1389,12 +1581,38 @@ function remember(p: string) {
           <template v-if="watchPending"> · {{ $t('codestat.docs.watch_pending', { count: watchPending }) }}</template>
           <template v-if="watchLastScan"> · {{ $t('codestat.docs.watch_last', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</template>
         </div>
-        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId" class="initprogress" role="status" aria-live="polite">
+        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId || aiAnalyzeSessionId" class="initprogress" role="status" aria-live="polite">
           <div class="initprogress-title">
-            <span>{{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}</span>
+            <span class="ai-progress-label">
+              <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
+              {{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}
+            </span>
+            <button v-if="aiAnalyzeSessionId" type="button" class="initprogress-link ai-session-link" :title="aiAnalyzeSessionId" @click="openAiAnalyzeSession">
+              {{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}
+            </button>
             <button v-if="aiAnalyzeJobId || aiAnalyzeTaskId" type="button" class="initprogress-link" @click="openAiTask">
               {{ $t('codestat.docs.view_task') }} →
             </button>
+          </div>
+        </div>
+        <div v-if="auditRunning || auditWriteRunning || auditJobId || auditSessionId || auditTaskId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span class="ai-progress-label">
+              <span v-if="auditRunning || auditWriteRunning" class="ai-spinner" aria-hidden="true"></span>
+              {{ auditWriteRunning ? $t('codestat.docs.audit_writing') : (auditRunning ? $t('codestat.docs.audit_running') : $t('codestat.docs.audit_title')) }}
+            </span>
+            <button v-if="auditSessionId" type="button" class="initprogress-link ai-session-link audit-session-link" :title="auditSessionId" @click="openAuditSession">
+              {{ $t('codestat.docs.ai_analyze_session', { id: auditSessionId }) }}
+            </button>
+            <button v-if="auditJobId || auditTaskId" type="button" class="initprogress-link" @click="openAuditTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+        </div>
+        <div v-if="auditWriteResult?.updatedFiles?.length" class="doc-applied" role="status" aria-live="polite">
+          <div class="initprogress-title"><span>{{ $t('codestat.docs.audit_write_done') }}</span></div>
+          <div v-for="f in auditWriteResult.updatedFiles" :key="f" class="appliedrow">
+            <span class="appliedpath" :title="f">{{ f }}</span>
           </div>
         </div>
         <div v-if="appliedSlotRows.length || appliedRepos.length || aiApplyRunning" class="doc-applied" role="status" aria-live="polite">
@@ -1411,8 +1629,10 @@ function remember(p: string) {
           </div>
         </div>
         <div v-if="docError" class="docerr">{{ docError }}</div>
+        <div v-if="auditError" class="docerr">{{ auditError }}</div>
         <div v-if="docInitHint" class="docdone">{{ docInitHint }}</div>
         <div v-if="docHint" class="docdone">{{ docHint }}</div>
+        <div v-if="auditHint" class="docdone audit-hint">{{ auditHint }}</div>
         <div v-if="docResults.length" class="docres">
           <div v-for="r in docResults" :key="r.dir" class="docresrow" :class="{ ok: r.ok, bad: !r.ok }">
             <span class="docstatus">{{ r.ok ? $t('codestat.docs.ok') : $t('codestat.docs.failed') }}</span>
@@ -1457,6 +1677,62 @@ function remember(p: string) {
     <section v-else-if="tab === 'docstats'" class="pane scroll"><DocStat /></section>
     <section v-else-if="tab === 'channels'" class="pane channels-pane"><ChannelsView /></section>
 
+    <el-dialog v-model="initAgentDialogOpen" :title="$t('codestat.docs.init_agent_title')" width="min(460px, 92vw)" append-to-body>
+      <div class="base-choice">
+        <div class="dochint">{{ $t('codestat.docs.init_agent_hint', { id: initAgentSessionId }) }}</div>
+        <div class="base-choice-actions">
+          <el-button @click="initAgentDialogOpen = false">{{ $t('codestat.docs.init_agent_later') }}</el-button>
+          <el-button type="primary" class="init-agent-enter" @click="openInitAgentSession">{{ $t('codestat.docs.init_agent_enter') }}</el-button>
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="auditDialogOpen" :title="$t('codestat.docs.audit_title')" width="min(920px, 92vw)" append-to-body>
+      <div class="aidlg audit-dlg">
+        <div class="aisec-title">{{ $t('codestat.docs.audit_summary') }}</div>
+        <div class="dochint">{{ auditReport?.summary || '-' }}</div>
+        <div class="aisec-title">{{ $t('codestat.docs.audit_issues') }}</div>
+        <el-table v-if="auditReport?.docsIssues?.length" :data="auditReport.docsIssues" size="small" border>
+          <el-table-column prop="doc" :label="$t('codestat.docs.audit_col_doc')" min-width="160" />
+          <el-table-column prop="issue" :label="$t('codestat.docs.audit_col_issue')" min-width="200" />
+          <el-table-column prop="suggestion" :label="$t('codestat.docs.audit_col_suggestion')" min-width="200" />
+        </el-table>
+        <div v-else class="dochint">{{ $t('codestat.docs.audit_issues_empty') }}</div>
+        <div class="aisec-title">{{ $t('codestat.docs.audit_utils') }}</div>
+        <el-table v-if="auditReport?.utils?.length" :data="auditReport.utils" size="small" border>
+          <el-table-column prop="path" :label="$t('codestat.docs.audit_col_path')" min-width="180" />
+          <el-table-column prop="purpose" :label="$t('codestat.docs.audit_col_purpose')" min-width="240" />
+        </el-table>
+        <div v-else class="dochint">{{ $t('codestat.docs.audit_utils_empty') }}</div>
+        <div class="aisec-title">{{ $t('codestat.docs.audit_guidelines') }}</div>
+        <ul v-if="auditReport?.reuseGuidelines?.length" class="audit-list">
+          <li v-for="(g, i) in auditReport.reuseGuidelines" :key="i">{{ g }}</li>
+        </ul>
+        <div v-else class="dochint">{{ $t('codestat.docs.audit_guidelines_empty') }}</div>
+        <div class="aisec-title">{{ $t('codestat.docs.audit_proposed') }}</div>
+        <el-table v-if="auditReport?.proposedChanges?.length" :data="auditReport.proposedChanges" size="small" border>
+          <el-table-column prop="file" :label="$t('codestat.docs.audit_col_file')" min-width="200" />
+          <el-table-column prop="reason" :label="$t('codestat.docs.audit_col_reason')" min-width="240" />
+        </el-table>
+        <div v-else class="dochint">{{ $t('codestat.docs.audit_proposed_empty') }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="auditDialogOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" class="audit-confirm-write" @click="confirmAuditWrite">{{ $t('codestat.docs.audit_confirm_write') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="baseChoiceOpen" :title="$t('codestat.docs.base_choice_title')" width="min(520px, 92vw)" append-to-body>
+      <div class="base-choice">
+        <div class="dochint">{{ $t('codestat.docs.base_choice_hint', { root: docState.base.path }) }}</div>
+        <div class="base-choice-actions">
+          <el-button @click="baseChoiceOpen = false">{{ $t('common.cancel') }}</el-button>
+          <el-button type="primary" plain class="base-choice-default" @click="chooseBaseDefaults">{{ $t('codestat.docs.base_choice_default') }}</el-button>
+          <el-button type="primary" class="base-choice-ai" @click="chooseBaseAiAnalyze">{{ $t('codestat.docs.base_choice_ai') }}</el-button>
+        </div>
+      </div>
+    </el-dialog>
+
     <el-dialog v-model="aiDialogOpen" :title="$t('codestat.docs.ai_analyze_title')" width="min(920px, 92vw)" append-to-body>
       <div class="aidlg">
         <div class="aisec-title">{{ $t('codestat.docs.ai_analyze_slots') }}</div>
@@ -1464,7 +1740,7 @@ function remember(p: string) {
         <div v-for="s in allDocSlots" :key="s" class="ai-slot-row">
           <el-checkbox v-model="aiSlots[s].checked" />
           <span class="ai-slot-name">{{ $t('codestat.docs.' + s) }}</span>
-          <span class="ai-slot-path" :title="aiSlots[s].path">{{ aiSlots[s].path }}</span>
+          <el-input v-model="aiSlots[s].path" size="small" class="ai-slot-input" :placeholder="$t('codestat.docs.placeholder')" />
           <el-tag size="small" :type="aiSlots[s].source === 'ai' ? 'success' : 'info'">
             {{ aiSlots[s].source === 'ai' ? $t('codestat.docs.ai_analyze_source_ai') : $t('codestat.docs.ai_analyze_source_default') }}
           </el-tag>
@@ -1646,5 +1922,12 @@ function remember(p: string) {
 .aisec-title { font-weight: 600; font-size: 13px; margin-top: 8px; }
 .ai-slot-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
 .ai-slot-name { flex: none; min-width: 92px; font-size: 12px; color: var(--tx3); }
-.ai-slot-path { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-slot-input { flex: 1; min-width: 0; }
+.ai-progress-label { display: inline-flex; align-items: center; gap: 6px; }
+.ai-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--bd); border-top-color: var(--ac, #2563eb); border-radius: 50%; animation: ai-spin .8s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+.ai-session-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.base-choice { display: flex; flex-direction: column; gap: 14px; }
+.base-choice-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.audit-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--tx2); line-height: 1.7; }
 </style>
