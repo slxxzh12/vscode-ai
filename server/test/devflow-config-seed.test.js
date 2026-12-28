@@ -61,6 +61,30 @@ test('seed 配置：开发工作流包含 提交/Push/合并 阶段且提示词�
   assert.ok(merge.includes('MR') && merge.includes('PR'), '合并阶段提示词缺少 MR/PR');
 });
 
+test('seed 配置：已有语言目录时仍补齐包内新增默认工作流，且不覆盖本地已改内容', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfadd-'));
+  const langRoot = path.join(dir, 'zh-CN');
+  const existingWf = path.join(langRoot, '100_需求工作流');
+  fs.mkdirSync(existingWf, { recursive: true });
+  fs.writeFileSync(path.join(existingWf, '200_需求拆解.md'), '本地修改\n', 'utf8');
+  fs.writeFileSync(path.join(dir, '.layout'), '2\n', 'utf8');
+  const store = createWorkflowStore({ dir, seedDir: SEED, logger: { warn() {} } });
+  assert.ok(fs.existsSync(path.join(langRoot, '500_文档初始化', '100_任务.md')), '已有 zh-CN 目录时应补入新增的初始化工作流');
+  assert.equal(fs.readFileSync(path.join(existingWf, '200_需求拆解.md'), 'utf8'), '本地修改\n', '已有工作流不被覆盖');
+  const list = store.readAll({ language: 'zh-CN' });
+  assert.equal(list.filter((w) => w.label === '文档初始化').length, 1);
+  assert.equal(list.filter((w) => w.label === '需求工作流').length, 1);
+});
+
+test('seed 配置：workflows_timer 的语言目录与 inner 分组目录都会被补齐', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wftimer-'));
+  const seedTimer = path.join(ROOT, '.opencode', 'workflows_timer');
+  const store = createWorkflowStore({ dir, seedDir: seedTimer, logger: { warn() {} } });
+  assert.ok(fs.existsSync(path.join(dir, 'inner', 'code_pipeline_scan')), '应补入 inner/code_pipeline_scan 分组工作流');
+  const list = store.readAll({ language: 'zh-CN' });
+  assert.ok(list.length > 0, '应补入 zh-CN 定时工作流');
+});
+
 test('默认工作流改名迁移：数据目录旧名「文档仓初始化工作流」合并为新「文档初始化」', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfrename-'));
   const langRoot = path.join(dir, 'zh-CN');

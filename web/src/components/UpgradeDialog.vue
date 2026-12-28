@@ -1,6 +1,32 @@
 <script setup lang="ts">
-defineProps<{ open: boolean; current: string; latest: string; downloadUrl: string }>();
-const emit = defineEmits<{ (e: 'go'): void; (e: 'close'): void; (e: 'skip'): void }>();
+const props = withDefaults(defineProps<{
+  open: boolean;
+  current: string;
+  latest: string;
+  downloadUrl: string;
+  canUpgrade?: boolean;
+  upgrading?: boolean;
+  statusText?: string;
+  error?: string;
+  upgradeTip?: string;
+}>(), {
+  canUpgrade: true,
+  upgrading: false,
+  statusText: '',
+  error: '',
+  upgradeTip: '',
+});
+const emit = defineEmits<{
+  (e: 'go'): void;
+  (e: 'close'): void;
+  (e: 'skip'): void;
+  (e: 'upgrade'): void;
+  (e: 'disable-check'): void;
+}>();
+function onUpgrade() {
+  if (props.upgrading || !props.canUpgrade) return;
+  emit('upgrade');
+}
 </script>
 
 <template>
@@ -15,11 +41,26 @@ const emit = defineEmits<{ (e: 'go'): void; (e: 'close'): void; (e: 'skip'): voi
             <a v-if="downloadUrl" class="uv ulink" :href="downloadUrl" target="_blank" rel="noopener">{{ downloadUrl }}</a>
             <span v-else class="uv">-</span>
           </div>
+          <div v-if="statusText || error" class="ustatus" :class="{ err: !!error }">
+            {{ error || statusText }}
+          </div>
+          <div v-else-if="upgrading" class="ustatus">{{ $t('upgrade.upgrading') }}</div>
         </div>
         <div class="ep-foot">
-          <button class="ep-btn upg-skip" @click="emit('skip')">{{ $t('upgrade.skip') }}</button>
-          <button class="ep-btn upg-close" @click="emit('close')">{{ $t('upgrade.later') }}</button>
-          <button class="ep-btn ep-primary upg-go" @click="emit('go')">{{ $t('upgrade.go') }}</button>
+          <div class="upg-links">
+            <button class="ep-btn upg-close" @click="emit('close')">{{ $t('upgrade.later') }}</button>
+            <button class="ep-btn upg-skip" @click="emit('skip')">{{ $t('upgrade.skip') }}</button>
+            <button class="ep-btn upg-disable" :title="$t('upgrade.no_auto_check')" @click="emit('disable-check')">{{ $t('upgrade.no_auto_check') }}</button>
+          </div>
+          <div class="upg-actions">
+            <button class="ep-btn upg-go" @click="emit('go')">{{ $t('upgrade.go') }}</button>
+            <button
+              class="ep-btn ep-primary upg-now"
+              :disabled="upgrading || !canUpgrade"
+              :title="!canUpgrade ? upgradeTip : ''"
+              @click="onUpgrade"
+            >{{ upgrading ? $t('upgrade.upgrading') : $t('upgrade.now') }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -28,7 +69,7 @@ const emit = defineEmits<{ (e: 'go'): void; (e: 'close'): void; (e: 'skip'): voi
 
 <style scoped>
 .ep-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; z-index: 3100; }
-.ep-box { width: 420px; max-width: 90vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, .35); padding: 18px 20px 14px; }
+.ep-box { width: 460px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, .35); padding: 18px 20px 14px; }
 .ep-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .ep-ico { width: 22px; height: 22px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: #fff; background: var(--ac); }
 .ep-title { font-size: 15px; font-weight: 600; color: var(--tx1); }
@@ -38,11 +79,18 @@ const emit = defineEmits<{ (e: 'go'): void; (e: 'close'): void; (e: 'skip'): voi
 .uv { color: var(--tx1); font-family: ui-monospace, Consolas, monospace; }
 .ulink { color: var(--ac2); text-decoration: none; word-break: break-all; }
 .ulink:hover { text-decoration: underline; }
-.ep-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.ustatus { margin-top: 4px; padding: 7px 10px; border-radius: 6px; font-size: 12px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2); }
+.ustatus.err { color: var(--err); border-color: var(--err); }
+.ep-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.upg-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.upg-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .ep-btn { padding: 6px 16px; border-radius: 4px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2); cursor: pointer; font-size: 13px; font-family: inherit; }
 .ep-btn:hover { border-color: var(--ac); color: var(--ac); }
+.ep-btn:disabled { opacity: .55; cursor: not-allowed; }
 .ep-primary { background: var(--ac); border-color: var(--ac); color: #fff; }
 .ep-primary:hover { filter: brightness(1.08); color: #fff; }
+.upg-links .ep-btn { padding: 2px 4px; border-color: transparent; background: transparent; color: var(--tx3); font-size: 11px; }
+.upg-links .ep-btn:hover { color: var(--tx2); border-color: transparent; text-decoration: underline; }
 .fade-enter-active, .fade-leave-active { transition: opacity .18s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

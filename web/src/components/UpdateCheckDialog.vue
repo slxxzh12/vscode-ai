@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean;
   current: string;
   latest: string;
@@ -9,8 +9,28 @@ const props = defineProps<{
   hasUpdate: boolean;
   checking: boolean;
   error: string;
+  canUpgrade?: boolean;
+  upgrading?: boolean;
+  statusText?: string;
+  upgradeError?: string;
+  upgradeTip?: string;
+}>(), {
+  canUpgrade: true,
+  upgrading: false,
+  statusText: '',
+  upgradeError: '',
+  upgradeTip: '',
+});
+const emit = defineEmits<{
+  (e: 'close'): void;
+  (e: 'open-releases'): void;
+  (e: 'upgrade'): void;
+  (e: 'disable-check'): void;
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'open-releases'): void }>();
+function onUpgrade() {
+  if (props.upgrading || !props.canUpgrade) return;
+  emit('upgrade');
+}
 
 const statusClass = computed(() => ({
   checking: props.checking,
@@ -38,10 +58,21 @@ const statusClass = computed(() => ({
             <template v-else-if="hasUpdate">{{ $t('upgrade.new_found', { v: latest }) }}</template>
             <template v-else>{{ $t('upgrade.up_to_date') }}</template>
           </div>
+          <div v-if="statusText || upgradeError" class="ustatus" :class="{ err: !!upgradeError }">
+            {{ upgradeError || statusText }}
+          </div>
         </div>
         <div class="uc-foot">
+          <button class="uc-btn uc-disable" @click="emit('disable-check')">{{ $t('upgrade.no_auto_check') }}</button>
           <button class="uc-btn" @click="emit('close')">{{ $t('upgrade.later') }}</button>
-          <button class="uc-btn primary" @click="emit('open-releases')">{{ $t('upgrade.open_releases') }}</button>
+          <button class="uc-btn" @click="emit('open-releases')">{{ $t('upgrade.go') }}</button>
+          <button
+            v-if="hasUpdate && !checking"
+            class="uc-btn primary uc-upgrade"
+            :disabled="upgrading || !canUpgrade"
+            :title="!canUpgrade ? upgradeTip : ''"
+            @click="onUpgrade"
+          >{{ upgrading ? $t('upgrade.upgrading') : $t('upgrade.now') }}</button>
         </div>
       </div>
     </div>
@@ -67,8 +98,11 @@ const statusClass = computed(() => ({
 .uc-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 .uc-btn { padding: 6px 16px; border-radius: 4px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2); cursor: pointer; font-size: 13px; font-family: inherit; }
 .uc-btn:hover { border-color: var(--ac2); color: var(--ac2); }
+.uc-btn:disabled { opacity: .55; cursor: not-allowed; }
 .uc-btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
 .uc-btn.primary:hover { filter: brightness(1.08); color: var(--onac); }
+.uc-btn.uc-disable { margin-right: auto; border-color: transparent; background: transparent; color: var(--tx3); font-size: 11px; padding: 2px 4px; }
+.uc-btn.uc-disable:hover { color: var(--tx2); border-color: transparent; text-decoration: underline; }
 .fade-enter-active, .fade-leave-active { transition: opacity .18s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

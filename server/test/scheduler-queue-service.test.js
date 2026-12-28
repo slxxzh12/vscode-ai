@@ -25,12 +25,13 @@ async function setup() {
 
 test('buildSnapshot 保留 init 任务参数', () => {
   const initTask = {
-    id: 'wpi_1', name: 'init', type: 'init', enabled: true,
+    id: 'wpi_1', name: 'init', type: 'init', enabled: true, once: true,
     init: { base: 'C:/docs-repo' },
     schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
   };
   const snap = buildSnapshot(initTask, 'manual', null, null);
   assert.equal(snap.task.type, 'init');
+  assert.equal(snap.task.once, true);
   assert.deepEqual(snap.task.init, { base: 'C:/docs-repo' });
 });
 

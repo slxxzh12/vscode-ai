@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { detectDocsDir } from './doc-defaults.js';
 
 // 代码仓地址写在文档仓的 <docsDir>/readme.md（兼容 README.md / README.zh-CN.md）；
@@ -143,11 +144,31 @@ function sanitize(text) {
     .trim();
 }
 
+export function resolveGitCredentialsFile() {
+  const roots = [];
+  try { const explicit = String(process.env.DEVFLOW_ENV_DIR || '').trim(); if (explicit) roots.push(explicit); } catch { /* ignore */ }
+  try { roots.push(process.cwd()); } catch { /* ignore */ }
+  try { roots.push(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')); } catch { /* ignore */ }
+  const seen = new Set();
+  for (const root of roots) {
+    const key = path.resolve(root).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const file = path.join(root, 'env', 'git-credentials');
+    try { if (fs.statSync(file).isFile()) return file; } catch { /* try next root */ }
+  }
+  return '';
+}
+
 function runGit(args, { cwd, timeoutMs = DEFAULT_TIMEOUT } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn('git', args, {
+      const credFile = resolveGitCredentialsFile();
+      const gitArgs = credFile
+        ? ['-c', 'credential.helper=', '-c', `credential.helper=store --file=${credFile.replace(/\\/g, '/')}`, ...args]
+        : args;
+      child = spawn('git', gitArgs, {
         cwd: cwd || process.cwd(),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
@@ -176,6 +197,22 @@ async function isGitRepo(dir, git = runGit) {
   if (!isDir(dir)) return false;
   const r = await git(['-C', dir, 'rev-parse', '--git-dir'], { timeoutMs: 15000 });
   return r.code === 0;
+}
+
+function sameFsPath(a, b) {
+  const norm = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '');
+  const na = norm(a);
+  const nb = norm(b);
+  return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+// 必须是仓库根目录本身：仅位于某个 git 仓库的子目录（如 <base>/code 位于 <base> 仓库内）不算。
+async function isGitRepoRoot(dir, git = runGit) {
+  if (!isDir(dir)) return false;
+  const r = await git(['-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 15000 });
+  if (r.code !== 0) return false;
+  const top = String(r.stdout || '').trim();
+  return !!top && sameFsPath(top, dir);
 }
 
 async function gitOrigin(dir, git = runGit) {
@@ -236,8 +273,8 @@ export async function fetchCodeRepo(baseInput, { url, layout = 'auto', logger, t
   }
 
   const codeDir = path.join(base, 'code');
-  const codeIsRepo = await isGitRepo(codeDir, git);
-  const rootIsRepo = await isGitRepo(base, git);
+  const codeIsRepo = await isGitRepoRoot(codeDir, git);
+  const rootIsRepo = await isGitRepoRoot(base, git);
   const codeOrigin = codeIsRepo ? await gitOrigin(codeDir, git) : '';
   const rootOrigin = rootIsRepo ? await gitOrigin(base, git) : '';
 
@@ -338,7 +375,7 @@ export async function fetchCodeRepos(baseInput, urls, { logger, timeoutMs = DEFA
   try { fs.mkdirSync(codeDir, { recursive: true }); } catch (e) {
     return fail('not-a-repo', { path: codeDir, message: (e && e.message) || String(e) });
   }
-  const legacyCodeRepo = await isGitRepo(codeDir, git);
+  const legacyCodeRepo = await isGitRepoRoot(codeDir, git);
 
   for (const entry of entries) {
     if (entry.bad) { results.push(entry.result); continue; }
@@ -359,7 +396,7 @@ export async function fetchCodeRepos(baseInput, urls, { logger, timeoutMs = DEFA
         results.push({ url, name, path: target, action: 'skipped', reason: 'target-occupied', error: null });
         continue;
       }
-      const targetIsRepo = await isGitRepo(target, git);
+      const targetIsRepo = await isGitRepoRoot(target, git);
       if (targetIsRepo) {
         const origin = await gitOrigin(target, git);
         if (!isSameRemote(origin, url)) {
@@ -468,7 +505,7 @@ export async function applyCodeRepos(baseInput, repos, { logger, timeoutMs = DEF
         results.push(entry('skipped', { reason: 'target-occupied' }));
         continue;
       }
-      const targetIsRepo = await isGitRepo(target, git);
+      const targetIsRepo = await isGitRepoRoot(target, git);
       if (!targetIsRepo && !isEmptyDir(target)) {
         results.push(entry('skipped', { reason: 'target-occupied' }));
         continue;

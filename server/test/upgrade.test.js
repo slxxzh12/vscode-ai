@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareVersion, createUpgradeChecker, UPGRADE_PAGE_URL } from '../upgrade.js';
+import { compareVersion, createUpgradeChecker, pickUpgradeAsset, UPGRADE_PAGE_URL } from '../upgrade.js';
 
 const okRes = (tag) => ({ ok: true, json: async () => ({ tag_name: tag }) });
 
@@ -15,6 +15,29 @@ test('compareVersion：vYYYYMMDD / vYYYYMMDDHHmmss 数值比较；非日期回�
   assert.equal(compareVersion('', 'v20260929'), -1);
   assert.equal(compareVersion('aaa', 'bbb'), -1);
   assert.equal(compareVersion('bbb', 'aaa'), 1);
+});
+
+test('compareVersion：支持 vYYYYMMDD_HHmmss 按日期与时间逐段比较', () => {
+  assert.equal(compareVersion('v20261228_153012', 'v20261228_153011'), 1);
+  assert.equal(compareVersion('v20261228_153011', 'v20261228_153012'), -1);
+  assert.equal(compareVersion('v20261228_153012', 'v20261228_153012'), 0);
+  assert.equal(compareVersion('v20261228_000001', 'v20260101_235959'), 1);
+});
+
+test('pickUpgradeAsset：按平台/架构/是否内置 opencode 选择对应产品包', () => {
+  const assets = [
+    { name: 'void-ai-windows-x64-v20260929.zip', browser_download_url: 'http://x/win.zip' },
+    { name: 'void-ai-windows-x64-v20260929-opencode.zip', browser_download_url: 'http://x/win-oc.zip' },
+    { name: 'void-ai-macos-arm64-v20260929.zip', browser_download_url: 'http://x/mac-arm.zip' },
+    { name: 'source.zip', browser_download_url: 'http://x/src.zip' },
+  ];
+  assert.deepEqual(pickUpgradeAsset(assets, { platform: 'win32', arch: 'x64', bundledOpencode: false }),
+    { name: 'void-ai-windows-x64-v20260929.zip', url: 'http://x/win.zip' });
+  assert.deepEqual(pickUpgradeAsset(assets, { platform: 'win32', arch: 'x64', bundledOpencode: true }),
+    { name: 'void-ai-windows-x64-v20260929-opencode.zip', url: 'http://x/win-oc.zip' });
+  assert.deepEqual(pickUpgradeAsset(assets, { platform: 'darwin', arch: 'arm64', bundledOpencode: false }),
+    { name: 'void-ai-macos-arm64-v20260929.zip', url: 'http://x/mac-arm.zip' });
+  assert.equal(pickUpgradeAsset([], { platform: 'win32', arch: 'x64' }), null);
 });
 
 test('createUpgradeChecker：拉 tag_name 判新旧并缓存，refresh 强制重拉', async () => {

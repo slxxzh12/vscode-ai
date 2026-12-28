@@ -128,7 +128,7 @@ function readAiResult(file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!data || typeof data !== 'object') return {};
-    if (data.writer === 'system' && data.status === 'running') return {};
+    if (data.writer === 'system' && (data.status === S.RUNNING || data.status === 'running')) return {};
     return data;
   } catch { return {}; }
 }
@@ -637,6 +637,7 @@ export function createConsumer({
           reportUrl,
           reportArchivePath: final.reportArchivePath,
           reportArchiveFile: final.reportArchiveFile,
+          ...(final.workflowPath ? { workflowPath: final.workflowPath } : {}),
           ngaSessionId: final.ngaSessionId || null,
           ...(final.agentResult !== undefined ? { agentResult: final.agentResult, agentResultStatus: final.agentResultStatus } : {}),
           logPath,

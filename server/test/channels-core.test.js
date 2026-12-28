@@ -143,10 +143,10 @@ test('channels core：会话名称按通道与群聊名称展示（微信）', (
   assert.equal(core.sessionNameFor('s_none'), '');
 });
 
-test('channels store：通道顺序为钉钉、WeLink', () => {
+test('channels store：通道顺序为 WeLink、钉钉', () => {
   const s = createChannelStore({ dir: tmp() });
   const ids = s.publicConfig().channels.map((c) => c.id);
-  const expected = ['dingtalk', 'welink'].filter((id) => ids.includes(id));
+  const expected = ['welink', 'dingtalk'].filter((id) => ids.includes(id));
   assert.deepEqual(ids.filter((id) => expected.includes(id)), expected);
 });
 

@@ -112,6 +112,8 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(step2.includes(base), '步骤提示词应替换 base 占位符');
   assert.ok(step2.includes(`${base}/${'docs'}`) || step2.includes(`${base}\\docs`) || step2.includes(`${base.replace(/\\/g, '/')}/docs`));
   assert.ok(fs.existsSync(path.join(outDir, 'init-progress.json')));
+  assert.equal(path.resolve(String(r.result.workflowPath || '')), path.resolve(wfDir), '结果带工作流路径，任务/会话界面可展示初始化工作流');
+  assert.ok(fs.existsSync(path.join(wfDir, '100_任务.md')) || fs.existsSync(path.join(wfDir, '100_Task.md')), '工作流目录内有工作流文件');
 });
 
 test('init-executor：README agent 失败回退正则并提取全部地址', async () => {
@@ -456,6 +458,47 @@ test('init-executor：README 无地址但已有文档 → AI 从文档识别地�
   assert.equal(fakeFetchRepos.calls.length, 1);
   assert.deepEqual(fakeFetchRepos.calls[0].urls, ['https://github.com/a/one.git']);
   assert.equal(calls.filter((s) => !isWorkflowSpec(s)).length, 1, '应先跑一次 AI 文档识别');
+});
+
+test('init-executor：README 地址与 <base> 根仓同源时直接复用根仓，不再 clone', async () => {
+  fakeFetchRepos.calls = [];
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-rootrepo-'));
+  fs.mkdirSync(path.join(base, 'docs'), { recursive: true });
+  fs.mkdirSync(path.join(base, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'docs', 'readme.md'), 'repo: https://gitee.com/wglj/victoria.git\n', 'utf8');
+  fs.writeFileSync(path.join(base, 'app.py'), 'print(1)\n', 'utf8');
+  const inspected = [];
+  const credOrigin = 'https' + '://' + 'user' + ':' + 'pass' + '@gitee.com/wglj/victoria.git';
+  const { runner, calls } = runnerWith([
+    () => ({ exitCode: 0, stdout: '["https://gitee.com/wglj/victoria.git"]' }),
+    () => ({ exitCode: 0, stdout: 'ok' }),
+  ]);
+  const exec = createInitExecutor({
+    logger: null, fetchRepos: fakeFetchRepos,
+    inspectRepo: async (dir) => {
+      inspected.push(dir);
+      return { isRepo: true, origin: credOrigin, branch: 'master' };
+    },
+  });
+  const r = await exec({
+    task: { init: { base } }, job: { jobId: 'j_rootrepo' }, runner, remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(inspected, [base]);
+  assert.equal(fakeFetchRepos.calls.length, 0, '同源根仓不应重复 clone');
+  const cloneP = r.result.phases.find((p) => p.id === 'clone');
+  assert.equal(cloneP.status, 'done');
+  assert.equal(path.resolve(cloneP.codeDir), path.resolve(base));
+  assert.equal(cloneP.repos.length, 1);
+  assert.equal(cloneP.repos[0].action, 'exists');
+  assert.equal(cloneP.repos[0].name, '.');
+  assert.equal(cloneP.repos[0].path, path.resolve(base));
+  assert.equal(cloneP.repos[0].branch, 'master');
+  assert.equal(r.result.phases.find((p) => p.id === 'generate').status, 'done');
+  const wfSpec = calls.find(isWorkflowSpec);
+  assert.ok(wfSpec, '应执行生成工作流');
+  assert.ok(wfSpec.args.includes('--transient-retries=3'), '生成阶段应启用连接中断重试');
+  assert.ok(readTaskPrompt(path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME)).includes(path.resolve(base)));
 });
 
 test('init-executor：非法 base 返回 bad-base', async () => {
