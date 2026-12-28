@@ -59,7 +59,9 @@ export function upgradeOpenTarget(info: Pick<UpgradeInfo, 'url' | 'downloadUrl'>
   return String(info?.url || '');
 }
 
-// 是否自动弹窗：有新版、未被「不再提示」、且距上次弹窗满 15 天
+export const UPGRADE_POPUP_INTERVAL_MS = 7 * 24 * 3600 * 1000;
+
+// 是否自动弹窗：有新版、未被「不再提示」、且距上次弹窗满一周（一周最多弹一次）
 export function shouldPopup(
   info: Pick<UpgradeInfo, 'hasUpdate' | 'latest'> | null,
   now: number,
@@ -67,7 +69,7 @@ export function shouldPopup(
 ): boolean {
   if (!info || !info.hasUpdate || !info.latest) return false;
   if (opts.skip && opts.skip === info.latest) return false;
-  const interval = opts.intervalMs ?? 15 * 24 * 3600 * 1000;
+  const interval = opts.intervalMs ?? UPGRADE_POPUP_INTERVAL_MS;
   const last = Number(opts.popupAt || 0);
   return !last || now - last >= interval;
 }

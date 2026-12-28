@@ -33,7 +33,9 @@ describe('SchedulerView', () => {
     expect(w.find('.sum-failed .num').text()).toBe('1');
     await w.find('.row').trigger('click');
     await flushPromises();
-    expect(w.find('.report-view').exists()).toBe(true);
+    expect(w.find('.sched-modal-mask').exists()).toBe(true);
+    expect(w.find('.sched-modal .report-view').exists()).toBe(true);
+    expect(w.find('.row').exists()).toBe(true);
   });
 
   it('最上面显示定时任务总开关，切换会调用后端并更新状态', async () => {
@@ -51,7 +53,11 @@ describe('SchedulerView', () => {
     }));
     const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
     await flushPromises();
+    expect(w.find('.master-switch').exists()).toBe(false);
+    await w.findAll('.main-tabs button')[1].trigger('click');
+    await flushPromises();
     expect(w.find('.master-switch').exists()).toBe(true);
+    expect(w.find('.body .master-switch').exists()).toBe(true);
     expect(w.find('.master-switch .master-label').text()).toMatch(/开启定时任务|Enable scheduled tasks/);
     const sw = w.findComponent({ name: 'ElSwitch' });
     expect(sw.exists()).toBe(true);

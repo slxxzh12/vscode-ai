@@ -1,7 +1,8 @@
-// 界面「立即升级」：下载新版本 zip 到当前版本所在父目录、解压成同级新版本目录，
-// 然后交给启动助手等待本进程退出后拉起新版本（旧版本退出后新版本重新打开）。
+// 界面「立即升级」：先把新版本 zip 下载到系统临时目录，下载完成后再拷贝到当前版本所在父目录，
+// 解压成同级新版本目录，然后交给启动助手等待本进程退出后拉起新版本（旧版本退出后新版本重新打开）。
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -167,6 +168,7 @@ export function createSelfUpgrader({
   translate = (key, params) => t(key, params),
   exists = fs.existsSync,
   now = Date.now,
+  tmpDir = os.tmpdir(),
 } = {}) {
   let state = {
     state: 'idle',
@@ -204,13 +206,15 @@ export function createSelfUpgrader({
     const parentDir = path.dirname(path.resolve(appDir));
     let tempDir = '';
     let tempZip = '';
+    let tempCopy = '';
     let createdTargetDir = '';
     try {
       await fsp.mkdir(parentDir, { recursive: true });
+      await fsp.mkdir(tmpDir, { recursive: true });
       const assetName = String(info.assetName || fileNameFromUrl(assetUrl) || '');
       const zipName = safeZipFileName(assetName, info.latest || version);
       const zipPath = path.join(parentDir, zipName);
-      tempZip = zipPath + '.download';
+      tempZip = path.join(tmpDir, `.void-upgrade-${process.pid}-${now()}-${zipName}.download`);
       await fsp.rm(tempZip, { force: true }).catch(() => {});
       const res = await fetchFn(assetUrl, {
         redirect: 'follow',
@@ -228,8 +232,14 @@ export function createSelfUpgrader({
         },
       });
       await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tempZip));
+      // 下载完成后从系统临时目录拷贝到软件父目录（跨盘不能用 rename，拷贝后再清理临时文件）
+      tempCopy = zipPath + '.copying';
+      await fsp.rm(tempCopy, { force: true }).catch(() => {});
+      await fsp.copyFile(tempZip, tempCopy);
       await fsp.rm(zipPath, { force: true }).catch(() => {});
-      await fsp.rename(tempZip, zipPath);
+      await fsp.rename(tempCopy, zipPath);
+      tempCopy = '';
+      await fsp.rm(tempZip, { force: true }).catch(() => {});
       tempZip = '';
       state = { ...state, zipPath, downloaded: total || state.downloaded, state: 'extracting' };
 
@@ -278,12 +288,14 @@ export function createSelfUpgrader({
       const message = errMsg(e);
       if (createdTargetDir) await fsp.rm(createdTargetDir, { recursive: true, force: true }).catch(() => {});
       if (tempZip) { await fsp.rm(tempZip, { force: true }).catch(() => {}); tempZip = ''; }
+      if (tempCopy) { await fsp.rm(tempCopy, { force: true }).catch(() => {}); tempCopy = ''; }
       if (tempDir) { await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {}); tempDir = ''; }
       state = { ...state, state: 'error', code, error: message, finishedAt: now() };
       logger?.warn?.('self upgrade failed: ' + message);
       throw e;
     } finally {
       if (tempZip) await fsp.rm(tempZip, { force: true }).catch(() => {});
+      if (tempCopy) await fsp.rm(tempCopy, { force: true }).catch(() => {});
       if (tempDir) await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
   }

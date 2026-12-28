@@ -68,9 +68,10 @@ test('extractZipToDir：解压保留目录结构', async () => {
   assert.equal(fs.existsSync(path.join(dest, 'pkg', 'script', 'start-hidden.vbs')), true);
 });
 
-test('createSelfUpgrader：下载到父目录、解压同级新版本目录、写端口并触发启动新版本', async () => {
+test('createSelfUpgrader：先下载到系统临时目录，完成后拷贝到父目录、解压同级新版本目录并触发启动', async () => {
   const root = tmpRoot();
   const app = makeApp(root);
+  const tmpDir = tmpRoot();
   const newVersion = 'v20260929_120000';
   const folder = 'void-ai-windows-x64-' + newVersion;
   const zipBuf = packageZip(folder, newVersion);
@@ -82,6 +83,7 @@ test('createSelfUpgrader：下载到父目录、解压同级新版本目录、�
     getPort: () => 45678,
     env: {},
     platform: 'win32',
+    tmpDir,
     check: async () => ({
       ok: true, hasUpdate: true, latest: newVersion,
       assetName: folder + '.zip', assetUrl: 'https://example.test/' + folder + '.zip',
@@ -110,6 +112,7 @@ test('createSelfUpgrader：下载到父目录、解压同级新版本目录、�
   assert.equal(fs.readFileSync(path.join(app, 'version.txt'), 'utf8').trim(), 'v20260101_000000', '当前版本目录不被覆盖');
   assert.ok(launched && launched.targetDir === target && launched.port === 45678);
   assert.equal(fs.readdirSync(root).some((n) => n.startsWith('.void-upgrade-')), false, '临时解压目录已清理');
+  assert.equal(fs.readdirSync(tmpDir).length, 0, '系统临时目录中的下载文件已清理');
 });
 
 test('createSelfUpgrader：非绿色包 / 端口被环境变量固定 / 无更新 / 无升级包 → 对应错误码', async () => {
@@ -140,9 +143,10 @@ test('createSelfUpgrader：非绿色包 / 端口被环境变量固定 / 无更�
 test('createSelfUpgrader：下载失败 / 包版本不比当前新 → 状态 error 且清理临时目录', async () => {
   const root = tmpRoot();
   const app = makeApp(root);
+  const tmpDir = tmpRoot();
   const base = {
     appDir: app, version: 'v20260101_000000', getPort: () => 45678, env: {}, platform: 'win32',
-    logger: { warn() {} }, launchNext: async () => {},
+    tmpDir, logger: { warn() {} }, launchNext: async () => {},
   };
   const badDownload = createSelfUpgrader({
     ...base,
@@ -165,4 +169,5 @@ test('createSelfUpgrader：下载失败 / 包版本不比当前新 → 状态 er
   assert.equal(e2.code, 'invalid-package');
   assert.equal(fs.existsSync(path.join(root, 'void-ai-windows-x64-v20250101_000000')), false, '无效包解压目录已清理');
   assert.equal(fs.readdirSync(root).some((n) => n.startsWith('.void-upgrade-')), false);
+  assert.equal(fs.readdirSync(tmpDir).length, 0, '失败时系统临时目录也已清理');
 });

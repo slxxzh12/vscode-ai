@@ -19,6 +19,7 @@ const props = defineProps<{
   onBack: () => void;
   onOpenSession?: (sessionId: string, agent?: string) => void;
   onEditPrompt?: (promptId: number | null) => void;
+  inModal?: boolean;
 }>();
 
 const jobs = ref<SchedulerJob[]>([]);
@@ -236,7 +237,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 <template>
   <div class="report-view">
     <header class="rv-head">
-      <button class="rv-back" @click="onBack">← {{ $t('sched.detail.back') }}</button>
+      <button v-if="!inModal" class="rv-back" @click="onBack">← {{ $t('sched.detail.back') }}</button>
       <span class="rv-title">{{ task.name }}</span>
       <span v-if="activeJob" class="rv-meta">{{ runStatusLabel(activeJob.status) }} · {{ formatTime(activeJob.createTime) }}</span>
       <span v-if="activeResult.ngaSessionId" class="rv-meta" :title="String(activeResult.ngaSessionId)">Nga: {{ activeResult.ngaSessionId }}</span>

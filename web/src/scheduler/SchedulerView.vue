@@ -842,19 +842,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sched">
-    <template v-if="!detailTask">
-    <div class="master-switch">
-      <el-switch
-        :model-value="state.masterEnabled"
-        :loading="masterSaving"
-        :data-testid="'scheduler-master-switch'"
-        @change="onMasterSwitchChange"
-      />
-      <span class="master-label">{{ $t('sched.master.label') }}</span>
-      <span class="master-hint" :class="{ off: !state.masterEnabled }">
-        {{ state.masterEnabled ? $t('sched.master.on') : $t('sched.master.off') }}
-      </span>
-    </div>
     <header class="bar">
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
@@ -872,6 +859,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="mainTab === 'tasks'" class="body">
+      <div class="master-switch">
+        <el-switch
+          :model-value="state.masterEnabled"
+          :loading="masterSaving"
+          :data-testid="'scheduler-master-switch'"
+          @change="onMasterSwitchChange"
+        />
+        <span class="master-label">{{ $t('sched.master.label') }}</span>
+        <span class="master-hint" :class="{ off: !state.masterEnabled }">
+          {{ state.masterEnabled ? $t('sched.master.on') : $t('sched.master.off') }}
+        </span>
+      </div>
       <div v-if="dirTaskOpen" class="overlay">
         <div class="modal dir-task-modal">
         <div class="dir-task-head">
@@ -1049,18 +1048,25 @@ onBeforeUnmount(() => {
     </div>
       <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" :select-only="navSelectOnly" />
       <JobsStatsView v-else />
-    </template>
 
-    <SchedulerReportView
-      v-else-if="detailTask"
-      :task="detailTask"
-      :load-jobs="sched.loadJobs"
-      :load-job-log="sched.loadJobLog"
-      :load-prompts="sched.loadTaskPrompts"
-      :on-edit-prompt="editPromptFromDetail"
-      :on-back="() => (detailTask = null)"
-      :on-open-session="props.onOpenSession"
-    />
+    <div v-if="detailTask" class="sched-modal-mask" @click.self="detailTask = null">
+      <section class="sched-modal" role="dialog" aria-modal="true">
+        <header class="sched-modal-head">
+          <h3>{{ $t('sched.detail.title') }}</h3>
+          <button class="sched-modal-close" @click="detailTask = null">×</button>
+        </header>
+        <SchedulerReportView
+          :task="detailTask"
+          :load-jobs="sched.loadJobs"
+          :load-job-log="sched.loadJobLog"
+          :load-prompts="sched.loadTaskPrompts"
+          :on-edit-prompt="editPromptFromDetail"
+          :on-back="() => (detailTask = null)"
+          :on-open-session="props.onOpenSession"
+          :in-modal="true"
+        />
+      </section>
+    </div>
 
     <div v-if="showEditor" class="overlay">
       <div class="modal">
@@ -1251,7 +1257,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .sched { display: flex; flex-direction: column; height: 100%; flex: 1; width: 100%; min-width: 0; background: var(--bg0, var(--bg1)); }
 .bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--bd); }
-.master-switch { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--bd); background: var(--bg2); }
+.master-switch { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg2); }
+.sched-modal-mask { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .45); }
+.sched-modal { width: min(1120px, calc(100vw - 32px)); height: min(760px, calc(100vh - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--bg2, var(--bg1)); color: var(--tx1, var(--tx)); border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); overflow: hidden; }
+.sched-modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--bd); background: var(--bg2, var(--bg1)); }
+.sched-modal-head h3 { margin: 0; font-size: 15px; color: var(--tx1); }
+.sched-modal-close { background: transparent; border: none; color: var(--tx3); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
+.sched-modal-close:hover { color: var(--ac2); }
+.sched-modal :deep(.report-view) { flex: 1; min-height: 0; }
 .master-label { font-weight: 600; color: var(--tx); }
 .master-hint { font-size: 12px; color: var(--tx2); }
 .master-hint.off { color: var(--warn, #d97706); }

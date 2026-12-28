@@ -25,10 +25,11 @@ import { MAX_DROP_FILES } from './local/localHandles';
 import LocalDropOverlay from './local/LocalDropOverlay.vue';
 import LocalSidebar from './local/LocalSidebar.vue';
 import { useVersion } from './useVersion';
-import { useUpgrade, shouldPopup, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
+import { useUpgrade, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
 import { upgradeAsked } from './upgradePrefs';
 import { useSelfUpgrade, upgradeStatusText } from './useSelfUpgrade';
 import UpgradeDialog from './components/UpgradeDialog.vue';
+import UpgradeSplash from './components/UpgradeSplash.vue';
 import VoidLogo from './components/VoidLogo.vue';
 import SkillsInstallDialog from './components/SkillsInstallDialog.vue';
 import OpencodeInstallDialog from './components/OpencodeInstallDialog.vue';
@@ -91,7 +92,7 @@ const projectsApi = useProjects();
 const { version: appVersion, loadVersion } = useVersion();
 const { upgrade: upgradeInfo, loadUpgrade, clearUpgrade } = useUpgrade();
 const {
-  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
+  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, splash: selfUpgradeSplash, startSelfUpgrade, dismissUpgradeSplash,
 } = useSelfUpgrade();
 const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
 const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
@@ -202,18 +203,13 @@ function upgradeGo() {
 }
 function upgradeStart() {
   markUpgradePopup();
+  showUpgrade.value = false;
   void startSelfUpgrade();
 }
 function markUpgradePopup() { try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ } }
 function upgradeSnooze() { markUpgradePopup(); showUpgrade.value = false; }
 function upgradeClose() { markUpgradePopup(); showUpgrade.value = false; }
 function upgradeSkip() { try { localStorage.setItem(UPGRADE_SKIP_KEY, upgradeInfo.value?.latest || ''); } catch { /* ignore */ } showUpgrade.value = false; }
-function maybeUpgradePopup() {
-  if (showOpencodeInstall.value) return;
-  let skip = ''; let popupAt = 0;
-  try { skip = localStorage.getItem(UPGRADE_SKIP_KEY) || ''; popupAt = Number(localStorage.getItem(UPGRADE_POPUP_KEY) || 0); } catch { /* ignore */ }
-  showUpgrade.value = shouldPopup(upgradeInfo.value, Date.now(), { skip, popupAt });
-}
 const { theme, toggle } = useTheme();
 const { locale, setLocale, t } = useI18n();
 function toggleLang() { setLocale(locale.value === 'en' ? 'zh-CN' : 'en'); }
@@ -1354,7 +1350,7 @@ onMounted(async () => {
   const firstRunReady = (async () => {
     await checkOpencodeInstall();
     if (!showOpencodeInstall.value) {
-      void loadUpgrade().finally(maybeUpgradePopup);
+      void loadUpgrade();
       void maybeSkillsPopup();
     }
     await checkFirstRunAgentChoice();
@@ -1439,6 +1435,12 @@ onBeforeUnmount(() => {
       <div class="top-left">
         <span class="logo" :title="$t('brand.title')">
           <VoidLogo class="logo-icon" />
+          <button
+            v-if="upgradeInfo?.hasUpdate"
+            class="logo-upg-badge"
+            :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new')) || $t('upgrade.new')"
+            @click="openUpgrade"
+          >↑ {{ upgradeInfo.latest }}</button>
         </span>
         <button class="addproj" :class="{ attention: !currentProject }" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
           <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1494,23 +1496,6 @@ onBeforeUnmount(() => {
       </div>
       <div class="top-center">
         <span class="brand-center">{{ $t('brand.title') }}</span>
-        <button
-          v-if="upgradeInfo?.hasUpdate || selfUpgradeActive"
-          class="upg-badge"
-          :class="{ busy: selfUpgradeActive }"
-          :title="selfUpgradeActive ? (selfUpgradeProgress || $t('upgrade.upgrading')) : upgradeBadgeText(upgradeInfo, $t('upgrade.new'))"
-          @click="openUpgrade"
-        >
-          <template v-if="selfUpgradeActive">
-            <svg class="upg-dl" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3v11" />
-              <path d="M7 10l5 5 5-5" />
-              <path d="M4 19h16" />
-            </svg>
-            <span v-if="selfUpgradePercent">{{ selfUpgradePercent }}%</span>
-          </template>
-          <template v-else>↑ {{ upgradeBadgeText(upgradeInfo, $t('upgrade.new')) }}</template>
-        </button>
         <span v-if="appVersion" class="app-ver">{{ appVersion }}</span>
       </div>
       <div class="top-right">
@@ -1579,6 +1564,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <LocalDropOverlay v-if="localDragging" />
+    <UpgradeSplash
+      v-if="selfUpgradeSplash"
+      :status="selfUpgradeStatus"
+      :error="selfUpgradeErr"
+      :version="String(selfUpgradeStatus?.version || upgradeInfo?.latest || '')"
+      @close="dismissUpgradeSplash"
+    />
     <UpgradeDialog
       :open="showUpgrade"
       :current="appVersion"
@@ -1619,8 +1611,10 @@ onBeforeUnmount(() => {
 .top-center { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .brand-center { color: #fff; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 .top-center .app-ver { color: rgba(255,255,255,.88); }
-.logo { display: flex; align-items: center; color: var(--ac3); flex: none; }
+.logo { display: flex; align-items: center; gap: 6px; color: var(--ac3); flex: none; }
 .logo-icon { width: 22px; height: 22px; display: block; }
+.logo-upg-badge { background: var(--warn); color: #fff; border: none; border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+.logo-upg-badge:hover { filter: brightness(1.08); }
 .app-ver { color: var(--tx3); font-size: 12px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
 .addproj { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px 0 9px; flex: none; background: linear-gradient(135deg, #ff7a00, #ffa21a); color: #fff; border: 1px solid #ffb347; border-radius: 8px; cursor: pointer; line-height: 1; white-space: nowrap; font-size: 13px; font-weight: 700; box-shadow: 0 2px 10px rgba(255, 122, 0, .45); transition: filter .15s, transform .15s, box-shadow .15s; }
 .addproj-ico { display: block; flex: none; }

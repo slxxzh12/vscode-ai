@@ -53,6 +53,7 @@ function isLiveSession(sessionId?: string | null): boolean {
 
 const querySessions = ref('');
 const queryMessages = ref('');
+const cwdFilter = ref('');
 const searchRef = ref<{ focus?: () => void } | null>(null);
 
 const sessionById = computed(() => {
@@ -75,6 +76,13 @@ function sessionCwd(m: HistoryMessage): string {
   return (m.sessionId && sessionById.value.get(m.sessionId)?.cwd) || '';
 }
 
+const cwdOptions = computed(() => {
+  const set = new Set<string>();
+  for (const s of props.sessions || []) { const c = String(s?.cwd || '').trim(); if (c) set.add(c); }
+  for (const m of props.messages || []) { const c = sessionCwd(m).trim(); if (c) set.add(c); }
+  return [...set].sort((a, b) => a.localeCompare(b));
+});
+
 function pad(n: number): string { return String(n).padStart(2, '0'); }
 function fmtTime(ts: number): string {
   if (!ts) return '';
@@ -96,8 +104,14 @@ const PAGE_SIZE = 100;
 
 // —— 所有历史消息 ——
 const pageMessages = ref(1);
+const pageSessions = ref(1);
 const orderedMessages = computed(() => sortMessagesByTimeDesc(props.messages || []));
-const filteredMessages = computed(() => filterHistoryMessages(orderedMessages.value, queryMessages.value));
+const filteredMessages = computed(() => {
+  const byCwd = cwdFilter.value
+    ? orderedMessages.value.filter((m) => sessionCwd(m) === cwdFilter.value)
+    : orderedMessages.value;
+  return filterHistoryMessages(byCwd, queryMessages.value);
+});
 const messageRows = computed<MessageRow[]>(() => filteredMessages.value.map((m) => {
   const cwd = sessionCwd(m);
   const parts = splitPathForEllipsis(cwd);
@@ -117,12 +131,14 @@ const pagedMessageRows = computed(() => {
 const summaryMessages = computed(() => {
   const total = (props.messages || []).length;
   const matched = filteredMessages.value.length;
-  return queryMessages.value.trim()
+  return (queryMessages.value.trim() || cwdFilter.value)
     ? t('msgsearch.summary_match', { total, matched })
     : t('msgsearch.summary_all', { total });
 });
 
 watch(queryMessages, () => { pageMessages.value = 1; });
+watch(cwdFilter, () => { pageMessages.value = 1; pageSessions.value = 1; });
+watch(cwdOptions, (opts) => { if (cwdFilter.value && !opts.includes(cwdFilter.value)) cwdFilter.value = ''; });
 watch(() => props.messages, () => { pageMessages.value = 1; });
 watch(() => messageRows.value.length, (n) => {
   const maxPage = Math.max(1, Math.ceil(n / PAGE_SIZE));
@@ -153,7 +169,6 @@ interface SessionRow extends SessionBase {
   segs: HighlightSeg[];
 }
 
-const pageSessions = ref(1);
 const allSessions = computed<SessionBase[]>(() => {
   const names = props.sessionNames || {};
   const extras = sessionById.value;
@@ -180,9 +195,10 @@ const allSessions = computed<SessionBase[]>(() => {
   return out;
 });
 const filteredSessions = computed(() => {
+  const byCwd = cwdFilter.value ? allSessions.value.filter((s) => s.cwd === cwdFilter.value) : allSessions.value;
   const tokens = tokenizeQuery(querySessions.value);
-  if (!tokens.length) return allSessions.value;
-  return allSessions.value.filter((s) => {
+  if (!tokens.length) return byCwd;
+  return byCwd.filter((s) => {
     const hay = `${s.name}\n${s.cwd}\n${s.id}`.toLowerCase();
     return tokens.every((tok) => hay.includes(tok));
   });
@@ -198,7 +214,7 @@ const pagedSessionRows = computed(() => {
 const summarySessions = computed(() => {
   const total = allSessions.value.length;
   const matched = filteredSessions.value.length;
-  return querySessions.value.trim()
+  return (querySessions.value.trim() || cwdFilter.value)
     ? t('msgsearch.summary_sessions_match', { total, matched })
     : t('msgsearch.summary_sessions_all', { total });
 });
@@ -257,6 +273,11 @@ onBeforeUnmount(() => {
           clearable
           :placeholder="$t('msgsearch.placeholder_sessions')"
         />
+        <div class="hs-filterbar">
+          <el-select v-model="cwdFilter" class="hs-cwd-filter" clearable filterable :placeholder="$t('msgsearch.cwd_all')" :aria-label="$t('msgsearch.cwd_filter')">
+            <el-option v-for="c in cwdOptions" :key="c" :label="c" :value="c" />
+          </el-select>
+        </div>
         <div class="hs-summary">
           <span>{{ summarySessions }}</span>
           <span class="hs-hint">{{ $t('msgsearch.open_hint_sessions') }}</span>
@@ -331,6 +352,11 @@ onBeforeUnmount(() => {
           clearable
           :placeholder="$t('msgsearch.placeholder')"
         />
+        <div class="hs-filterbar">
+          <el-select v-model="cwdFilter" class="hs-cwd-filter" clearable filterable :placeholder="$t('msgsearch.cwd_all')" :aria-label="$t('msgsearch.cwd_filter')">
+            <el-option v-for="c in cwdOptions" :key="c" :label="c" :value="c" />
+          </el-select>
+        </div>
         <div class="hs-summary">
           <span>{{ summaryMessages }}</span>
           <span class="hs-hint">{{ $t('msgsearch.open_hint') }}</span>
@@ -408,7 +434,9 @@ onBeforeUnmount(() => {
 .hs-search :deep(.el-input__wrapper) { padding: 10px 16px; border-radius: 14px; background: var(--bg2); box-shadow: 0 0 0 1px var(--bd) inset; }
 .hs-search :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px var(--ac2) inset; }
 .hs-search :deep(.el-input__inner) { font-size: 17px; height: 32px; line-height: 32px; color: var(--tx1); }
-.hs-summary { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--tx4); font-size: 12px; padding: 10px 4px 8px; flex: none; }
+.hs-filterbar { flex: none; display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+.hs-cwd-filter { width: min(460px, 100%); }
+.hs-summary { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--tx4); font-size: 12px; padding: 8px 4px 8px; flex: none; }
 .hs-hint { color: var(--tx5); }
 .hs-empty { color: var(--tx5); font-size: 13px; padding: 40px 12px; text-align: center; }
 .hs-card { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--bd2); border-radius: 12px; overflow: hidden; background: var(--bg2); box-shadow: 0 10px 28px -20px rgba(0, 0, 0, .7); }

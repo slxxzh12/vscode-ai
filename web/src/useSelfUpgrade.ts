@@ -18,6 +18,7 @@ export interface SelfUpgradeStatus {
 const status = ref<SelfUpgradeStatus>({ state: 'idle', percent: 0 });
 const busy = ref(false);
 const error = ref('');
+const splash = ref(false);
 let stopped = false;
 let polling = false;
 
@@ -122,11 +123,16 @@ export function stopSelfUpgradePolling() {
   polling = false;
 }
 
+export function dismissUpgradeSplash() {
+  splash.value = false;
+}
+
 export async function startSelfUpgrade(): Promise<boolean> {
   if (busy.value) return false;
   error.value = '';
   stopped = false;
   busy.value = true;
+  splash.value = true;
   try {
     const r = await fetch('/api/upgrade/start', { method: 'POST' });
     const d = await r.json().catch(() => ({}));
@@ -157,5 +163,5 @@ export async function startSelfUpgrade(): Promise<boolean> {
 }
 
 export function useSelfUpgrade() {
-  return { status, busy, error, startSelfUpgrade, refreshSelfUpgradeStatus, stopSelfUpgradePolling };
+  return { status, busy, error, splash, startSelfUpgrade, refreshSelfUpgradeStatus, stopSelfUpgradePolling, dismissUpgradeSplash };
 }

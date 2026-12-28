@@ -49,6 +49,8 @@ watch(pendingSchedulerOpen, (v) => {
 const leftTabs: StatTab[] = ['scheduler', 'docs', 'channels'];
 const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
+// 代码统计目录默认跟随当前工作目录；用户手动改过后仅当前会话生效，不保存
+const dirsManual = ref(false);
 const recents = ref<string[]>([]);
 const pickIndex = ref(-1);
 const pickOpen = ref(false);
@@ -56,8 +58,6 @@ const pickPath = ref('');
 const pickError = ref('');
 const groupOpen = ref(false);
 let recentKey = 'devflow-codestat-recent';
-let dirsKey = 'devflow-codestat-dirs';
-let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
 // 「更新文档」页签：文档仓根目录 + 7 个实际目录（代码仓/知识库/方案仓/工作流/经验/技能/规则）+ 勾选，记住上次选择。
 const docState = ref<DocState>(createDocState(''));
@@ -1242,7 +1242,6 @@ const unsubs: Array<() => void> = [];
 onMounted(async () => {
   const fp = await nodeFp();
   recentKey = `devflow-codestat-recent-${fp}`;
-  dirsKey = `devflow-codestat-dirs-${fp}`;
   docKey = `devflow-codestat-doc-dirs-${fp}`;
   let localRaw: unknown = null;
   try { localRaw = JSON.parse(localStorage.getItem(docKey) || 'null'); } catch { localRaw = null; }
@@ -1263,32 +1262,26 @@ onMounted(async () => {
     const a = JSON.parse(localStorage.getItem(recentKey) || '[]');
     recents.value = Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 20) : [];
   } catch { recents.value = []; }
-  let saved: string[] = [];
-  try {
-    const a = JSON.parse(localStorage.getItem(dirsKey) || '[]');
-    saved = Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.trim()) : [];
-  } catch { saved = []; }
-  if (saved.length) dirs.value = saved;
-  else if (props.projectRoot) dirs.value = [props.projectRoot];
-  else if (recents.value.length) dirs.value = [recents.value[0]];
+  syncDirsToProject();
   void loadPrefs();
   void loadGroups();
 });
 
-function persistDirs() {
-  const list = [...new Set(dirs.value.map((d) => d.trim()).filter(Boolean))];
-  try { localStorage.setItem(dirsKey, JSON.stringify(list)); } catch { /* ignore */ }
+function syncDirsToProject() {
+  if (dirsManual.value) return;
+  if (props.projectRoot) dirs.value = [props.projectRoot];
+  else if (recents.value.length) dirs.value = [recents.value[0]];
+  else dirs.value = [''];
 }
+function markDirsManual() { dirsManual.value = true; }
 
-watch(dirs, () => {
-  clearTimeout(autoSaveTimer);
-  autoSaveTimer = setTimeout(persistDirs, 400);
-}, { deep: true });
+watch(() => props.projectRoot, () => { syncDirsToProject(); });
 
-onBeforeUnmount(() => { clearTimeout(autoSaveTimer); clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
+onBeforeUnmount(() => { clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
 
-function addDir() { pickIndex.value = -1; pickPath.value = ''; pickError.value = ''; pickOpen.value = true; }
+function addDir() { markDirsManual(); pickIndex.value = -1; pickPath.value = ''; pickError.value = ''; pickOpen.value = true; }
 function removeDir(i: number) {
+  markDirsManual();
   const next = dirs.value.filter((_, j) => j !== i);
   dirs.value = next.length ? next : [''];
 }
@@ -1305,8 +1298,9 @@ function confirmPick() {
   const p = pickPath.value.trim();
   const i = pickIndex.value;
   if (i < 0) {
-    if (p) dirs.value = [...new Set([...dirs.value.map((d) => d.trim()).filter(Boolean), p])];
+    if (p) { markDirsManual(); dirs.value = [...new Set([...dirs.value.map((d) => d.trim()).filter(Boolean), p])]; }
   } else {
+    markDirsManual();
     const next = [...dirs.value];
     next[i] = p;
     dirs.value = next;
@@ -1351,7 +1345,7 @@ function remember(p: string) {
       <div class="dirs">
         <span class="flabel">{{ $t('gitstat.repo_label') }}</span>
         <div v-for="(d, i) in dirs" :key="i" class="dirrow">
-          <input class="dinput" v-model="dirs[i]" list="codestat-recents" :placeholder="$t('gitstat.repo_placeholder')" />
+          <input class="dinput" v-model="dirs[i]" list="codestat-recents" :placeholder="$t('gitstat.repo_placeholder')" @input="markDirsManual" />
           <button class="pick" :title="$t('top.choose')" @click="chooseDir(i)">{{ $t('top.choose') }}</button>
           <button class="rm" :title="$t('gitstat.remove_dir')" @click="removeDir(i)">✕</button>
         </div>

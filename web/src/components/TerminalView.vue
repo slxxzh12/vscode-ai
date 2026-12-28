@@ -476,6 +476,7 @@ const {
 const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
 const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
 function onSelfUpgrade() {
+  checkOpen.value = false;
   void startSelfUpgrade();
 }
 const checkOpen = ref(false);

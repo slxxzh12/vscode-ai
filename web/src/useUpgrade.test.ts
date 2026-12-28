@@ -55,15 +55,15 @@ describe('useUpgrade', () => {
     expect(upgradeOpenTarget(null)).toBe('');
   });
 
-  it('shouldPopup：跳过版本/10 天内不弹/满足条件弹', async () => {
+  it('shouldPopup：跳过版本/一周内最多弹一次/满足条件弹', async () => {
     const { shouldPopup } = await fresh();
     const info = { ok: true, current: 'v1', latest: 'v2', hasUpdate: true, url: '', checkedAt: 0 };
     const DAY = 24 * 3600 * 1000;
     expect(shouldPopup(info, 1000, {})).toBe(true);
     expect(shouldPopup(info, 1000, { skip: 'v2' })).toBe(false);
     expect(shouldPopup(info, 1000, { popupAt: 1000 })).toBe(false);
-    expect(shouldPopup(info, 1000, { popupAt: 1000 - 15 * DAY })).toBe(true);
-    expect(shouldPopup(info, 1000, { popupAt: 1000 - 15 * DAY + 1 })).toBe(false);
+    expect(shouldPopup(info, 1000, { popupAt: 1000 - 7 * DAY })).toBe(true);
+    expect(shouldPopup(info, 1000, { popupAt: 1000 - 7 * DAY + 1 })).toBe(false);
     expect(shouldPopup(null, 1000, {})).toBe(false);
     expect(shouldPopup({ ...info, hasUpdate: false }, 1000, {})).toBe(false);
   });

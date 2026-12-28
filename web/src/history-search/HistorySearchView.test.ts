@@ -146,6 +146,45 @@ describe('HistorySearchView', () => {
     expect(w.find('.hs-summary').text()).toContain(t('msgsearch.summary_sessions_match', { total: 2, matched: 1 }));
   });
 
+  it('所有会话页签：支持按目录筛选', async () => {
+    const w = mountSearch({
+      tab: 'sessions',
+      sessions: [
+        { id: 's1', name: '会话一', cwd: 'D:/work/alpha', updatedAt: 2000 },
+        { id: 's2', name: '会话二', cwd: 'D:/work/beta', updatedAt: 1000 },
+      ],
+    });
+    const select = w.findComponent({ name: 'ElSelect' });
+    select.vm.$emit('update:modelValue', 'D:/work/beta');
+    await flushPromises();
+    await w.vm.$nextTick();
+    const rows = w.findAll('.hs-sessions-table .el-table__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('会话二');
+    expect(rows[0].text()).not.toContain('会话一');
+  });
+
+  it('所有历史消息页签：支持按目录筛选', async () => {
+    const w = mountSearch({
+      messages: [
+        { text: 'alpha 消息', ts: 2000, sessionId: 's1', tabName: '会话一' },
+        { text: 'beta 消息', ts: 1000, sessionId: 's2', tabName: '会话二' },
+      ],
+      sessions: [
+        { id: 's1', name: '会话一', cwd: 'D:/work/alpha' },
+        { id: 's2', name: '会话二', cwd: 'D:/work/beta' },
+      ],
+    });
+    const select = w.findComponent({ name: 'ElSelect' });
+    select.vm.$emit('update:modelValue', 'D:/work/beta');
+    await flushPromises();
+    await w.vm.$nextTick();
+    const rows = w.findAll('.el-table__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('beta 消息');
+    expect(w.find('.hs-summary').text()).toContain(t('msgsearch.summary_match', { total: 2, matched: 1 }));
+  });
+
   it('所有会话页签：点击行 emit open-session，点编辑 emit edit-session', async () => {
     const w = mountSearch({
       tab: 'sessions',
