@@ -1,44 +1,45 @@
 ---
 name: send_mail
-description: 通过消息接入的邮件通道给当前用户发送邮件/文件，只需文件标题、文件正文和本地附件路径。当用户要求“把结果/文件/图片发邮件给我”“发送邮件/发送文件/附件”时使用。
+description: 在消息接入会话里给当前用户发送邮件/图片报告时使用：不要运行脚本，在最终回复 JSON 中返回 type=email（图片文件地址、邮件标题、邮件内容），由服务端调用邮件发送功能。
 ---
 
-# 通过邮件发送文件（send_mail）
+# 通过返回 JSON 发送邮件（send_mail）
 
 ## 适用场景
 
-- 在消息接入（尤其是「邮件接入」）的会话里，需要把生成的文件、图片、长文或报告通过当前会话通道发给用户。
-- 输入只有三样：**标题**（邮件主题）、**正文**（Markdown，邮件里渲染为 HTML）、**附件**（本地文件路径）。
-- 收件人自动取当前会话来源（例如邮件接入里就是发件人邮箱），不需要也不能自行指定。
+- 在消息接入（尤其是「邮件接入」或「手机编程」）的会话里，需要把生成的图片、长文或报告通过邮件发给用户。
+- 输入只有三样：**图片文件地址**（本地绝对路径或图片 URL）、**邮件标题**（主题）、**邮件内容**（Markdown，邮件里渲染为 HTML）。
+- 收件人由当前会话/邮件通道配置决定，不需要也不能自行指定。
 
-## 可执行步骤
+## 输出约定（必须遵守）
 
-1. 调用本 skill 目录下的脚本 `scripts/send.mjs`（自动读取会话环境变量，不要自己拼 token）：
-
-```bash
-# 发送标题 + 正文 + 一个本地附件
-node "<skill目录>/scripts/send.mjs" --title "分析报告" --body "详见附件" --attachment "D:/path/report.pdf"
-
-# 正文从文件读取，多个附件重复 --attachment
-node "<skill目录>/scripts/send.mjs" --title "周报" --body-file report.md --attachment chart.png --attachment data.xlsx
-```
-
-2. 参数：
-   - `--title <文本>` / `--subject <文本>`：邮件标题（主题）。
-   - `--body <文本>` / `--body-file <文件>`：正文（Markdown；本地图片路径用 `![说明](图片绝对路径)` 会自动内嵌）。
-   - `--attachment <本地路径>`：附件，可重复多次；相对路径按当前工作目录解析，提交时会转成绝对路径。
-   - `--base <url>`、`--token <token>`：可选覆盖，默认读环境变量 `DEVFLOW_CHANNELS_API` / `DEVFLOW_CHANNEL_TOKEN`。
-
-3. 接口：`POST /api/channels/agent/send`（仅本机 + 请求头 `X-DF-Channel-Token`），请求体：
+**不要运行任何 JS 脚本或命令**（直接调用 JS 会触发 Agent 安全告警，导致会话卡住）。
+完成工作后，在最终回复 JSON 中返回 `type: "email"`，服务端会解析这个返回并调用邮件发送功能：
 
 ```json
-{ "title": "周报", "body": "正文内容", "attachments": ["D:/path/chart.png"] }
+{
+  "status": "ok",
+  "reply": "邮件已发送",
+  "type": "email",
+  "image": "D:/path/chart.png",
+  "title": "周报",
+  "content": "## 周报\n\n正文内容"
+}
 ```
 
-返回 `{ "ok": true, "channel": "email", "conversationId": "...", "attachments": 1 }`；错误码：`local-only`、`channel-token-required`、`bad-token`、`empty-message`、`channel-not-running`。
+字段说明：
 
-## 输出与检查
+- `type`：固定为 `"email"`，表示这轮返回要发邮件。
+- `image`：图片文件绝对路径（推荐）或图片 URL；服务端会把它内嵌到邮件正文（可省略）。
+- `title`：邮件标题（主题）。
+- `content`：邮件内容（Markdown；本地图片也可用 `![说明](<图片绝对路径>)` 引用）。
+- `reply`：给当前会话用户的简短文字回复（可省略，默认「邮件已发送」）。
+- 可选 `attachments`：`["<附件绝对路径>"]`，追加额外附件。
 
-- 成功时 stdout 打印 JSON；确认返回 200 且 `ok: true` 后再向用户汇报已发送。
-- 失败时按 stderr 的错误码说明原因；附件不存在/不是文件会在脚本侧直接报错。
+服务端行为：`server/channels/core.js` 解析到 `type=email` 后调用邮件通道发送——当前会话是邮件通道时直接把该标题/内容/图片作为回信发出；其他通道（如 JS 接口接入、钉钉等）则走已配置的邮件通道发送。发送失败时会在回复里给出失败原因。
+
+## 注意
+
+- 不要执行 `scripts/send.mjs` 或任何 Node/JS 命令，避免触发 Agent 安全限制告警卡住（该脚本仅为旧版兼容保留）。
+- 图片/附件路径必须是本地存在的文件绝对路径，或可访问的图片 URL。
 - 不要打印或写入 `DEVFLOW_CHANNEL_TOKEN`。

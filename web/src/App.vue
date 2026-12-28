@@ -26,7 +26,7 @@ import LocalDropOverlay from './local/LocalDropOverlay.vue';
 import LocalSidebar from './local/LocalSidebar.vue';
 import { useVersion } from './useVersion';
 import { useUpgrade, shouldPopup, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
-import { upgradeAsked, setAutoCheckUpgrade, setUpgradeAsked } from './upgradePrefs';
+import { upgradeAsked } from './upgradePrefs';
 import { useSelfUpgrade, upgradeStatusText } from './useSelfUpgrade';
 import UpgradeDialog from './components/UpgradeDialog.vue';
 import VoidLogo from './components/VoidLogo.vue';
@@ -95,6 +95,13 @@ const {
 } = useSelfUpgrade();
 const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
 const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
+const selfUpgradeActive = computed(() => !!selfUpgradeBusy.value || ['downloading', 'extracting', 'restarting', 'waiting'].includes(String(selfUpgradeStatus.value?.state || '')));
+const selfUpgradePercent = computed(() => {
+  const s = selfUpgradeStatus.value;
+  if (s?.state === 'extracting' || s?.state === 'restarting') return 100;
+  const pct = Number(s?.percent || 0);
+  return Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
+});
 const showUpgrade = ref(false);
 const { status: skillsStatus, installing: skillsInstalling, loadSkillsStatus, installMissingSkills } = useSkillsInstall();
 const showSkillsInstall = ref(false);
@@ -197,14 +204,8 @@ function upgradeStart() {
   markUpgradePopup();
   void startSelfUpgrade();
 }
-function upgradeDisableCheck() {
-  setAutoCheckUpgrade(false);
-  setUpgradeAsked(true);
-  try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ }
-  clearUpgrade();
-  showUpgrade.value = false;
-}
 function markUpgradePopup() { try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ } }
+function upgradeSnooze() { markUpgradePopup(); showUpgrade.value = false; }
 function upgradeClose() { markUpgradePopup(); showUpgrade.value = false; }
 function upgradeSkip() { try { localStorage.setItem(UPGRADE_SKIP_KEY, upgradeInfo.value?.latest || ''); } catch { /* ignore */ } showUpgrade.value = false; }
 function maybeUpgradePopup() {
@@ -1430,7 +1431,6 @@ onBeforeUnmount(() => {
         <span class="logo" :title="$t('brand.title')">
           <VoidLogo class="logo-icon" />
         </span>
-        <button v-if="upgradeInfo?.hasUpdate" class="upg-badge" :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new'))" @click="openUpgrade">↑ {{ upgradeBadgeText(upgradeInfo, $t('upgrade.new')) }}</button>
         <button class="addproj" :class="{ attention: !currentProject }" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
           <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -1485,6 +1485,23 @@ onBeforeUnmount(() => {
       </div>
       <div class="top-center">
         <span class="brand-center">{{ $t('brand.title') }}</span>
+        <button
+          v-if="upgradeInfo?.hasUpdate || selfUpgradeActive"
+          class="upg-badge"
+          :class="{ busy: selfUpgradeActive }"
+          :title="selfUpgradeActive ? (selfUpgradeProgress || $t('upgrade.upgrading')) : upgradeBadgeText(upgradeInfo, $t('upgrade.new'))"
+          @click="openUpgrade"
+        >
+          <template v-if="selfUpgradeActive">
+            <svg class="upg-dl" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v11" />
+              <path d="M7 10l5 5 5-5" />
+              <path d="M4 19h16" />
+            </svg>
+            <span v-if="selfUpgradePercent">{{ selfUpgradePercent }}%</span>
+          </template>
+          <template v-else>↑ {{ upgradeBadgeText(upgradeInfo, $t('upgrade.new')) }}</template>
+        </button>
         <span v-if="appVersion" class="app-ver">{{ appVersion }}</span>
       </div>
       <div class="top-right">
@@ -1565,7 +1582,7 @@ onBeforeUnmount(() => {
       :error="selfUpgradeErr"
       @go="upgradeGo"
       @upgrade="upgradeStart"
-      @disable-check="upgradeDisableCheck"
+      @snooze="upgradeSnooze"
       @close="upgradeClose"
       @skip="upgradeSkip"
     />
@@ -1579,8 +1596,14 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .app { display: flex; flex-direction: column; height: 100%; position: relative; }
-.upg-badge { background: var(--warn); color: #fff; border: none; border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.upg-badge { background: var(--warn); color: #fff; border: none; border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .upg-badge:hover { filter: brightness(1.08); }
+.upg-badge.busy { padding: 2px 8px; }
+.upg-badge.busy .upg-dl { animation: upg-dl-bounce .9s ease-in-out infinite; }
+@keyframes upg-dl-bounce {
+  0%, 100% { transform: translateY(-2px); opacity: .55; }
+  50% { transform: translateY(2px); opacity: 1; }
+}
 .top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; background: var(--bg1); border-bottom: 1px solid var(--bd); flex: none; }
 .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .top-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }

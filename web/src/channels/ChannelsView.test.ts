@@ -129,6 +129,37 @@ describe('ChannelsView 密钥展示', () => {
     w.unmount();
   });
 
+  it('对话气泡带头像：agent 左侧机器人头像，用户右侧手机图标头像', async () => {
+    localStorage.setItem('df.channels.simChat.js', JSON.stringify([
+      { id: 'u1', role: 'user', text: '你好', ts: 1000 },
+      { id: 'a1', role: 'assistant', text: '好的', ts: 2000 },
+    ]));
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages: [] });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const rows = w.findAll('.cv-chat-row');
+    const userRow = rows.find((r) => r.classes().includes('user'));
+    const botRow = rows.find((r) => r.classes().includes('assistant'));
+    expect(userRow?.find('.cv-avatar-user svg').exists()).toBe(true);
+    expect(botRow?.find('.cv-avatar-bot svg').exists()).toBe(true);
+    localStorage.removeItem('df.channels.simChat.js');
+    w.unmount();
+  });
+
   it('保存时跳过星号占位，但提交新输入的密钥', async () => {
     const { posts } = mockFetch();
     const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });

@@ -83,6 +83,58 @@ test('createUpgradeChecker：相同版本不提示', async () => {
   assert.equal((await checker.check()).hasUpdate, false);
 });
 
+test('createUpgradeChecker：最新 release 无匹配包时跳过，取最近一个带产品包的 release', async () => {
+  const releases = [
+    { tag_name: 'v20261228_181418', assets: [
+      { name: 'void-ai-windows-x64-v20261228_181418.zip', browser_download_url: 'http://x/older.zip' },
+    ] },
+    { tag_name: 'v20261228_205936', assets: [
+      { name: 'v20261228_205936.zip', browser_download_url: 'http://x/src.zip' },
+    ] },
+  ];
+  const skipped = createUpgradeChecker({
+    currentVersion: 'v20261228_181418',
+    fetchImpl: async () => ({ ok: true, json: async () => releases }),
+  });
+  const same = await skipped.check();
+  assert.equal(same.latest, 'v20261228_181418', '跳过没有产品包的最新 release');
+  assert.equal(same.hasUpdate, false, '当前已是最新可安装版本');
+  assert.equal(same.assetUrl, 'http://x/older.zip');
+
+  const older = createUpgradeChecker({
+    currentVersion: 'v20261227_233014',
+    fetchImpl: async () => ({ ok: true, json: async () => releases }),
+  });
+  const up = await older.check();
+  assert.equal(up.latest, 'v20261228_181418');
+  assert.equal(up.hasUpdate, true);
+  assert.equal(up.assetName, 'void-ai-windows-x64-v20261228_181418.zip');
+});
+
+test('createUpgradeChecker：最新 release 缺产品包时用短缓存，上传后可及时识别', async () => {
+  let n = 0;
+  let now = 1000;
+  const releases = [
+    { tag_name: 'v20261228_205936', assets: [] },
+    { tag_name: 'v20261228_181418', assets: [
+      { name: 'void-ai-windows-x64-v20261228_181418.zip', browser_download_url: 'http://x/older.zip' },
+    ] },
+  ];
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20261228_181418',
+    cacheMs: 15 * 24 * 3600 * 1000,
+    shortCacheMs: 1000,
+    now: () => now,
+    fetchImpl: async () => { n += 1; return { ok: true, json: async () => releases }; },
+  });
+  await checker.check();
+  await checker.check();
+  assert.equal(n, 1, '短缓存内不重复请求');
+  now += 1001;
+  await checker.check();
+  assert.equal(n, 2, '超过短缓存后重新请求');
+});
+
 test('createUpgradeChecker：失败时有缓存回退 stale；无缓存 ok:false', async () => {
   let fail = false;
   const checker = createUpgradeChecker({

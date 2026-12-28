@@ -388,6 +388,71 @@ test('channels core + email 能力：不切段、入站附件注入 prompt、回
   }
 });
 
+test('channels core：Agent 返回 type=email 的 JSON 时由服务端解析并调用邮件发送（图片/标题/内容）', async () => {
+  const root = tmp();
+  const dir = tmp();
+  const projectRoot = tmp();
+  const pluginDir = path.join(root, 'demo_plugins', 'msg');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  for (const f of ['js.js', 'interface.js', '_base.js']) {
+    fs.copyFileSync(path.join(ROOT, 'demo_plugins', 'msg', f), path.join(pluginDir, f));
+  }
+  writeFakeEmailPlugin(root);
+  globalThis.__emailSent = [];
+  const img = path.join(tmp(), 'report.png');
+  const att = path.join(tmp(), 'extra.pdf');
+  fs.writeFileSync(img, 'png-bytes');
+  fs.writeFileSync(att, 'pdf-bytes');
+  const sm = new FakeSessionManager();
+  sm.reply = {
+    status: 'ok', reply: '邮件已发送', type: 'email',
+    image: img, title: '周报', content: '## 周报\n正文', attachments: [att],
+  };
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }];
+  const core = createChannels({
+    dir, root, sessionManager: sm,
+    projects: { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] },
+    resolveAgent: () => agents[0], listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 500, enableChannelGateway: false,
+  });
+  try {
+    await core.updateConfig({
+      accessMode: 'all', workDir: projectRoot, defaultAgent: 'a1',
+      bindings: [{ channel: 'email', userId: 'alice@example.com', projectId: 'p1' }],
+      email: { enabled: true, config: { recipient: 'boss@example.com' } },
+    });
+    await core.start();
+    const r = await core.jsRequest({ text: '把周报发我邮箱' });
+    assert.equal(r.status, 'ok');
+    assert.equal(r.reply, '邮件已发送');
+    assert.equal(globalThis.__emailSent.length, 1);
+    const sent = globalThis.__emailSent[0];
+    assert.equal(sent.conversationId, 'boss@example.com');
+    assert.equal(sent.extra.subject, '周报');
+    assert.ok(sent.text.includes('## 周报'));
+    assert.ok(sent.text.includes(`![周报](<${img}>)`), '图片文件地址应内嵌到邮件正文');
+    assert.deepEqual(sent.attachments, [{ path: att }]);
+
+    // 邮件通道自身：直接用 type=email 的标题/正文/图片作为回信，不重复发送
+    globalThis.__emailSent = [];
+    sm.reply = { status: 'ok', type: 'email', image: img, title: '回信标题', content: '回信正文' };
+    const r2 = await core.simulateIncoming('email', {
+      userId: 'alice@example.com', conversationId: 'alice@example.com', text: '回复一下', extra: { msgId: 'm-em-1' },
+    }, { forward: true });
+    assert.equal(r2.replies.length, 1);
+    assert.equal(globalThis.__emailSent.length, 1);
+    const mail = globalThis.__emailSent[0];
+    assert.equal(mail.conversationId, 'alice@example.com');
+    assert.equal(mail.extra.subject, '回信标题');
+    assert.equal(mail.extra.msgId, 'm-em-1');
+    assert.ok(mail.text.includes('回信正文'));
+    assert.ok(mail.text.includes(img));
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent;
+  }
+});
+
 test('channels core：通道 token 持久化，服务重启后 skill 仍可用旧 token 调用 agentSend', async () => {
   const root = tmp();
   const dir = tmp();

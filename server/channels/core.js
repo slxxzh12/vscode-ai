@@ -1726,6 +1726,30 @@ export function createChannels({
     return candidates.length ? candidates[candidates.length - 1] : null;
   }
 
+  // Agent 最终 JSON 里 type=email 的结构化发信指令：提取图片文件地址、邮件标题、邮件内容
+  function replyEmailPayload(parsed) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (String(parsed.type || '').trim().toLowerCase() !== 'email') return null;
+    const pick = (...vals) => {
+      for (const v of vals) {
+        if (typeof v === 'string' && v.trim()) return v.trim();
+      }
+      return '';
+    };
+    const image = pick(parsed.image, parsed.imageUrl, parsed.imagePath, parsed.imageFile, parsed.picture);
+    const title = pick(parsed.title, parsed.subject, parsed.emailTitle);
+    const to = pick(parsed.to, parsed.email, parsed.recipient);
+    let content = pick(parsed.content, parsed.body, parsed.emailContent, parsed.html);
+    if (image && !content.includes(image)) {
+      const alt = String(title || 'image').replace(/[[\]]/g, '');
+      const md = `![${alt}](<${image}>)`;
+      content = content ? `${content}\n\n${md}` : md;
+    }
+    if (!content) content = pick(parsed.reply);
+    const attachments = Array.isArray(parsed.attachments) ? parsed.attachments : [];
+    return { image, title, content, to, attachments };
+  }
+
   // 只从本轮 marker id 对应的 DFREPLYSTART 之后取第一个 JSON，避免 TUI 重绘带出的上一轮旧回答覆盖本轮结果
   function extractReplyJsonByMarker(raw, marker) {
     const s = stripTuiNoise(stripAnsi(String(raw || '')));
@@ -1786,6 +1810,7 @@ export function createChannels({
     const [m0, mid, m2] = marker.split(':');
     parts.push(t('channels.bot.reply_format'));
     if (channelCap(channel, 'attachments')) parts.push(t('channels.bot.reply_attachments'));
+    parts.push(t('channels.bot.reply_email'));
     parts.push(t('channels.bot.prompt_marker', { a: `${m0}:`, b: mid, c: `:${m2}` }));
     return parts.join(' ');
   }
@@ -1925,14 +1950,17 @@ export function createChannels({
       let out;
       let outAttachments = [];
       let replyStatus = extraText ? 'failed' : 'ok';
+      let emailPayload = null;
       if (extraText) {
         out = extraText;
       } else if (parsed) {
         const replyText = String(parsed.reply == null ? '' : parsed.reply).trim();
         const status = String(parsed.status || '').trim().toLowerCase();
         if (Array.isArray(parsed.attachments)) outAttachments = parsed.attachments;
+        emailPayload = replyEmailPayload(parsed);
         if (status === 'failed') replyStatus = 'failed';
         if (replyText) out = replyText;
+        else if (emailPayload) out = replyStatus === 'failed' ? t('channels.bot.reply_failed') : t('channels.bot.email_sent');
         else if (status === 'failed') out = t('channels.bot.reply_failed');
         else { out = t('channels.bot.reply_empty'); replyStatus = 'failed'; }
       } else {
@@ -1945,10 +1973,40 @@ export function createChannels({
           replyStatus = 'failed';
         }
       }
+      let sendMsg = msg;
+      if (emailPayload) {
+        if (channel === 'email') {
+          // 邮件通道：本轮回复本身就是邮件，直接用 type=email 的标题/正文/图片覆盖
+          if (emailPayload.title) sendMsg = { ...msg, extra: { ...(msg.extra || {}), subject: emailPayload.title } };
+          if (emailPayload.content) out = emailPayload.content;
+          if (emailPayload.attachments.length) outAttachments = [...outAttachments, ...emailPayload.attachments];
+        } else {
+          // 其他通道：由服务端解析返回 JSON 后调用邮件发送功能，Agent 无需执行脚本
+          let r;
+          try {
+            r = await sendEmailReport({
+              title: emailPayload.title,
+              body: emailPayload.content,
+              attachments: emailPayload.attachments,
+              to: emailPayload.to,
+            });
+          } catch (e) {
+            r = { ok: false, error: errText(e) };
+          }
+          if (r && r.ok) {
+            addLog(channel, 'info', `structured email sent to ${r.to || emailPayload.to || ''}`);
+          } else {
+            const reason = String((r && (r.error || r.reason)) || 'email-failed');
+            addLog(channel, 'warn', `structured email failed: ${reason}`);
+            replyStatus = 'failed';
+            out = t('channels.bot.email_failed', { msg: reason });
+          }
+        }
+      }
       if (msgRecord) {
         try { store.updateMessage(msgRecord.id, { answer: out, repliedAt: Date.now(), sessionId, status: replyStatus === 'failed' ? 'failed' : 'done' }); } catch { /* ignore */ }
       }
-      try { await sendRaw(channel, msg, out, { final: true, status: replyStatus }, outAttachments); } finally { resolveDone(); }
+      try { await sendRaw(channel, sendMsg, out, { final: true, status: replyStatus }, outAttachments); } finally { resolveDone(); }
     };
     turn.stop = () => finish(t('channels.bot.stop_req'));
     activeTurns.set(turnKey, turn);

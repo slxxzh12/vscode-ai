@@ -1,6 +1,7 @@
-export const UPGRADE_API_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases/latest';
+export const UPGRADE_API_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases?per_page=30';
 export const UPGRADE_PAGE_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
 export const CACHE_MS = 15 * 24 * 60 * 60 * 1000;   // 15 天
+export const SHORT_CACHE_MS = 10 * 60 * 1000;      // 最新 release 无匹配包时短暂缓存，便于后续上传后及时识别
 
 const norm = (v) => String(v == null ? '' : v).trim();
 
@@ -55,13 +56,23 @@ export function pickDownloadUrl(assets, fallback, opts = {}) {
   return hit ? hit.url : fallback;
 }
 
-// 升级检测器：拉远端 latest release 的 tag 与本地版本比对；带缓存、失败静默回退。
+function normalizeReleases(data) {
+  const arr = Array.isArray(data) ? data : (data && typeof data === 'object' ? [data] : []);
+  return arr
+    .filter((r) => r && typeof r === 'object' && norm(r.tag_name))
+    .slice()
+    .sort((a, b) => compareVersion(norm(b.tag_name), norm(a.tag_name)));
+}
+
+// 升级检测器：拉远端 releases 的 tag 与本地版本比对；带缓存、失败静默回退。
+// 最新 release 没挂当前平台的产品包时（例如只建了 tag/源码包），跳过它，取最近一个带匹配包的 release。
 export function createUpgradeChecker({
   apiUrl = UPGRADE_API_URL,
   pageUrl = UPGRADE_PAGE_URL,
   currentVersion = '',
   timeoutMs = 5000,
   cacheMs = CACHE_MS,
+  shortCacheMs = SHORT_CACHE_MS,
   fetchImpl = fetch,
   now = Date.now,
   platform = process.platform,
@@ -80,17 +91,26 @@ export function createUpgradeChecker({
         headers: { 'User-Agent': 'devflow' },
       });
       if (!res.ok) throw new Error(`http-${res.status}`);
-      const data = await res.json();
-      const latest = norm(data && data.tag_name);
+      const releases = normalizeReleases(await res.json());
+      if (!releases.length) throw new Error('no-releases');
+      const newest = releases[0];
+      let picked = null;
+      let asset = null;
+      for (const rel of releases) {
+        const a = pickUpgradeAsset(rel.assets, { platform, arch, bundledOpencode });
+        if (a) { picked = rel; asset = a; break; }
+      }
+      const latestRelease = picked || newest;
+      const latest = norm(latestRelease.tag_name);
       const hasUpdate = !!latest && !!current && compareVersion(latest, current) > 0;
-      const asset = pickUpgradeAsset(data && data.assets, { platform, arch, bundledOpencode });
       const downloadUrl = asset ? asset.url : pageUrl;
       const result = {
         ok: true, current, latest, hasUpdate, url: pageUrl, downloadUrl,
         assetName: asset ? asset.name : '', assetUrl: asset ? asset.url : '',
         checkedAt: t,
       };
-      cache = { result, expiresAt: t + cacheMs };
+      const ttl = (picked === newest && asset) ? cacheMs : shortCacheMs;
+      cache = { result, expiresAt: t + ttl };
       return result;
     } catch (e) {
       if (cache) return { ...cache.result, stale: true };

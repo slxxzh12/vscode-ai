@@ -1191,6 +1191,16 @@ function ifaceCheckText(c: any): string {
               </el-collapse>
               <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
                 <div v-for="m in simChatItems(ch.id)" :key="m.id" class="cv-chat-row" :class="m.role">
+                  <span v-if="m.role === 'assistant'" class="cv-avatar cv-avatar-bot" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="4" y="8" width="16" height="11" rx="3" />
+                      <path d="M12 8V5.5" />
+                      <circle cx="12" cy="4" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="9" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
+                      <circle cx="15" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
+                      <path d="M9.6 16.4h4.8" />
+                    </svg>
+                  </span>
                   <div v-if="m.role === 'user' && m.failed" class="cv-user-actions">
                     <el-button
                       circle
@@ -1237,6 +1247,13 @@ function ifaceCheckText(c: any): string {
                       </div>
                     </template>
                   </div>
+                  <span v-if="m.role === 'user'" class="cv-avatar cv-avatar-user" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+                      <path d="M10.5 5h3" />
+                      <circle cx="12" cy="18" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                  </span>
                 </div>
                 <div v-if="!simChatItems(ch.id).length" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
               </div>
@@ -1512,8 +1529,12 @@ function ifaceCheckText(c: any): string {
 .cv-sim-actions { display: flex; align-items: center; gap: 8px; }
 .cv-chat { display: flex; flex-direction: column; gap: 8px; height: 420px; max-height: 60vh; min-height: 240px; overflow: auto; padding: 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; }
 .cv-chat > :first-child { margin-top: auto; }
-.cv-chat-row { display: flex; flex: none; }
+.cv-chat-row { display: flex; flex: none; align-items: flex-start; gap: 6px; }
 .cv-chat-row.user { justify-content: flex-end; align-items: center; gap: 6px; }
+.cv-avatar { width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--bd); background: var(--bg2); }
+.cv-avatar svg { display: block; }
+.cv-avatar-bot { color: var(--ac2); border-color: color-mix(in srgb, var(--ac2) 40%, transparent); background: color-mix(in srgb, var(--ac2) 14%, transparent); }
+.cv-avatar-user { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .cv-user-actions { display: inline-flex; align-items: center; }
 .cv-resend-btn { width: 22px; height: 22px; padding: 0; border: none; background: transparent; flex: none; color: #ef4444; }
 .cv-resend-btn :deep(span) { display: inline-flex; align-items: center; justify-content: center; }

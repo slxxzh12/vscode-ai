@@ -21,7 +21,7 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'skip'): void;
   (e: 'upgrade'): void;
-  (e: 'disable-check'): void;
+  (e: 'snooze'): void;
 }>();
 function onUpgrade() {
   if (props.upgrading || !props.canUpgrade) return;
@@ -50,7 +50,7 @@ function onUpgrade() {
           <div class="upg-links">
             <button class="ep-btn upg-close" @click="emit('close')">{{ $t('upgrade.later') }}</button>
             <button class="ep-btn upg-skip" @click="emit('skip')">{{ $t('upgrade.skip') }}</button>
-            <button class="ep-btn upg-disable" :title="$t('upgrade.no_auto_check')" @click="emit('disable-check')">{{ $t('upgrade.no_auto_check') }}</button>
+            <button class="ep-btn upg-snooze" @click="emit('snooze')">{{ $t('upgrade.snooze_15d') }}</button>
           </div>
           <div class="upg-actions">
             <button class="ep-btn upg-go" @click="emit('go')">{{ $t('upgrade.go') }}</button>
@@ -88,8 +88,11 @@ function onUpgrade() {
 .ep-btn:hover { border-color: var(--ac); color: var(--ac); }
 .ep-btn:disabled { opacity: .55; cursor: not-allowed; }
 .ep-primary { background: var(--ac); border-color: var(--ac); color: #fff; }
+.upg-actions .upg-now { padding: 9px 26px; font-size: 14px; font-weight: 600; }
+.upg-actions .upg-go { padding: 6px 14px; font-size: 12px; }
 .ep-primary:hover { filter: brightness(1.08); color: #fff; }
 .upg-links .ep-btn { padding: 2px 4px; border-color: transparent; background: transparent; color: var(--tx3); font-size: 11px; }
+.upg-links .upg-close { padding: 5px 12px; font-size: 12px; }
 .upg-links .ep-btn:hover { color: var(--tx2); border-color: transparent; text-decoration: underline; }
 .fade-enter-active, .fade-leave-active { transition: opacity .18s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }

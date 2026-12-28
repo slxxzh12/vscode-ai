@@ -4,7 +4,7 @@ import { mountC } from '../test-utils';
 import UpgradeDialog from './UpgradeDialog.vue';
 
 describe('UpgradeDialog', () => {
-  it('提供立即升级与去下载，小字入口可关闭/不再提示/以后不再检查', async () => {
+  it('提供立即升级与去下载，小字入口可关闭/不再提示/15天内不再提醒', async () => {
     const w = mountC(UpgradeDialog, { props: { open: true, current: 'v1', latest: 'v2', downloadUrl: 'http://x/win.zip' } });
     expect(w.text()).toContain('v2');
     expect(w.find('a.ulink').attributes('href')).toBe('http://x/win.zip');
@@ -13,12 +13,12 @@ describe('UpgradeDialog', () => {
     await w.find('.upg-go').trigger('click');
     await w.find('.upg-close').trigger('click');
     await w.find('.upg-skip').trigger('click');
-    await w.find('.upg-disable').trigger('click');
+    await w.find('.upg-snooze').trigger('click');
     expect(w.emitted('upgrade')).toHaveLength(1);
     expect(w.emitted('go')).toHaveLength(1);
     expect(w.emitted('close')).toHaveLength(1);
     expect(w.emitted('skip')).toHaveLength(1);
-    expect(w.emitted('disable-check')).toHaveLength(1);
+    expect(w.emitted('snooze')).toHaveLength(1);
   });
 
   it('canUpgrade=false 时立即升级禁用并显示提示', async () => {
