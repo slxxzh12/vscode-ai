@@ -7,7 +7,7 @@ import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
 import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo } from '../pipeline';
-import { detectDocDefaults, normalizeDocRoot } from '../docDefaults';
+import { detectDocDefaults, defaultDocPaths, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
 import SchedulerView from '../scheduler/SchedulerView.vue';
@@ -187,7 +187,7 @@ const watchPending = ref(0);
 const watchLastScan = ref(0);
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 // 多流水线（多代码仓）页签：每个仓一份独立配置，同一时刻一个活动仓
-const pipelines = ref<{ id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string }[]>([]);
+const pipelines = ref<{ id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; verifyDir?: string }[]>([]);
 const activePipelineId = ref('');
 const editingPipelineId = ref('');
 const editingPipelineName = ref('');
@@ -287,6 +287,7 @@ async function persistDocState() {
       await updatePipeline(activePipelineId.value, {
         solutionDir: docState.value.solution?.path || '',
         codeDir: docState.value.code?.path || '',
+        verifyDir: docState.value.verify?.path || '',
       });
     }
   } catch (e: any) {
@@ -295,21 +296,36 @@ async function persistDocState() {
 }
 watch(docState, () => { clearTimeout(docSaveTimer); docSaveTimer = setTimeout(saveDocState, 400); }, { deep: true });
 
+// 开发自验证目录默认值：<文档仓>/docs/verify（文档仓根目录变化时优先用后端探测出的实际路径）。
+function defaultVerifyPathFor(root: string): string {
+  const normalized = normalizeDocRoot(root);
+  return normalized ? defaultDocPaths(normalized).verify : '';
+}
+async function fillDefaultVerifyPath(root: string, { overwrite = false } = {}): Promise<boolean> {
+  const current = String(docState.value.verify?.path || '').trim();
+  if (current && !overwrite) return false;
+  const next = defaultVerifyPathFor(root);
+  if (!next || String(docState.value.verify.path || '').trim() === next) return false;
+  docState.value.verify.path = next;
+  return true;
+}
 // 选中/修改文档仓根目录后：按新根重新计算并回填下方各目录（保留已有勾选，已识别的目录自动勾选）。
 async function autoFillFromBase(root: string) {
   const normalized = normalizeDocRoot(root);
   if (!normalized || normalized === lastPromptedRoot) return;
   let r;
-  try { r = await detectDocDefaults(normalized, { create: false }); } catch { return; }
-  if (r.error) return;
+  try { r = await detectDocDefaults(normalized, { create: false }); } catch { r = null; }
+  if (r?.error) r = null;
   lastPromptedRoot = normalized;
   let filled = 0;
   for (const s of DOC_SLOTS) {
-    const next = String(r.paths?.[s] || '').trim();
+    let next = String(r?.paths?.[s] || '').trim();
+    // 开发自验证目录即使后端未返回也要按默认路径填入，用户仍可手动修改。
+    if (!next && s === 'verify') next = defaultDocPaths(normalized).verify;
     if (!next) continue;
     if (String(docState.value[s].path || '').trim() !== next) filled += 1;
     docState.value[s].path = next;
-    if (r.detected?.[s]) docState.value[s].selected = true;
+    if (r?.detected?.[s]) docState.value[s].selected = true;
   }
   if (filled) docHint.value = t('codestat.docs.autofill_done', { n: filled });
 }
@@ -623,6 +639,14 @@ async function confirmAiDialog() {
       docState.value[s].selected = true;
     }
   }
+  if (!String(slotsPayload.verify || '').trim()) {
+    const verifyDefault = defaultVerifyPathFor(root);
+    if (verifyDefault) {
+      slotsPayload.verify = verifyDefault;
+      docState.value.verify.path = verifyDefault;
+      docState.value.verify.selected = true;
+    }
+  }
   appliedSlots.value = { ...slotsPayload };
   appliedRepos.value = [];
   aiApplyResult.value = null;
@@ -683,6 +707,7 @@ async function onBaseChange() {
   if (!root) return;
   docState.value.base.selected = true;
   await autoFillFromBase(root);
+  if (!String(docState.value.verify.path || '').trim()) await fillDefaultVerifyPath(root);
   await persistDocState();
   await autoNamePipeline(root);
 }
@@ -780,14 +805,17 @@ async function loadWatch() {
 async function loadPipelines(migrate = true) {
   try {
     const r = await listPipelines();
-    pipelines.value = (r.pipelines || []).map((p) => ({ id: p.id, name: p.name, nameCustom: p.nameCustom === true, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '' }));
+    pipelines.value = (r.pipelines || []).map((p) => ({
+      id: p.id, name: p.name, nameCustom: p.nameCustom === true, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '', verifyDir: p.verifyDir || '',
+    }));
     activePipelineId.value = r.activeId || (pipelines.value[0]?.id || '');
     // 首次：把已有全局目录迁移进当前流水线，避免空流水线把已有配置清掉
     const act = pipelines.value.find((p) => p.id === activePipelineId.value);
     const sol = docState.value.solution?.path || '';
     const cod = docState.value.code?.path || '';
-    if (migrate && act && !act.solutionDir && !act.codeDir && (sol || cod)) {
-      try { await updatePipeline(act.id, { solutionDir: sol, codeDir: cod }); act.solutionDir = sol; act.codeDir = cod; } catch { /* ignore */ }
+    const ver = String(docState.value.verify?.path || '').trim();
+    if (migrate && act && !act.solutionDir && !act.codeDir && !act.verifyDir && (sol || cod || ver)) {
+      try { await updatePipeline(act.id, { solutionDir: sol, codeDir: cod, verifyDir: ver }); act.solutionDir = sol; act.codeDir = cod; act.verifyDir = ver; } catch { /* ignore */ }
     }
   } catch { /* 忽略 */ }
 }
@@ -841,19 +869,25 @@ async function commitRenamePipeline(p: { id: string; name: string; nameCustom?: 
     p.nameCustom = true;
   } catch { docError.value = t('pipeline.config_failed'); }
 }
-function applyPipelineDirs(entry?: { solutionDir?: string; codeDir?: string }) {
+function applyPipelineDirs(entry?: { solutionDir?: string; codeDir?: string; verifyDir?: string }) {
   docState.value.solution.path = entry?.solutionDir || '';
   docState.value.solution.selected = !!entry?.solutionDir;
   docState.value.code.path = entry?.codeDir || '';
   docState.value.code.selected = !!entry?.codeDir;
+  docState.value.verify.path = entry?.verifyDir || '';
+  docState.value.verify.selected = !!entry?.verifyDir;
 }
 async function switchPipeline(id: string) {
   if (!id || id === activePipelineId.value) return;
   try {
     await setActivePipeline(id, { enabled: watchOn.value });
     activePipelineId.value = id;
-    // 载入该仓自己的文档/代码目录（空则清空，避免把上一个仓的目录串过来）
-    applyPipelineDirs(pipelines.value.find((p) => p.id === id));
+    const entry = pipelines.value.find((p) => p.id === id);
+    // 载入该仓自己的文档/代码/验证目录（空则清空，避免把上一个仓的目录串过来）
+    applyPipelineDirs(entry);
+    if (!String(docState.value.verify.path || '').trim() && docState.value.base.path.trim()) {
+      if (await fillDefaultVerifyPath(docState.value.base.path)) await persistDocState();
+    }
     await loadAutoDev();
     await loadWatch();
   } catch { docError.value = t('pipeline.config_failed'); }
@@ -1028,7 +1062,10 @@ onMounted(async () => {
   } catch { docState.value = normalizeDocState(localRaw, props.projectRoot || ''); }
   if (!serverHas && localRaw) void persistDocState();   // 老的本机选择迁移到服务端，供定时任务使用
   const restoreBase = normalizeDocRoot(docState.value.base.path);
-  if (restoreBase) void restoreInit(restoreBase);
+  if (restoreBase) {
+    if (await fillDefaultVerifyPath(restoreBase)) await persistDocState();
+    void restoreInit(restoreBase);
+  }
   void loadSolutionLatest();
   try {
     const a = JSON.parse(localStorage.getItem(recentKey) || '[]');

@@ -56,6 +56,7 @@ export class GroupRun {
     this._resetBuf();
     const session = this.runner.sm.get(this.sessionId);
     if (!session || !session.alive) { this._fail('session exited'); return; }
+    const manualPrompt = step.type !== 'cmd' && step.advance === 'manual';
     let line = step.text;
     if (step.type === 'cmd') {
       line = buildMarkerCmd(step.text, this.runId, i, session.pty.shell);
@@ -65,14 +66,22 @@ export class GroupRun {
         const hint = workflowDirHint(this.workflowDir, this.workDir);
         if (hint && !String(step.text || '').includes(hint)) text = `${hint}\n\n${text}`;
       }
-      line = `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
+      // 交互式手动步（如先向用户提问）：不附加完成标记，也不自动心跳追问；
+      // 由用户等待交互完成后点「推进到下一步」手动进入下一步。
+      line = manualPrompt
+        ? text
+        : `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
     }
     const ok = step.type === 'cmd'
       ? this.runner.sm.write(this.sessionId, line + '\r')
       : this.runner.writePrompt(this.sessionId, line);
     if (!ok) { this._fail('write failed'); return; }
-    this._armTimeout();
-    this._armHeartbeat(i);
+    if (!manualPrompt) {
+      this._armTimeout();
+      this._armHeartbeat(i);
+    } else {
+      this._clearTimeout();
+    }
     this._emit();
   }
   _armTimeout() {
@@ -144,6 +153,8 @@ export class GroupRun {
     if (!step) return;
     this._lastDataAt = Date.now();
     this._buf = appendBuffer(this._buf, chunk);
+    const manualPrompt = step.type !== 'cmd' && step.advance === 'manual';
+    if (manualPrompt) return;
     const matched = step.type === 'cmd'
       ? matchCmdMarker(this._buf, this._marker(this.currentIndex))
       : matchDoneToken(this._buf, this._token(this.currentIndex));

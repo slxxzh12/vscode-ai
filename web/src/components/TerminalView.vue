@@ -630,6 +630,14 @@ function pickNew(id: string) {
   lastNewAgentId.value = id;
   saveCfg();
 }
+// 新建会话弹框内用上下方向键切换要执行的命令/Agent（循环选择）
+function moveNew(delta: number) {
+  const list = newChoices.value;
+  if (!list.length) return;
+  const idx = list.findIndex((c) => c.id === newSelected.value);
+  const next = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+  pickNew(list[next].id);
+}
 function openNew() {
   newAgentOnly.value = false;
   const ids = newChoices.value.map((c) => c.id);
@@ -2355,7 +2363,7 @@ onBeforeUnmount(() => {
   <div class="center-wrap">
 
     <div v-if="newOpen" class="setmask" @click.self="closeNew">
-      <div class="newmodal">
+      <div class="newmodal" @keydown.up.prevent="moveNew(-1)" @keydown.down.prevent="moveNew(1)">
         <header class="seth"><span>{{ newAgentOnly ? $t('welcome.new_agent') : $t('term.new_session') }}</span><button class="setx" @click="closeNew">×</button></header>
         <div class="newname">
           <div class="newname-row">

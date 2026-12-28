@@ -801,7 +801,7 @@ function buildWorkspace({ paths, port }) {
     const ds = (() => { try { return docUpdateStore.read() || {}; } catch { return {}; } })();
     return resolveVerifyDir({
       solutionDir,
-      verifyPath: String(ds.verify?.path || '').trim(),
+      verifyPath: String(ent.verifyDir || ds.verify?.path || '').trim(),
       docsRoot: String(ds.base?.path || '').trim(),
     });
   };

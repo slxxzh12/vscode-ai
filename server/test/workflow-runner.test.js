@@ -433,11 +433,14 @@ test('startAll 遇 advance=manual 步在该步后 paused，advance 续跑到 don
   const runner = new WorkflowRunner({ sessionManager: sm, getWorkflows: () => W, doneMarker: (token) => `DONE>${token}` });
   const res = runner.startAll({ workflowId: 'm', sessionId: session.id });
   const { runId } = res.run;
+  assert.equal(res.run.snapshot().steps[0].status, 'running');
+  assert.ok(!instances[0].pty.writes[0].includes('DONE>'), '交互步不应附加完成标记要求');
   instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:0`);
-  assert.equal(res.run.snapshot().status, 'paused');
-  assert.equal(res.run.snapshot().steps[0].status, 'done');
+  assert.equal(res.run.snapshot().status, 'running');
+  assert.equal(res.run.snapshot().steps[0].status, 'running');
   assert.equal(res.run.snapshot().steps[1].status, 'waiting');
   res.run.advance();
+  assert.equal(res.run.snapshot().steps[0].status, 'done');
   assert.equal(res.run.snapshot().steps[1].status, 'running');
   instances[0].pty.__emitData(`DONE>DF_DONE:${runId}:1`);
   assert.equal(res.run.snapshot().status, 'done');

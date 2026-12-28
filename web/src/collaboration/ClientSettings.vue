@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '../i18n';
 import { useCollab } from './useCollab';
 import { pendingWorkflowList, clearWorkflowList } from '../uiIntents';
+import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
 interface PendingWorkflowTask {
   id: string;
@@ -11,6 +12,11 @@ interface PendingWorkflowTask {
   workflowIds?: string[];
   workflows?: { id: string; label?: string }[];
   createdAt?: number;
+}
+interface ReceivedWorkflowTask extends PendingWorkflowTask {
+  groupId?: string;
+  targets?: { machineId?: string; status?: string; local?: boolean; error?: string | null }[];
+  schedulerJobs?: { schedulerTaskId?: string; jobId?: string; workflowId?: string; status?: string }[];
 }
 
 const emit = defineEmits<{ (e: 'changed'): void }>();
@@ -108,6 +114,7 @@ const askAutoOpen = ref(false);
 const askAutoChecked = ref(false);
 
 const pendingTasks = ref<PendingWorkflowTask[]>([]);
+const receivedTasks = ref<ReceivedWorkflowTask[]>([]);
 const pendingBusy = ref('');
 const pendingAction = ref<'' | 'reject' | 'run'>('');
 const pendingErr = ref('');
@@ -116,9 +123,50 @@ const pendingSectionRef = ref<HTMLElement | null>(null);
 
 async function loadPendingTasks() {
   try {
-    const r = await fetch('/api/collab/workflows/pending').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] }));
+    const [r, tRes] = await Promise.all([
+      fetch('/api/collab/workflows/pending').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] })),
+      fetch('/api/collab/workflows/tasks').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] })),
+    ]);
     pendingTasks.value = Array.isArray(r && r.tasks) ? r.tasks : [];
-  } catch { pendingTasks.value = []; }
+    receivedTasks.value = Array.isArray(tRes && tRes.tasks) ? tRes.tasks : [];
+  } catch { pendingTasks.value = []; receivedTasks.value = []; }
+}
+function localTargetOf(task: ReceivedWorkflowTask) {
+  const list = Array.isArray(task.targets) ? task.targets : [];
+  const me = String(collab.state.value?.identity?.machineId || '');
+  return list.find((tg) => tg && tg.local === true)
+    || (me ? list.find((tg) => tg && tg.machineId === me) : null)
+    || null;
+}
+const visibleReceivedTasks = computed(() => {
+  const gid = joinedGroup.value?.id || '';
+  return receivedTasks.value
+    .filter((task) => {
+      if (!task || !task.id) return false;
+      if (gid && task.groupId && task.groupId !== gid) return false;
+      return !!localTargetOf(task);
+    })
+    .slice()
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+    .slice(0, 20);
+});
+function receivedTaskStatus(task: ReceivedWorkflowTask): string {
+  return String(localTargetOf(task)?.status || 'pending');
+}
+function receivedTaskStatusText(task: ReceivedWorkflowTask): string {
+  const key = `wfpub.status_${receivedTaskStatus(task)}`;
+  const text = t(key);
+  return text === key ? receivedTaskStatus(task) : text;
+}
+function pickSchedulerJob(task: ReceivedWorkflowTask) {
+  const list = Array.isArray(task.schedulerJobs) ? task.schedulerJobs.filter((j) => j && j.schedulerTaskId) : [];
+  if (!list.length) return null;
+  return list.find((j) => j.status === 'running') || list.find((j) => j.status === 'failed') || list[0];
+}
+function openReceivedTask(task: ReceivedWorkflowTask) {
+  const job = pickSchedulerJob(task);
+  if (!job) return;
+  requestSchedulerOpen({ taskId: job.schedulerTaskId || '', jobId: job.jobId || '', selectOnly: true });
 }
 async function rejectPendingTask(task: PendingWorkflowTask) {
   const id = String(task.id || '');
@@ -291,7 +339,7 @@ defineExpose({ openAddClient });
     </section>
 
     <section
-      v-if="joinedGroup && !autoRun"
+      v-if="joinedGroup"
       ref="pendingSectionRef"
       class="card pending-card"
       :class="{ highlight: pendingHighlight }"
@@ -299,32 +347,56 @@ defineExpose({ openAddClient });
     >
       <div class="ch">
         <span>{{ $t('wfpend.title') }}</span>
-        <span class="badge" :class="{ warn: pendingTasks.length > 0 }">{{ pendingTasks.length }}</span>
+        <span class="badge" :class="{ warn: pendingTasks.length > 0 }">{{ pendingTasks.length + visibleReceivedTasks.length }}</span>
       </div>
-      <div class="hint">{{ $t('wfpend.hint') }}</div>
-      <div v-if="!pendingTasks.length" class="hint">{{ $t('wfpend.empty') }}</div>
+      <div class="hint">{{ autoRun ? $t('wfpend.hint_auto') : $t('wfpend.hint') }}</div>
+      <template v-if="!autoRun">
+        <div v-if="!pendingTasks.length" class="hint">{{ $t('wfpend.empty') }}</div>
+        <div v-else class="pend-list">
+          <div v-for="task in pendingTasks" :key="task.id" class="pend-item" data-action="pending-workflow-item">
+            <div class="pend-main">
+              <div class="pend-title" :title="pendingWorkflowTitle(task)">{{ pendingWorkflowTitle(task) }}</div>
+              <div class="pend-meta">
+                <span>{{ pendingWorkflowLabel(task) }}</span>
+                <span>{{ fmtPendingTime(task.createdAt) }}</span>
+              </div>
+            </div>
+            <div class="pend-actions">
+              <button
+                class="mvbtn primary"
+                data-action="run-pending-workflow"
+                :disabled="pendingBusy === task.id"
+                @click="runPendingTask(task)"
+              >{{ pendingBusy === task.id && pendingAction === 'run' ? $t('wfpend.running') : $t('wfpend.run') }}</button>
+              <button
+                class="mvbtn reject-btn"
+                data-action="reject-pending-workflow"
+                :disabled="pendingBusy === task.id"
+                @click="rejectPendingTask(task)"
+              >{{ pendingBusy === task.id && pendingAction === 'reject' ? $t('wfpend.rejecting') : $t('wfpend.reject') }}</button>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div class="pend-sub">{{ $t('wfpend.received_title') }}</div>
+      <div v-if="!visibleReceivedTasks.length" class="hint">{{ $t('wfpend.received_empty') }}</div>
       <div v-else class="pend-list">
-        <div v-for="task in pendingTasks" :key="task.id" class="pend-item" data-action="pending-workflow-item">
+        <div v-for="task in visibleReceivedTasks" :key="`recv-${task.id}`" class="pend-item" data-action="received-workflow-item">
           <div class="pend-main">
             <div class="pend-title" :title="pendingWorkflowTitle(task)">{{ pendingWorkflowTitle(task) }}</div>
             <div class="pend-meta">
               <span>{{ pendingWorkflowLabel(task) }}</span>
               <span>{{ fmtPendingTime(task.createdAt) }}</span>
+              <span class="recv-status" :class="receivedTaskStatus(task)">{{ receivedTaskStatusText(task) }}</span>
             </div>
           </div>
           <div class="pend-actions">
             <button
-              class="mvbtn primary"
-              data-action="run-pending-workflow"
-              :disabled="pendingBusy === task.id"
-              @click="runPendingTask(task)"
-            >{{ pendingBusy === task.id && pendingAction === 'run' ? $t('wfpend.running') : $t('wfpend.run') }}</button>
-            <button
-              class="mvbtn reject-btn"
-              data-action="reject-pending-workflow"
-              :disabled="pendingBusy === task.id"
-              @click="rejectPendingTask(task)"
-            >{{ pendingBusy === task.id && pendingAction === 'reject' ? $t('wfpend.rejecting') : $t('wfpend.reject') }}</button>
+              v-if="pickSchedulerJob(task)"
+              class="mvbtn"
+              data-action="open-received-workflow"
+              @click="openReceivedTask(task)"
+            >{{ $t('wfpend.open_job') }}</button>
           </div>
         </div>
       </div>
@@ -453,7 +525,13 @@ defineExpose({ openAddClient });
 .pend-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .pend-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .pend-title { font-size: 12px; font-weight: 600; color: var(--tx1); white-space: pre-wrap; word-break: break-word; max-height: 54px; overflow: hidden; }
-.pend-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--tx4); }
+.pend-meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--tx4); }
+.pend-sub { font-size: 12px; font-weight: 700; color: var(--tx1); margin-top: 2px; }
+.recv-status { font-size: 11px; border: 1px solid var(--bd); border-radius: 999px; padding: 0 6px; }
+.recv-status.done { color: #4caf50; border-color: rgba(76, 175, 80, .5); }
+.recv-status.failed { color: var(--err); border-color: var(--err); }
+.recv-status.running { color: var(--ac2); border-color: var(--ac2); }
+.recv-status.rejected { color: var(--tx4); border-style: dashed; }
 .reject-btn { border-color: var(--err); color: var(--err); flex: none; }
 .reject-btn:hover { border-color: var(--err); color: var(--err); filter: brightness(1.1); }
 .ch { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--tx1); }

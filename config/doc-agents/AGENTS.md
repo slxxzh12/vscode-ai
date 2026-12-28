@@ -18,6 +18,7 @@
 | `docs/knowledge/` | 知识库 | 长期稳定的领域知识、术语、模型、背景 | 单个需求的方案 |
 | `docs/memory/` | 经验库 | 已发生的踩坑、根因、解决方案与预防 | 稳定知识、通用流程 |
 | `docs/learn/` | 工作流 | 团队研发/评审/发布/排障等流程规范 | 需求方案、一次性的复盘 |
+| `docs/verify/` | 开发自验证 | 环境启动方式、依赖安装、验证步骤与检查项等说明文档（Markdown），在 `AGENTS.md` 中引用，供开发与自验证时参考 | 单个需求的方案、密钥 |
 | `.opencode/skills/` | 技能仓库 | 可复用的能力说明与可执行步骤（`<skill-name>/SKILL.md`） | 背景知识、硬性规则 |
 | `.opencode/rules/` | 规则仓库 | 必须遵守、尽量可自动检查的约束 | 流程叙述、经验记录 |
 
@@ -29,6 +30,7 @@
 4. 做事步骤与协作流程 → `docs/learn/`。
 5. 可被重复调用的能力 → `.opencode/skills/`。
 6. 不能违反的硬性约束 → `.opencode/rules/`。
+7. 环境启动与开发自验证说明 → `docs/verify/`，并在 `AGENTS.md` 中引用。
 
 技能与 agent 格式：
 - 技能：`.opencode/skills/<skill-name>/SKILL.md`，文件必须以 YAML frontmatter 开头（`name`、`description`），正文写清适用场景、输入、可执行步骤、输出与检查清单。

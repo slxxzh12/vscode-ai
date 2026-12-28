@@ -41,6 +41,7 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
       nameCustom: it.nameCustom === true,
       solutionDir: clean(it.solutionDir),
       codeDir: clean(it.codeDir),
+      verifyDir: clean(it.verifyDir),
     };
   }
 
@@ -91,10 +92,10 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     return data.pipelines.find((p) => p.id === data.activeId) || data.pipelines[0] || null;
   }
 
-  function add({ name, solutionDir, codeDir } = {}) {
+  function add({ name, solutionDir, codeDir, verifyDir } = {}) {
     const data = read();
     const explicit = clean(name);
-    const entry = normalizeEntry({ id: newId(), name: explicit || t('pipeline.untitled'), nameCustom: !!explicit, solutionDir, codeDir });
+    const entry = normalizeEntry({ id: newId(), name: explicit || t('pipeline.untitled'), nameCustom: !!explicit, solutionDir, codeDir, verifyDir });
     data.pipelines.push(entry);
     write(data);
     return entry;
@@ -114,6 +115,7 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     }
     if (patch.solutionDir !== undefined) it.solutionDir = clean(patch.solutionDir);
     if (patch.codeDir !== undefined) it.codeDir = clean(patch.codeDir);
+    if (patch.verifyDir !== undefined) it.verifyDir = clean(patch.verifyDir);
     write(data);
     return it;
   }

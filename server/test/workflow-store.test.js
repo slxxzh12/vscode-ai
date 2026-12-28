@@ -158,6 +158,23 @@ test('工作流语言：按语言子目录读取提示词，支持元数据覆�
   assert.equal(store.readAll({ language: 'en' })[0].stages[0].prompts[0], 'root prompt');
 });
 
+test('readWorkflowsDir 从 .workflow.json 读取阶段 advance（全局与按文件）', () => {
+  const dir = tmp();
+  const wfDir = path.join(dir, '100_Req');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '200_Breakdown.md'), 'p1', 'utf8');
+  fs.writeFileSync(path.join(wfDir, '300_Review.md'), 'p2', 'utf8');
+  fs.writeFileSync(path.join(wfDir, '.workflow.json'), JSON.stringify({
+    stages: { '200_Breakdown.md': { advance: 'manual' } },
+  }), 'utf8');
+  const wf = readWorkflowsDir(dir)[0];
+  assert.equal(wf.stages[0].advance, 'manual');
+  assert.equal(wf.stages[1].advance, undefined);
+  fs.writeFileSync(path.join(wfDir, '.workflow.json'), JSON.stringify({ advance: 'manual' }), 'utf8');
+  const all = readWorkflowsDir(dir)[0];
+  assert.deepEqual(all.stages.map((s) => s.advance), ['manual', 'manual']);
+});
+
 test('setLanguage 写入 .workflow.json，writeAll 按语言落语言子目录', () => {
   const dir = tmp();
   const store = createWorkflowStore({ dir });

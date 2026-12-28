@@ -188,6 +188,22 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
   const baseDir = resolveLangRoot(dir, requestedLang);
   function readOne(wfName, wfDir) {
     const meta = readWorkflowMeta(wfDir);
+    const normAdvance = (v) => {
+      const s = String(v || '').trim().toLowerCase();
+      return s === 'manual' || s === 'auto' ? s : '';
+    };
+    const stageAdvanceOf = (keys = []) => {
+      const defaultAdvance = normAdvance(meta.advance);
+      const map = meta.stages && typeof meta.stages === 'object' && !Array.isArray(meta.stages) ? meta.stages : null;
+      if (!map) return defaultAdvance;
+      for (const key of keys) {
+        if (!key) continue;
+        const raw = map[key];
+        const adv = typeof raw === 'string' ? normAdvance(raw) : normAdvance(raw && typeof raw === 'object' ? raw.advance : '');
+        if (adv) return adv;
+      }
+      return defaultAdvance;
+    };
     const configuredLang = normLang(meta.language);
     const effectiveLang = configuredLang || requestedLang;
     const promptDir = pickPromptDir(wfDir, effectiveLang);
@@ -217,12 +233,15 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
             text += '\n\n> Bundled scripts (run as needed):\n' + paths.map((p) => `> - ${p}`).join('\n');
           }
         }
-        stages.push({
+        const stage = {
           id: fileName,
           label: stripAllPrefixes(base),
           group: '',
           prompts: [text],
-        });
+        };
+        const adv = stageAdvanceOf([fileName, base, stage.label]);
+        if (adv) stage.advance = adv;
+        stages.push(stage);
       } catch (e) {
         logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
       }
@@ -238,12 +257,15 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
             const text = fs.readFileSync(path.join(groupDir, fileName), 'utf8').replace(/\s+$/, '');
             if (!text.trim()) continue;
             const base = fileName.replace(/\.md$/i, '');
-            stages.push({
+            const stage = {
               id: `${groupName}/${fileName}`,
               label: stripAllPrefixes(base),
               group: stripPrefix(groupName),
               prompts: [text],
-            });
+            };
+            const adv = stageAdvanceOf([`${groupName}/${fileName}`, fileName, base, stage.label]);
+            if (adv) stage.advance = adv;
+            stages.push(stage);
           } catch (e) {
             logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
           }
@@ -260,12 +282,15 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
             logger?.warn?.(`workflow skill read failed: ${fileName}`, (e && e.message) || e);
           }
         }
-        stages.push({
+        const stage = {
           id: `${groupName}/${stageName}`,
           label: stripPrefix(stageName),
           group: stripPrefix(groupName),
           prompts,
-        });
+        };
+        const adv = stageAdvanceOf([`${groupName}/${stageName}`, stageName, stage.label]);
+        if (adv) stage.advance = adv;
+        stages.push(stage);
       }
     }
     return {

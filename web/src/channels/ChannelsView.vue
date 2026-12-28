@@ -133,7 +133,9 @@ function clearChat(id: string) {
   try { localStorage.removeItem(simChatStorageKey(id)); } catch { /* ignore */ }
 }
 function onSimKey(e: KeyboardEvent, id: string) {
-  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+  // Enter 直接发送；Shift+Enter 换行（兼容原 Ctrl/Cmd+Enter 发送）
+  if (e.shiftKey) return;
   e.preventDefault();
   void runSimulate(id);
 }

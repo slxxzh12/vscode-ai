@@ -9,7 +9,7 @@ import {
 } from '../pipeline/code-repo-fetch.js';
 import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
 import { buildReadmePrompt, buildReposDetectPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
-import { ensureDocsAgents } from '../docs-agents.js';
+import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
@@ -403,6 +403,7 @@ export function createInitExecutor({
       });
     } else {
       const agents = ensureDocsAgents(base);
+      try { ensureLayoutSection(base, defaults.paths, repoResults); } catch { /* best-effort */ }
       let rules = { copied: 0, skipped: 0 };
       const ruleSources = [];
       if (legacyCodeRepo) ruleSources.push(effectiveCodeDir);

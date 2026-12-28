@@ -5,12 +5,13 @@ import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import { t } from '../i18n';
 import ClientSettings from './ClientSettings.vue';
+import { pendingSchedulerOpen, clearSchedulerOpen } from '../scheduler/schedulerIntent';
 
 function ok(payload: unknown) {
   return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { clearSchedulerOpen(); vi.unstubAllGlobals(); });
 
 describe('ClientSettings', () => {
   it('已连接服务器展示服务器名称、地址并可修改 IP/端口重连', async () => {
@@ -166,6 +167,50 @@ describe('ClientSettings', () => {
     await flushPromises();
     expect(rejected.some((u) => u.includes('/api/collab/workflows/pending/wt1/reject'))).toBe(true);
     expect(w.find('[data-action="pending-workflow-item"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('开启自动执行后仍展示已接收任务与执行状态，并可打开任务队列', async () => {
+    const joinedGroup = {
+      id: 'g1', name: 'srv', serverName: '研发服务', hubId: 'hub-1', createdAt: 1,
+      members: [
+        { machineId: 'hub-1', username: 'owner', employeeId: '', host: '192.168.54.142', port: 22222, publicKey: 'k2' },
+        { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      ],
+    };
+    const snapshot = {
+      identity: { machineId: 'client-1', username: 'client', employeeId: '', host: '10.0.0.2', port: 22222, publicKey: 'k' },
+      group: null, groups: [joinedGroup], heartbeats: {}, skillsInbox: [], outbox: [], groupSkills: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/collab/workflow-auto-run')) return ok({ enabled: true });
+      if (u.startsWith('/api/collab/workflows/pending')) return ok({ tasks: [] });
+      if (u.startsWith('/api/collab/workflows/tasks')) return ok({
+        tasks: [{
+          id: 'wt1', groupId: 'g1', name: 'flow.zip', content: '自动执行流程', createdAt: 1710000000000,
+          workflows: [{ id: '100_流程', label: '流程' }],
+          targets: [{ machineId: 'client-1', local: true, status: 'running' }],
+          schedulerJobs: [{ schedulerTaskId: 't_wf', jobId: 'j_wf', workflowId: '100_流程', status: 'running' }],
+        }],
+      });
+      if (u.startsWith('/api/collab/hub-status')) return ok({ online: true });
+      if (u.startsWith('/api/collab/snapshot')) return ok(snapshot);
+      return ok({});
+    }));
+    const w = mountC(ClientSettings, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const sec = w.find('[data-section="server-workflow-pending"]');
+    expect(sec.exists()).toBe(true);
+    expect(sec.text()).toContain(t('wfpend.hint_auto'));
+    expect(sec.text()).toContain(t('wfpend.received_title'));
+    expect(sec.text()).toContain('自动执行流程');
+    expect(sec.text()).toContain(t('wfpub.status_running'));
+    const openBtn = sec.find('[data-action="open-received-workflow"]');
+    expect(openBtn.exists()).toBe(true);
+    await openBtn.trigger('click');
+    expect(pendingSchedulerOpen.value).toEqual({ taskId: 't_wf', jobId: 'j_wf', selectOnly: true });
     w.unmount();
   });
 });

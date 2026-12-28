@@ -156,7 +156,10 @@ export function createWorkflowPipelineMount({
       const ent = entry || registry.get(id) || {};
       const given = typeof verifyDirFor === 'function' ? verifyDirFor(id, ent) : '';
       if (given) return String(given);
-      return resolveVerifyDir({ solutionDir: String(ent.solutionDir || '').trim() });
+      return resolveVerifyDir({
+        solutionDir: String(ent.solutionDir || '').trim(),
+        verifyPath: String(ent.verifyDir || '').trim(),
+      });
     } catch { return ''; }
   };
   const runtimeAiBin = (agentId = '') => {
@@ -695,8 +698,8 @@ export function createWorkflowPipelineMount({
       if (p === '/api/pipeline/config' && req.method === 'GET') return sendJson(res, 200, config.read());
       if (p === '/api/pipeline/config' && req.method === 'POST') {
         const body = await readBody(req);
-        if (body && (body.name !== undefined || body.solutionDir !== undefined || body.codeDir !== undefined)) {
-          registry.update(activeId(), { name: body.name, solutionDir: body.solutionDir, codeDir: body.codeDir });
+        if (body && (body.name !== undefined || body.solutionDir !== undefined || body.codeDir !== undefined || body.verifyDir !== undefined)) {
+          registry.update(activeId(), { name: body.name, solutionDir: body.solutionDir, codeDir: body.codeDir, verifyDir: body.verifyDir });
         }
         const before = config.read();
         let next = config.write({ ...before, ...body });
@@ -838,14 +841,16 @@ export function createWorkflowPipelineMount({
       if (p === '/api/pipeline/pipelines' && req.method === 'POST') {
         const body = await readBody(req);
         if (body?.solutionDir !== undefined && registry.findByDir(body.solutionDir, null)) return sendJson(res, 409, { error: 'duplicate-dir' });
-        const entry = registry.add({ name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        const entry = registry.add({ name: body?.name, solutionDir: body?.solutionDir, codeDir: body?.codeDir, verifyDir: body?.verifyDir });
         return sendJson(res, 200, { ok: true, pipeline: entry, ...registry.read() });
       }
       if (p === '/api/pipeline/pipelines/update' && req.method === 'POST') {
         const body = await readBody(req);
         const id = String(body?.id || '');
         if (body?.solutionDir !== undefined && registry.findByDir(body.solutionDir, id)) return sendJson(res, 409, { error: 'duplicate-dir' });
-        const entry = registry.update(id, { name: body?.name, nameCustom: body?.nameCustom, solutionDir: body?.solutionDir, codeDir: body?.codeDir });
+        const entry = registry.update(id, {
+          name: body?.name, nameCustom: body?.nameCustom, solutionDir: body?.solutionDir, codeDir: body?.codeDir, verifyDir: body?.verifyDir,
+        });
         if (!entry) return sendJson(res, 404, { error: 'not-found' });
         return sendJson(res, 200, { ok: true, pipeline: entry, ...registry.read() });
       }

@@ -113,6 +113,7 @@ describe('CodeStats 代码生成流水线', () => {
           paths: {
             base: 'D:/repo', code: 'D:/repo/code',
             knowledge: 'D:/repo/docs/knowledge', solution: 'D:/repo/docs/version',
+            verify: 'D:/repo/docs/verify',
             workflow: 'D:/repo/docs/learn', experience: 'D:/repo/docs/memory',
             skills: 'D:/repo/.opencode/skills', rules: 'D:/repo/.opencode/rules',
           },
@@ -159,6 +160,7 @@ describe('CodeStats 代码生成流水线', () => {
     const values = w.findAll('.docinput').map((i) => (i.element as HTMLInputElement).value);
     expect(values).toContain('D:/repo/docs/knowledge');
     expect(values).toContain('D:/repo/docs/version');
+    expect(values).toContain('D:/repo/docs/verify');
     expect(values).toContain('D:/repo/docs/learn');
     expect(values).toContain('D:/repo/docs/memory');
     expect(values).toContain('D:/repo/.opencode/skills');

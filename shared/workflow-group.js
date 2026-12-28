@@ -31,6 +31,7 @@ export function expandGroupSteps(stages, anchorStageId) {
         index: steps.length,
         text: String(text),
         type: st.type === 'cmd' ? 'cmd' : 'prompt',
+        advance: st.advance === 'manual' ? 'manual' : 'auto',
       });
     });
   }

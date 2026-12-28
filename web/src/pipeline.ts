@@ -65,17 +65,17 @@ export function getSolutionLatest(dir: string): Promise<SolutionLatestResult> {
   return api('GET', `/api/pipeline/solution-latest?${new URLSearchParams({ dir }).toString()}`);
 }
 
-export interface PipelineEntry { id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; config: PipelineConfig }
+export interface PipelineEntry { id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; verifyDir?: string; config: PipelineConfig }
 export interface PipelineList { activeId: string; pipelines: PipelineEntry[] }
 
 // 多流水线（多代码仓）：列表 / 新建 / 更新 / 删除 / 切换活动仓
 export function listPipelines(): Promise<PipelineList> {
   return api('GET', '/api/pipeline/pipelines');
 }
-export function createPipeline(input: { name?: string; solutionDir?: string; codeDir?: string } = {}): Promise<any> {
+export function createPipeline(input: { name?: string; solutionDir?: string; codeDir?: string; verifyDir?: string } = {}): Promise<any> {
   return api('POST', '/api/pipeline/pipelines', input);
 }
-export function updatePipeline(id: string, patch: { name?: string; nameCustom?: boolean; solutionDir?: string; codeDir?: string }): Promise<any> {
+export function updatePipeline(id: string, patch: { name?: string; nameCustom?: boolean; solutionDir?: string; codeDir?: string; verifyDir?: string }): Promise<any> {
   return api('POST', '/api/pipeline/pipelines/update', { id, ...patch });
 }
 export function removePipeline(id: string): Promise<any> {
