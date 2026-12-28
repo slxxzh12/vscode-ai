@@ -81,17 +81,14 @@ describe('WelcomeView', () => {
     expect(w.emitted('open-tool')?.[0]).toEqual(['yaml']);
   });
 
-  it('右侧最近会话默认展示 11 个，加载更多每次再加 20 个', async () => {
+  it('右侧最近会话默认展示 11 个，点击加载更多直接跳转所有会话', async () => {
     const sessions = Array.from({ length: 35 }, (_, i) => ({
       id: `s${i}`, name: `会话${i}`, updatedAt: 1000 + i, running: false, cwd: 'D:/work/a',
     }));
     const w = mountC(WelcomeView, { props: { sessions } });
     expect(w.findAll('.wrrow')).toHaveLength(11);
     await w.find('.wrmore').trigger('click');
-    expect(w.findAll('.wrrow')).toHaveLength(31);
-    await w.find('.wrmore').trigger('click');
-    expect(w.findAll('.wrrow')).toHaveLength(35);
-    await w.find('.wrmore').trigger('click');
+    expect(w.findAll('.wrrow')).toHaveLength(11);
     expect(w.emitted('open-all-sessions')).toHaveLength(1);
   });
 

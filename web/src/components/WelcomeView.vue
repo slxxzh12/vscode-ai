@@ -10,12 +10,9 @@ import { splitPathForEllipsis } from '../pathEllipsis';
 const props = withDefaults(defineProps<{ sessions?: RecentSession[] }>(), { sessions: () => [] });
 
 const RECENT_INITIAL = 11;
-const RECENT_PAGE = 20;
-const recentLimit = ref(RECENT_INITIAL);
-const shownSessions = computed(() => props.sessions.slice(0, recentLimit.value));
+const shownSessions = computed(() => props.sessions.slice(0, RECENT_INITIAL));
 function onMore() {
-  if (recentLimit.value < props.sessions.length) recentLimit.value += RECENT_PAGE;
-  else emit('open-all-sessions');
+  emit('open-all-sessions');
 }
 const recentMinimized = ref(false);
 function minimizeRecent() {

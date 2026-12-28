@@ -103,4 +103,60 @@ describe('HistorySearchView', () => {
     await w.find('.hs-back').trigger('click');
     expect(w.emitted('close')).toHaveLength(1);
   });
+
+  it('顶部用 el-tabs 展示所有会话与所有历史消息两个页签', async () => {
+    const w = mountSearch({ messages });
+    const tabs = w.findAll('.el-tabs__item');
+    expect(tabs.map((x) => x.text())).toEqual([t('msgsearch.tab.sessions'), t('msgsearch.tab.messages')]);
+  });
+
+  it('所有会话页签：展示账本会话与消息会话，状态标签区分运行中与空闲', async () => {
+    const w = mountSearch({
+      tab: 'sessions',
+      messages: [{ text: 'a', ts: 2000, sessionId: 's1', tabName: '会话一' }],
+      sessions: [
+        { id: 's1', name: '会话一', cwd: 'D:/work/a', updatedAt: 2000 },
+        { id: 's2', name: '已关闭会话', cwd: 'D:/work/b', updatedAt: 1000 },
+      ],
+      liveSessionIds: ['s1'],
+    });
+    await flushPromises();
+    await w.vm.$nextTick();
+    const rows = w.findAll('.hs-sessions-table .el-table__row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain('会话一');
+    expect(rows[0].text()).toContain(t('msgsearch.status_running'));
+    expect(rows[1].text()).toContain('已关闭会话');
+    expect(rows[1].text()).toContain(t('msgsearch.status_idle'));
+    expect(w.find('.hs-summary').text()).toContain(t('msgsearch.summary_sessions_all', { total: 2 }));
+  });
+
+  it('所有会话页签：按名称、目录、ID 过滤并高亮', async () => {
+    const w = mountSearch({
+      tab: 'sessions',
+      sessions: [
+        { id: 's1', name: '部署会话', cwd: 'D:/work/alpha', updatedAt: 2000 },
+        { id: 's2', name: '调试会话', cwd: 'D:/work/beta', updatedAt: 1000 },
+      ],
+    });
+    await w.find('input').setValue('beta');
+    const rows = w.findAll('.hs-sessions-table .el-table__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('调试会话');
+    expect(w.find('.hs-summary').text()).toContain(t('msgsearch.summary_sessions_match', { total: 2, matched: 1 }));
+  });
+
+  it('所有会话页签：点击行 emit open-session，点编辑 emit edit-session', async () => {
+    const w = mountSearch({
+      tab: 'sessions',
+      sessions: [{ id: 's1', name: '会话一', cwd: 'D:/work/a', updatedAt: 2000 }],
+    });
+    await flushPromises();
+    await w.vm.$nextTick();
+    const row = w.find('.hs-sessions-table .el-table__row');
+    await row.find('.hs-action-edit').trigger('click');
+    expect(w.emitted('edit-session')?.[0]).toEqual(['s1', '会话一']);
+    await row.trigger('click');
+    expect(w.emitted('open-session')?.[0]).toEqual(['s1', '会话一']);
+  });
 });

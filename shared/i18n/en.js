@@ -2507,6 +2507,7 @@ export const messages = {
   'msgsearch.col_cwd': 'Directory',
   'msgsearch.col_time': 'Time',
   'msgsearch.col_status': 'Status',
+  'msgsearch.col_action': 'Actions',
   'msgsearch.status_running': 'Running',
   'msgsearch.status_idle': 'Idle',
   'msgsearch.tab.sessions': 'All sessions',

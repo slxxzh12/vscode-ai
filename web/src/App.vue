@@ -333,6 +333,7 @@ const NEW_WINDOW = (() => {
 })();
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
+const messageSearchTab = ref<'sessions' | 'messages'>('messages');
 type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
 const statTab = ref<StatTab>('scheduler');
 
@@ -650,14 +651,12 @@ function openRecentSession(s: RecentSession) {
   rail.value = 'explorer';
   void openHistorySession(s.id, s.name, s.agentId || undefined);
 }
-// 欢迎页「最近会话 → 加载更多」：跳到左侧「消息」页签的「全部会话 → 分会话」管理视图
+// 欢迎页「最近会话 → 加载更多」：直接打开全屏历史页面的「所有会话」页签
 function openAllSessions() {
-  rail.value = 'explorer';
-  historyTab.value = 'messages';
-  msgFilter.value = false;
-  msgAllStyle.value = 'tree';
+  openMessageSearch('sessions');
 }
-function openMessageSearch() {
+function openMessageSearch(tab: 'sessions' | 'messages' = 'messages') {
+  messageSearchTab.value = tab;
   rail.value = 'explorer';
   if (window.location.hash !== MSGSEARCH_HASH) {
     window.history.pushState({}, '', window.location.pathname + window.location.search + MSGSEARCH_HASH);
@@ -670,6 +669,16 @@ function closeMessageSearch() {
 function onSearchOpenMessage(text: string, sessionId?: string, tabName?: string) {
   closeMessageSearch();
   onOpenMessage(text, sessionId, tabName);
+}
+function onSearchOpenSession(sessionId: string, name?: string) {
+  closeMessageSearch();
+  rail.value = 'explorer';
+  void openHistorySession(sessionId, name);
+}
+function onSearchEditSession(sessionId: string, name?: string) {
+  closeMessageSearch();
+  rail.value = 'explorer';
+  void editHistorySession(sessionId);
 }
 // 会话集合变化（新建/退出/关闭）后刷新账本，保证「全部会话」能列出已关闭会话
 watch(() => terminal.state.sessions.map((s) => s.id).join(','), () => { void loadLedgerSessions(true); });
@@ -1552,8 +1561,8 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames" :live-session-ids="liveSessionIds"
-      @close="closeMessageSearch" @open-message="onSearchOpenMessage" />
+    <HistorySearchView v-if="messageSearchOpen" :messages="msgHistory.messages.value" :sessions="sessionExtras" :session-names="sessionNames" :live-session-ids="liveSessionIds" :tab="messageSearchTab"
+      @update:tab="messageSearchTab = $event" @close="closeMessageSearch" @open-message="onSearchOpenMessage" @open-session="onSearchOpenSession" @edit-session="onSearchEditSession" />
 
     <div v-if="addOpen" class="joinmask" @click.self="addOpen = false">
       <div class="addcard">

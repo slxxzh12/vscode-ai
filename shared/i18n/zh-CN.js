@@ -2507,6 +2507,7 @@ export const messages = {
   'msgsearch.col_cwd': '目录',
   'msgsearch.col_time': '时间',
   'msgsearch.col_status': '状态',
+  'msgsearch.col_action': '操作',
   'msgsearch.status_running': '运行中',
   'msgsearch.status_idle': '空闲',
   'msgsearch.tab.sessions': '所有会话',
