@@ -132,7 +132,7 @@ export async function startSelfUpgrade(): Promise<boolean> {
   error.value = '';
   stopped = false;
   busy.value = true;
-  splash.value = true;
+  splash.value = false;
   try {
     const r = await fetch('/api/upgrade/start', { method: 'POST' });
     const d = await r.json().catch(() => ({}));

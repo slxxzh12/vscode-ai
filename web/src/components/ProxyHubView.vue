@@ -84,12 +84,6 @@ watch(pendingProxyTab, (v) => {
 .hub { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .hubtabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .hubtabs :deep(.el-tabs__header) { margin: 0; padding: 4px 10px 0; flex: none; }
-.hubtabs :deep(.el-tabs__nav-wrap) { height: auto; }
-.hubtabs :deep(.el-tabs__nav-scroll) { overflow: visible; }
-.hubtabs :deep(.el-tabs__nav) { display: flex; flex-wrap: wrap; white-space: normal; row-gap: 2px; }
-.hubtabs :deep(.el-tabs__item) { height: 32px; line-height: 32px; padding: 0 12px; white-space: nowrap; }
-.hubtabs :deep(.el-tabs__active-bar) { display: none; }
-.hubtabs :deep(.el-tabs__item.is-active) { box-shadow: inset 0 -2px 0 var(--ac2); }
 .hubtabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow: hidden; }
 .hubtabs :deep(.el-tab-pane) { height: 100%; }
 .authtab { height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; box-sizing: border-box; }

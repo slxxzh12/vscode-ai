@@ -281,7 +281,7 @@ function closeTab(name: string | number) {
 .aicard.users :deep(.el-card__body), .aicard.plugins :deep(.el-card__body) { overflow: visible; }
 .aicard :deep(.el-card__header) { padding: 5px 10px; }
 .aicard :deep(.el-card__body) { padding: 8px 10px; }
-.head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head { display: flex; align-items: center; gap: 10px; }
 .title { display: flex; align-items: center; gap: 8px; flex: 1; font-weight: 600; color: var(--tx1); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tx4); flex: none; }
 .dot.running { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .18); }

@@ -2886,7 +2886,7 @@ onBeforeUnmount(() => {
 .ahint { margin-left: auto; color: var(--tx6); font-size: 11px; }
 .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; background: var(--bg2); border-top: 1px solid var(--bd2); flex: none; overflow: hidden; box-sizing: border-box; }
 .composer.min { padding-bottom: 6px; }
-.cbar { flex: none; display: flex; align-items: center; gap: 4px 8px; min-height: 26px; flex-wrap: wrap; cursor: row-resize; user-select: none; }
+.cbar { flex: none; display: flex; align-items: center; gap: 8px; height: 26px; cursor: row-resize; user-select: none; }
 .cbar button, .cbar select { cursor: pointer; }
 .clabel { color: var(--tx3); font-size: 11px; }
 .cstart { padding: 2px 14px; }
@@ -2908,8 +2908,8 @@ onBeforeUnmount(() => {
 .cauto input { margin: 0; cursor: pointer; }
 .cauto .cnt { color: var(--ac2); }
 .cprog { position: absolute; left: 10px; bottom: 4px; height: 2px; background: var(--ac2); border-radius: 2px; transition: width .95s linear; pointer-events: none; }
-.wfbtns { display: flex; gap: 0; flex: 0 1 auto; min-width: 0; align-items: stretch; flex-wrap: wrap; border-bottom: 2px solid transparent; }
-.wfbtn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--tx3); padding: 2px 10px 3px; cursor: pointer; font-size: 11px; white-space: nowrap; flex: none; }
+.wfbtns { display: flex; gap: 0; flex: none; align-items: stretch; border-bottom: 2px solid transparent; }
+.wfbtn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--tx3); padding: 2px 12px 3px; cursor: pointer; font-size: 11px; }
 .wfbtn:hover { color: var(--tx1); }
 .wfbtn.on { color: var(--ac2); border-bottom-color: var(--ac2); font-weight: 700; }
 .wfbtn.edit { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; color: var(--warn2); border: 1px solid color-mix(in srgb, var(--warn2) 60%, transparent); background: color-mix(in srgb, var(--warn2) 12%, transparent); border-radius: 4px; }
@@ -2920,7 +2920,7 @@ onBeforeUnmount(() => {
 .wfbtn.wfreload:disabled { opacity: .6; cursor: default; }
 .wfbtn.wfreload.busy .ico { animation: wfspin .8s linear infinite; }
 @keyframes wfspin { to { transform: rotate(360deg); } }
-.wfbtn.wfpath { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 260px; padding: 2px 8px; border: 1px solid var(--bd); border-radius: 4px; color: var(--tx3); }
+.wfbtn.wfpath { display: inline-flex; align-items: center; gap: 4px; max-width: 300px; padding: 2px 8px; border: 1px solid var(--bd); border-radius: 4px; color: var(--tx3); }
 .wfbtn.wfpath:hover { color: var(--tx1); border-color: var(--ac2); }
 .wfbtn.wfpath .ico { flex: none; }
 .wfbtn.wfpath .wfp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -2948,9 +2948,9 @@ onBeforeUnmount(() => {
 .cinput { flex: 1; min-width: 0; height: 100%; background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 10px; padding: 30px 180px 10px 14px; font-size: 13px; line-height: 1.6; outline: none; resize: none; font-family: inherit; }
 .cinput:focus { border-color: var(--ac2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac2) 22%, transparent); }
 .cinput::placeholder { color: var(--tx3); }
-.csend { background: var(--window-ac, var(--ac)); color: var(--onac); border: none; border-radius: 10px; padding: 0 28px; cursor: pointer; font-size: 16px; font-weight: 700; flex: none; min-width: 156px; }
-.cagentacts { display: flex; flex-direction: column; gap: 6px; flex: none; min-width: 84px; }
-.cact { flex: 1; min-height: 0; background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 10px; padding: 0 10px; cursor: pointer; font-size: 12px; font-weight: 700; }
+.csend { background: var(--window-ac, var(--ac)); color: var(--onac); border: none; border-radius: 8px; padding: 0 16px; cursor: pointer; font-size: 13px; font-weight: 600; flex: none; min-width: 96px; }
+.cagentacts { display: flex; flex-direction: column; gap: 4px; flex: none; min-width: 68px; }
+.cact { flex: 1; min-height: 0; background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 8px; padding: 0 8px; cursor: pointer; font-size: 11px; font-weight: 600; }
 .cact.compact { flex: 50; border-color: var(--ok); color: var(--ok); }
 .cact.compact:hover { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .cact.cancel { flex: 30; border-color: var(--err); color: var(--err); }
