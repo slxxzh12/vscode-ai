@@ -289,6 +289,7 @@ export function createCodegenExecutor({
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(sessionFile ? { DEVFLOW_CODEGEN_SESSION_FILE: sessionFile } : {}),
         ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(String(ctx.outputDir), 'continue-nudge.json') } : {}),
+        ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
         ...(verifyDir ? { DEVFLOW_VERIFY_DIR: verifyDir } : {}),
         ...(verifyDocs.length ? { DEVFLOW_VERIFY_DOCS: verifyDocs.join(';') } : {}),
         DEVFLOW_VERIFY_SHOTS_DIR: shotsDir,

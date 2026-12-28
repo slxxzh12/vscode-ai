@@ -860,6 +860,13 @@ function statusTag(s: any) {
   if (s.error) return { text: `${t('channels.status.error')}: ${s.error}`, type: 'danger' as const };
   return { text: t('channels.status.stopped'), type: 'info' as const };
 }
+function channelLoginState(id: string): any {
+  const s = (status.value as any)?.channels?.[id];
+  if (!s) return null;
+  if (!s.loginPending && !s.loginQr && !s.loginText && !s.loginUrl) return null;
+  return s;
+}
+
 function channelTabState(id: string): '' | 'running' | 'error' {
   const s = (status.value as any)?.channels?.[id];
   if (!s) return '';
@@ -935,6 +942,7 @@ function ifaceCheckText(c: any): string {
   if (err === 'invalid_json') return t('channels.iface_test.err_json');
   if (err === 'invalid_shape') return t('channels.iface_test.err_shape');
   if (err === 'invalid_messages') return t('channels.iface_test.err_messages', { count: Number(c?.invalid) || 0 });
+  if (err === 'need_login') return t('channels.iface_test.err_login');
   return err ? t('channels.iface_test.err_generic', { msg: err }) : '';
 }
 </script>
@@ -1034,6 +1042,16 @@ function ifaceCheckText(c: any): string {
             </el-form>
             <div class="cv-hint" v-if="ch.id === 'js'">{{ $t('channels.sim.js_hint') }}</div>
             <div class="cv-hint" :class="{ 'cv-mono-hint': String(pickText(ch.hint, ch.hintKey)).includes('\n') }" v-else-if="ch.hint || ch.hintKey">{{ pickText(ch.hint, ch.hintKey) }}</div>
+            <div v-if="channelLoginState(ch.id)" class="cv-login-box">
+              <div class="cv-card-title">{{ $t('channels.login.title') }}</div>
+              <div class="cv-hint">{{ $t('channels.login.hint', { cli: channelLoginState(ch.id).loginCli || 'welink-cli' }) }}</div>
+              <pre v-if="channelLoginState(ch.id).loginQr" class="cv-login-qr">{{ channelLoginState(ch.id).loginQr }}</pre>
+              <pre v-else-if="channelLoginState(ch.id).loginText" class="cv-login-text">{{ channelLoginState(ch.id).loginText }}</pre>
+              <div v-if="channelLoginState(ch.id).loginUrl" class="cv-login-url">
+                <a :href="channelLoginState(ch.id).loginUrl" target="_blank" rel="noopener">{{ $t('channels.login.open_url') }}</a>
+              </div>
+              <div v-if="channelLoginState(ch.id).loginError" class="cv-hint">{{ channelLoginState(ch.id).loginError }}</div>
+            </div>
             <div v-if="ch.id === 'js'" class="cv-js-skill">
               <div>
                 <el-button size="small" :loading="jsSkillLoading" @click="toggleJsSkill">
@@ -1453,6 +1471,10 @@ function ifaceCheckText(c: any): string {
 .cv-field-select { width: 100%; max-width: 420px; }
 .cv-add { align-self: flex-start; }
 .cv-iface-test { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
+.cv-login-box { margin-top: 10px; padding: 10px; border: 1px solid var(--bd); border-radius: 6px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.cv-login-qr { margin: 0; padding: 10px; background: #fff; color: #000; font-family: ui-monospace, Consolas, monospace; font-size: 10px; line-height: 1; white-space: pre; overflow: auto; max-width: 100%; border-radius: 4px; }
+.cv-login-text { margin: 0; padding: 8px; background: var(--bg4, var(--bg5)); color: var(--tx2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-width: 100%; max-height: 220px; overflow: auto; border-radius: 4px; }
+.cv-login-url a { color: var(--ac2); word-break: break-all; }
 .cv-iface-result { display: flex; flex-direction: column; gap: 4px; }
 .cv-iface-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .cv-conv-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }

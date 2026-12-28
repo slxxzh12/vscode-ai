@@ -129,7 +129,7 @@ export class WorkflowRunner {
     this.doneMarker = doneMarker || ((token, info = {}) => {
       const runId = info.runId ?? '';
       const index = info.index ?? '';
-      return `[DevFlow] When finished, output a single line as the completion marker: drop the quotes on these three parts and join them directly with no characters between them — "DF_DONE:", "${runId}", ":${index}".`;
+      return `[DevFlow] Before starting, judge whether the current step is already done: if not, keep executing and do not stop mid-way to wait for user input; when finished, output a single line as the fixed completion marker by dropping the quotes on these three parts and joining them directly with no characters between them — "DF_DONE:", "${runId}", ":${index}".`;
     });
     this.log = logger;
     this.runs = new Map();

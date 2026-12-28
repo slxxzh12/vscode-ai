@@ -25,9 +25,9 @@ async function startNode(name) {
   engine.peer = peer;
   const mount = createCollabMount({ engine, logger: console });
   const server = http.createServer((req, res) => mount(req, res));
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise((r) => server.listen(0, '0.0.0.0', r));
   const port = server.address().port;
-  engine.setAdvertised({ host: '127.0.0.1', port }); // 用真实端口刷新本机公开身份
+  engine.setAdvertised({ host: '127.0.0.1', port }); // 用真实端口刷新本机公开身份（对外 host 会规范化为本机网卡 IP）
   return { name, engine, server, skillsRoot, port };
 }
 function post(url, body) {

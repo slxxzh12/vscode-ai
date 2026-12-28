@@ -466,7 +466,13 @@ export function createChannels({
     const channels = {};
     for (const id of store.channelIds()) {
       const eff = store.effectiveChannel(id);
+      let extra = {};
+      try {
+        const mod = store.channelModule?.(id);
+        if (mod && typeof mod.getState === 'function') extra = mod.getState() || {};
+      } catch { extra = {}; }
       channels[id] = {
+        ...extra,
         ...(states[id] || { running: false, error: null, implemented: null, pluginPath: '' }),
         enabled: eff.enabled,
         plugin: channelPluginInfo(root, eff.pluginPath),

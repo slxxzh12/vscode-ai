@@ -96,7 +96,7 @@ test('POST run：标题带 Timer 时按 notBefore 延迟入队，并清理任务
     add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
   };
   const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
-  const us = 'F0022-统一用户授权/US000026-20261214-方案【Timer：209912312359】';
+  const us = 'F0022-统一用户授权/US000026-20261214-方案【Timer：20991231235900】';
   const res = fakeRes();
   await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us, head: '' }), res);
   assert.equal(res.code, 200);
@@ -104,7 +104,7 @@ test('POST run：标题带 Timer 时按 notBefore 延迟入队，并清理任务
   const expected = new Date(2099, 11, 31, 23, 59, 0, 0).getTime();
   assert.equal(enqueuedOpts.notBefore, expected);
   assert.equal(enqueuedOpts.scheduledAt, expected);
-  assert.ok(enqueued.name.includes('方案【Timer：209912312359】'));
+  assert.ok(enqueued.name.includes('方案【Timer：20991231235900】'));
   assert.ok(updates.some((u) => u.id === 'wpc_repo_a' && u.patch.timerAt === null), '应清任务定义上的 timerAt 避免重复入队');
 });
 

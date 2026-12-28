@@ -489,6 +489,9 @@ export function createInitExecutor({
           const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
           const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
           const stateFile = path.join(scratchRoot, 'workflow-state.json');
+          const agentResultPath = ctx && ctx.agentResultPath
+            ? String(ctx.agentResultPath)
+            : path.join(scratchRoot, 'agent-result.json');
           const sessionFile = logPath
             ? path.join(path.dirname(logPath), `${job?.jobId || 'init'}.session`)
             : path.join(scratchRoot, `${job?.jobId || 'init'}.session`);
@@ -550,6 +553,8 @@ export function createInitExecutor({
               `--session-file=${sessionFile}`,
               `--agent=${agentBin}`,
               `--agent-args=${argsTpl}`,
+              `--agent-result=${agentResultPath}`,
+              ...(task?.language ? [`--language=${task.language}`] : []),
               '--transient-retries=3',
             ],
             cwd: base,
@@ -557,6 +562,7 @@ export function createInitExecutor({
               ...AGENT_ENV,
               ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
               ...(progressDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(progressDir, 'continue-nudge.json') } : {}),
+              DEVFLOW_AGENT_RESULT_PATH: agentResultPath,
             },
           };
           try {

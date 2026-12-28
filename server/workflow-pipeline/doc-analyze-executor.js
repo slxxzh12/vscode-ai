@@ -268,6 +268,7 @@ export function createDocAnalyzeExecutor({
           ...AGENT_ENV,
           ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
           ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
+          ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
         },
       };
       let res;
@@ -357,6 +358,7 @@ export function createDocAnalyzeExecutor({
         ...AGENT_ENV,
         ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
         ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
+        ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
       },
     };
     let res;

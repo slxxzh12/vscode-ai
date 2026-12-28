@@ -368,6 +368,60 @@ test('AI 任务缺少固定格式结果时后台追问；返回 failed 时即使
   assert.equal(completed.result.agentResultStatus, 'failed');
 });
 
+test('AI 任务退出但未写结果时定期用同一 session 发送继续命令直到写出 success', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'result-retry', type: 'ai', ai: { source: 'prompt', prompt: 'do it' },
+    once: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const snap = { task, trigger: 'manual', scheduledAt: 1, createMachineId: 'm1' };
+  let completed = null;
+  const queue = {
+    claim: async () => ({ jobId: 'jrr', partitionId: 0, paramStr: JSON.stringify(snap), maxRunMilliSecond: 60000 }),
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed = { id, ...r }; },
+    listJobs: async () => [],
+    getJob: async () => ({ jobId: 'jrr', status: 3, result: null }),
+  };
+  const prompts = [];
+  const sessions = [];
+  const runner = {
+    run: async ({ spec, onData }) => {
+      const fi = spec.args.indexOf('--file');
+      prompts.push(fi > 0 ? fs.readFileSync(spec.args[fi + 1], 'utf8') : String(spec.args.at(-3) || ''));
+      const si = spec.args.indexOf('--session');
+      sessions.push(si >= 0 ? spec.args[si + 1] : '');
+      if (prompts.length === 1) {
+        onData?.('{"type":"text","sessionID":"ses_rr"}\n');
+        return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+      }
+      const ctx = JSON.parse(fs.readFileSync(spec.env.DEVFLOW_RUN_CONTEXT, 'utf8'));
+      if (prompts.length >= 3) fs.writeFileSync(ctx.agentResultPath, JSON.stringify({ status: 'success', summary: 'ok' }), 'utf8');
+      return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '' };
+    },
+    stop: () => true,
+  };
+  const oldWait = process.env.DEVFLOW_RESULT_WAIT_MS;
+  process.env.DEVFLOW_RESULT_WAIT_MS = '10';
+  try {
+    const c = createConsumer({
+      queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+      aiPromptLoader: () => '', pollMs: 999999,
+    });
+    await c.runOnce(0);
+  } finally {
+    if (oldWait == null) delete process.env.DEVFLOW_RESULT_WAIT_MS;
+    else process.env.DEVFLOW_RESULT_WAIT_MS = oldWait;
+  }
+  assert.equal(prompts.length, 3, '未写结果应被定期追问，写成功后停止');
+  assert.equal(sessions[1], 'ses_rr', '续跑应带同一 session');
+  assert.equal(sessions[2], 'ses_rr');
+  assert.match(prompts[1], /agent-result\.json/);
+  assert.equal(completed?.status, 1);
+  assert.equal(completed.result.agentResultStatus, 'success');
+});
+
 test('定时任务一次性副本：先跑引导词，再按编号从前到后、用 sessionId 续跑提示词', async () => {
   const dir = tmp();
   const store = new SchedulerStore({ dir });

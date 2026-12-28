@@ -246,12 +246,12 @@
 方案的**目录名**会自动成为流水线任务标题（`代码生成 · <目录名>`，见 `server/pipeline/us-dev.js`）。调度器从标题里的 `【...】` 标记解析两个字段（`server/scheduler/trace-id.js` 的 `parseTitleMarkers`，最终落到任务的 `traceId` / `timerAt`）：
 
 - `【TraceId：<标识>】` → 任务 `traceId`。同 `traceId` 会复用/续接上次成功的会话（`previousSessionForTrace`），并用于 trace 维度的串行/统计。**建议显式写**：不写时取标题里第一个 `【...】` 的内容（例如只写 Timer 时，`Timer：...` 会被当成 traceId，属旧兼容行为）。
-- `【Timer：YYYYMMDDHHmm[ss]】` → 任务 `timerAt`（**本地时间**）。未来时间会以 `createTime=timerAt` **延迟入队**，到点才被消费执行，执行后清除标记（`server/scheduler/engine.js`），用于「方案定时/延迟执行」。
+- `【Timer：YYYYMMDDHHmmss】` → 任务 `timerAt`（**本地时间**，严格 14 位全数字，精确到秒）。未来时间会以 `createTime=timerAt` **延迟入队**，到点才被消费执行，执行后清除标记（`server/scheduler/engine.js`），用于「方案定时/延迟执行」。
 
 写法示例（目录名）：
 
 ```
-docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US000012】【Timer：202611282038】/
+docs/version/F0010-活动栏图标调整/US000012-20261128-名称【TraceId：US000012】【Timer：20261128203800】/
 ```
 
 约束与注意：

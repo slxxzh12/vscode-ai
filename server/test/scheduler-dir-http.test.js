@@ -103,7 +103,7 @@ test('POST /scan-skills 返回项目根与工作流；POST /dir-task 可创建�
 test('POST /scan-task-dirs 只返回候选不写库；POST /task-dirs 按勾选导入并可展示 Timer 延时任务', async () => {
   const { mount, store } = setup();
   const root = tmpDir();
-  const timerName = '发布【Timer：209912201030】';
+  const timerName = '发布【Timer：20991220103000】';
   const dailyName = `巡检${scheduleMarker({ mode: 'daily', daily: { at: '03:00' } })}`;
   const timerDir = path.join(root, timerName);
   const dailyDir = path.join(root, dailyName);

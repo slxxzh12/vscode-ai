@@ -59,7 +59,7 @@ function promptWithOutput(text, ctx, language = '') {
     contextPath: ctx.contextPath,
   });
   const contract = tLang(language, 'sched.prompt.result_contract', { agentResultPath });
-  return `${base}${base ? '\n\n---\n\n' : ''}${hint}\n\n${contract}`;
+  return `${contract}\n\n${hint}${base ? `\n\n---\n\n${base}` : ''}`;
 }
 
 // 从 Nga --format json 事件流里提取最终文本，作为 Markdown 报告。
@@ -249,8 +249,13 @@ export function createConsumer({
     const cwd = task.runCwd || task.cwd || projectResolver(task.projectId) || process.cwd();
     const logPath = store.logPath(logFile);
     const deadline = job.maxRunMilliSecond > 0 ? startedAt + job.maxRunMilliSecond : Infinity;
+    const wallDeadline = job.maxRunMilliSecond > 0 ? Date.now() + Number(job.maxRunMilliSecond) : Infinity;
     const remaining = () => Math.max(1, deadline - now());
+    const remainingWall = () => wallDeadline - Date.now();
     const nudgeFile = path.join(ctx.outputDir, 'continue-nudge.json');
+    const agentResultPath = ctx.agentResultPath || path.join(ctx.outputDir, 'agent-result.json');
+    const resultWaitMs = Math.max(0, Number(process.env.DEVFLOW_RESULT_WAIT_MS) || 2 * 60 * 1000);
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     controls.set(job.jobId, { type: 'file', file: nudgeFile });
 
     running.set(job.jobId, run);
@@ -272,11 +277,23 @@ export function createConsumer({
         } catch { /* best-effort */ }
       })();
     };
-    // 普通 AI 任务（不经过 run-workflow-steps）的无动作续跑：监控 nudge 时终止当前进程，
-    // 定期用同一 sessionId 重新发送“继续执行”提示词（带结果约定），直到完成或任务总超时。
+    // 普通 AI 任务（不经过 run-workflow-steps）的续跑：监控 nudge 时终止当前进程，
+    // 或 agent 退出但未写出有效结果时，定期用同一 sessionId 重新发送“继续执行/追问结果”提示词，
+    // 直到写出有效 agent-result.json 或任务总超时。
     const runDirectAiWithNudge = async ({ buildSpec }) => {
       let attempt = 0;
+      let lastRes = null;
+      let continueText = tLang(task.language, 'sched.prompt.continue_nudge');
+      const missingFailure = (res) => ({
+        ...(res || {}),
+        exitCode: res && res.exitCode !== 0 && res.exitCode != null ? res.exitCode : 1,
+        error: (res && res.error) || 'agent-result-missing',
+        timedOut: !!(res && res.timedOut),
+      });
       for (;;) {
+        if (attempt > 0 && ((Number.isFinite(deadline) && remaining() <= 1) || (Number.isFinite(wallDeadline) && remainingWall() <= 1))) {
+          return missingFailure(lastRes);
+        }
         let nudged = false;
         let settled = false;
         const trigger = () => {
@@ -287,7 +304,6 @@ export function createConsumer({
         };
         controls.set(job.jobId, { type: 'direct', trigger });
         const sessionId = String(ngaSessionId || (task.ai && task.ai.sessionId) || '');
-        const continueText = tLang(task.language, 'sched.prompt.continue_nudge');
         const spec = buildSpec({ attempt, sessionId, continueText });
         const res = await runner.run({
           runId: job.jobId,
@@ -297,14 +313,35 @@ export function createConsumer({
           onData: captureSessionId,
         });
         settled = true;
-        if (!nudged || res.timedOut || res.spawnError) return res;
+        lastRes = res;
+        if (res.spawnError || res.timedOut) return res;
+        const ar = readAgentResult(agentResultPath);
+        if (ar && ar.present && ar.valid) return res;
+        const canContinue = !!(ngaSessionId || sessionId);
+        if (!nudged && !canContinue) return res;
         try {
           const cur = queue.getJob ? await queue.getJob(job.jobId) : null;
           if (cur && cur.status != null && Number(cur.status) !== S.RUNNING) return res;
         } catch { /* best-effort */ }
-        if (Number.isFinite(deadline) && remaining() <= 1) return res;
+        if ((Number.isFinite(deadline) && remaining() <= 1) || (Number.isFinite(wallDeadline) && remainingWall() <= 1)) {
+          return attempt > 0 ? missingFailure(res) : res;
+        }
+        if (!nudged && attempt > 0 && resultWaitMs > 0) {
+          const wait = Number.isFinite(wallDeadline) ? Math.min(resultWaitMs, Math.max(0, remainingWall())) : resultWaitMs;
+          try { fs.appendFileSync(logPath, `[nudge] agent exited without valid result, retry with same session in ${wait}ms (attempt ${attempt + 1})\n`, 'utf8'); } catch { /* ignore */ }
+          if (wait > 0) await sleep(wait);
+        }
         attempt += 1;
-        try { fs.appendFileSync(logPath, `[nudge] monitor requested continue, resend prompt with same session (attempt ${attempt})\n`, 'utf8'); } catch { /* ignore */ }
+        continueText = nudged
+          ? tLang(task.language, 'sched.prompt.continue_nudge')
+          : tLang(task.language, 'sched.prompt.result_inquiry', { agentResultPath });
+        try {
+          fs.appendFileSync(
+            logPath,
+            `[nudge] ${nudged ? 'monitor requested continue' : 'agent not done'}, resend prompt with same session (attempt ${attempt})\n`,
+            'utf8',
+          );
+        } catch { /* ignore */ }
       }
     };
     try {
@@ -618,7 +655,6 @@ export function createConsumer({
       onEvent('run-end', { jobId: job.jobId, taskId: task.id, status: cur.status });
       return;
     }
-    const agentResultPath = ctx.agentResultPath || path.join(ctx.outputDir, 'agent-result.json');
     let agentResult = readAgentResult(agentResultPath);
     // 工作流由 run-workflow-steps 脚本自行做结果采集与追问，这里只处理普通 AI/命令转 AI 任务
     const usesAgent = (task.type === 'ai' || (task.type === 'shell' && !task.noAi))

@@ -101,6 +101,9 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(wfSpec, '生成阶段应走 run-workflow-steps');
   assert.ok(argOf(wfSpec, 'dir').endsWith('workflows'));
   assert.equal(argOf(wfSpec, 'workflow'), INIT_WF_NAME);
+  assert.ok(argOf(wfSpec, 'agent-result').endsWith('agent-result.json'), '初始化生成阶段应启用 agent-result 完成判定');
+  assert.ok(String(wfSpec.env && wfSpec.env.DEVFLOW_AGENT_RESULT_PATH).endsWith('agent-result.json'));
+  assert.equal(wfSpec.env.DEVFLOW_AGENT_RESULT_PATH, argOf(wfSpec, 'agent-result'));
   const wfDir = path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME);
   const taskPrompt = readTaskPrompt(wfDir);
   assert.ok(taskPrompt.includes('one'));

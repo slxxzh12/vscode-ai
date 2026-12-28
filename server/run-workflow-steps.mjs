@@ -377,7 +377,7 @@ if (isMain) {
   const resultContract = agentResultPath
     ? tLang(language, 'sched.prompt.result_contract', { agentResultPath })
     : '';
-  const withResultContract = (text) => (resultContract ? `${text}\n\n---\n\n${resultContract}` : text);
+  const withResultContract = (text) => (resultContract ? `${resultContract}\n\n---\n\n${text}` : text);
   const workflowDir = String((steps[0] && steps[0].workflowDir) || path.resolve(dir, workflow));
   const dirHint = tLang(language, 'workflow.dirHint', { dir: workflowDir, cwd });
   const hasHintStep = steps.some((s) => s.hinted || String(s.id || '').split('/').pop() === WORKFLOW_HINT_FILE);
