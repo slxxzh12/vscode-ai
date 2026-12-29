@@ -100,9 +100,9 @@ export function createUpgradeChecker({
         const a = pickUpgradeAsset(rel.assets, { platform, arch, bundledOpencode });
         if (a) { picked = rel; asset = a; break; }
       }
-      const latestRelease = picked || newest;
-      const latest = norm(latestRelease.tag_name);
-      const hasUpdate = !!latest && !!current && compareVersion(latest, current) > 0;
+      const latest = norm(newest.tag_name);
+      const pickedTag = picked ? norm(picked.tag_name) : '';
+      const hasUpdate = !!pickedTag && !!current && compareVersion(pickedTag, current) > 0;
       const downloadUrl = asset ? asset.url : pageUrl;
       const result = {
         ok: true, current, latest, hasUpdate, url: pageUrl, downloadUrl,
@@ -113,11 +113,12 @@ export function createUpgradeChecker({
       cache = { result, expiresAt: t + ttl };
       return result;
     } catch (e) {
-      if (cache) return { ...cache.result, stale: true };
+      const err = String((e && e.message) || e);
+      if (cache) return { ...cache.result, ok: false, stale: true, error: err, checkedAt: t };
       return {
         ok: false, current, latest: '', hasUpdate: false, url: pageUrl, downloadUrl: pageUrl,
         assetName: '', assetUrl: '',
-        error: String((e && e.message) || e), checkedAt: t,
+        error: err, checkedAt: t,
       };
     }
   }

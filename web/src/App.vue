@@ -191,13 +191,13 @@ const UPGRADE_SKIP_KEY = 'devflow-upgrade-skip';
 let upgradeTimer: ReturnType<typeof setInterval> | null = null;
 let clientHeartbeat: ReturnType<typeof startClientHeartbeat> | null = null;
 function openUpgrade() {
-  void refreshUpgrade();                              // 打开时重新拉最新版本
+  void refreshUpgrade(true);                          // 手动打开强制刷新（不受自动检查开关限制）
   showUpgrade.value = true;
 }
 function upgradeGo() {
-  void refreshUpgrade();
+  void refreshUpgrade(true);
   const u = upgradeOpenTarget(upgradeInfo.value);     // releases 页面，始终最新，不固定版本
-  if (u) window.open(u, '_blank', 'noopener');
+  window.open(u, '_blank');
   markUpgradePopup();
   showUpgrade.value = false;
 }
@@ -1142,7 +1142,7 @@ watch(pendingAgentRun, async (v) => {
     selectProject(proj.id);
     rail.value = 'explorer';
     await nextTick();
-    if (v.workflow) requestAgentWorkflow(v.prompt);
+    if (v.workflow) requestAgentWorkflow(v.prompt || '1');
     else if (v.draft) requestAgentDraft(v.prompt);
     else requestAgentPrompt(v.prompt);
   } catch (e) {

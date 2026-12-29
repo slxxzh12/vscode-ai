@@ -2550,6 +2550,7 @@ onBeforeUnmount(() => {
               <div class="settitle">{{ $t('upgrade.check') }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.current') }}</span><span class="aboutv">{{ appVersion || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.latest') }}</span><span class="aboutv">{{ upgradeInfo?.latest || '-' }}</span></div>
+              <div v-if="upgradeInfo?.error" class="aboutrow"><span class="aboutk"></span><span class="aboutv warn">{{ $t('upgrade.failed_detail', { msg: upgradeInfo.error }) }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.download_url') }}</span>
                 <a class="aboutv link" :href="upgradeInfo?.url || RELEASES_URL" target="_blank" rel="noopener">{{ upgradeInfo?.url || RELEASES_URL }}</a>
               </div>

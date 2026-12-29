@@ -6,13 +6,11 @@ import { useDiskClean } from './useDiskClean';
 import { formatBytes } from './selection';
 import type { DiskSettings } from './types';
 import { requestAgentRun } from '../../uiIntents';
-import { copyText } from '../../clipboard';
 
 const dc = useDiskClean();
 const projects = useProjects();
 const overview = ref<any>(null);
 const showSettings = ref(false);
-const copied = ref(false);
 const draft = reactive<{ exclusionDirs: string[]; patternsText: string; customDirs: string[] }>({
   exclusionDirs: [], patternsText: '', customDirs: [],
 });
@@ -23,13 +21,6 @@ const errorText = computed(() => {
   if (e === 'unsupported_platform') return t('diskclean.unsupported');
   return e;
 });
-
-const agentPrompt = computed(() => t('diskclean.agent_prompt', {
-  home: String(overview.value?.home || '%USERPROFILE%'),
-  drive: String(overview.value?.drive || 'C:'),
-  custom: (dc.settings.value.customDirs || []).join('、') || t('diskclean.agent_none'),
-  exclusions: (dc.settings.value.exclusions?.dirs || []).join('、') || t('diskclean.agent_none'),
-}));
 
 onMounted(async () => {
   overview.value = await dc.loadBasics();
@@ -73,13 +64,7 @@ function startAgentAnalysis() {
   const dir = String(overview.value?.home || '').trim();
   if (!dir) { dc.error.value = t('diskclean.agent_need_home'); return; }
   dc.error.value = '';
-  requestAgentRun(dir, agentPrompt.value, { workflow: true });
-}
-
-async function copyAgentPrompt() {
-  await copyText(agentPrompt.value);
-  copied.value = true;
-  setTimeout(() => { copied.value = false; }, 1500);
+  requestAgentRun(dir, '', { workflow: true });
 }
 </script>
 
@@ -97,17 +82,11 @@ async function copyAgentPrompt() {
 
     <div class="bar">
       <button class="btn primary" @click="startAgentAnalysis">{{ $t('diskclean.agent_analyze') }}</button>
-      <button class="btn" @click="copyAgentPrompt">{{ copied ? $t('diskclean.agent_copied') : $t('diskclean.agent_copy') }}</button>
       <button class="btn" @click="openSettings">{{ $t('diskclean.settings') }}</button>
     </div>
 
     <div class="hint">{{ $t('diskclean.agent_analyze_hint') }}</div>
     <div v-if="errorText" class="err">{{ errorText }}</div>
-
-    <div class="prompt-block">
-      <div class="label">{{ $t('diskclean.agent_prompt_title') }}</div>
-      <pre class="prompt-pre">{{ agentPrompt }}</pre>
-    </div>
 
     <div class="hist" v-if="dc.history.value.length">
       <div class="label">{{ $t('diskclean.history') }}</div>
