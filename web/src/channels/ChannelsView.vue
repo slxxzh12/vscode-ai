@@ -34,18 +34,23 @@ const secretEditing = ref<Record<string, boolean>>({});
 const status = computed(() => api.config.value?.status);
 const MAIL_CHANNEL_IDS = new Set(['email', 'outlook']);
 const MAIL_PROVIDERS = [
+  { id: 'welink', labelKey: 'channels.mail.welink_tab' },
   { id: 'qq', labelKey: 'channels.mail.qq' },
   { id: '163', labelKey: 'channels.mail.163' },
   { id: '126', labelKey: 'channels.mail.126' },
+  { id: 'js', labelKey: 'channels.mail.js_email' },
 ];
-const mailTab = ref('qq');
+const mailTab = ref('welink');
 let mailTabInit = false;
 const imChannels = computed(() => (form.value?.channels || []).filter((ch: any) => !MAIL_CHANNEL_IDS.has(String(ch?.id || '').toLowerCase())));
 const mailChannel = computed(() => (form.value?.channels || []).find((ch: any) => String(ch?.id || '').toLowerCase() === 'email') || null);
 function mailProviderOf(ch: any): string {
   const explicit = String(ch?.config?.provider || '').toLowerCase();
-  if (MAIL_PROVIDERS.some((p) => p.id === explicit)) return explicit;
-  for (const p of MAIL_PROVIDERS) if (String(ch?.config?.[`${p.id}Mailbox`] || '').trim()) return p.id;
+  if (explicit && explicit !== 'js' && explicit !== 'welink' && MAIL_PROVIDERS.some((p) => p.id === explicit)) return explicit;
+  for (const p of MAIL_PROVIDERS) {
+    if (p.id === 'js' || p.id === 'welink') continue;
+    if (String(ch?.config?.[`${p.id}Mailbox`] || '').trim()) return p.id;
+  }
   const mb = String(ch?.config?.mailbox || '').toLowerCase();
   if (/@(163|yeah)\.(com|net)$/.test(mb)) return '163';
   if (/@126\.com$/.test(mb)) return '126';
@@ -57,6 +62,22 @@ function mailAuthPlaceholder(ch: any, provider: string): string {
 function setDefaultMailProvider(ch: any, provider: string) {
   if (!ch?.config) return;
   ch.config.provider = provider;
+}
+function setMailSendVia(ch: any, via: string) {
+  if (!ch?.config) return;
+  ch.config.sendVia = via === 'welink' ? 'welink' : 'smtp';
+  if (ch.config.sendVia === 'welink') {
+    ch.enabled = true;
+    if (!ch.config.welinkCliPath) {
+      const wl = (form.value?.channels || []).find((c: any) => String(c?.id || '').toLowerCase() === 'welink');
+      ch.config.welinkCliPath = String(wl?.config?.cliPath || 'welink-cli');
+    }
+  }
+}
+function selectMailTab(ch: any, id: string) {
+  mailTab.value = id;
+  if (id === 'welink') setMailSendVia(ch, 'welink');
+  else if (id === 'qq' || id === '163' || id === '126') ch?.config && (ch.config.sendVia = 'smtp');
 }
 function secretEditKey(chId: string, fieldKey: string): string {
   return `${String(chId || '')}:${String(fieldKey || '')}`;
@@ -251,6 +272,35 @@ function openSession(sessionId: string, workflowPath = '') {
   const wf = String(workflowPath || '').trim();
   window.dispatchEvent(new CustomEvent('df-open-session', { detail: { sessionId: sid, ...(wf ? { workflowPath: wf } : {}) } }));
 }
+
+async function startNewSession(id: string) {
+  const ch = String(id || '').trim();
+  if (!ch) return;
+  const sim = ensureSimForm(ch);
+  if (!sim) return;
+  const conversationId = ch === 'js' ? String(sim.conversationId || '').trim() : simTargetId(ch);
+  const agentId = ch === 'js' ? '' : groupSettingValue(ch, 'agentId');
+  try {
+    if (conversationId) await api.clearSession({ channel: ch, conversationId, ...(agentId ? { agentId } : {}) });
+  } catch (e: any) {
+    sim.error = String(e?.message || e);
+    return;
+  }
+  if (ch === 'js') {
+    clearChat(ch);
+  } else {
+    sim.sessionId = '';
+    sim.error = '';
+    sim.elapsedMs = null;
+    sim.pending = null;
+    sim.localErrors = [];
+    sim.resolvedResends = {};
+  }
+  ElMessage.success(t('channels.sim.new_session_done'));
+  await Promise.allSettled([api.load(), refreshMessages()]);
+  void scrollChatToBottom(ch);
+}
+
 async function toggleJsSkill() {
   if (jsSkillOpen.value) { jsSkillOpen.value = false; return; }
   jsSkillOpen.value = true;
@@ -666,7 +716,17 @@ function syncForm() {
       if (mail.config[`${p.id}AuthCode`] == null) mail.config[`${p.id}AuthCode`] = '';
       if (mail.secretsSet[`${p.id}AuthCode`] == null) mail.secretsSet[`${p.id}AuthCode`] = false;
     }
-    if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) { mailTab.value = prov; mailTabInit = true; }
+    if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) {
+      const via = mail.config.sendVia;
+      if (via === 'welink') mailTab.value = 'welink';
+      else if (mail.config.jsEmail) mailTab.value = 'js';
+      else if (via === 'smtp') mailTab.value = prov;
+      else {
+        mailTab.value = 'welink';
+        setMailSendVia(mail, 'welink');
+      }
+      mailTabInit = true;
+    }
   }
   for (const ch of form.value.channels || []) {
     for (const field of ch.fields || []) {
@@ -1083,6 +1143,7 @@ function ifaceCheckText(c: any): string {
                   <el-tag v-if="currentGroupSession(ch.id).agentId" size="small" type="info">{{ currentGroupSession(ch.id).agentId }}</el-tag>
                 </template>
                 <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
+                <el-button size="small" class="cv-new-session-btn" @click="startNewSession(ch.id)">{{ $t('channels.sim.new_session') }}</el-button>
               </div>
               <div v-if="ch.id !== 'js' && (currentGroupSession(ch.id)?.workflowPaths || []).length" class="cv-workflow-paths">
                 <span class="cv-label">{{ $t('channels.sim.workflow_paths') }}</span>
@@ -1096,6 +1157,21 @@ function ifaceCheckText(c: any): string {
                   rel="noopener"
                   @click.prevent="openSession(currentGroupSession(ch.id).sessionId, p)"
                 >{{ p }}</a>
+              </div>
+              <div v-if="ch.id === 'js'" class="cv-group-session">
+                <span class="cv-label">{{ $t('channels.sim.current_session') }}</span>
+                <template v-if="simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId">
+                  <a
+                    class="cv-session-link"
+                    :href="sessionHref(simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId)"
+                    :title="simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId"
+                    target="_blank"
+                    rel="noopener"
+                    @click.prevent="openSession(simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId)"
+                  >{{ simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId }}</a>
+                </template>
+                <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
+                <el-button size="small" class="cv-new-session-btn" @click="startNewSession(ch.id)">{{ $t('channels.sim.new_session') }}</el-button>
               </div>
               <div v-if="ch.id === 'js' && form" class="cv-group-settings">
                 <div class="cv-group-settings-head">
@@ -1319,51 +1395,71 @@ function ifaceCheckText(c: any): string {
           <el-switch v-model="mailChannel.enabled" />
           <el-tag size="small" :type="statusTag(status?.channels?.[mailChannel.id]).type" class="cv-tag">{{ statusTag(status?.channels?.[mailChannel.id]).text }}</el-tag>
         </div>
-        <div class="cv-mail-tabs">
-          <button
-            v-for="p in MAIL_PROVIDERS"
-            :key="p.id"
-            type="button"
-            class="cv-mail-tab"
-            :class="{ on: mailTab === p.id }"
-            :data-mail-tab="p.id"
-            @click="mailTab = p.id"
-          >{{ $t(p.labelKey) }}</button>
-        </div>
-        <div v-for="p in MAIL_PROVIDERS" :key="p.id" v-show="mailTab === p.id" class="cv-mail-pane">
-          <div class="cv-row cv-mail-default-row">
-            <label class="cv-mail-default">
-              <input
-                type="radio"
-                name="df-mail-default-provider"
-                :value="p.id"
-                :checked="mailChannel.config.provider === p.id"
-                @change="setDefaultMailProvider(mailChannel, p.id)"
-              />
-              <span>{{ $t('channels.mail.default') }}</span>
-            </label>
-            <el-tag v-if="mailChannel.config.provider === p.id" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
-          </div>
-          <el-form label-position="top" size="small">
-            <el-form-item :label="$t('channels.mail.mailbox')">
-              <el-input
-                v-model="mailChannel.config[`${p.id}Mailbox`]"
-                :data-field="`email-${p.id}-mailbox`"
-                :placeholder="`you@${p.id === 'qq' ? 'qq.com' : p.id + '.com'}`"
-              />
-            </el-form-item>
-            <el-form-item :label="$t('channels.mail.auth_code')">
-              <el-input
-                v-model="mailChannel.config[`${p.id}AuthCode`]"
-                :type="mailAuthInputType(mailChannel, p.id)"
-                :show-password="mailAuthShowPassword(mailChannel, p.id)"
-                :data-field="`email-${p.id}-auth-code`"
-                :placeholder="mailAuthPlaceholder(mailChannel, p.id)"
-                @focus="onMailAuthFocus(mailChannel, p.id, $event)"
-                @blur="onMailAuthBlur(mailChannel, p.id)"
-              />
-            </el-form-item>
-          </el-form>
+        <div class="cv-mail-box">
+          <el-tabs
+            v-model="mailTab"
+            class="cv-mail-tabs"
+            @tab-change="(name: any) => selectMailTab(mailChannel, String(name))"
+          >
+            <el-tab-pane v-for="p in MAIL_PROVIDERS" :key="p.id" :label="$t(p.labelKey)" :name="p.id">
+              <div class="cv-mail-pane">
+                <template v-if="p.id === 'js'">
+                  <div class="cv-row">
+                    <span class="cv-label">{{ $t('channels.mail.js_email_enable') }}</span>
+                    <el-switch v-model="mailChannel.config.jsEmail" :data-field="'email-js-email'" />
+                  </div>
+                  <div class="cv-hint">{{ $t('channels.mail.js_email_hint') }}</div>
+                </template>
+                <template v-else-if="p.id === 'welink'">
+                  <div class="cv-row">
+                    <span class="cv-label">{{ $t('channels.mail.welink_cli_path') }}</span>
+                    <el-input
+                      v-model="mailChannel.config.welinkCliPath"
+                      size="small"
+                      :data-field="'email-welink-cli-path'"
+                      placeholder="welink-cli"
+                    />
+                  </div>
+                  <div class="cv-hint">{{ $t('channels.mail.welink_hint') }}</div>
+                </template>
+                <template v-else>
+                  <div class="cv-row cv-mail-default-row">
+                    <label class="cv-mail-default">
+                      <input
+                        type="radio"
+                        name="df-mail-default-provider"
+                        :value="p.id"
+                        :checked="mailChannel.config.provider === p.id"
+                        @change="setDefaultMailProvider(mailChannel, p.id)"
+                      />
+                      <span>{{ $t('channels.mail.default') }}</span>
+                    </label>
+                    <el-tag v-if="mailChannel.config.provider === p.id" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
+                  </div>
+                  <el-form label-position="top" size="small">
+                    <el-form-item :label="$t('channels.mail.mailbox')">
+                      <el-input
+                        v-model="mailChannel.config[`${p.id}Mailbox`]"
+                        :data-field="`email-${p.id}-mailbox`"
+                        :placeholder="`you@${p.id === 'qq' ? 'qq.com' : p.id + '.com'}`"
+                      />
+                    </el-form-item>
+                    <el-form-item :label="$t('channels.mail.auth_code')">
+                      <el-input
+                        v-model="mailChannel.config[`${p.id}AuthCode`]"
+                        :type="mailAuthInputType(mailChannel, p.id)"
+                        :show-password="mailAuthShowPassword(mailChannel, p.id)"
+                        :data-field="`email-${p.id}-auth-code`"
+                        :placeholder="mailAuthPlaceholder(mailChannel, p.id)"
+                        @focus="onMailAuthFocus(mailChannel, p.id, $event)"
+                        @blur="onMailAuthBlur(mailChannel, p.id)"
+                      />
+                    </el-form-item>
+                  </el-form>
+                </template>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
         </div>
       </section>
 
@@ -1586,11 +1682,9 @@ function ifaceCheckText(c: any): string {
 .cv-log { display: flex; gap: 6px; word-break: break-all; }
 .cv-log-time { color: var(--tx4); }
 .cv-log-ch { color: var(--ac2); }
-.cv-mail-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--bd); padding-bottom: 8px; }
-.cv-mail-tab { background: var(--bg4); color: var(--tx3); border: 1px solid var(--bd); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
-.cv-mail-tab.on { background: var(--ac); border-color: var(--ac); color: var(--onac); font-weight: 600; }
-.cv-mail-tab:hover:not(.on) { border-color: var(--ac2); color: var(--ac2); }
-.cv-mail-pane { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.cv-mail-box { border: 1.5px solid #409eff; border-radius: 8px; padding: 6px 12px 10px; background: rgba(64, 158, 255, .05); }
+.cv-mail-tabs :deep(.el-tabs__header) { margin-bottom: 8px; }
+.cv-mail-pane { display: flex; flex-direction: column; gap: 8px; }
 .cv-mail-default-row { gap: 8px; }
 .cv-mail-default { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); cursor: pointer; }
 </style>

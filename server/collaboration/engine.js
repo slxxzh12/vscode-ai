@@ -1676,13 +1676,21 @@ export class CollabEngine {
     return next;
   }
 
+  _isOwnedWorkflowTask(task) {
+    if (!task) return false;
+    const me = String(this.pub.machineId || '');
+    if (task.createdBy) return String(task.createdBy) === me;
+    const owned = this.store.ownedGroup(me);
+    return !!(owned && task.groupId === owned.id);
+  }
   cleanupWorkflowTasks({ now = Date.now() } = {}) {
     const tasks = this.store.listWorkflowTasks();
     const keep = [];
     const removed = [];
     for (const t of tasks) {
       const at = Number(t && t.expiresAt) || 0;
-      if (at > 0 && at <= now) removed.push(t && t.id);
+      // 只清理本机发布的任务；其他 Server 下发的任务保留，不做删除
+      if (at > 0 && at <= now && this._isOwnedWorkflowTask(t)) removed.push(t && t.id);
       else keep.push(t);
     }
     if (!removed.length) return 0;
@@ -1695,11 +1703,15 @@ export class CollabEngine {
     this.cleanupWorkflowTasks();
     return this.store.listWorkflowTasks().map((t) => this._publicWorkflowTask(t));
   }
+  listOwnedWorkflowTasks() {
+    return this.listWorkflowTasks().filter((t) => this._isOwnedWorkflowTask(t));
+  }
   setWorkflowCleaner(fn) { this.deleteWorkflowJobs = typeof fn === 'function' ? fn : null; }
   deleteWorkflowTask(taskId) {
     const id = String(taskId || '');
     const task = this.store.findWorkflowTask(id);
     if (!task) return { code: 'not-found' };
+    if (!this._isOwnedWorkflowTask(task)) return { code: 'not-owner' };
     this.store.deleteWorkflowTask(id);
     this.store.deleteWorkflowRun(id);
     try { this.deleteWorkflowJobs?.(id); } catch (e) { this.log?.warn?.('delete workflow jobs failed', (e && e.message) || e); }

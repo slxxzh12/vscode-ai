@@ -114,6 +114,7 @@ export interface ChannelsApi {
   loadProjects: () => Promise<void>;
   simulate: (payload: { channel: string; userId?: string; conversationId?: string; text: string; forward?: boolean }) => Promise<ChannelSimulateResult>;
   sendMessage: (payload: { channel: string; conversationId: string; userId?: string; text: string }) => Promise<ChannelSendResult>;
+  clearSession: (payload: { channel: string; conversationId: string; agentId?: string }) => Promise<{ ok: boolean }>;
   testInterface: (payload: { channel: string; config?: Record<string, any> }) => Promise<ChannelInterfaceTestResult>;
   jsMessage: (payload: { text: string; userId?: string; conversationId?: string }) => Promise<ChannelJsResult>;
   jsSkill: () => Promise<{ path: string; content: string }>;
@@ -178,6 +179,9 @@ export function useChannels(): ChannelsApi {
   async function sendMessage(payload: { channel: string; conversationId: string; userId?: string; text: string }) {
     return jfetch('/api/channels/send', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelSendResult>;
   }
+  async function clearSession(payload: { channel: string; conversationId: string; agentId?: string }) {
+    return jfetch('/api/channels/session/clear', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<{ ok: boolean }>;
+  }
   async function testInterface(payload: { channel: string; config?: Record<string, any> }) {
     return jfetch('/api/channels/test', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelInterfaceTestResult>;
   }
@@ -187,5 +191,5 @@ export function useChannels(): ChannelsApi {
   async function jsSkill() {
     return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
   }
-  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, testInterface, jsMessage, jsSkill };
+  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, clearSession, testInterface, jsMessage, jsSkill };
 }

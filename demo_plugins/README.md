@@ -40,6 +40,18 @@ fs-stats/workflow/
 
 ## LLM 中转站代理转换（代理 → LLM 中转站）
 
-- `demo_plugins/llm_proxy/default.mjs`：默认上游转发转换逻辑（设置请求参数、设置/清理请求头、注入上游鉴权头等），用户可直接修改本文件后点击「重载插件」生效。
+- `demo_plugins/llm_proxy/default.mjs`：默认插件，同时承载普通供应商转换钩子（`onRequest`/`onUpstream` 等）与 **JS代理供应商**（导出 `models(providerId)` 按类型分组的模型列表 + `endpoints` 模型接口列表 + `proxy(ctx)` 转发实现，共享一份文件、按 `ctx.providerId` 区分供应商；用 `ctx.forward(url, opts)` 流式转发上游）。用户可直接修改本文件后点击「重载插件」生效。
+- JS代理供应商在「模型配置（本机）」里添加，只需供应商 id/名称，不需要 baseURL/API Key；全部模型来自 `models(providerId)`（如 `{ chat: [...], embedding: [...] }`），网页按类型展示在 `endpoints` 的「类型/方法/路径/模型」表中，请求经过 `proxy(ctx)` 处理。
 - 每个 `.mjs` 是一个中转插件：支持 `onRequest(ctx)`（改参数/路径/查询串/请求头）、`onUpstream(ctx)`（拿到 `ctx.upstreamKey` 后设置鉴权头或按上游微调）、`onCacheKey(ctx)`、`onResponse(ctx)`。
-- 想换其他上游协议/厂商时，可直接仿照 `default.mjs` 复制并在 `demo_plugins/llm_proxy/` 下新增自己的 `.mjs` 实现，核心 `server/llm-proxy.js` 只负责鉴权、选上游、缓存与透传转发；用户数据目录 `downloads/relay-plugins/` 下的自定义插件也会一起加载。
+- 想换其他上游协议/厂商时，可直接仿照 `default.mjs` 复制并在 `demo_plugins/llm_proxy/` 下新增自己的 `.mjs` 实现，核心 `server/proxy/llm-proxy.js` 只负责鉴权、选上游、缓存与透传转发；所有代理公共代码统一在 `server/proxy/`，访问日志写到 `<端口数据目录>/logs/proxy-access.log`；用户数据目录 `downloads/relay-plugins/` 下的自定义插件也会一起加载。
+
+## JS 邮件（发送邮件）
+
+- 目录：`demo_plugins/email/`（按后缀 `.mjs`/`.js`/`.cjs` 自动加载，`_` 开头忽略；按 `priority` 升序、支持 `match(ctx)`）。在「消息接入 → 邮件接入」里打开「JS邮件」开关（配置项 `jsEmail: true`）后，所有发信都会先走这里，关闭时仍走原有默认发送。
+- `demo_plugins/email/default.mjs`：默认模板。`send(ctx)` 收到 `to`（收件人）、`subject`（邮件标题）、`content`（文本/Markdown）、`html`（富文本 HTML）、`attachments`（附件）、`extra`、`config`（邮件通道配置）、`provider` 等；调用 `ctx.sendDefault({ to, subject, content, html, attachments })` 时使用现有默认邮件发送能力（SMTP 配置、Markdown/HTML 渲染、附件）发出，可覆盖任意字段。
+- 修改 JS 后下一次发信自动生效；没有可用插件时自动回落到默认邮件发送。
+
+## WeLink 邮件发送渠道
+
+- 「WeLink邮件」是「消息接入 → 邮件接入」中与 QQ/163/126/JS邮件 平级的页签；选中后邮件渠道自动启用并切换到 WeLink 发送（`sendVia: 'welink'`），页签内配置 `welinkCliPath`（留空使用 WeLink 渠道配置/`DEVFLOW_WELINK_CLI_PATH`/ini 的 `cli_path`，默认 `welink-cli`）。
+- 发送执行：`welink-cli mail send --to "<收件人>" --subject "<标题>" --body "<内容>" [--attachment "<附件路径>" ...]`；无需 SMTP 授权码，仍可同时配置邮箱授权码用于 IMAP 收信。

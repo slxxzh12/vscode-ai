@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DIR_ICON, fileIcon } from '@devflow/shared/file-icon';
-import { isCsvFile, renderCsvDocument } from './csv-page.js';
-import { isMarkdownFile, renderMarkdownDocument } from './markdown-page.js';
-import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
+import { isCsvFile, renderCsvDocument } from '../csv-page.js';
+import { isMarkdownFile, renderMarkdownDocument } from '../markdown-page.js';
+import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from '../markdown-viewer-assets.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

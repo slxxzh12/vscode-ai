@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveDefaultPorts, DEFAULT_MAIN_PORT, LLM_RELAY_DEFAULT_PORT, NGINX_DEFAULT_PORT, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
-import { createProxyStore, normalizeRule, deepseekFlashSample } from '../proxy-store.js';
+import { createProxyStore, normalizeRule, deepseekFlashSample } from '../proxy/proxy-store.js';
 import { createAiSiteConfigStore, normalizeConfig } from '../ai-site/config-store.js';
 
 const tmpFile = (name = 'rules.json') => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-portplan-')), name);

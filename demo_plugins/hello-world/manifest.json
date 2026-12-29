@@ -1,21 +1,21 @@
 {
-  "name": "问候语生成器",
-  "description": "根据输入的名字与风格生成一段问候语，产物写入 output/hello.md",
-  "workflow": "workflow.md",
+  "type": "js-action",
+  "name": "问候记录",
+  "description": "输入问候语写入 SQLite，并按工号（可批量）查询问候语与访问时间",
+  "entry": "default.mjs",
   "fields": [
     {
-      "key": "name",
-      "label": "名字",
+      "key": "greeting",
+      "label": "问候语",
       "type": "text",
-      "required": true,
-      "placeholder": "例如：小明"
+      "placeholder": "填写问候语后会以当前工号写入一条记录，可留空只查询"
     },
     {
-      "key": "style",
-      "label": "风格",
-      "type": "select",
-      "options": ["正式", "轻松", "幽默"],
-      "default": "轻松"
+      "key": "employeeIds",
+      "label": "工号（多个用逗号、空格或换行分隔）",
+      "type": "textarea",
+      "required": true,
+      "placeholder": "例如：z001000000, z00535752"
     }
   ]
 }

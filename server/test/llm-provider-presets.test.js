@@ -118,3 +118,25 @@ test('mergeConfiguredProviders：留空保留旧 key、无 key 记 skipped', () 
   assert.equal('qwen' in b.provider, false);
   assert.deepEqual(b.skipped, ['qwen']);
 });
+
+test('mergeConfiguredProviders：跨供应商模型名重复报错', () => {
+  assert.throws(() => mergeConfiguredProviders({
+    current: {},
+    selections: [
+      { id: 'deepseek', apiKey: 'K1', models: ['shared-model'] },
+      { id: 'glm', apiKey: 'K2', models: ['shared-model'] },
+    ],
+  }), (e) => e.code === 'bad-config' && /duplicate/.test(e.message));
+});
+
+test('mergeConfiguredProviders：存在 JS 代理时忽略其他供应商的模型冲突', () => {
+  const r = mergeConfiguredProviders({
+    current: {},
+    selections: [
+      { id: 'myjs', jsProxy: true, apiKey: '', models: ['shared-model'] },
+      { id: 'deepseek', apiKey: 'K', models: ['shared-model'] },
+    ],
+  });
+  assert.equal(r.provider.myjs.options.jsProxy, true);
+  assert.ok(r.provider.deepseek);
+});

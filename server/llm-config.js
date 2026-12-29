@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { isVisionModel } from '@devflow/shared/llm-presets';
 
 export function opencodeConfigDir() {
   return process.env.DEVFLOW_OPENCODE_CONFIG || path.join(os.homedir(), '.config', 'opencode');
@@ -31,12 +32,24 @@ export function loadOpencodeProviders({ dir = opencodeConfigDir() } = {}) {
   const providers = [];
   for (const [id, p] of Object.entries(json.provider || {})) {
     const o = (p && p.options) || {};
+    const jsProxy = o.jsProxy === true;
     const apiKeysRaw = Array.isArray(o.apiKeys) ? o.apiKeys : (o.apiKey ? [o.apiKey] : []);
-    providers.push({ id, name: (p && p.name) || id, baseURL: o.baseURL || DEFAULT_BASE_URLS[id] || '', apiKeysRaw, models: Object.keys((p && p.models) || {}) });
+    providers.push({
+      id,
+      name: (p && p.name) || id,
+      baseURL: jsProxy ? '' : (o.baseURL || DEFAULT_BASE_URLS[id] || ''),
+      apiKeysRaw,
+      models: Object.keys((p && p.models) || {}),
+      jsProxy,
+    });
   }
+  const active = providers.some((p) => p.jsProxy) ? providers.filter((p) => p.jsProxy) : providers;
   const model = typeof json.model === 'string' ? json.model : '';
-  const defaultProvider = model.includes('/') ? model.split('/')[0] : (providers[0] ? providers[0].id : null);
-  return { providers, defaultProvider, model };
+  const modelPid = model.includes('/') ? model.split('/')[0] : '';
+  const defaultProvider = modelPid && active.some((p) => p.id === modelPid)
+    ? modelPid
+    : (active[0] ? active[0].id : null);
+  return { providers: active, defaultProvider, model };
 }
 
 function jwtSubject(token) {
@@ -88,7 +101,14 @@ export function listProviders(opts) {
   const { providers, defaultProvider } = loadOpencodeProviders(opts);
   return {
     defaultProvider,
-    providers: providers.map((p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, hasKey: resolveApiKeys(p.apiKeysRaw).length > 0, models: p.models })),
+    providers: providers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      baseURL: p.baseURL,
+      hasKey: resolveApiKeys(p.apiKeysRaw).length > 0,
+      models: p.models,
+      jsProxy: !!p.jsProxy,
+    })),
   };
 }
 
@@ -97,15 +117,43 @@ export function getProvider(id, opts) {
   const p = providers.find((x) => x.id === id);
   if (!p) return null;
   const apiKeys = resolveApiKeys(p.apiKeysRaw);
-  return { id: p.id, baseURL: p.baseURL, apiKey: apiKeys[0] || '', apiKeys, models: p.models };
+  return { id: p.id, name: p.name, baseURL: p.baseURL, apiKey: apiKeys[0] || '', apiKeys, models: p.models, jsProxy: !!p.jsProxy };
 }
 
-export function buildOpencodeConfig({ host, port, providerId, baseURL, token, models = [] }) {
-  let basePath = '';
-  try { basePath = new URL(baseURL).pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
-  const clientBase = `http://${host}:${port}/api/llm/${encodeURIComponent(providerId)}${basePath}`;
+const IMAGE_MODEL_RE = /(?:^|[-_/.])(?:vl|4v|vision|image|imagen|dall-?e|flux|seedream|t2i|i2i|omni)(?:[-_/.]|$)/i;
+
+function looksVisionModel(providerId, modelId, cfg = {}) {
+  if (cfg && cfg.attachment === true) return true;
+  const inp = cfg && cfg.modalities && Array.isArray(cfg.modalities.input) ? cfg.modalities.input.map(String) : [];
+  if (inp.includes('image')) return true;
+  if (isVisionModel(providerId, modelId)) return true;
+  return typeof modelId === 'string' && IMAGE_MODEL_RE.test(modelId);
+}
+
+export function buildOpencodeConfig({ host, port, providerId, baseURL, basePath, token, models = [], modelConfigs = {} }) {
+  let suffix = '';
+  if (typeof basePath === 'string') suffix = basePath.replace(/\/+$/, '');
+  else {
+    try { suffix = new URL(baseURL).pathname.replace(/\/+$/, ''); } catch { suffix = ''; }
+  }
+  const clientBase = `http://${host}:${port}/api/llm/${encodeURIComponent(providerId)}${suffix}`;
   const modelMap = {};
-  for (const m of models) modelMap[m] = {};
+  for (const m of models) {
+    const src = modelConfigs && typeof modelConfigs === 'object' && modelConfigs[m] && typeof modelConfigs[m] === 'object' && !Array.isArray(modelConfigs[m])
+      ? modelConfigs[m] : {};
+    const entry = { ...src };
+    if (looksVisionModel(providerId, m, entry)) {
+      if (typeof entry.attachment !== 'boolean') entry.attachment = true;
+      const mod = entry.modalities && typeof entry.modalities === 'object' && !Array.isArray(entry.modalities) ? { ...entry.modalities } : {};
+      const input = Array.isArray(mod.input) ? mod.input.map(String) : [];
+      if (!input.includes('text')) input.unshift('text');
+      if (!input.includes('image')) input.push('image');
+      mod.input = input;
+      if (!Array.isArray(mod.output) || !mod.output.length) mod.output = ['text'];
+      entry.modalities = mod;
+    }
+    modelMap[m] = entry;
+  }
   return {
     $schema: 'https://opencode.ai/config.json',
     provider: {
@@ -119,14 +167,47 @@ export function buildOpencodeConfig({ host, port, providerId, baseURL, token, mo
   };
 }
 
-export function buildOpencodeConfigMulti({ host, port, token, providers = [] }) {
+export function buildOpencodeConfigMulti({ host, port, token, providers = [], sourceConfig = null }) {
   const provider = {};
+  const exported = [];
+  const srcProviders = sourceConfig && typeof sourceConfig === 'object' && sourceConfig.provider && typeof sourceConfig.provider === 'object' && !Array.isArray(sourceConfig.provider)
+    ? sourceConfig.provider : {};
   for (const p of providers) {
-    if (!p || !p.id || !p.baseURL) continue;
-    const one = buildOpencodeConfig({ host, port, providerId: p.id, baseURL: p.baseURL, token, models: p.models || [] });
+    if (!p || !p.id) continue;
+    if (!p.baseURL && !p.jsProxy) continue;
+    const srcP = srcProviders[p.id] || srcProviders[`devflow-${p.id}`] || {};
+    const modelConfigs = srcP && srcP.models && typeof srcP.models === 'object' && !Array.isArray(srcP.models) ? srcP.models : {};
+    const one = buildOpencodeConfig({
+      host,
+      port,
+      providerId: p.id,
+      baseURL: p.baseURL || '',
+      basePath: p.jsProxy ? (p.basePath || '') : undefined,
+      token,
+      models: p.models || [],
+      modelConfigs,
+    });
     Object.assign(provider, one.provider);
+    exported.push({ id: p.id, models: p.models || [] });
   }
-  return { $schema: 'https://opencode.ai/config.json', provider };
+  const out = { $schema: 'https://opencode.ai/config.json' };
+  const rawModel = sourceConfig && typeof sourceConfig.model === 'string' ? sourceConfig.model : '';
+  let defaultModel = '';
+  if (rawModel.includes('/')) {
+    const i = rawModel.indexOf('/');
+    const pid = rawModel.slice(0, i);
+    const mid = rawModel.slice(i + 1);
+    const bare = pid.startsWith('devflow-') ? pid.slice('devflow-'.length) : pid;
+    const hit = exported.find((e) => e.id === bare && e.models.includes(mid));
+    if (hit) defaultModel = `devflow-${hit.id}/${mid}`;
+  }
+  if (!defaultModel) {
+    const hit = exported.find((e) => e.models.length);
+    if (hit) defaultModel = `devflow-${hit.id}/${hit.models[0]}`;
+  }
+  if (defaultModel) out.model = defaultModel;
+  out.provider = provider;
+  return out;
 }
 
 // 把请求 model 解析到 LLM 中转站 provider：

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadPlugins, runRequestPlugins, runUpstreamPlugins, runResponsePlugins, pluginCacheKeyOverride, seedPlugins, EXAMPLE_PLUGIN, writeExamplePlugin } from '../relay-plugins.js';
+import { loadPlugins, runRequestPlugins, runUpstreamPlugins, runResponsePlugins, pluginCacheKeyOverride, seedPlugins, EXAMPLE_PLUGIN, writeExamplePlugin, installPluginZipBuffer, extractUploadedPlugin, UPLOADED_PLUGIN_ZIP, UPLOADED_PLUGIN_FILE } from '../proxy/relay-plugins.js';
+import { buildZip } from '../collaboration/zip.js';
 
 const noLog = { warn() {} };
 function tmpDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'dfp-')); }
@@ -82,6 +83,32 @@ test('seedPlugins 只补缺失、不覆盖', () => {
   write(dst, 'README.md', 'custom');
   assert.deepEqual(seedPlugins(dst, src), []);
   assert.equal(fs.readFileSync(path.join(dst, 'README.md'), 'utf8'), 'custom');
+});
+
+test('installPluginZipBuffer：上传 zip 解压到 default.mjs，清掉旧内容并保留 zip', async () => {
+  const dir = path.join(tmpDir(), 'demo_plugins', 'llm_proxy');
+  fs.mkdirSync(dir, { recursive: true });
+  write(dir, 'old.mjs', 'export default { name: "old" };');
+  const zip = buildZip([
+    { name: 'pkg/helper.js', data: 'export const x = 1;' },
+    { name: 'pkg/my.js', data: 'export default { name: "uploaded", priority: 7 };' },
+  ]);
+  const r = await installPluginZipBuffer(zip, dir);
+  assert.equal(r.file, path.join(dir, UPLOADED_PLUGIN_FILE));
+  assert.ok(fs.existsSync(path.join(dir, UPLOADED_PLUGIN_ZIP)));
+  assert.ok(fs.existsSync(path.join(dir, 'pkg', 'helper.js')));
+  assert.equal(fs.existsSync(path.join(dir, 'old.mjs')), false);
+  assert.match(fs.readFileSync(path.join(dir, UPLOADED_PLUGIN_FILE), 'utf8'), /name: "uploaded"/);
+  const { plugins } = await loadPlugins(dir);
+  assert.deepEqual(plugins.map((p) => p.name), ['uploaded']);
+});
+
+test('installPluginZipBuffer：拒绝无 JS / 非 zip', async () => {
+  const dir = path.join(tmpDir(), 'demo_plugins', 'llm_proxy');
+  await assert.rejects(installPluginZipBuffer(Buffer.from('not-a-zip'), dir), /not-a-zip/);
+  const zip = buildZip([{ name: 'readme.txt', data: 'hi' }]);
+  await assert.rejects(installPluginZipBuffer(zip, dir), /no-js-in-zip/);
+  assert.equal(await extractUploadedPlugin(dir), '');
 });
 
 test('writeExamplePlugin 写入默认名、重名顺延、不覆盖', () => {

@@ -468,6 +468,14 @@ async function installSkillsFromSettings() {
   skillsMsg.value = r.installed ? t('skills.install_done', { count: r.installed }) : t('skills.install_none');
 }
 const { version: appVersion, appDir } = useVersion();
+let revealAppDirAt = 0;
+async function revealAppDir() {
+  if (!appDir.value) return;
+  const now = Date.now();
+  if (now - revealAppDirAt < 600) return;
+  revealAppDirAt = now;
+  try { await fetch('/api/app-dir/reveal', { method: 'POST' }); } catch { /* ignore */ }
+}
 const { upgrade: upgradeInfo, loading: upgradeLoading, checkNow } = useUpgrade();
 const {
   status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
@@ -1745,19 +1753,14 @@ const activeCwd = computed(() => {
   const s = activeSession();
   return (s && s.cwd) || props.projectRoot || '';
 });
-let revealCwdAt = 0;
-async function revealActiveCwd() {
-  const now = Date.now();
-  if (now - revealCwdAt < 600) return;
-  revealCwdAt = now;
-  const s = activeSession();
-  try {
-    await fetch('/api/explorer/reveal-cwd', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: s?.id || '', projectId: (s && s.projectId) || props.projectId || '' }),
-    });
-  } catch { /* ignore */ }
+function normCwd(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+function switchToActiveCwd() {
+  const path = String(activeCwd.value || '').trim();
+  if (!path) return;
+  if (normCwd(path) === normCwd(props.projectRoot || '')) return;
+  window.dispatchEvent(new CustomEvent('df-open-folder', { detail: { path } }));
 }
 
 // 非翻译模式：回车直接把输入框内容送入当前会话
@@ -2539,7 +2542,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else>
             <div class="setsec">
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.program_path') }}</span><span class="aboutv" :title="appDir">{{ appDir || '-' }}</span></div>
+              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.program_path') }}</span><span class="aboutv link" :title="appDir ? appDir + '\n' + $t('top.path_open_dir') : ''" @click="revealAppDir">{{ appDir || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.version') }}</span><span class="aboutv">{{ appVersion || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.author') }}</span><span class="aboutval">Samuel Tsang</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.software') }}</span><span class="aboutv">{{ $t('term.about.name_value') }}</span></div>
@@ -2644,8 +2647,8 @@ onBeforeUnmount(() => {
 
     <div v-show="isSessionView" class="term-wrap">
       <div v-if="activeCwd" class="term-cwd">
-        <span class="term-cwd-label">{{ $t('term.cwd_label') }}</span>
-        <span class="term-cwd-path" :title="activeCwd + '\n' + $t('top.path_open_dir')" @click="revealActiveCwd" @dblclick="revealActiveCwd">{{ activeCwd }}</span>
+        <span class="term-cwd-label" :title="$t('term.cwd_switch')" @click="switchToActiveCwd">{{ $t('term.cwd_label') }}</span>
+        <span class="term-cwd-path" :title="activeCwd + '\n' + $t('term.cwd_switch')" @click="switchToActiveCwd">{{ activeCwd }}</span>
       </div>
       <div class="term-stage">
         <div class="term-layer" ref="hostRef" />
@@ -3062,7 +3065,8 @@ onBeforeUnmount(() => {
 .net { margin-left: auto; color: var(--warn); flex: none; }
 .term-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .term-cwd { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--bd2); background: var(--bg2); color: var(--tx3); font-size: 12px; min-width: 0; }
-.term-cwd-label { flex: none; color: var(--tx4); }
+.term-cwd-label { flex: none; color: var(--tx4); cursor: pointer; }
+.term-cwd-label:hover { color: var(--ac2); }
 .term-cwd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--tx2); cursor: pointer; }
 .term-cwd-path:hover { color: var(--ac2); }
 .term-stage { flex: 1; min-height: 0; position: relative; display: flex; background: #0e1116; }

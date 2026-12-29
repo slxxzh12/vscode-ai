@@ -123,6 +123,19 @@ export function stopSelfUpgradePolling() {
   polling = false;
 }
 
+export async function resumeSelfUpgradeTracking(): Promise<void> {
+  const st = await refreshSelfUpgradeStatus();
+  const state = String(st?.state || '');
+  if (state === 'downloading' || state === 'extracting' || state === 'restarting') {
+    busy.value = true;
+    stopped = false;
+    if (!polling) {
+      polling = true;
+      void pollUpgrade(String(st?.version || '')).finally(() => { polling = false; });
+    }
+  }
+}
+
 export function dismissUpgradeSplash() {
   splash.value = false;
 }
@@ -163,5 +176,5 @@ export async function startSelfUpgrade(): Promise<boolean> {
 }
 
 export function useSelfUpgrade() {
-  return { status, busy, error, splash, startSelfUpgrade, refreshSelfUpgradeStatus, stopSelfUpgradePolling, dismissUpgradeSplash };
+  return { status, busy, error, splash, startSelfUpgrade, refreshSelfUpgradeStatus, resumeSelfUpgradeTracking, stopSelfUpgradePolling, dismissUpgradeSplash };
 }

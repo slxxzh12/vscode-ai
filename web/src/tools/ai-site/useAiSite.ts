@@ -18,7 +18,7 @@ export interface AiSitePluginField {
   options?: string[]; default?: string; placeholder?: string;
   min?: number; max?: number; step?: number;
 }
-export interface AiSitePlugin { name: string; title: string; description: string; hasLogo: boolean; fields: AiSitePluginField[]; error: string | null }
+export interface AiSitePlugin { name: string; type?: string; title: string; description: string; hasLogo: boolean; fields: AiSitePluginField[]; error: string | null }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -38,6 +38,7 @@ export interface AiSiteApi {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   pickFolder: () => Promise<{ path?: string; cancelled?: boolean; error?: string; message?: string }>;
+  uploadPlugin: (file: File, name?: string) => Promise<{ plugin: string; items: AiSitePlugin[] }>;
 }
 
 export function useAiSite(): AiSiteApi {
@@ -81,5 +82,15 @@ export function useAiSite(): AiSiteApi {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { config, status, plugins, load, save, start, stop, pickFolder };
+  async function uploadPlugin(file: File, name?: string) {
+    const q = name ? `?name=${encodeURIComponent(name)}` : '';
+    const res = await fetch(`/api/ai-site/plugins/upload${q}`, { method: 'POST', body: file });
+    const j: any = await res.json().catch(() => ({}));
+    if (!res.ok || !j?.ok) throw new Error(String(j?.error || `HTTP ${res.status}`));
+    if (Array.isArray(j.items)) plugins.value = j.items;
+    else await loadPlugins();
+    return { plugin: String(j.plugin || ''), items: plugins.value };
+  }
+
+  return { config, status, plugins, load, save, start, stop, pickFolder, uploadPlugin };
 }

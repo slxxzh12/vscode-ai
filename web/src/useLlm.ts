@@ -1,9 +1,9 @@
-import type { OpencodeConfigFile } from './opencodeConfig';
+import type { OpencodeConfigFile, JsProxyEndpoint } from './opencodeConfig';
 
-export interface ProviderSelection { id: string; name?: string; baseURL?: string; apiKey: string; models: string[]; modelVision?: Record<string, boolean> }
+export interface ProviderSelection { id: string; name?: string; baseURL?: string; apiKey: string; models: string[]; modelVision?: Record<string, boolean>; jsProxy?: boolean }
 
 export interface LlmToken { id: string; employeeId: string; jwt: string; iat: number; exp: number; jti: string; revoked: boolean; lastUsedAt?: number; uses?: number; }
-export interface LlmProvider { id: string; name: string; baseURL: string; hasKey: boolean; models: string[]; }
+export interface LlmProvider { id: string; name: string; baseURL: string; hasKey: boolean; models: string[]; jsProxy?: boolean; basePath?: string; }
 export interface LlmPluginEntry { file: string; name: string; priority: number; error: string | null; }
 export interface LlmStatus {
   vault: { initialized: boolean; unlocked: boolean };
@@ -12,6 +12,10 @@ export interface LlmStatus {
   port: number;
   defaultProvider: string | null;
   providers: LlmProvider[];
+  jsProxyEndpoints?: JsProxyEndpoint[];
+  jsProxyModels?: Record<string, string[]>;
+  jsProxyName?: string;
+  jsProxyNames?: Record<string, string>;
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -32,10 +36,20 @@ export function useLlm() {
     vaultPassphrase: (oldP: string, newP: string) => post('/api/llm-admin/vault/passphrase', { old: oldP, new: newP }),
     vaultReset: () => post<{ ok: boolean; vault: { initialized: boolean; unlocked: boolean } }>('/api/llm-admin/vault/reset', {}),
     setEnabled: (enabled: boolean) => post<{ enabled: boolean }>('/api/llm-admin/enabled', { enabled }),
-    plugins: () => json<{ entries: LlmPluginEntry[]; dir: string | null; defaultDir?: string | null; defaultFile?: string | null; template: string; defaultTemplate?: string }>('/api/llm-admin/plugins'),
+    plugins: () => json<{ entries: LlmPluginEntry[]; dir: string | null; defaultDir?: string | null; defaultFile?: string | null; dataDir?: string | null; uploaded?: boolean; template: string; defaultTemplate?: string }>('/api/llm-admin/plugins'),
     createPluginExample: () => post<{ entries: LlmPluginEntry[]; file: string }>('/api/llm-admin/plugins/example', {}),
     revealPlugins: () => post<{ ok: boolean }>('/api/llm-admin/plugins/reveal', {}),
     reloadPlugins: () => post<{ entries: LlmPluginEntry[] }>('/api/llm-admin/plugins/reload', {}),
+    uploadPlugin: async (file: Blob): Promise<{ ok: boolean; entries: LlmPluginEntry[]; file: string; dir?: string }> => {
+      const res = await fetch('/api/llm-admin/plugins/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip' },
+        body: file,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((body as any).message || (body as any).error || `HTTP ${res.status}`);
+      return body as { ok: boolean; entries: LlmPluginEntry[]; file: string; dir?: string };
+    },
     config: (token: string, selections: { id: string; models: string[] }[]) => {
       const q = new URLSearchParams({ token });
       for (const sel of selections) for (const m of sel.models) { q.append('pid', sel.id); q.append('model', m); }

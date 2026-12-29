@@ -213,6 +213,10 @@ export function createCollabMount({ engine, logger = console }) {
         return ok(res, r);
       }
       if (seg[0] === 'workflows' && seg.length === 2 && seg[1] === 'tasks' && m === 'GET') {
+        const scope = url.searchParams.get('scope') || '';
+        if (scope === 'owned' && typeof engine.listOwnedWorkflowTasks === 'function') {
+          return ok(res, { tasks: engine.listOwnedWorkflowTasks() });
+        }
         return ok(res, { tasks: engine.listWorkflowTasks() });
       }
       if (seg[0] === 'workflows' && seg.length === 3 && seg[1] === 'tasks' && m === 'DELETE') {

@@ -47,6 +47,7 @@ export function validateManaged({ provider, model } = {}) {
     if (p.options !== undefined) {
       if (!isPlainObject(p.options)) fail('bad-config', `provider.${id}.options must be an object`);
       const o = p.options;
+      if (o.jsProxy !== undefined && typeof o.jsProxy !== 'boolean') fail('bad-config', `provider.${id}.options.jsProxy must be a boolean`);
       if (o.baseURL !== undefined && typeof o.baseURL !== 'string') fail('bad-config', `provider.${id}.options.baseURL must be a string`);
       if (o.apiKey !== undefined && typeof o.apiKey !== 'string') fail('bad-config', `provider.${id}.options.apiKey must be a string`);
       if (o.apiKeys !== undefined && (!Array.isArray(o.apiKeys) || o.apiKeys.some((k) => typeof k !== 'string'))) {

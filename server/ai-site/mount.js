@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { listPlugins, readPlugin } from './plugins.js';
-import { staticContentType } from '../proxy-static.js';
+import { installAiPluginZipBuffer } from './plugin-upload.js';
+import { staticContentType } from '../proxy/proxy-static.js';
 
 function sendJson(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -18,8 +19,21 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
+function readBuffer(req, limit = 20 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limit) { reject(Object.assign(new Error('too-large'), { code: 'too-large' })); try { req.destroy(); } catch { /* ignore */ } return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 
-export function createAiSiteMount({ configStore, apply, status, pluginsRoot, runner }) {
+export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dataPluginRoot, runner }) {
   return async function mount(req, res, url) {
     const seg = url.pathname.replace(/^\/api\/ai-site\/?/, '').split('/').filter(Boolean);
     const head = seg[0] || '';
@@ -57,6 +71,20 @@ export function createAiSiteMount({ configStore, apply, status, pluginsRoot, run
       }
       if (head === 'plugins' && method === 'GET') {
         return sendJson(res, 200, { items: listPlugins(pluginsRoot()) });
+      }
+      if (head === 'plugins' && seg[1] === 'upload' && method === 'POST') {
+        const dir = typeof dataPluginRoot === 'function' ? dataPluginRoot() : dataPluginRoot;
+        if (!dir) return sendJson(res, 400, { error: 'no-data-plugins-dir' });
+        let buf;
+        try { buf = await readBuffer(req); } catch (e) {
+          return sendJson(res, e && e.code === 'too-large' ? 413 : 400, { error: String((e && e.message) || e || 'bad-body') });
+        }
+        try {
+          const r = await installAiPluginZipBuffer(buf, dir, { name: url.searchParams.get('name') || '' });
+          return sendJson(res, 200, { ok: true, plugin: r.name, items: listPlugins(pluginsRoot()) });
+        } catch (e) {
+          return sendJson(res, 400, { error: (e && e.code) || String((e && e.message) || e || 'upload-failed') });
+        }
       }
       if (head === 'run' && method === 'POST') {
         const plugin = readPlugin(pluginsRoot(), String(body.plugin || ''));

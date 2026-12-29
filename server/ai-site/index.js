@@ -13,11 +13,11 @@ function matchPrefix(prefix, pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined } = {}) {
-  const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot, ...(defaultPort ? { defaultPort } : {}) });
+export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined } = {}) {
+  const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot, dataPluginRoot, ...(defaultPort ? { defaultPort } : {}) });
   const authStore = auth || createAuth({ dir: path.join(path.dirname(dir), 'auth'), logger });
   const runner = createAiSiteRunner({ runsDir: path.join(dir, 'runs'), onStateChange: onRunState, ...runnerOptions });
-  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist });
+  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist, siteDir: dir });
   let server = null;
   let listenKey = '';
   let state = { status: 'stopped', error: null };
@@ -103,13 +103,14 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
   const mount = createAiSiteMount({
     configStore, apply, runner,
     status: () => ({ ...status(), mode: configStore.get().mode, enabled: configStore.get().enabled }),
-    pluginsRoot: () => configStore.get().pluginRoot,
+    pluginsRoot: () => configStore.get().pluginRoots,
+    dataPluginRoot: () => configStore.get().dataPluginRoot,
   });
 
   return {
     configStore, auth: authStore, runner, serve, mount,
     matchPath, handleHttp, start, stop, apply,
     status: () => ({ ...status() }),
-    listPlugins: () => listPlugins(configStore.get().pluginRoot),
+    listPlugins: () => listPlugins(configStore.get().pluginRoots),
   };
 }

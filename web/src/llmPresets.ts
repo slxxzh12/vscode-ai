@@ -7,6 +7,7 @@ export interface ConfiguredProvider {
   name: string;
   baseURL: string;
   custom: boolean;
+  jsProxy?: boolean;
   hasKey: boolean;
   apiKey: string;
   keyOriginal?: string;
@@ -24,6 +25,7 @@ export function providersFromConfig(
   return Object.entries(prov).map(([id, p]) => {
     const preset = presetMap.get(id);
     const options = p?.options || {};
+    const jsProxy = options.jsProxy === true;
     const ids = Object.keys(p?.models || {});
     const presetIds = preset ? preset.models.map((m) => m.id) : [];
     const selected = preset ? ids.filter((m) => presetIds.includes(m)) : [];
@@ -39,14 +41,15 @@ export function providersFromConfig(
     return {
       id,
       name: (typeof p?.name === 'string' && p.name) || preset?.name || id,
-      baseURL: (typeof options.baseURL === 'string' && options.baseURL) || preset?.baseURL || '',
+      baseURL: jsProxy ? '' : ((typeof options.baseURL === 'string' && options.baseURL) || preset?.baseURL || ''),
       custom: !preset,
-      hasKey: !!keyText,
-      apiKey: keyText,
-      keyOriginal: keyText,
-      models: selected,
-      extraModels: extra.join(', '),
-      modelVision,
+      jsProxy,
+      hasKey: jsProxy ? false : !!keyText,
+      apiKey: jsProxy ? '' : keyText,
+      keyOriginal: jsProxy ? '' : keyText,
+      models: jsProxy ? [] : selected,
+      extraModels: jsProxy ? '' : extra.join(', '),
+      modelVision: jsProxy ? {} : modelVision,
     };
   });
 }
@@ -78,7 +81,16 @@ export function buildProviders(list: ConfiguredProvider[]): ProviderSelection[] 
         ? s.modelVision[m]
         : isVisionModel(id, m);
     }
-    out.push({ id, name: s.name.trim(), baseURL: s.baseURL.trim(), apiKey: unchanged ? '' : s.apiKey.trim(), models, modelVision });
+    const jsProxy = s.jsProxy === true;
+    out.push({
+      id,
+      name: s.name.trim(),
+      baseURL: jsProxy ? '' : s.baseURL.trim(),
+      apiKey: jsProxy || unchanged ? '' : s.apiKey.trim(),
+      models,
+      modelVision: jsProxy ? {} : modelVision,
+      ...(jsProxy ? { jsProxy: true } : {}),
+    });
   }
   return out;
 }

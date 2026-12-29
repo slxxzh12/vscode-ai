@@ -197,6 +197,101 @@ test('email 插件：send 生成 HTML、cid 内嵌本地图片、附件、线程
   }
 });
 
+test('email 插件：extra.html 富文本直接作为 HTML 正文发送', async () => {
+  const oldConfig = emailPlugin.config;
+  const oldWatch = emailPlugin.watchCtx;
+  const oldCreate = emailPlugin.createTransport;
+  const sent = [];
+  try {
+    emailPlugin.watchCtx = null;
+    emailPlugin.config = { provider: 'qq', mailbox: 'bot@qq.com', authCode: 'auth-code' };
+    emailPlugin.createTransport = () => ({ sendMail: async (mail) => { sent.push(mail); return { ok: true }; } });
+    await emailPlugin.send({
+      conversationId: 'user@example.com',
+      userId: 'user@example.com',
+      text: '',
+      extra: { subject: '富文本报告', html: '<h2>报告</h2><p>Hello <b>world</b></p><script>bad()</script>' },
+    });
+    assert.equal(sent.length, 1);
+    const mail = sent[0];
+    assert.equal(mail.subject, 'Re: 富文本报告');
+    assert.match(mail.html, /<h2>报告<\/h2>/);
+    assert.match(mail.html, /<b>world<\/b>/);
+    assert.doesNotMatch(mail.html, /<script/i);
+    assert.ok(mail.text.includes('报告') && mail.text.includes('world'));
+  } finally {
+    emailPlugin.config = oldConfig;
+    emailPlugin.watchCtx = oldWatch;
+    emailPlugin.createTransport = oldCreate;
+  }
+});
+
+test('email 插件：WeLink 发送渠道配置解析与 welink-cli mail send 命令', async () => {
+  const dir = tmp();
+  const missing = path.join(dir, 'missing.ini');
+  const resolved = emailPlugin.resolveConfig({
+    storedConfig: { sendVia: 'welink', welinkCliPath: 'my-welink-cli' },
+    storedEnabled: true,
+    enabledByUser: true,
+    root: dir,
+    envFile: missing,
+  });
+  assert.equal(resolved.enabled, true);
+  assert.equal(resolved.config.sendVia, 'welink');
+  assert.equal(resolved.config.welinkCliPath, 'my-welink-cli');
+  assert.equal(emailPlugin.isConfigured(resolved.config), true);
+  assert.equal(emailPlugin.isConfigured({ sendVia: 'smtp' }), false);
+
+  const { buildWelinkMailArgs, resolveWelinkCliPath, resolveMailConfig } = emailPlugin.internals;
+  assert.equal(resolveMailConfig({ sendVia: 'welink' }).sendVia, 'welink');
+  assert.equal(resolveMailConfig({}).sendVia, 'smtp');
+  assert.equal(resolveWelinkCliPath({ welinkCliPath: 'C:/bin/welink-cli' }, dir), 'C:/bin/welink-cli');
+  assert.deepEqual(
+    buildWelinkMailArgs({ to: 'test@a.com', subject: '标题', body: '内容', attachments: ['C:/tmp/1.pdf'] }),
+    ['mail', 'send', '--to', 'test@a.com', '--subject', '标题', '--body', '内容', '--attachment', 'C:/tmp/1.pdf'],
+  );
+
+  const pdf = path.join(dir, '1.pdf');
+  fs.writeFileSync(pdf, 'pdf-bytes');
+  const oldConfig = emailPlugin.config;
+  const oldWatch = emailPlugin.watchCtx;
+  const oldRun = emailPlugin.runWelinkCli;
+  const calls = [];
+  try {
+    emailPlugin.watchCtx = null;
+    emailPlugin.config = { sendVia: 'welink', welinkCliPath: 'my-welink-cli' };
+    emailPlugin.runWelinkCli = async (args, opts) => { calls.push({ args, opts }); return { stdout: 'ok', stderr: '' }; };
+    await emailPlugin.send({
+      conversationId: 'test@a.com',
+      userId: '',
+      text: '内容',
+      extra: { subject: '标题' },
+      attachments: [pdf],
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].args, ['mail', 'send', '--to', 'test@a.com', '--subject', '标题', '--body', '内容', '--attachment', pdf]);
+    assert.equal(calls[0].opts.cliPath, 'my-welink-cli');
+
+    await emailPlugin.send({
+      conversationId: 'test@a.com',
+      userId: '',
+      text: '',
+      extra: { subject: '富文本', html: '<p>你好 <b>世界</b></p>' },
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].args[2], '--to');
+    assert.equal(calls[1].args[3], 'test@a.com');
+    assert.equal(calls[1].args[4], '--subject');
+    assert.equal(calls[1].args[5], '富文本');
+    assert.equal(calls[1].args[6], '--body');
+    assert.ok(calls[1].args[7].includes('你好') && calls[1].args[7].includes('世界'));
+  } finally {
+    emailPlugin.config = oldConfig;
+    emailPlugin.watchCtx = oldWatch;
+    emailPlugin.runWelinkCli = oldRun;
+  }
+});
+
 test('email 插件：HTML 转换、引用裁剪等纯函数', () => {
   const { htmlToText, stripQuotedReply, normalizeRefs } = emailPlugin.internals;
   const text = htmlToText('<style>x{}</style><p>Hello <b>world</b></p><div>第二行</div>');
@@ -612,6 +707,51 @@ test('email 能力：ignoreIncoming 时不处理任何入站邮件（不建会�
   } finally {
     await core.stop();
     delete globalThis.__emailSent3;
+  }
+});
+
+test('channels core：打开 JS邮件后发信走 demo_plugins/email 插件并调用默认发送能力', async () => {
+  const root = tmp();
+  const dir = tmp();
+  writeFakeEmailPlugin(root);
+  const jsDir = path.join(root, 'demo_plugins', 'email');
+  fs.mkdirSync(jsDir, { recursive: true });
+  fs.writeFileSync(path.join(jsDir, 'default.mjs'), `export default {
+  name: 'js-mail',
+  priority: 1,
+  async send(ctx) {
+    globalThis.__jsMailCtx = { to: ctx.to, subject: ctx.subject, content: ctx.content, html: ctx.html };
+    return ctx.sendDefault({
+      subject: 'JS:' + ctx.subject,
+      content: ctx.content,
+      html: '<b>rich-js</b>',
+      attachments: ctx.attachments,
+    });
+  },
+};`, 'utf8');
+  globalThis.__emailSent = [];
+  const core = createChannels({
+    dir, root, logger: { info() {}, warn() {} }, launchDelayMs: 0, enableChannelGateway: false,
+  });
+  try {
+    await core.updateConfig({ email: { enabled: true, config: { jsEmail: true } } });
+    await core.start();
+    const r = await core.sendEmailReport({
+      title: '周报', body: '正文', html: '<p>富文本</p>', to: 'a@example.com',
+    });
+    assert.equal(r.ok, true);
+    assert.equal(globalThis.__emailSent.length, 1);
+    const sent = globalThis.__emailSent[0];
+    assert.equal(sent.extra.subject, 'JS:周报');
+    assert.equal(sent.extra.html, '<b>rich-js</b>');
+    assert.equal(sent.text, '正文');
+    assert.deepEqual(globalThis.__jsMailCtx, {
+      to: 'a@example.com', subject: '周报', content: '正文', html: '<p>富文本</p>',
+    });
+  } finally {
+    await core.stop();
+    delete globalThis.__emailSent;
+    delete globalThis.__jsMailCtx;
   }
 });
 

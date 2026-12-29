@@ -3,7 +3,14 @@ export interface OpencodeProviderOptions {
   baseURL?: string;
   apiKey?: string;
   apiKeys?: string[];
+  jsProxy?: boolean;
   [k: string]: unknown;
+}
+export interface JsProxyEndpoint {
+  type: string;
+  method: string;
+  path: string;
+  models: string[];
 }
 export interface OpencodeProvider {
   name?: string;
@@ -23,6 +30,10 @@ export interface OpencodeConfigFile {
   format: 'json' | 'jsonc' | null;
   raw: string;
   config: OpencodeConfigJson | null;
+  jsProxyEndpoints?: JsProxyEndpoint[];
+  jsProxyModels?: Record<string, string[]>;
+  jsProxyName?: string;
+  jsProxyNames?: Record<string, string>;
 }
 
 export function apiKeysOf(options: OpencodeProviderOptions | undefined): string[] {

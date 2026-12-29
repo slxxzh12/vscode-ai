@@ -15,7 +15,7 @@ import { writeWorkflowDirHintFile } from './workflow-guard.js';
 import { revealInOs } from './reveal.js';
 import { createStaticServer } from './static.js';
 import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
-import { serveStatic } from './proxy-static.js';
+import { serveStatic } from './proxy/proxy-static.js';
 import { ensureDefaults, loadProjects } from './config.js';
 import { createCodeGroups } from './code-groups.js';
 import { createCodePrefs } from './code-prefs.js';
@@ -75,8 +75,9 @@ import { createScheduler } from './scheduler/index.js';
 import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
+import { backupWorkflowDir, canMigrateFromVersion, restoreNonOfficial } from './workflow-upgrade.js';
 import { syncTimerWorkflowTasks } from './workflow-timer-sync.js';
-import { localWorkflowDir, localWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, globalWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
 import { syncLocalWorkflowState, workflowLabelKey } from './workflow-local-state.js';
 import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
@@ -91,12 +92,12 @@ import { createInputStats } from './input-stats.js';
 import { installAgentAssetsAtStartup } from './agent-assets-install.js';
 import { dataHome, instanceName, instanceSeedDir, instanceFpRoot } from './data-home.js';
 import { APP_DIR, resolvePort, validPort, writePortFile, writeRuntimePort, writeRuntimePid, readPortFile } from './port-file.js';
-import { seedPlugins } from './relay-plugins.js';
+import { seedPlugins } from './proxy/relay-plugins.js';
 import { publicFingerprint } from './collaboration/identity.js';
 import { createVault } from './llm-vault.js';
 import { createUsageStore, normalizeUsage } from './usage-store.js';
 import { collectMemberOnlineUsers, collectMemberUserInfo } from './auth/online.js';
-import { createLlmMount } from './llm-mount.js';
+import { createLlmMount } from './proxy/llm-mount.js';
 import { createLlmRelayServer } from './llm-relay-server.js';
 import { detectEmployeeId, resolveRelayModel, opencodeConfigDir } from './llm-config.js';
 import { listAgentProfiles, agentProfileDirs } from './agent-profiles.js';
@@ -117,10 +118,11 @@ import { createNavicatStore } from './navicat-store.js';
 import { createNavicatExec } from './navicat-exec.js';
 import { createNavicatMount } from './navicat-mount.js';
 import { buildNcx, connectionString } from './navicat-ncx.js';
-import { createProxyStore, deepseekFlashSample } from './proxy-store.js';
-import { createProxyCapture } from './proxy-capture.js';
-import { createProxyEngine } from './proxy-engine.js';
-import { createProxyMount } from './proxy-mount.js';
+import { createProxyStore, deepseekFlashSample } from './proxy/proxy-store.js';
+import { createProxyCapture } from './proxy/proxy-capture.js';
+import { createProxyEngine } from './proxy/proxy-engine.js';
+import { createProxyMount } from './proxy/proxy-mount.js';
+import { createAccessLog, userFromRequest } from './proxy/access-log.js';
 import { createReportMount } from './report-mount.js';
 import { createStaticUploadMount } from './static-upload-mount.js';
 import { createAiSite } from './ai-site/index.js';
@@ -567,6 +569,11 @@ function workflowsForSession(ws, sessionId, logger = console, language = '', pro
     const labels = readLocalWorkflows(localDirs, logger, opts).map(workflowLabelKey).filter(Boolean);
     rootEntries.push({ key: root, labels });
   }
+  // 全局 opencode 工作流目录：%USERPROFILE%/.config/opencode/workflows（默认扫描）
+  try {
+    const globalDirs = globalWorkflowDirs();
+    if (globalDirs.length) dirs.push(...globalDirs);
+  } catch { /* ignore */ }
   // 用户手动添加的工作流目录（持久化，对全部会话展示）
   let extraList = [];
   try {
@@ -730,6 +737,27 @@ function buildWorkspace({ paths, port }) {
   const downloadStore = createDownloadStore({ file: usageDbFile, logger: log });
   const syncStore = createSyncStore({ file: usageDbFile, logger: log });
   const workflowSeedStore = createWorkflowSeedStore({ file: usageDbFile, logger: log });
+  // 版本升级：先备份 workflows / workflows_timer（按升级时间精确到秒，保留最近 5 个版本），
+  // 再清空并用新包官方内容重建；旧版本晚于 2026-12-28 且备份中含官方 void.done 标记时，
+  // 才把非官方文件 copy 回来（首次升级/老版本直接丢弃旧数据）。
+  const workflowVersionFile = path.join(paths.dir, 'workflows-version.txt');
+  let prevWorkflowVersion = '';
+  try { prevWorkflowVersion = fs.readFileSync(workflowVersionFile, 'utf8').trim(); } catch { /* first run */ }
+  const workflowUpgrade = prevWorkflowVersion !== VERSION;
+  const workflowBackups = {};
+  if (workflowUpgrade) {
+    const upgradeNow = Date.now();
+    for (const name of ['workflows', 'workflows_timer']) {
+      const dir = path.join(paths.dir, name);
+      try { workflowBackups[name] = backupWorkflowDir(dir, { now: upgradeNow }); } catch (e) {
+        workflowBackups[name] = '';
+        log.warn?.(`workflow upgrade backup ${name} failed`, (e && e.message) || e);
+      }
+      try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {
+        log.warn?.(`workflow upgrade clear ${name} failed`, (e && e.message) || e);
+      }
+    }
+  }
   // 工作流改为每端口一个目录、单文件存一条；首次启动从包内 .opencode/workflows 复制种子
   const workflowStore = createWorkflowStore({ dir: paths.workflowsDir, configFile, seedDir: WORKFLOW_SEED_DIR, seedStore: workflowSeedStore, logger: log });
   workflowStore.migrateFromConfigXml();
@@ -737,6 +765,26 @@ function buildWorkspace({ paths, port }) {
   // 额外的「定时工作流」目录：<数据目录>/workflows_timer，与 workflows 并列、同样 2 级结构；
   // 启动时从包内 .opencode/workflows_timer 补齐（不存在则仅创建空目录，供用户自行放入工作流）。
   const workflowTimerStore = createWorkflowStore({ dir: paths.workflowsTimerDir, seedDir: WORKFLOW_TIMER_SEED_DIR, logger: log });
+  if (workflowUpgrade) {
+    if (canMigrateFromVersion(prevWorkflowVersion)) {
+      for (const name of ['workflows', 'workflows_timer']) {
+        const bak = workflowBackups[name];
+        if (!bak) continue;
+        try {
+          const r = restoreNonOfficial({ backupDir: bak, targetDir: path.join(paths.dir, name) });
+          if (r.copied) log.info(`workflow upgrade restored ${name}: ${r.copied} file(s) from ${path.basename(bak)}`);
+          else if (r.skipped) log.info(`workflow upgrade skipped restore ${name}: no official marker`);
+        } catch (e) {
+          log.warn?.(`workflow upgrade restore ${name} failed`, (e && e.message) || e);
+        }
+      }
+    } else {
+      log.info(`workflow upgrade discarded old data (prev version ${prevWorkflowVersion || 'unknown'} <= 2026-12-28)`);
+    }
+    try { fs.writeFileSync(workflowVersionFile, VERSION, 'utf8'); } catch (e) {
+      log.warn?.('workflow version write failed', (e && e.message) || e);
+    }
+  }
   const workflowExtraDirs = createWorkflowExtraDirs({
     file: paths.workflowExtraDirsFile || path.join(paths.dir, 'workflow-extra-dirs.json'),
     logger: log,
@@ -1790,7 +1838,18 @@ function buildWorkspace({ paths, port }) {
   });
   const defaultPptRoot = path.join(APP_DIR, 'demo_ppt');
   const proxyCapture = createProxyCapture({ rootDir: paths.proxyCapturesDir, onEvent: broadcastNginx });
-  const proxyEngine = createProxyEngine({ store: proxyStore, capture: proxyCapture, httpServer: server, onEvent: broadcastNginx, logger: log, defaultPptRoot });
+  const proxyAccessLog = createAccessLog({ file: paths.proxyAccessLogFile, logger: log });
+  let authForLog = null;
+  const proxyEngine = createProxyEngine({
+    store: proxyStore,
+    capture: proxyCapture,
+    httpServer: server,
+    onEvent: broadcastNginx,
+    logger: log,
+    defaultPptRoot,
+    accessLog: proxyAccessLog,
+    identifyUser: (req) => userFromRequest(req, authForLog),
+  });
   const proxyMount = createProxyMount({
     store: proxyStore, engine: proxyEngine, capture: proxyCapture, logger: log,
     onRulesChanged: () => aiSite?.apply?.(),
@@ -1823,6 +1882,7 @@ function buildWorkspace({ paths, port }) {
       } catch (e) { log.warn?.('auth strip legacy vault failed', (e && e.message) || e); }
     },
   });
+  authForLog = auth;
   // 启动时幂等迁移旧用户/令牌（失败不阻断启动）
   try { auth.migrateLegacy(); } catch (e) { log.warn?.('auth migrate failed', (e && e.message) || e); }
   const authMount = createAuthMount({ auth, isLocal: isLocalReq, logger: log, onlineUsers: onlineUsersMap, userInfo: authUserInfoMap });
@@ -1839,6 +1899,7 @@ function buildWorkspace({ paths, port }) {
     auth,
     defaultPort: DEFAULT_PORTS.site,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
+    dataPluginRoot: path.join(paths.dir, 'demo_plugins'),
     webDist: path.join(APP_DIR, 'web', 'dist'),
     logger: log,
     staticDispatch: (req, res, url) => proxyEngine.dispatchStatic(req, res, url),
@@ -1921,7 +1982,7 @@ function buildWorkspace({ paths, port }) {
     sessionManager, sessionLedger, postmanHistory, notepadStore, fileStores,
   });
   seedPlugins(paths.relayPluginsDir, path.join(__dirname, '..', 'config', 'relay-plugins'));
-  const llmMount = createLlmMount({ vault: llmVault, auth, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, defaultPluginsDir: path.join(APP_DIR, 'demo_plugins', 'llm_proxy'), relayTestsDir: path.join(paths.downloadsDir, 'relay-tests') });
+  const llmMount = createLlmMount({ vault: llmVault, auth, host: detectHost(), port: LLM_RELAY_PORT, logger: log, pluginsDir: paths.relayPluginsDir, defaultPluginsDir: path.join(APP_DIR, 'demo_plugins', 'llm_proxy'), dataPluginsDir: path.join(paths.dir, 'demo_plugins', 'llm_proxy'), pluginStateFile: path.join(paths.dir, 'llm-proxy-plugin-state.json'), version: VERSION, relayTestsDir: path.join(paths.downloadsDir, 'relay-tests'), accessLog: proxyAccessLog });
   const translateMount = createTranslateMount({
     translator: createTranslator({ provider: defaultProviderResolver() }),
     catalog: defaultCatalog(),
@@ -2490,6 +2551,22 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/version' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ version: VERSION, appDir: APP_DIR, port: actualPort || PORT, pid: process.pid }));
+    return;
+  }
+  if (url.pathname === '/api/app-dir/reveal' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    if (!APP_DIR || !fs.existsSync(APP_DIR)) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'not-found' }));
+      return;
+    }
+    if (!revealInOs(APP_DIR, true)) {
+      res.writeHead(501, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'unsupported' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, path: APP_DIR }));
     return;
   }
   if (url.pathname === '/api/upgrade' && req.method === 'GET') {

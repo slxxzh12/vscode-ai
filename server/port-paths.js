@@ -59,8 +59,11 @@ export function portPaths(port, { root = dataHome() } = {}) {
     navicatDir: path.join(dir, 'tools', 'navicat'),
     proxyDir: path.join(dir, 'proxy'),
     proxyCapturesDir: path.join(dir, 'proxy', 'captures'),
+    proxyLogsDir: path.join(dir, 'logs'),
+    proxyAccessLogFile: path.join(dir, 'logs', 'proxy-access.log'),
     aiSiteDir: path.join(dir, 'ai-site'),
     aiSiteRunsDir: path.join(dir, 'ai-site', 'runs'),
+    demoPluginsDir: path.join(dir, 'demo_plugins'),
     authDir: path.join(dir, 'auth'),
     channelsDir: path.join(dir, 'channels'),
     diskCleanDir: path.join(dir, 'disk-clean'),
@@ -68,7 +71,7 @@ export function portPaths(port, { root = dataHome() } = {}) {
 }
 
 export function ensurePortDirs(paths) {
-  for (const d of [paths.dir, paths.projectsDataDir, paths.schedulerDir, paths.collabDir, paths.statsCacheDir, paths.uploadDir, paths.downloadDir, paths.downloadsDir, paths.workflowsDir, paths.workflowsTimerDir, paths.shareWorkflowDir, paths.skillsRoot, paths.sessionLogsDir, paths.postmanDir, paths.notepadDir, paths.yamlDir, paths.jsDir, paths.translateDir, paths.markdownDir, paths.navicatDir, paths.proxyDir, paths.proxyCapturesDir, paths.aiSiteDir, paths.aiSiteRunsDir, paths.authDir, paths.channelsDir, paths.diskCleanDir]) {
+  for (const d of [paths.dir, paths.projectsDataDir, paths.schedulerDir, paths.collabDir, paths.statsCacheDir, paths.uploadDir, paths.downloadDir, paths.downloadsDir, paths.workflowsDir, paths.workflowsTimerDir, paths.shareWorkflowDir, paths.skillsRoot, paths.sessionLogsDir, paths.postmanDir, paths.notepadDir, paths.yamlDir, paths.jsDir, paths.translateDir, paths.markdownDir, paths.navicatDir, paths.proxyDir, paths.proxyCapturesDir, paths.proxyLogsDir, paths.aiSiteDir, paths.aiSiteRunsDir, paths.demoPluginsDir, paths.authDir, paths.channelsDir, paths.diskCleanDir]) {
     fs.mkdirSync(d, { recursive: true });
   }
   return paths;

@@ -44,6 +44,17 @@ describe('useLlm', () => {
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ passphrase: 'p' });
   });
 
+  it('uploadPlugin 以原始 zip POST 上传并返回 entries', async () => {
+    const calls = stub(() => ({ body: { ok: true, file: 'default.mjs', entries: [{ file: 'default.mjs', name: 'up', priority: 5, error: null }] } }));
+    const file = new Blob(['zip-bytes'], { type: 'application/zip' });
+    const r = await llm.uploadPlugin(file);
+    expect(r.ok).toBe(true);
+    expect(r.entries[0].name).toBe('up');
+    expect(calls[0].url).toBe('/api/llm-admin/plugins/upload');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(calls[0].init?.body).toBe(file);
+  });
+
   it('config 把选择拼成 pid/model 查询', async () => {
     const calls = stub(() => ({ body: { config: 'cfg' } }));
     const r = await llm.config('tok', [{ id: 'p1', models: ['m1', 'm2'] }, { id: 'p2', models: ['m3'] }]);

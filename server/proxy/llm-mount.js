@@ -1,14 +1,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listProviders, getProvider, loadOpencodeProviders, buildOpencodeConfigMulti, opencodeConfigDir } from './llm-config.js';
-import { readActiveConfig, mergeAndWrite, mergeClientProviders } from './llm-opencode-config.js';
-import { validateSelections, mergeConfiguredProviders } from './llm-provider-presets.js';
+import { listProviders, getProvider, loadOpencodeProviders, buildOpencodeConfigMulti, opencodeConfigDir } from '../llm-config.js';
+import { readActiveConfig, mergeAndWrite, mergeClientProviders } from '../llm-opencode-config.js';
+import { validateSelections, mergeConfiguredProviders } from '../llm-provider-presets.js';
 import { createProxyHandler } from './llm-proxy.js';
 import { createCache } from './llm-cache.js';
-import { loadPlugins, EXAMPLE_PLUGIN, writeExamplePlugin } from './relay-plugins.js';
-import { revealInOs } from './reveal.js';
-import { buildZip } from './collaboration/zip.js';
+import {
+  loadPlugins, EXAMPLE_PLUGIN, writeExamplePlugin,
+  UPLOADED_PLUGIN_FILE, PLUGIN_ZIP_MAX_BYTES,
+  installPluginZipBuffer, extractUploadedPlugin,
+} from './relay-plugins.js';
+import { resolveJsProxyEndpoints, resolveJsProxyModels, resolveJsProxyProviderName, modelsList, attachEndpointModels, endpointsModels, chatBasePath } from './js-proxy.js';
+import { revealInOs } from '../reveal.js';
+import { buildZip } from '../collaboration/zip.js';
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -21,6 +26,23 @@ function readJson(req) {
 function sendJson(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
+}
+function readBuffer(req, limit = PLUGIN_ZIP_MAX_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limit) {
+        reject(Object.assign(new Error('body-too-large'), { code: 'body-too-large' }));
+        try { req.destroy(); } catch { /* ignore */ }
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 const INSTALL_BAT = [
@@ -75,48 +97,78 @@ function parseSelections(url) {
   return byPid;
 }
 
-function selectionsToProviders(url) {
+function providerModels(p, contextFor) {
+  const jsModels = p && p.jsProxy ? contextFor(p.id).modelNames : [];
+  return jsModels.length ? jsModels : (Array.isArray(p && p.models) ? p.models : []);
+}
+
+function providerBasePath(p, contextFor) {
+  return p && p.jsProxy ? chatBasePath(contextFor(p.id).endpoints) : '';
+}
+
+function selectionsToProviders(url, contextFor) {
   const providers = [];
   for (const [pid, asked] of parseSelections(url)) {
     const p = getProvider(pid);
-    if (!p || !p.baseURL) continue;
-    providers.push({ id: pid, baseURL: p.baseURL, models: pickModels(p.models, asked) });
+    if (!p || (!p.baseURL && !p.jsProxy)) continue;
+    providers.push({
+      id: pid,
+      baseURL: p.baseURL,
+      basePath: providerBasePath(p, contextFor),
+      jsProxy: !!p.jsProxy,
+      models: pickModels(providerModels(p, contextFor), asked),
+    });
   }
   return providers;
 }
 
 // 前端选中的 [{ id, models }] → 中转 provider 列表（baseURL 来自本机 opencode.json）
 // 未指定模型时使用本机 opencode.json 已配置的 provider 与模型
-function configuredProviders() {
+function configuredProviders(contextFor) {
   const all = loadOpencodeProviders();
   const defModel = all.model && all.model.includes('/') ? all.model.slice(all.model.indexOf('/') + 1) : '';
   const out = [];
   for (const p of all.providers || []) {
-    if (!p || !p.id || !p.baseURL) continue;
-    let models = Array.isArray(p.models) ? p.models.slice() : [];
+    if (!p || !p.id || (!p.baseURL && !p.jsProxy)) continue;
+    let models = providerModels(p, contextFor).slice();
     if (!models.length && p.id === all.defaultProvider && defModel) models = [defModel];
     if (!models.length) continue;
-    out.push({ id: p.id, baseURL: p.baseURL, models });
+    out.push({
+      id: p.id,
+      baseURL: p.baseURL,
+      basePath: providerBasePath(p, contextFor),
+      jsProxy: !!p.jsProxy,
+      models,
+    });
   }
   return out;
 }
 
-function providersFromSelections(list) {
+function providersFromSelections(list, contextFor) {
   const out = [];
   if (!Array.isArray(list)) return out;
   for (const sel of list) {
     if (!sel || typeof sel.id !== 'string' || !sel.id) continue;
     const p = getProvider(sel.id);
-    if (!p || !p.baseURL) continue;
+    if (!p || (!p.baseURL && !p.jsProxy)) continue;
     const asked = Array.isArray(sel.models) ? sel.models.map((m) => String(m).trim()).filter(Boolean) : [];
-    out.push({ id: sel.id, baseURL: p.baseURL, models: pickModels(p.models, asked) });
+    out.push({
+      id: sel.id,
+      baseURL: p.baseURL,
+      basePath: providerBasePath(p, contextFor),
+      jsProxy: !!p.jsProxy,
+      models: pickModels(providerModels(p, contextFor), asked),
+    });
   }
   return out;
 }
 
-function relayUrl(host, port, pid, baseURL, suffix = '/chat/completions') {
+function relayUrl(host, port, pid, baseURL, suffix = '/chat/completions', basePathOverride = '') {
   let basePath = '';
-  try { basePath = new URL(baseURL).pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
+  if (typeof basePathOverride === 'string' && basePathOverride) basePath = basePathOverride;
+  else {
+    try { basePath = new URL(baseURL).pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
+  }
   return `http://${host}:${port}/api/llm/${encodeURIComponent(pid)}${basePath}${suffix}`;
 }
 
@@ -125,16 +177,16 @@ function testPayload(model, stream) {
   return JSON.stringify(stream ? { ...base, stream: true } : base);
 }
 
-function curlCommand({ host, port, pid, baseURL, jwt, model, stream }) {
-  const url = relayUrl(host, port, pid, baseURL);
+function curlCommand({ host, port, pid, baseURL, basePath = '', jwt, model, stream }) {
+  const url = relayUrl(host, port, pid, baseURL, '/chat/completions', basePath);
   const body = JSON.stringify(stream
     ? { model, messages: [{ role: 'user', content: 'Hello!' }], stream: true }
     : { model, messages: [{ role: 'user', content: 'Hello!' }] }).replace(/"/g, '\\"');
   return `curl ${stream ? '-N ' : ''}"${url}" -H "Content-Type: application/json" -H "Authorization: Bearer ${jwt}" -d "${body}"`;
 }
 
-function buildTestBat({ host, port, pid, baseURL, jwt, model, stream }) {
-  const url = relayUrl(host, port, pid, baseURL);
+function buildTestBat({ host, port, pid, baseURL, basePath = '', jwt, model, stream }) {
+  const url = relayUrl(host, port, pid, baseURL, '/chat/completions', basePath);
   return [
     '@echo off',
     'setlocal',
@@ -148,11 +200,21 @@ function buildTestBat({ host, port, pid, baseURL, jwt, model, stream }) {
   ].join('\r\n');
 }
 
-export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, defaultPluginsDir = null, relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs } = {}) {
+export function createLlmMount({ vault, auth, host, port, logger = console, pluginsDir = null, defaultPluginsDir = null, dataPluginsDir = null, pluginStateFile = null, version = '', relayTestsDir = null, opencodeDir = opencodeConfigDir(), cache = createCache(), reveal = revealInOs, accessLog = null } = {}) {
   let plugins = [];
   let entries = [];
   // 页面不再要求密钥库解锁：未解锁/未初始化时按默认启用处理，已解锁时沿用保存的开关。
   const relayEnabled = () => { try { return vault.getData().enabled !== false; } catch { return true; } };
+  const currentContext = (providerId = '') => {
+    const models = resolveJsProxyModels(plugins, providerId);
+    const endpoints = attachEndpointModels(resolveJsProxyEndpoints(plugins, providerId), models);
+    const modelNames = modelsList(models);
+    return { endpoints, models, modelNames: modelNames.length ? modelNames : endpointsModels(endpoints) };
+  };
+  const currentEndpoints = (providerId = '') => currentContext(providerId).endpoints;
+  const currentModels = (providerId = '') => currentContext(providerId).models;
+  const currentModelNames = (providerId = '') => currentContext(providerId).modelNames;
+  const currentProviderName = (providerId = '') => resolveJsProxyProviderName(plugins, providerId);
   const proxy = createProxyHandler({
     auth,
     getProvider: (id) => getProvider(id),
@@ -160,6 +222,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
     cache,
     plugins,
     logger,
+    accessLog,
   });
 
   // 统一 token：参数可传 auth token id，也兼容传用户 id（取最近有效 token）
@@ -174,10 +237,45 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
     return null;
   }
 
+  // 启动次数/版本记录：升级后首次启动（启动次数为 1）才把上传的 zip 解压一次，之后启动不再解压。
+  function recordStartupAndCheckFirst() {
+    if (!dataPluginsDir) return false;
+    const stateFile = pluginStateFile || path.join(path.dirname(path.dirname(dataPluginsDir)), 'llm-proxy-plugin-state.json');
+    let state = null;
+    try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { state = null; }
+    const now = Date.now();
+    const sameVersion = !!state && String(state.version || '') === String(version || '');
+    const next = sameVersion
+      ? { ...state, count: (Number(state.count) || 0) + 1, lastStartedAt: now }
+      : { version: String(version || ''), count: 1, firstStartedAt: now, lastStartedAt: now };
+    try {
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify(next, null, 2) + '\n', 'utf8');
+    } catch (e) { logger?.warn?.('llm plugin boot state write failed', (e && e.message) || e); }
+    return next.count === 1 && !sameVersion;
+  }
+  async function extractUploadedOnFirstStartup() {
+    if (!recordStartupAndCheckFirst()) return;
+    try { await extractUploadedPlugin(dataPluginsDir); } catch (e) {
+      logger?.warn?.('uploaded plugin extract failed', (e && e.message) || e);
+    }
+  }
+
+  function currentSourceConfig() {
+    try {
+      const r = readActiveConfig({ dir: opencodeDir });
+      return r && r.config && typeof r.config === 'object' && !Array.isArray(r.config) ? r.config : {};
+    } catch { return {}; }
+  }
+
   async function reloadPlugins() {
-    const dirs = [pluginsDir, defaultPluginsDir].filter(Boolean);
-    if (!dirs.length) { plugins = []; entries = []; proxy.setPlugins(plugins); return entries; }
-    const loaded = await loadPlugins(dirs);
+    const dataDefault = dataPluginsDir ? path.join(dataPluginsDir, UPLOADED_PLUGIN_FILE) : '';
+    const dirs = [pluginsDir];
+    if (dataDefault && fs.existsSync(dataDefault)) dirs.push(dataPluginsDir);
+    else dirs.push(defaultPluginsDir);
+    const activeDirs = dirs.filter(Boolean);
+    if (!activeDirs.length) { plugins = []; entries = []; proxy.setPlugins(plugins); return entries; }
+    const loaded = await loadPlugins(activeDirs);
     plugins = loaded.plugins;
     entries = loaded.entries;
     proxy.setPlugins(plugins);
@@ -202,10 +300,35 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const s = vault.status();
         const lp = listProviders();
         const hasSecret = !!(auth && auth.hasSecret && auth.hasSecret());
-        return sendJson(res, 200, { vault: s, enabled: relayEnabled(), hasSecret, host, port, defaultProvider: lp.defaultProvider, providers: lp.providers });
+        const jsProxyEndpoints = currentEndpoints();
+        const jsProxyModels = currentModels();
+        const providers = lp.providers.map((p) => {
+          if (!p.jsProxy) return p;
+          const eps = currentEndpoints(p.id);
+          const models = currentModelNames(p.id);
+          const name = currentProviderName(p.id) || p.name || p.id;
+          return { ...p, name, models: models.length ? models : p.models, basePath: chatBasePath(eps) };
+        });
+        return sendJson(res, 200, {
+          vault: s,
+          enabled: relayEnabled(),
+          hasSecret,
+          host,
+          port,
+          defaultProvider: lp.defaultProvider,
+          providers,
+          jsProxyEndpoints,
+          jsProxyModels,
+        });
+      }
+      if (seg[0] === 'js-proxy' && !seg[1] && method === 'GET') {
+        const providerId = url.searchParams.get('provider') || '';
+        return sendJson(res, 200, { endpoints: currentEndpoints(providerId), models: currentModels(providerId) });
       }
       if (seg[0] === 'plugins' && !seg[1] && method === 'GET') {
-        const defaultDir = defaultPluginsDir || '';
+        const dataDefaultFile = dataPluginsDir ? path.join(dataPluginsDir, UPLOADED_PLUGIN_FILE) : '';
+        const uploaded = !!dataDefaultFile && fs.existsSync(dataDefaultFile);
+        const defaultDir = uploaded ? dataPluginsDir : (defaultPluginsDir || '');
         const defaultFile = defaultDir ? path.join(defaultDir, 'default.mjs') : '';
         let defaultTemplate = '';
         if (defaultFile) { try { defaultTemplate = fs.readFileSync(defaultFile, 'utf8'); } catch { defaultTemplate = ''; } }
@@ -214,6 +337,8 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
           dir: pluginsDir,
           defaultDir,
           defaultFile,
+          dataDir: dataPluginsDir || null,
+          uploaded,
           template: EXAMPLE_PLUGIN,
           defaultTemplate,
         });
@@ -239,11 +364,40 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
       if (seg[0] === 'vault' && seg[1] === 'passphrase' && method === 'POST') { const b = await readJson(req); vault.changePassphrase(String(b.old || ''), String(b.new || '')); return sendJson(res, 200, { ok: true }); }
       if (seg[0] === 'vault' && seg[1] === 'reset' && method === 'POST') { return sendJson(res, 200, { ok: true, vault: vault.reset() }); }
       if (seg[0] === 'opencode' && !seg[1] && method === 'GET') {
-        return sendJson(res, 200, readActiveConfig({ dir: opencodeDir }));
+        const cfg = readActiveConfig({ dir: opencodeDir });
+        const provs = (cfg.config && cfg.config.provider) || {};
+        const jsIds = Object.entries(provs)
+          .filter(([, p]) => p && p.options && p.options.jsProxy === true)
+          .map(([id]) => id);
+        const jsProxyNames = {};
+        for (const id of jsIds) {
+          const n = currentProviderName(id);
+          if (n) jsProxyNames[id] = n;
+        }
+        return sendJson(res, 200, {
+          ...cfg,
+          jsProxyEndpoints: currentEndpoints(),
+          jsProxyModels: currentModels(),
+          jsProxyName: currentProviderName(jsIds[0] || '') || currentProviderName(''),
+          jsProxyNames,
+        });
       }
       if (seg[0] === 'opencode' && !seg[1] && method === 'POST') {
         const b = await readJson(req);
-        const selections = Array.isArray(b.providers) ? b.providers : [];
+        const rawSelections = Array.isArray(b.providers) ? b.providers : [];
+        const selections = rawSelections.map((sel) => {
+          if (!sel || typeof sel !== 'object' || sel.jsProxy !== true) return sel;
+          const id = String(sel.id || '');
+          const auto = currentModelNames(id);
+          const jsName = currentProviderName(id);
+          return {
+            ...sel,
+            ...(jsName ? { name: jsName } : {}),
+            baseURL: '',
+            apiKey: '',
+            models: auto.length ? auto : (Array.isArray(sel.models) ? sel.models : []),
+          };
+        });
         validateSelections(selections);
         const remove = Array.isArray(b.remove) ? b.remove : [];
         const current = readActiveConfig({ dir: opencodeDir }).config?.provider || {};
@@ -259,9 +413,23 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
       if (seg[0] === 'provider-keys' && method === 'GET') {
         const p = getProvider(url.searchParams.get('provider') || '');
         if (!p) return sendJson(res, 404, { error: 'not-found' });
-        return sendJson(res, 200, { id: p.id, baseURL: p.baseURL, apiKey: p.apiKey, apiKeys: p.apiKeys });
+        return sendJson(res, 200, { id: p.id, baseURL: p.baseURL, apiKey: p.apiKey, apiKeys: p.apiKeys, jsProxy: !!p.jsProxy });
       }
       if (seg[0] === 'plugins' && seg[1] === 'reload' && method === 'POST') return sendJson(res, 200, { entries: await reloadPlugins() });
+      if (seg[0] === 'plugins' && seg[1] === 'upload' && method === 'POST') {
+        if (!dataPluginsDir) return sendJson(res, 400, { error: 'no-data-plugins-dir' });
+        let buf;
+        try { buf = await readBuffer(req, PLUGIN_ZIP_MAX_BYTES); } catch (e) {
+          return sendJson(res, e && e.code === 'body-too-large' ? 413 : 400, { error: String((e && e.message) || e || 'bad-body') });
+        }
+        try {
+          const r = await installPluginZipBuffer(buf, dataPluginsDir);
+          const list = await reloadPlugins();
+          return sendJson(res, 200, { ok: true, file: UPLOADED_PLUGIN_FILE, dir: dataPluginsDir, entries: list, files: r.entries });
+        } catch (e) {
+          return sendJson(res, 400, { error: String((e && e.message) || e || 'upload-failed') });
+        }
+      }
       if (seg[0] === 'plugins' && seg[1] === 'example' && method === 'POST') {
         if (!pluginsDir) return sendJson(res, 400, { error: 'no-plugins-dir' });
         const file = writeExamplePlugin(pluginsDir);
@@ -278,8 +446,8 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const rec = resolveAuthToken(b.token);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         if (rec.revoked) return sendJson(res, 400, { error: 'token revoked' });
-        const providers = providersFromSelections(b.providers);
-        const built = buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers });
+        const providers = providersFromSelections(b.providers, currentContext);
+        const built = buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() });
         const saved = mergeClientProviders({ dir: opencodeDir, providers: built.provider });
         return sendJson(res, 200, { ok: true, path: saved.path, backups: saved.backups, providers: Object.keys(built.provider) });
       }
@@ -287,9 +455,9 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const tokenId = url.searchParams.get('token') || '';
         const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
-        const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
+        const providers = url.searchParams.has('pid') ? selectionsToProviders(url, currentContext) : configuredProviders(currentContext);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
-        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
+        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() }), null, 2);
         if (url.searchParams.get('download') === '1') return sendOpencodeZip(res, config);
         return sendJson(res, 200, { config });
       }
@@ -297,9 +465,9 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const tokenId = url.searchParams.get('token') || '';
         const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
-        const providers = url.searchParams.has('pid') ? selectionsToProviders(url) : configuredProviders();
+        const providers = url.searchParams.has('pid') ? selectionsToProviders(url, currentContext) : configuredProviders(currentContext);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
-        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers }), null, 2);
+        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() }), null, 2);
         return sendOpencodeZip(res, config);
       }
       if (seg[0] === 'test-example' && method === 'GET') {
@@ -309,11 +477,13 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const rec = resolveAuthToken(tokenId);
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const p = getProvider(pid);
-        if (!p || !p.baseURL) return sendJson(res, 404, { error: 'provider not found' });
-        const m = model || p.models[0] || '';
+        if (!p || (!p.baseURL && !p.jsProxy)) return sendJson(res, 404, { error: 'provider not found' });
+        const eps = p.jsProxy ? currentEndpoints(pid) : [];
+        const m = model || (p.jsProxy ? currentModelNames(pid)[0] : (p.models || [])[0]) || '';
+        const basePath = p.jsProxy ? chatBasePath(eps) : '';
         return sendJson(res, 200, {
-          nonStream: curlCommand({ host, port, pid, baseURL: p.baseURL, jwt: rec.jwt, model: m, stream: false }),
-          stream: curlCommand({ host, port, pid, baseURL: p.baseURL, jwt: rec.jwt, model: m, stream: true }),
+          nonStream: curlCommand({ host, port, pid, baseURL: p.baseURL, basePath, jwt: rec.jwt, model: m, stream: false }),
+          stream: curlCommand({ host, port, pid, baseURL: p.baseURL, basePath, jwt: rec.jwt, model: m, stream: true }),
         });
       }
       if (seg[0] === 'test-script' && method === 'POST') {
@@ -322,10 +492,12 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const pid = String(b.pid || '');
         const p = getProvider(pid);
-        if (!p || !p.baseURL) return sendJson(res, 404, { error: 'provider not found' });
+        if (!p || (!p.baseURL && !p.jsProxy)) return sendJson(res, 404, { error: 'provider not found' });
+        const eps = p.jsProxy ? currentEndpoints(pid) : [];
         const stream = !!b.stream;
-        const model = String(b.model || '') || p.models[0] || '';
-        const bat = buildTestBat({ host, port, pid, baseURL: p.baseURL, jwt: rec.jwt, model, stream });
+        const model = String(b.model || '') || (p.jsProxy ? currentModelNames(pid)[0] : (p.models || [])[0]) || '';
+        const basePath = p.jsProxy ? chatBasePath(eps) : '';
+        const bat = buildTestBat({ host, port, pid, baseURL: p.baseURL, basePath, jwt: rec.jwt, model, stream });
         const dir = relayTestsDir || (pluginsDir ? path.join(path.dirname(pluginsDir), 'relay-tests') : path.join(os.tmpdir(), 'devflow-relay-tests'));
         fs.mkdirSync(dir, { recursive: true });
         const file = path.join(dir, `test-${pid}-${stream ? 'stream' : 'plain'}.bat`);
@@ -353,6 +525,9 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
 
   mount.relay = relay;
   mount.reloadPlugins = reloadPlugins;
-  mount.ready = reloadPlugins().catch((e) => { logger?.warn?.('relay plugins load failed', e && e.message); return []; });
+  mount.ready = (async () => {
+    try { await extractUploadedOnFirstStartup(); } catch (e) { logger?.warn?.('uploaded plugin startup extract failed', (e && e.message) || e); }
+    try { return await reloadPlugins(); } catch (e) { logger?.warn?.('relay plugins load failed', e && e.message); return []; }
+  })();
   return mount;
 }

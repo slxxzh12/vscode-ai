@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { copyText } from '../clipboard';
 import { useCollab } from './useCollab';
 import WorkflowPublishTasks from './WorkflowPublishTasks.vue';
+import ClientSettings from './ClientSettings.vue';
 
 interface RemoteState {
   enabled: boolean;
@@ -23,6 +24,7 @@ interface RemoteState {
 
 const emit = defineEmits<{ (e: 'server-mode-change', enabled: boolean): void }>();
 const collab = useCollab();
+function onClientChanged() { void collab.refresh().catch(() => {}); }
 const remote = ref<RemoteState>({ enabled: false });
 const remoteMsg = ref('');
 const remoteErr = ref('');
@@ -534,6 +536,9 @@ onBeforeUnmount(() => {
       <div v-else class="wfpub-hint">{{ $t('wfpub.hub_only') }}</div>
 
       <WorkflowPublishTasks v-if="isHub" ref="wfTasksRef" />
+    </fieldset>
+    <fieldset class="groupbox clientbox">
+      <ClientSettings @changed="onClientChanged" />
     </fieldset>
     </div>
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCache, cacheKey, normalizeBody } from '../llm-cache.js';
+import { createCache, cacheKey, normalizeBody } from '../proxy/llm-cache.js';
 
 test('normalizeBody 字段顺序无关，非 JSON 退化为 base64', () => {
   assert.equal(normalizeBody(Buffer.from('{"a":1,"b":2}')), normalizeBody(Buffer.from('{ "b": 2, "a": 1 }')));

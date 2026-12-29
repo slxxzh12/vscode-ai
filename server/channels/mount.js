@@ -109,6 +109,18 @@ export function createChannelsMount({ channels, projects = null, root = process.
         const out = await channels.testChannel(channel, config);
         return sendJson(res, 200, out);
       }
+      if (p === '/api/channels/session/clear' && req.method === 'POST') {
+        const body = await readBody(req);
+        const channel = String(body?.channel || '').trim();
+        const conversationId = String(body?.conversationId || '').trim();
+        const agentId = String(body?.agentId || '').trim();
+        if (!channel) return sendJson(res, 400, { error: 'channel required' });
+        if (!conversationId) return sendJson(res, 400, { error: 'conversationId required' });
+        if (typeof channels.clearChannelSession !== 'function') return sendJson(res, 501, { ok: false, error: 'unsupported' });
+        const r = channels.clearChannelSession({ channel, conversationId, agentId });
+        if (r && r.error) return sendJson(res, r.status || 400, { ok: false, error: r.error });
+        return sendJson(res, 200, r || { ok: true });
+      }
       if (p === '/api/channels/simulate' && req.method === 'POST') {
         const body = await readBody(req);
         const channel = String(body?.channel || '').trim();

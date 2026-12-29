@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WsFrameParser, encodeFrameData } from '../proxy-ws-frames.js';
+import { WsFrameParser, encodeFrameData } from '../proxy/proxy-ws-frames.js';
 
 // 手工构造一个未分片帧；masked=true 时按客户端帧加掩码
 function makeFrame(opcode, payload, masked) {

@@ -27,7 +27,7 @@ const workflowTasks = ref<WorkflowTask[]>([]);
 
 async function loadWorkflowTasks() {
   try {
-    const r = await fetch('/api/collab/workflows/tasks').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] }));
+    const r = await fetch('/api/collab/workflows/tasks?scope=owned').then((x) => (x.ok ? x.json() : { tasks: [] })).catch(() => ({ tasks: [] }));
     workflowTasks.value = Array.isArray(r && r.tasks) ? r.tasks : [];
   } catch { workflowTasks.value = []; }
 }

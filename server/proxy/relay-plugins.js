@@ -1,6 +1,123 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import yauzl from 'yauzl';
+
+export const UPLOADED_PLUGIN_ZIP = 'plugin.zip';
+export const UPLOADED_PLUGIN_FILE = 'default.mjs';
+export const PLUGIN_ZIP_MAX_BYTES = 20 * 1024 * 1024;
+
+function safeZipEntryName(raw) {
+  const name = String(raw || '').replace(/\\/g, '/');
+  if (!name || name.startsWith('/') || /^[A-Za-z]:/.test(name)) return '';
+  const segs = name.split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..')) return '';
+  return name;
+}
+
+export function readPluginZip(zipPath, { maxBytes = PLUGIN_ZIP_MAX_BYTES } = {}) {
+  return new Promise((resolve, reject) => {
+    yauzl.open(zipPath, { lazyEntries: true }, (openErr, zip) => {
+      if (openErr) return reject(openErr);
+      const entries = [];
+      let total = 0;
+      let settled = false;
+      const fail = (e) => {
+        if (settled) return;
+        settled = true;
+        try { zip.close(); } catch { /* ignore */ }
+        reject(e);
+      };
+      zip.on('error', fail);
+      zip.on('end', () => { if (settled) return; settled = true; resolve(entries); });
+      zip.on('entry', (entry) => {
+        const raw = String(entry.fileName || '');
+        if (raw.endsWith('/')) { if (!settled) zip.readEntry(); return; }
+        const safe = safeZipEntryName(raw);
+        if (!safe) return fail(new Error('unsafe-zip-entry: ' + raw));
+        zip.openReadStream(entry, (e, stream) => {
+          if (e) return fail(e);
+          const chunks = [];
+          stream.on('data', (c) => {
+            chunks.push(c);
+            total += c.length;
+            if (total > maxBytes) fail(new Error('zip-too-large'));
+          });
+          stream.on('error', fail);
+          stream.on('end', () => {
+            if (settled) return;
+            entries.push({ name: safe, data: Buffer.concat(chunks) });
+            zip.readEntry();
+          });
+        });
+      });
+      zip.readEntry();
+    });
+  });
+}
+
+function pickMainJs(entries) {
+  const js = entries.filter((e) => /\.(mjs|js)$/i.test(e.name));
+  if (!js.length) return null;
+  const named = js.find((e) => /^default\.m?js$/i.test(path.posix.basename(e.name)));
+  if (named) return named;
+  const hasDefaultExport = (e) => /\bexport\s+default\b/.test(e.data.toString('utf8'));
+  return js.find(hasDefaultExport) || js.find((e) => !e.name.includes('/')) || js[0];
+}
+
+// 解压插件 zip 到 destDir：先清掉旧内容（保留 zip 自身），再把主 JS 写成 default.mjs。
+export async function extractPluginZipFile(zipPath, destDir, { zipName = UPLOADED_PLUGIN_ZIP } = {}) {
+  const entries = await readPluginZip(zipPath);
+  const main = pickMainJs(entries);
+  if (!main) throw new Error('no-js-in-zip');
+  const base = path.resolve(destDir);
+  fs.mkdirSync(base, { recursive: true });
+  for (const name of fs.readdirSync(base)) {
+    if (zipName && name === zipName) continue;
+    try { fs.rmSync(path.join(base, name), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  for (const e of entries) {
+    const out = path.resolve(base, e.name);
+    if (out !== base && !out.startsWith(base + path.sep)) continue;
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, e.data);
+  }
+  const mainPath = path.join(base, UPLOADED_PLUGIN_FILE);
+  fs.writeFileSync(mainPath, main.data);
+  return { file: mainPath, entries: entries.map((e) => e.name) };
+}
+
+export async function installPluginZipBuffer(buf, destDir, { zipName = UPLOADED_PLUGIN_ZIP, maxBytes = PLUGIN_ZIP_MAX_BYTES } = {}) {
+  if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('empty-zip');
+  if (buf.length > maxBytes) throw new Error('zip-too-large');
+  if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) throw new Error('not-a-zip');
+  fs.mkdirSync(destDir, { recursive: true });
+  const zipPath = path.join(destDir, zipName);
+  const tmp = `${zipPath}.tmp`;
+  fs.writeFileSync(tmp, buf);
+  try {
+    const entries = await readPluginZip(tmp);
+    if (!pickMainJs(entries)) throw new Error('no-js-in-zip');
+    fs.renameSync(tmp, zipPath);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+  return extractPluginZipFile(zipPath, destDir, { zipName });
+}
+
+// 从数据目录里已上传的 zip 强制解压一次（升级后首次启动用）；没有上传包时不做任何事。
+export async function extractUploadedPlugin(destDir) {
+  if (!destDir) return '';
+  const zipPath = path.join(destDir, UPLOADED_PLUGIN_ZIP);
+  if (!fs.existsSync(zipPath)) return '';
+  try {
+    const r = await extractPluginZipFile(zipPath, destDir);
+    return r.file;
+  } catch {
+    return '';
+  }
+}
 
 function normalizeExport(mod) {
   const def = mod && mod.default !== undefined ? mod.default : mod;

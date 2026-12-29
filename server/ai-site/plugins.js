@@ -2,10 +2,38 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'number', 'checkbox', 'date', 'color', 'password', 'email', 'url', 'tel', 'range']);
+const PLUGIN_TYPES = new Set(['workflow', 'js', 'js-action']);
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 function inside(root, file) { return file === root || file.startsWith(root + path.sep); }
+
+function rootList(root) {
+  const raw = Array.isArray(root) ? root : [root];
+  const out = [];
+  for (const r of raw) {
+    const s = String(r || '').trim();
+    if (!s) continue;
+    const abs = path.resolve(s);
+    if (!out.includes(abs)) out.push(abs);
+  }
+  return out;
+}
+
+function validPluginName(plugin) {
+  const pluginName = String(plugin || '').trim();
+  if (!pluginName || pluginName.includes('/') || pluginName.includes('\\') || pluginName === '.' || pluginName === '..') throw err('not-found');
+  return pluginName;
+}
+
+function locatePluginRoot(root, pluginName) {
+  const roots = rootList(root);
+  for (const r of roots) {
+    const dir = path.resolve(r, pluginName);
+    if (inside(r, dir) && fs.existsSync(dir)) return r;
+  }
+  return roots[0] || '';
+}
 
 function normalizeFields(raw) {
   if (!Array.isArray(raw)) return [];
@@ -32,11 +60,10 @@ function normalizeFields(raw) {
 }
 
 export function resolvePluginPath(root, plugin, rel) {
-  const rootAbs = path.resolve(root);
-  const pluginName = String(plugin || '').trim();
-  if (!pluginName || pluginName.includes('/') || pluginName.includes('\\') || pluginName === '.' || pluginName === '..') throw err('not-found');
+  const pluginName = validPluginName(plugin);
+  const rootAbs = locatePluginRoot(root, pluginName);
   const pluginDir = path.join(rootAbs, pluginName);
-  if (!inside(rootAbs, pluginDir)) throw err('bad-path');
+  if (!rootAbs || !inside(rootAbs, pluginDir)) throw err('bad-path');
   const r = String(rel || '').trim();
   if (!r || path.isAbsolute(r) || r.includes('\0')) throw err('bad-path');
   const target = path.resolve(pluginDir, r);
@@ -45,54 +72,83 @@ export function resolvePluginPath(root, plugin, rel) {
 }
 
 export function normalizeManifest(raw, dirName) {
-  const title = String(raw?.name || dirName || '').trim() || dirName;
+  const title = String(raw?.name || raw?.title || dirName || '').trim() || dirName;
+  const typeRaw = String(raw?.type || 'workflow').trim().toLowerCase();
+  const type = PLUGIN_TYPES.has(typeRaw) ? typeRaw : 'workflow';
   const workflow = String(raw?.workflow || '').trim();
+  const entry = String(raw?.entry || '').trim();
   const logo = String(raw?.logo || '').trim();
   return {
     name: dirName,
+    type,
     title,
     description: String(raw?.description || ''),
-    workflow,
+    workflow: type === 'workflow' ? workflow : '',
+    entry: type === 'workflow' ? '' : entry,
     logo,
     fields: normalizeFields(raw?.fields),
   };
 }
 
+function resolvePluginDir(root, plugin) {
+  const pluginName = validPluginName(plugin);
+  const roots = rootList(root);
+  for (const r of roots) {
+    const dir = path.resolve(r, pluginName);
+    if (!inside(r, dir)) continue;
+    if (fs.existsSync(dir)) {
+      const manifestFile = path.join(dir, 'manifest.json');
+      if (!fs.existsSync(manifestFile)) throw err('bad-manifest', 'manifest.json missing or invalid');
+      return { rootAbs: r, dir };
+    }
+  }
+  throw err('not-found');
+}
+
 export function readPlugin(root, plugin) {
-  const pluginName = String(plugin || '').trim();
-  if (!pluginName || pluginName.includes('/') || pluginName.includes('\\') || pluginName === '.' || pluginName === '..') throw err('not-found');
-  const rootAbs = path.resolve(root);
-  const dir = path.resolve(rootAbs, pluginName);
-  if (!inside(rootAbs, dir) || !fs.existsSync(dir)) throw err('not-found');
+  const { rootAbs, dir } = resolvePluginDir(root, plugin);
+  const pluginName = validPluginName(plugin);
   const manifestFile = path.join(dir, 'manifest.json');
   let raw;
   try { raw = JSON.parse(fs.readFileSync(manifestFile, 'utf8')); } catch { throw err('bad-manifest', 'manifest.json missing or invalid'); }
   const pluginData = normalizeManifest(raw, pluginName);
-  if (!pluginData.workflow) throw err('bad-manifest', 'workflow required');
+  if (pluginData.type === 'workflow') {
+    if (!pluginData.workflow) throw err('bad-manifest', 'workflow required');
+  } else {
+    if (!pluginData.entry) throw err('bad-manifest', 'entry required');
+    const entryFile = resolvePluginPath(rootAbs, pluginName, pluginData.entry);
+    let st = null;
+    try { st = fs.statSync(entryFile); } catch { st = null; }
+    if (!st || !st.isFile()) throw err('bad-manifest', 'entry missing');
+  }
   return { ...pluginData, dir };
 }
 
 export function listPlugins(root) {
-  const rootAbs = path.resolve(String(root || ''));
-  let entries = [];
-  try { entries = fs.readdirSync(rootAbs, { withFileTypes: true }); } catch { return []; }
   const out = [];
-  for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.')) continue;
-    if (!fs.existsSync(path.join(rootAbs, e.name, 'manifest.json'))) continue;
-    let item;
-    try {
-      const p = readPlugin(rootAbs, e.name);
-      item = {
-        name: p.name, title: p.title, description: p.description, fields: p.fields,
-        workflow: p.workflow, logo: p.logo,
-        hasLogo: !!(p.logo && fs.existsSync(resolvePluginPath(rootAbs, p.name, p.logo))),
-        error: null,
-      };
-    } catch (e2) {
-      item = { name: e.name, title: e.name, description: '', fields: [], workflow: '', logo: '', hasLogo: false, error: (e2 && e2.code) || 'bad-manifest' };
+  const seen = new Set();
+  for (const rootAbs of rootList(root)) {
+    let entries = [];
+    try { entries = fs.readdirSync(rootAbs, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.')) continue;
+      if (seen.has(e.name)) continue;
+      if (!fs.existsSync(path.join(rootAbs, e.name, 'manifest.json'))) continue;
+      seen.add(e.name);
+      let item;
+      try {
+        const p = readPlugin(rootAbs, e.name);
+        item = {
+          name: p.name, type: p.type, title: p.title, description: p.description, fields: p.fields,
+          workflow: p.workflow, entry: p.entry, logo: p.logo,
+          hasLogo: !!(p.logo && fs.existsSync(resolvePluginPath(rootAbs, p.name, p.logo))),
+          error: null,
+        };
+      } catch (e2) {
+        item = { name: e.name, type: 'workflow', title: e.name, description: '', fields: [], workflow: '', entry: '', logo: '', hasLogo: false, error: (e2 && e2.code) || 'bad-manifest' };
+      }
+      out.push(item);
     }
-    out.push(item);
   }
   out.sort((a, b) => a.title.localeCompare(b.title));
   return out;

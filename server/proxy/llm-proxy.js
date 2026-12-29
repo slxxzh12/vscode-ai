@@ -2,6 +2,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { runRequestPlugins, runUpstreamPlugins, runResponsePlugins, runStreamResponsePlugins, runStreamChunkPlugins, pluginCacheKeyOverride, hasPluginHook } from './relay-plugins.js';
 import { createKeyPool } from './llm-keypool.js';
+import { watchAccess } from './access-log.js';
+import { findJsProxyPlugin, resolveJsProxyEndpoints, matchEndpoint, forwardedRequestHeaders, forwardUpstream } from './js-proxy.js';
 
 const REQUEST_LIMIT = 32 * 1024 * 1024;
 const RESPONSE_LIMIT = 64 * 1024 * 1024;
@@ -171,15 +173,86 @@ function bufferUpstream(res, target, method, headers, body, limit, onStatus) {
   });
 }
 
-export function createProxyHandler({ auth, getProvider, isEnabled, cache = null, plugins = [], keyPool = createKeyPool(), logger = console }) {
+export function createProxyHandler({ auth, getProvider, isEnabled, cache = null, plugins = [], keyPool = createKeyPool(), logger = console, accessLog = null }) {
   let activePlugins = plugins;
   let activeCache = cache;
+  let activeAccessLog = accessLog;
+
+  async function handleJsProxy(ctx, req, res) {
+    const plugin = findJsProxyPlugin(activePlugins);
+    if (!plugin) return deny(res, 502, 'js-proxy-unavailable');
+    const provider = getProvider(ctx.providerId);
+    if (!provider) return deny(res, 404, 'provider not found');
+    const endpoints = resolveJsProxyEndpoints(activePlugins, ctx.providerId);
+    const endpoint = matchEndpoint(endpoints, ctx.method, ctx.path);
+    const json = ctx.json;
+    ctx.provider = { id: provider.id, name: provider.name, baseURL: '', hasKey: false, jsProxy: true };
+    ctx.endpoints = endpoints;
+    ctx.endpoint = endpoint;
+    ctx.model = json && typeof json === 'object' && typeof json.model === 'string' ? json.model : '';
+    ctx.modelType = (endpoint && endpoint.type) || '';
+    ctx.rawUrl = req.url || '';
+    ctx.ip = (req.socket && req.socket.remoteAddress) || '';
+    ctx.forward = (url, opts = {}) => forwardUpstream({
+      res,
+      url,
+      method: opts.method || ctx.method,
+      headers: opts.headers || forwardedRequestHeaders(ctx.headers),
+      body: opts.body !== undefined ? opts.body : ctx.body,
+      logger,
+    });
+    ctx.send = (status = 200, headers = {}, body = '') => {
+      const h = { ...(headers || {}) };
+      let payload = body;
+      if (payload !== undefined && payload !== null && typeof payload === 'object' && !Buffer.isBuffer(payload)) {
+        payload = JSON.stringify(payload);
+        if (!h['content-type'] && !h['Content-Type']) h['content-type'] = 'application/json; charset=utf-8';
+      }
+      const buf = payload === undefined || payload === null ? Buffer.alloc(0)
+        : (Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), 'utf8'));
+      if (!h['content-length'] && !h['Content-Length']) h['content-length'] = String(buf.length);
+      if (!res.headersSent) res.writeHead(Number(status) || 200, h);
+      if (!res.writableEnded) res.end(buf);
+      return { status: Number(status) || 200, headers: h };
+    };
+    try {
+      const out = await plugin.proxy(ctx);
+      if (out && typeof out === 'object' && !res.headersSent && !res.writableEnded) {
+        ctx.send(out.status || 200, out.headers || {}, out.body ?? '');
+      } else if (!res.writableEnded) {
+        ctx.send(502, { 'content-type': 'application/json; charset=utf-8' }, { error: 'js-proxy-no-response' });
+      }
+    } catch (e) {
+      logger?.warn?.('js proxy plugin failed', (e && e.message) || e);
+      if (!res.headersSent) deny(res, 502, 'js-proxy-error');
+      else { try { res.destroy(); } catch { /* ignore */ } }
+    }
+  }
 
   async function handle(req, res, { providerId, rest, query }) {
+    let user = null;
+    let reqBytes = 0;
+    let loggedProviderId = providerId;
+    const started = Date.now();
+    watchAccess({
+      res,
+      accessLog: activeAccessLog,
+      start: started,
+      build: ({ status, respBytes, durationMs }) => ({
+        proxy: 'llm',
+        method: req.method,
+        url: req.url || '',
+        userId: user ? String(user.employeeId || user.username || user.id || '') : '',
+        status,
+        reqBytes,
+        respBytes,
+        durationMs,
+        providerId: loggedProviderId,
+      }),
+    });
     if (!isEnabled()) return deny(res, 404, 'proxy disabled');
     const token = extractToken(req.headers);
     if (!token) return deny(res, 401, 'no token');
-    let user = null;
     try { user = auth && typeof auth.verify === 'function' ? auth.verify(token) : null; } catch { user = null; }
     if (!user) return deny(res, 401, 'invalid token');
 
@@ -189,6 +262,7 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     } catch (e) {
       return deny(res, e.code === 'body-too-large' ? 413 : 400, 'bad body');
     }
+    reqBytes = body.length;
 
     const ctx = {
       providerId,
@@ -204,6 +278,10 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     try { ctx.json = JSON.parse(body.toString('utf8')); } catch { ctx.json = undefined; }
     ctx.setJson = (value) => { ctx.json = value; ctx.body = Buffer.from(JSON.stringify(value), 'utf8'); };
     const initial = getProvider(providerId);
+    if (initial && initial.jsProxy) {
+      ctx.provider = { id: providerId, name: initial.name, baseURL: '', hasKey: false, jsProxy: true };
+      return handleJsProxy(ctx, req, res);
+    }
     if (initial) ctx.provider = { id: providerId, name: initial.name, baseURL: initial.baseURL, hasKey: !!initial.apiKey };
 
     try {
@@ -211,6 +289,7 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
     } catch {
       return deny(res, 502, 'plugin error');
     }
+    loggedProviderId = ctx.providerId;
 
     const provider = getProvider(ctx.providerId);
     if (!provider || !provider.baseURL) return deny(res, 404, 'provider not found');
@@ -296,5 +375,6 @@ export function createProxyHandler({ auth, getProvider, isEnabled, cache = null,
 
   handle.setPlugins = (next) => { activePlugins = next || []; };
   handle.setCache = (next) => { activeCache = next || null; };
+  handle.setAccessLog = (next) => { activeAccessLog = next || null; };
   return handle;
 }

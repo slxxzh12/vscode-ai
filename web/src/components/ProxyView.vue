@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
-import { useLlm, type LlmStatus, type LlmToken, type LlmPluginEntry } from '../useLlm';
+import { useLlm, type LlmStatus, type LlmToken } from '../useLlm';
 import { useAuth, type AuthUser } from '../auth/useAuth';
 import { fmtTime } from '../collaboration/usagePeers';
 import ModelSetupCard from './ModelSetupCard.vue';
@@ -12,17 +12,9 @@ const authApi = useAuth();
 const st = ref<LlmStatus | null>(null);
 const tokens = ref<LlmToken[]>([]);
 const authUsers = ref<AuthUser[]>([]);
-const pluginList = ref<LlmPluginEntry[]>([]);
-const pluginDir = ref('');
-const pluginTemplate = ref('');
-const pluginDefaultFile = ref('');
-const pluginDefaultTemplate = ref('');
-const exampleCopied = ref(false);
-let exampleTimer: ReturnType<typeof setTimeout> | null = null;
 const err = ref('');
 const expanded = ref<string | null>(null);
 const rowKeys = ref<string[]>([]);
-const rowManual = ref<Record<string, string>>({});
 const allModelKeys = () => (st.value?.providers || []).flatMap((p) => p.models.map((m) => `${p.id}::${m}`));
 const configText = ref('');
 const copied = ref(false);
@@ -38,9 +30,12 @@ const userRows = computed<UserRow[]>(() => authUsers.value.map((u) => ({ user: u
 
 // —— 中转接口说明/curl 示例（每个已配置 provider 的每个模型都生成一条）——
 interface TestCurlItem { key: string; label: string; url: string; curl: string }
-function providerRelayBase(p: { id: string; baseURL: string }): string {
+function providerRelayBase(p: { id: string; baseURL: string; basePath?: string }): string {
   let bp = '';
-  try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { bp = ''; }
+  if (typeof p.basePath === 'string') bp = p.basePath.replace(/\/+$/, '');
+  else {
+    try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { bp = ''; }
+  }
   return `http://${st.value?.host}:${st.value?.port}/api/llm/${encodeURIComponent(p.id)}${bp}`;
 }
 const expandedToken = computed(() => tokens.value.find((x) => x.id === expanded.value) || null);
@@ -97,13 +92,9 @@ async function refresh() {
     if (!st.value.enabled) {
       try { await api.setEnabled(true); st.value.enabled = true; } catch { /* ignore */ }
     }
+    const valid = new Set(allModelKeys());
+    rowKeys.value = rowKeys.value.filter((k) => valid.has(k));
     await loadAuthTokens();
-    const pl = await api.plugins();
-    pluginList.value = pl.entries;
-    pluginDir.value = pl.dir || '';
-    pluginTemplate.value = pl.template || '';
-    pluginDefaultFile.value = pl.defaultFile || '';
-    pluginDefaultTemplate.value = pl.defaultTemplate || '';
   } catch (e: any) {
     err.value = t('llm.failed', { msg: e?.message || e });
   }
@@ -139,29 +130,12 @@ async function run(fn: () => Promise<unknown>) {
   err.value = '';
   try { await fn(); await refresh(); } catch (e: any) { err.value = t('llm.failed', { msg: e?.message || e }); }
 }
-const reloadPlugins = () => run(() => api.reloadPlugins());
-const openPluginsDir = () => run(() => api.revealPlugins());
-const createExample = () => run(() => api.createPluginExample());
-const shownPluginTemplate = computed(() => pluginDefaultTemplate.value || pluginTemplate.value);
-async function copyExample() {
-  if (!shownPluginTemplate.value) return;
-  try {
-    await navigator.clipboard.writeText(shownPluginTemplate.value);
-    exampleCopied.value = true;
-    if (exampleTimer) clearTimeout(exampleTimer);
-    exampleTimer = setTimeout(() => { exampleCopied.value = false; }, 1500);
-  } catch { /* ignore */ }
-}
 function selectedProviders() {
   const out: { id: string; models: string[] }[] = [];
   for (const p of st.value?.providers || []) {
-    if (p.models.length) {
-      const models = p.models.filter((m) => rowKeys.value.includes(`${p.id}::${m}`));
-      if (models.length) out.push({ id: p.id, models });
-    } else {
-      const manual = (rowManual.value[p.id] || '').split(',').map((s) => s.trim()).filter(Boolean);
-      if (manual.length) out.push({ id: p.id, models: manual });
-    }
+    if (!p.models.length) continue;
+    const models = p.models.filter((m) => rowKeys.value.includes(`${p.id}::${m}`));
+    if (models.length) out.push({ id: p.id, models });
   }
   return out;
 }
@@ -179,7 +153,6 @@ function onExpandChange(row: UserRow, expandedRows: UserRow[]) {
       showTestLinks.value = false;
       expanded.value = row.token.id;
       rowKeys.value = allModelKeys();
-      rowManual.value = {};
       configText.value = '';
       loadExamples(row.token);
     }
@@ -231,7 +204,10 @@ async function runTest(tk: LlmToken, stream: boolean) {
   if (!sel) { err.value = t('llm.test.need_selection'); return; }
   const p = st.value?.providers.find((x) => x.id === sel.id);
   let basePath = '';
-  try { basePath = new URL(p?.baseURL || '').pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
+  if (typeof p?.basePath === 'string') basePath = p.basePath.replace(/\/+$/, '');
+  else {
+    try { basePath = new URL(p?.baseURL || '').pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
+  }
   const url = `/api/llm/${encodeURIComponent(sel.id)}${basePath}/chat/completions`;
   testing.value = true; testStatus.value = null; testOut.value = '';
   try {
@@ -282,31 +258,6 @@ async function copyConfig() {
     </section>
 
     <section class="card">
-      <div class="ch">{{ $t('llm.plugins.title') }}
-        <span class="row">
-          <button class="ghost" @click="reloadPlugins">{{ $t('llm.plugins.reload') }}</button>
-          <button class="ghost" @click="createExample">{{ $t('llm.plugins.new') }}</button>
-          <button class="ghost" @click="openPluginsDir">{{ $t('llm.plugins.open') }}</button>
-        </span>
-      </div>
-      <div v-if="pluginDefaultFile" class="muted" data-field="default-plugin-file">{{ $t('llm.plugins.default_file', { file: pluginDefaultFile }) }}</div>
-      <div class="muted">{{ $t('llm.plugins.dir', { dir: pluginDir }) }}</div>
-      <div class="muted">{{ $t('llm.plugins.hint') }}</div>
-      <div v-if="!pluginList.length" class="muted">{{ $t('llm.plugins.empty') }}</div>
-      <div v-for="p in pluginList" :key="p.file + '::' + p.name" class="prow">
-        <b>{{ p.name || p.file }}</b>
-        <span class="muted">{{ p.file }} · p{{ p.priority }}</span>
-        <span v-if="p.error" class="warn">{{ $t('llm.plugins.error') }}</span>
-      </div>
-      <details class="ex">
-        <summary>{{ $t('llm.plugins.example.title') }}
-          <button class="ghost" @click.prevent="copyExample">{{ exampleCopied ? $t('llm.plugins.example.copied') : $t('llm.plugins.example.copy') }}</button>
-        </summary>
-        <pre class="cfg">{{ shownPluginTemplate }}</pre>
-      </details>
-    </section>
-
-    <section class="card">
       <div class="ch">{{ $t('llm.token.title') }}</div>
       <div class="muted">{{ $t('llm.token.auth_hint') }}</div>
       <div class="muted">{{ $t('llm.token.managed_hint') }}</div>
@@ -348,15 +299,13 @@ async function copyConfig() {
               </div>
               <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
               <div v-for="p in st?.providers || []" :key="p.id" class="pvgroup">
-                <div class="pvname">{{ p.id }}</div>
+                <div class="pvname">{{ p.name || p.id }}</div>
                 <div v-if="p.models.length" class="models">
                   <label v-for="m in p.models" :key="m" class="mchk">
                     <input type="checkbox" :value="p.id + '::' + m" v-model="rowKeys" /> {{ m }}
                   </label>
                 </div>
-                <div v-else class="row">
-                  <input v-model="rowManual[p.id]" :placeholder="$t('llm.config.manual')" />
-                </div>
+                <div v-else class="muted">{{ $t('llm.config.no_models') }}</div>
               </div>
               <div v-if="examples" class="tests">
                 <div class="tlabel">{{ $t('llm.test.non_stream') }}</div>
@@ -453,10 +402,7 @@ button:disabled { opacity: .5; cursor: default; }
 .testcurl { display: flex; flex-direction: column; gap: 4px; }
 .urllink { color: var(--ac2); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
 .urllink:hover { text-decoration: underline; }
-.warn { color: var(--warn); font-size: 12px; }
 .err { color: var(--err); font-size: 12px; }
-.prow { display: flex; gap: 8px; align-items: center; font-size: 12px; }
-.prow .muted { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw { font-weight: 400; font-size: 12px; display: flex; gap: 4px; align-items: center; }
 .toktable { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }
 .tok-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--bg1); }
@@ -472,6 +418,4 @@ button:disabled { opacity: .5; cursor: default; }
 .tlabel { color: var(--tx3); font-size: 12px; margin-top: 4px; }
 .cursor { color: var(--ac); }
 .cfg { background: var(--bg1); border: 1px solid var(--bd); border-radius: 4px; padding: 8px; font-size: 12px; overflow: auto; max-height: 320px; white-space: pre-wrap; }
-.ex summary { cursor: pointer; color: var(--tx2); font-size: 12px; display: flex; gap: 8px; align-items: center; }
-.ex .cfg { margin-top: 8px; }
 </style>

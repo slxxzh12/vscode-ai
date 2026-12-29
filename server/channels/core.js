@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createChannelStore } from './store.js';
 import { loadChannelPlugin, channelPluginInfo } from './plugin.js';
+import { runJsEmail } from './js-email.js';
 import { createChannelGateway } from './gateway/client.js';
 import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
@@ -539,6 +540,36 @@ export function createChannels({
     return store.isAllowed(channel, msg);
   }
 
+  function isJsEmailEnabled() {
+    try {
+      const eff = store.effectiveChannel('email');
+      const v = eff && eff.config ? eff.config.jsEmail : false;
+      return v === true || v === 1 || v === 'true' || v === '1';
+    } catch { return false; }
+  }
+
+  async function sendEmailMessage(msg) {
+    const adapter = adapters.get('email');
+    if (!adapter) throw new Error('channel-not-running');
+    if (!isJsEmailEnabled()) return adapter.send(msg);
+    const eff = store.effectiveChannel('email');
+    let r;
+    try {
+      r = await runJsEmail({
+        root,
+        message: msg,
+        config: (eff && eff.config) || {},
+        sendDefault: (payload) => adapter.send(payload),
+        logger: { warn: (m) => addLog('email', 'warn', m) },
+      });
+    } catch (e) {
+      addLog('email', 'warn', `js email failed: ${errText(e)}`);
+      throw e;
+    }
+    if (!r || !r.handled) return adapter.send(msg);
+    return r.result;
+  }
+
   async function sendRaw(channel, msg, text, meta = null, attachments = null) {
     if (meta && meta.kind === 'progress' && channelCap(channel, 'noProgress')) return { ok: true, sent: 0, failed: 0, error: '' };
     const rawText = String(text == null ? '' : text);
@@ -564,13 +595,14 @@ export function createChannels({
     let lastError = '';
     for (const part of chunks) {
       try {
-        await throttleSend(channel, () => adapter.send({
+        const payload = {
           conversationId: String(msg.conversationId || ''),
           userId: String(msg.userId || ''),
           text: part,
           extra: msg.extra && typeof msg.extra === 'object' ? msg.extra : {},
           ...(atts.length ? { attachments: atts } : {}),
-        }));
+        };
+        await throttleSend(channel, () => (channel === 'email' ? sendEmailMessage(payload) : adapter.send(payload)));
         sent += 1;
       } catch (e) {
         failed += 1;
@@ -1739,15 +1771,20 @@ export function createChannels({
     const image = pick(parsed.image, parsed.imageUrl, parsed.imagePath, parsed.imageFile, parsed.picture);
     const title = pick(parsed.title, parsed.subject, parsed.emailTitle);
     const to = pick(parsed.to, parsed.email, parsed.recipient);
-    let content = pick(parsed.content, parsed.body, parsed.emailContent, parsed.html);
-    if (image && !content.includes(image)) {
+    const html = pick(parsed.html, parsed.htmlContent, parsed.richText);
+    let content = pick(parsed.content, parsed.body, parsed.emailContent);
+    if (!content && !html) content = pick(parsed.html);
+    if (image && content && !content.includes(image)) {
       const alt = String(title || 'image').replace(/[[\]]/g, '');
       const md = `![${alt}](<${image}>)`;
-      content = content ? `${content}\n\n${md}` : md;
+      content = `${content}\n\n${md}`;
+    } else if (image && !content && !html) {
+      const alt = String(title || 'image').replace(/[[\]]/g, '');
+      content = `![${alt}](<${image}>)`;
     }
-    if (!content) content = pick(parsed.reply);
+    if (!content && !html) content = pick(parsed.reply);
     const attachments = Array.isArray(parsed.attachments) ? parsed.attachments : [];
-    return { image, title, content, to, attachments };
+    return { image, title, content, html, to, attachments };
   }
 
   // 只从本轮 marker id 对应的 DFREPLYSTART 之后取第一个 JSON，避免 TUI 重绘带出的上一轮旧回答覆盖本轮结果
@@ -1980,7 +2017,16 @@ export function createChannels({
       if (emailPayload) {
         if (channel === 'email') {
           // 邮件通道：本轮回复本身就是邮件，直接用 type=email 的标题/正文/图片覆盖
-          if (emailPayload.title) sendMsg = { ...msg, extra: { ...(msg.extra || {}), subject: emailPayload.title } };
+          if (emailPayload.title || emailPayload.html) {
+            sendMsg = {
+              ...msg,
+              extra: {
+                ...(msg.extra || {}),
+                ...(emailPayload.title ? { subject: emailPayload.title } : {}),
+                ...(emailPayload.html ? { html: emailPayload.html } : {}),
+              },
+            };
+          }
           if (emailPayload.content) out = emailPayload.content;
           if (emailPayload.attachments.length) outAttachments = [...outAttachments, ...emailPayload.attachments];
         } else {
@@ -1990,6 +2036,7 @@ export function createChannels({
             r = await sendEmailReport({
               title: emailPayload.title,
               body: emailPayload.content,
+              html: emailPayload.html,
               attachments: emailPayload.attachments,
               to: emailPayload.to,
             });
@@ -2309,7 +2356,7 @@ export function createChannels({
 
   // 开发工作流自验证完成后主动发送邮件通知：仅在「消息接入」中配置并启用了邮件通道时发送，
   // 收件人优先显式 to（如方案提交者邮箱），其次邮件配置的 recipient/to、已绑定的邮件会话、邮箱本身。
-  async function sendEmailReport({ title, body, attachments = [], to = '' } = {}) {
+  async function sendEmailReport({ title, body, html = '', attachments = [], to = '' } = {}) {
     const eff = store.effectiveChannel('email');
     const mod = store.channelModule?.('email');
     const configured = !!(eff && eff.enabled && mod && (typeof mod.isConfigured !== 'function' || mod.isConfigured(eff.config)));
@@ -2327,11 +2374,12 @@ export function createChannels({
     if (!adapter) return { ok: false, skipped: true, reason: 'email-not-running' };
     try {
       const atts = normalizeOutgoingAttachments(attachments);
-      await adapter.send({
+      const richHtml = String(html == null ? '' : html).trim();
+      await sendEmailMessage({
         conversationId: recipient,
         userId: recipient,
         text: String(body == null ? '' : body),
-        extra: { to: recipient, subject: String(title == null ? '' : title) },
+        extra: { to: recipient, subject: String(title == null ? '' : title), ...(richHtml ? { html: richHtml } : {}) },
         ...(atts.length ? { attachments: atts } : {}),
       });
       addLog('email', 'info', `report mail sent to ${recipient}`);
@@ -2342,7 +2390,28 @@ export function createChannels({
     }
   }
 
-  // 对外暴露：挂载 HTTP 所需的验证与状态
+  // 清除指定通道会话的会话状态（供消息接入页面「清空会话」使用）
+  function clearChannelSession({ channel, conversationId, agentId = '' } = {}) {
+    const ch = String(channel || '').trim();
+    const convId = String(conversationId || '').trim();
+    if (!ch || !convId) return { ok: false, error: 'bad-request', status: 400 };
+    const key = conversationKey(ch, { conversationId: convId, userId: convId });
+    if (key) store.clearConversationSession(key);
+    const aid = String(agentId || '').trim();
+    if (aid && typeof store.clearAgentSession === 'function') {
+      try { store.clearAgentSession(ch, convId, aid); } catch { /* ignore */ }
+    } else if (typeof store.listAgentSessions === 'function' && typeof store.clearAgentSession === 'function') {
+      for (const rec of store.listAgentSessions()) {
+        if (rec && rec.channel === ch && String(rec.conversationId || '') === convId) {
+          try { store.clearAgentSession(ch, convId, rec.agentId); } catch { /* ignore */ }
+        }
+      }
+    }
+    addLog(ch, 'info', `session cleared ${convId}`);
+    return { ok: true, channel: ch, conversationId: convId };
+  }
+
+
   const api = {
     store,
     start,
@@ -2362,6 +2431,7 @@ export function createChannels({
     agentSend: sendAgentMessage,
     sendEmailReport,
     handleSchedulerEvent,
+    clearChannelSession,
     sessionNameFor,
     messages: (opts) => store.listMessages(opts),
     logs: () => logs.slice(-200),

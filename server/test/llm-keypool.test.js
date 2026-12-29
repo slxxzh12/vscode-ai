@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createKeyPool } from '../llm-keypool.js';
+import { createKeyPool } from '../proxy/llm-keypool.js';
 
 test('按 providerId 独立轮询并循环', () => {
   const pool = createKeyPool();

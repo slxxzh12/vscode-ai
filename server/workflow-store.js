@@ -4,6 +4,7 @@ import { parseWorkflowsXml, sortWorkflows } from '@devflow/shared/workflow-xml';
 import { RENAMED_WORKFLOW_DIRS, canonicalWorkflowLabel } from './workflow-aliases.js';
 import { validateWorkflows } from './devflow-config.js';
 import { getLocale } from './i18n.js';
+import { isOfficialDir, markOfficialDir } from './workflow-upgrade.js';
 
 const PREFIX_RE = /^(\d+)_/;
 const MD_EXT = '.md';
@@ -175,6 +176,52 @@ function copyTree(from, to) {
     if (entry.isDirectory()) copyTree(src, dest);
     else if (entry.isFile()) fs.copyFileSync(src, dest);
   }
+}
+
+// 包内官方种子里的工作流名称集合（去掉数字前缀），用于给本地已有官方工作流补 void.done 标记。
+function collectSeedOfficialLabels(seedRoot) {
+  const labels = new Set();
+  const top = listDirs(seedRoot);
+  const addChildren = (dir) => {
+    for (const name of listDirs(dir)) labels.add(stripPrefix(name));
+  };
+  const langDirs = top.filter(isLangDirName);
+  if (langDirs.length) {
+    for (const lang of langDirs) addChildren(path.join(seedRoot, lang));
+    for (const name of top) {
+      if (isLangDirName(name)) continue;
+      const p = path.join(seedRoot, name);
+      if (hasDirectMd(p)) labels.add(stripPrefix(name));
+      else addChildren(p);
+    }
+  } else {
+    for (const name of top) labels.add(stripPrefix(name));
+  }
+  return labels;
+}
+
+// 启动时给本地官方工作流目录补 void.done；用户自建（名称不在官方种子里）不加标记。
+function markOfficialFromSeed(seedDir, localRoot) {
+  if (!seedDir || !fs.existsSync(seedDir) || !fs.existsSync(localRoot)) return 0;
+  const labels = collectSeedOfficialLabels(seedDir);
+  if (!labels.size) return 0;
+  const top = listDirs(seedDir);
+  const containerNames = new Set([
+    ...top.filter(isLangDirName),
+    ...top.filter((name) => !isLangDirName(name) && !hasDirectMd(path.join(seedDir, name))),
+  ]);
+  let marked = 0;
+  const visit = (dir, depth) => {
+    for (const name of listDirs(dir)) {
+      const p = path.join(dir, name);
+      if (depth === 0 && containerNames.has(name)) { visit(p, depth + 1); continue; }
+      if (!labels.has(stripPrefix(name))) continue;
+      if (isOfficialDir(p)) continue;
+      if (markOfficialDir(p)) marked += 1;
+    }
+  };
+  visit(localRoot, 0);
+  return marked;
 }
 
 // 工作流目录结构（2 级）：
@@ -367,13 +414,16 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
       const label = stripPrefix(name);
       const localName = existing.get(label);
       if (localName) {
+        const localDir = path.join(localRoot, localName);
+        // 官方默认工作流：启动时补 void.done 标记，便于升级时区分官方与用户工作流。
+        markOfficialDir(localDir);
         // 只在升级时删除旧的多级默认工作流；之后保留用户编辑，不再覆盖。
         if (!upgrade) continue;
-        const localDir = path.join(localRoot, localName);
         if (listDirs(localDir).length === 0) continue;
         try {
           fs.rmSync(localDir, { recursive: true, force: true });
           copyTree(path.join(seedRoot, name), localDir);
+          markOfficialDir(localDir);
           copied = true;
         } catch (e) {
           logger?.warn?.('workflow upgrade reseed failed', localName, (e && e.message) || e);
@@ -381,9 +431,10 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
         continue;
       }
       const to = path.join(localRoot, name);
-      if (fs.existsSync(to)) continue;
+      if (fs.existsSync(to)) { markOfficialDir(to); continue; }
       try {
         copyTree(path.join(seedRoot, name), to);
+        markOfficialDir(to);
         existing.set(label, name);
         copied = true;
       } catch (e) {
@@ -415,13 +466,15 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
         const localEntry = path.join(dir, name);
         if (hasDirectMd(seedEntry)) {
           if (!fs.existsSync(localEntry)) {
-            try { copyTree(seedEntry, localEntry); copied = true; } catch (e) {
+            try { copyTree(seedEntry, localEntry); markOfficialDir(localEntry); copied = true; } catch (e) {
               logger?.warn?.('workflow seed copy failed', name, (e && e.message) || e);
             }
           } else if (upgrade) {
-            try { fs.rmSync(localEntry, { recursive: true, force: true }); copyTree(seedEntry, localEntry); copied = true; } catch (e) {
+            try { fs.rmSync(localEntry, { recursive: true, force: true }); copyTree(seedEntry, localEntry); markOfficialDir(localEntry); copied = true; } catch (e) {
               logger?.warn?.('workflow upgrade reseed failed', name, (e && e.message) || e);
             }
+          } else {
+            markOfficialDir(localEntry);
           }
         } else {
           try { fs.mkdirSync(localEntry, { recursive: true }); } catch { continue; }
@@ -433,6 +486,9 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     }
     if (upgrade) {
       try { fs.writeFileSync(layoutFile, '2\n', 'utf8'); } catch { /* best-effort */ }
+    }
+    try { markOfficialFromSeed(seedDir, dir); } catch (e) {
+      logger?.warn?.('workflow official mark failed', (e && e.message) || e);
     }
     return copied;
   }
@@ -452,6 +508,7 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
     const to = path.join(localRoot, localName);
     fs.rmSync(to, { recursive: true, force: true });
     copyTree(from, to);
+    markOfficialDir(to);
     seedStore?.update?.(readAll());
     return { workflowId: localName, label };
   }
@@ -473,11 +530,13 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
         const to = path.join(localRoot, localName);
         fs.rmSync(to, { recursive: true, force: true });
         copyTree(path.join(seedRoot, seedName), to);
+        markOfficialDir(to);
         overwritten += 1;
       } else {
         const to = path.join(localRoot, seedName);
         if (!fs.existsSync(to)) {
           copyTree(path.join(seedRoot, seedName), to);
+          markOfficialDir(to);
           added += 1;
         }
       }

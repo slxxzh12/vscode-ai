@@ -4,8 +4,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProxyMount } from '../proxy-mount.js';
-import { createProxyStore } from '../proxy-store.js';
+import { createProxyMount } from '../proxy/proxy-mount.js';
+import { createProxyStore } from '../proxy/proxy-store.js';
 
 function tmpStore() {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxyhttp-')), 'rules.json');

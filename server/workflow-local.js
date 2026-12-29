@@ -2,10 +2,15 @@
 // <目录>/.void/workflows（历史/团队本地），并与系统默认工作流合并。
 // 规则：本地定义优先排在最前、同名覆盖默认内容，默认工作流仍全部保留；按目录顺序去重（先出现者优先）。
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { sortWorkflows } from '@devflow/shared/workflow-xml';
 import { readWorkflowsDir } from './workflow-store.js';
 import { mergeWorkflowList, preferLocalFirst } from './collaboration/workflow-merge.js';
+
+export function opencodeConfigDir() {
+  return process.env.DEVFLOW_OPENCODE_CONFIG || path.join(os.homedir(), '.config', 'opencode');
+}
 
 export function localWorkflowDir(baseDir) {
   return baseDir ? path.join(baseDir, '.opencode', 'workflows') : '';
@@ -18,6 +23,13 @@ export function localWorkflowDirs(baseDir) {
     path.join(baseDir, '.opencode', 'workflows'),
     path.join(baseDir, '.void', 'workflows'),
   ];
+}
+
+// 全局 opencode 工作流目录：%USERPROFILE%/.config/opencode/workflows
+export function globalWorkflowDirs() {
+  const root = path.join(opencodeConfigDir(), 'workflows');
+  try { if (!fs.statSync(root).isDirectory()) return []; } catch { return []; }
+  return [root];
 }
 
 export function readLocalWorkflows(dirs = [], logger = null, options = {}) {

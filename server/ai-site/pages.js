@@ -15,6 +15,8 @@ main{padding:18px;max-width:1000px;margin:0 auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .card{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #ccd4de;border-radius:10px;background:#f2f5f8;color:#26303c}
 .card:hover{border-color:#2563eb}
+.cardform{margin:0}
+.cardform .card{width:100%;font:inherit;text-align:left;cursor:pointer}
 .logo{width:42px;height:42px;border-radius:8px;object-fit:cover;background:#dde4ec;flex:none;display:flex;align-items:center;justify-content:center;font-size:20px}
 .card b{display:block;color:#111827}
 .card small{color:#5b6776}
@@ -57,10 +59,14 @@ ${error ? `<p class="err">${esc(t('ai_site.login.error'))}</p>` : ''}
 }
 
 export function listPage({ base = '', plugins = [], authenticated = false }) {
-  const cards = plugins.map((p) => `<a class="card" href="${esc(`${base}/p/${encodeURIComponent(p.name)}`)}">
-<span class="logo">${p.hasLogo ? `<img class="logo" src="${esc(`${base}/__assets/logo/${encodeURIComponent(p.name)}`)}" alt="" />` : '🧩'}</span>
-<span><b>${esc(p.title)}</b><small>${esc(p.description || '')}${p.error ? ` · ${esc(t('ai_site.plugins.bad'))}` : ''}</small></span>
-</a>`).join('');
+  const cards = plugins.map((p) => {
+    const inner = `<span class="logo">${p.hasLogo ? `<img class="logo" src="${esc(`${base}/__assets/logo/${encodeURIComponent(p.name)}`)}" alt="" />` : '🧩'}</span>
+<span><b>${esc(p.title)}</b><small>${esc(p.description || '')}${p.error ? ` · ${esc(t('ai_site.plugins.bad'))}` : ''}</small></span>`;
+    if (!p.error && p.type === 'js-action' && !(p.fields || []).length) {
+      return `<form class="cardform" method="POST" action="${esc(`${base}/p/${encodeURIComponent(p.name)}/run`)}"><button class="card" type="submit">${inner}</button></form>`;
+    }
+    return `<a class="card" href="${esc(`${base}/p/${encodeURIComponent(p.name)}`)}">${inner}</a>`;
+  }).join('');
   return shell(t('ai_site.title'),
     `<header><h1>${esc(t('ai_site.title'))}</h1>${authenticated ? `<a href="${esc(`${base}/__logout`)}">${esc(t('ai_site.logout'))}</a>` : ''}</header>
 <main>${plugins.length ? `<div class="grid">${cards}</div>` : `<p class="muted">${esc(t('ai_site.plugins.empty'))}</p>`}</main>`);
@@ -130,6 +136,71 @@ ${hasFile ? `<p class="muted">${esc(t('ai_site.form.file_unsupported'))}</p>` : 
 </form>
 <p class="muted">${esc(t('ai_site.run.new_tab_hint'))}</p>
 </main><script>${script}</script>`);
+}
+
+export function apiDocPage({ base = '', plugin }) {
+  const endpoint = `${base}/p/${encodeURIComponent(plugin.name)}/api`;
+  const curl = `curl -X POST "${endpoint}" -H "Content-Type: application/json" -H "Authorization: Bearer <token>" -d "{\\"key\\":\\"value\\"}"`;
+  return shell(`${plugin.title} · ${t('ai_site.api.title')}`,
+    `<header><h1>${esc(plugin.title)} · ${esc(t('ai_site.api.title'))}</h1><a href="${esc(base || '/')}">${esc(t('ai_site.title'))}</a></header>
+<main>
+<p class="muted">${esc(plugin.description || '')}</p>
+<p><b>${esc(t('ai_site.api.method'))}:</b> POST</p>
+<p><b>${esc(t('ai_site.api.endpoint'))}:</b> <code>${esc(endpoint)}</code></p>
+<p class="muted">${esc(t('ai_site.api.auth_hint'))}</p>
+<p class="muted">${esc(t('ai_site.api.body_hint'))}</p>
+<p class="muted">${esc(t('ai_site.api.curl_hint'))}</p>
+<pre>${esc(curl)}</pre>
+</main>`);
+}
+
+export function jsFormPage({ base = '', plugin }) {
+  const fields = (plugin.fields || []).map(fieldHtml).join('');
+  const action = `${base}/p/${encodeURIComponent(plugin.name)}/run`;
+  return shell(`${plugin.title} · ${t('ai_site.title')}`,
+    `<header><h1>${esc(plugin.title)}</h1><a href="${esc(base || '/')}">${esc(t('ai_site.title'))}</a></header>
+<main>
+<p class="muted">${esc(plugin.description || '')}</p>
+<form method="POST" action="${esc(action)}">${fields}
+<p><button type="submit">${esc(t('ai_site.action.run'))}</button></p>
+</form>
+</main>`);
+}
+
+export function actionPage({ base = '', plugin }) {
+  const action = `${base}/p/${encodeURIComponent(plugin.name)}/run`;
+  return shell(`${plugin.title} · ${t('ai_site.title')}`,
+    `<header><h1>${esc(plugin.title)}</h1><a href="${esc(base || '/')}">${esc(t('ai_site.title'))}</a></header>
+<main>
+<p class="muted">${esc(plugin.description || '')}</p>
+<p class="muted">${esc(t('ai_site.action.hint'))}</p>
+<form method="POST" action="${esc(action)}"><button type="submit">${esc(t('ai_site.action.run'))}</button></form>
+</main>`);
+}
+
+export function jsResultPage({ base = '', record = {} }) {
+  const result = record.result || {};
+  let body = '';
+  if (record.error) {
+    body = `<p class="err">${esc(t('ai_site.jsrun.failed'))}: ${esc(record.error)}</p>`;
+  } else if (result.kind === 'csv') {
+    body = `<pre>${esc(result.csv || '')}</pre>`;
+  } else if (result.kind === 'markdown') {
+    body = `<pre>${esc(result.markdown || '')}</pre>`;
+  } else if (result.kind === 'file') {
+    const href = `${base}/__jsrun/${encodeURIComponent(record.id)}/file`;
+    body = `<p>${esc(t('ai_site.jsrun.file'))}: <a href="${esc(href)}">${esc(result.file || '')}</a></p>
+<p><a href="${esc(href)}">${esc(t('ai_site.jsrun.download'))}</a></p>`;
+  } else {
+    const text = (() => { try { return JSON.stringify(result.json ?? null, null, 2); } catch { return String(result.json); } })();
+    body = `<pre>${esc(text)}</pre>`;
+  }
+  const rerun = record.plugin && record.status !== undefined
+    ? `<p><form method="POST" action="${esc(`${base}/p/${encodeURIComponent(record.plugin)}/run`)}"><button type="submit">${esc(t('ai_site.jsrun.rerun'))}</button></form></p>`
+    : '';
+  return shell(`${record.pluginTitle || record.plugin || ''} · ${t('ai_site.jsrun.title')}`,
+    `<header><h1>${esc(`${record.pluginTitle || record.plugin || ''} · ${t('ai_site.jsrun.title')}`)}</h1><a href="${esc(base || '/')}">${esc(t('ai_site.jsrun.back'))}</a></header>
+<main>${body}${rerun}</main>`);
 }
 
 export function runPage({ base = '', runId = '' }) {

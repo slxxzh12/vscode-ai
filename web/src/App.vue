@@ -92,7 +92,7 @@ const projectsApi = useProjects();
 const { version: appVersion, loadVersion } = useVersion();
 const { upgrade: upgradeInfo, loadUpgrade, clearUpgrade } = useUpgrade();
 const {
-  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, splash: selfUpgradeSplash, startSelfUpgrade, dismissUpgradeSplash,
+  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, splash: selfUpgradeSplash, startSelfUpgrade, dismissUpgradeSplash, resumeSelfUpgradeTracking,
 } = useSelfUpgrade();
 const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
 const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
@@ -103,6 +103,9 @@ const selfUpgradePercent = computed(() => {
   const pct = Number(s?.percent || 0);
   return Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
 });
+const SELF_UPG_RING_C = 2 * Math.PI * 9;
+const selfUpgradeDash = computed(() => SELF_UPG_RING_C * (1 - selfUpgradePercent.value / 100));
+const selfUpgradeIndeterminate = computed(() => ['extracting', 'restarting', 'waiting'].includes(String(selfUpgradeStatus.value?.state || '')));
 const showUpgrade = ref(false);
 const { status: skillsStatus, installing: skillsInstalling, loadSkillsStatus, installMissingSkills } = useSkillsInstall();
 const showSkillsInstall = ref(false);
@@ -1188,7 +1191,9 @@ async function onAgentWorkspace(e: Event) {
     if (!proj?.id) return;
     selectProject(proj.id);
     rail.value = 'explorer';
+    historyTab.value = 'tree';
     await nextTick();
+    window.dispatchEvent(new CustomEvent('df-refresh-tree'));
     await detail.run();
   } catch (err) {
     alert(t('top.add_folder_failed', { msg: (err as Error)?.message || String(err) }));
@@ -1411,6 +1416,7 @@ onMounted(async () => {
   clientHeartbeat = startClientHeartbeat();
   clientHeartbeat.start();
   upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
+  void resumeSelfUpgradeTracking();
 });
 onBeforeUnmount(() => {
   if (upgradeTimer) { clearInterval(upgradeTimer); upgradeTimer = null; }
@@ -1443,12 +1449,6 @@ onBeforeUnmount(() => {
       <div class="top-left">
         <span class="logo" :title="$t('brand.title')">
           <VoidLogo class="logo-icon" />
-          <button
-            v-if="upgradeInfo?.hasUpdate"
-            class="logo-upg-badge"
-            :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new')) || $t('upgrade.new')"
-            @click="openUpgrade"
-          >↑ {{ upgradeInfo.latest }}</button>
         </span>
         <button class="addproj" :class="{ attention: !currentProject }" :title="$t('top.add_folder')" :aria-label="$t('top.add_workspace')" @click="openAddFolder">
           <svg class="addproj-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1503,8 +1503,24 @@ onBeforeUnmount(() => {
         <span v-if="displayPath" class="projpath" :title="displayPath + '\n' + $t('top.path_open_dir')" @click="revealDisplayPath" @dblclick="revealDisplayPath">{{ displayPath }}</span>
       </div>
       <div class="top-center">
-        <span class="brand-center">{{ $t('brand.title') }}</span>
+        <span class="brand-center" :class="{ upgrading: selfUpgradeActive }">
+          <span>{{ $t('brand.title') }}</span>
+          <span v-if="selfUpgradeActive" class="brand-upg" :title="selfUpgradeProgress || $t('upgrade.upgrading')" role="status" aria-live="polite">
+            <svg class="brand-upg-icon" :class="{ spin: selfUpgradeIndeterminate }" viewBox="0 0 24 24" aria-hidden="true">
+              <circle class="bupg-track" cx="12" cy="12" r="9" />
+              <circle class="bupg-bar" cx="12" cy="12" r="9" :stroke-dasharray="SELF_UPG_RING_C" :stroke-dashoffset="selfUpgradeDash" />
+              <path class="bupg-arrow" d="M12 7.5v7m0 0-2.8-2.8M12 14.5l2.8-2.8" />
+            </svg>
+            <span class="brand-upg-pct">{{ selfUpgradePercent }}%</span>
+          </span>
+        </span>
         <span v-if="appVersion" class="app-ver">{{ appVersion }}</span>
+        <button
+          v-if="upgradeInfo?.hasUpdate"
+          class="center-upg-badge"
+          :title="upgradeBadgeText(upgradeInfo, $t('upgrade.new')) || $t('upgrade.new')"
+          @click="openUpgrade"
+        >↑ {{ upgradeInfo.latest }}</button>
       </div>
       <div class="top-right">
         <span v-if="terminal.state.status === 'reconnecting'" class="net">{{ $t('app.reconnecting') }}</span>
@@ -1617,12 +1633,20 @@ onBeforeUnmount(() => {
 .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .top-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .top-center { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.brand-center { color: #fff; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.brand-center { color: #fff; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,.35); display: inline-flex; align-items: center; gap: 6px; }
+.brand-upg { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 10px; background: rgba(255,255,255,.16); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.brand-upg-icon { width: 16px; height: 16px; flex: none; overflow: visible; }
+.brand-upg-icon.spin { animation: bupg-spin 1s linear infinite; }
+@keyframes bupg-spin { to { transform: rotate(360deg); } }
+.bupg-track { fill: none; stroke: rgba(255,255,255,.28); stroke-width: 2.4; }
+.bupg-bar { fill: none; stroke: #7dd3fc; stroke-width: 2.4; stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
+.brand-upg-icon.spin .bupg-bar { stroke-dasharray: 16 40 !important; stroke-dashoffset: 0 !important; }
+.bupg-arrow { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .top-center .app-ver { color: rgba(255,255,255,.88); }
 .logo { display: flex; align-items: center; gap: 6px; color: var(--ac3); flex: none; }
 .logo-icon { width: 22px; height: 22px; display: block; }
-.logo-upg-badge { background: var(--warn); color: #fff; border: none; border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
-.logo-upg-badge:hover { filter: brightness(1.08); }
+.center-upg-badge { background: var(--warn); color: #fff; border: none; border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+.center-upg-badge:hover { filter: brightness(1.08); }
 .app-ver { color: var(--tx3); font-size: 12px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
 .addproj { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px 0 9px; flex: none; background: linear-gradient(135deg, #ff7a00, #ffa21a); color: #fff; border: 1px solid #ffb347; border-radius: 8px; cursor: pointer; line-height: 1; white-space: nowrap; font-size: 13px; font-weight: 700; box-shadow: 0 2px 10px rgba(255, 122, 0, .45); transition: filter .15s, transform .15s, box-shadow .15s; }
 .addproj-ico { display: block; flex: none; }

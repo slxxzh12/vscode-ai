@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProxyCapture } from '../proxy-capture.js';
+import { createProxyCapture } from '../proxy/proxy-capture.js';
 
 function tmpRoot() { return fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxycap-')); }
 const RID = '11111111-1111-1111-1111-111111111111';

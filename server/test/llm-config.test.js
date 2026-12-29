@@ -131,6 +131,46 @@ test('buildOpencodeConfigMulti 生成多个 provider 条目', () => {
   assert.deepEqual(Object.keys(c.provider).sort(), ['devflow-deepseek', 'devflow-glm']);
 });
 
+test('buildOpencodeConfig：图片/视觉模型补全 attachment 与 modalities', () => {
+  const c = buildOpencodeConfig({
+    host: 'h', port: 1, providerId: 'qwen', baseURL: 'https://x/v1', token: 'JWT',
+    models: ['qwen-vl-max', 'qwen3-max', 'gpt-4o-image'],
+  });
+  const m = c.provider['devflow-qwen'].models;
+  assert.equal(m['qwen-vl-max'].attachment, true);
+  assert.deepEqual(m['qwen-vl-max'].modalities, { input: ['text', 'image'], output: ['text'] });
+  assert.deepEqual(m['qwen3-max'], {});
+  assert.equal(m['gpt-4o-image'].attachment, true);
+  assert.deepEqual(m['gpt-4o-image'].modalities.input, ['text', 'image']);
+});
+
+test('buildOpencodeConfigMulti：models 参考当前 opencode.json 配置并写入默认 model', () => {
+  const c = buildOpencodeConfigMulti({
+    host: '192.168.1.5', port: 22222, token: 'JWT',
+    providers: [
+      { id: 'corp', baseURL: 'https://gw/v1', models: ['a', 'b'] },
+      { id: 'glm', baseURL: 'https://glm/v1', models: ['g1'] },
+    ],
+    sourceConfig: {
+      model: 'corp/b',
+      provider: {
+        corp: { models: { a: { name: 'A', attachment: true }, b: { name: 'B' } } },
+        glm: { models: { g1: { name: 'G1' } } },
+      },
+    },
+  });
+  assert.equal(c.model, 'devflow-corp/b');
+  assert.deepEqual(c.provider['devflow-corp'].models.a, { name: 'A', attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } });
+  assert.deepEqual(c.provider['devflow-corp'].models.b, { name: 'B' });
+  assert.deepEqual(c.provider['devflow-glm'].models.g1, { name: 'G1' });
+  const filtered = buildOpencodeConfigMulti({
+    host: '192.168.1.5', port: 22222, token: 'JWT',
+    providers: [{ id: 'corp', baseURL: 'https://gw/v1', models: ['a'] }],
+    sourceConfig: { model: 'corp/b', provider: { corp: { models: { a: { name: 'A' } } } } },
+  });
+  assert.equal(filtered.model, 'devflow-corp/a');
+});
+
 test('resolveRelayModel：image → 默认 provider（model 空）', () => {
   const opts = {
     loadProviders: () => ({ defaultProvider: 'a', providers: [{ id: 'a' }, { id: 'b' }] }),
@@ -155,4 +195,18 @@ test('resolveRelayModel：无 provider 返回 null', () => {
   const opts = { loadProviders: () => ({ defaultProvider: null, providers: [] }), resolveProvider: () => null };
   assert.equal(resolveRelayModel('x', opts), null);
   assert.equal(resolveRelayModel('image', opts), null);
+});
+
+test('存在 JS 代理供应商时只返回 JS 供应商，其他供应商停用', () => {
+  const dir = dirWith({
+    model: 'deepseek/x',
+    provider: {
+      deepseek: { options: { apiKey: 'K' }, models: { x: {} } },
+      myjs: { options: { jsProxy: true }, models: { y: {} } },
+    },
+  });
+  const r = loadOpencodeProviders({ dir });
+  assert.deepEqual(r.providers.map((p) => p.id), ['myjs']);
+  assert.equal(r.defaultProvider, 'myjs');
+  assert.equal(getProvider('deepseek', { dir }), null);
 });

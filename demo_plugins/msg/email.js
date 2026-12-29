@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { BaseChannel, clean } = require('./_base.js');
+const { execFile } = require('node:child_process');
+const { BaseChannel, clean, readIniSection } = require('./_base.js');
 
 const DEFAULT_POLL_MS = 10000;
 const MIN_POLL_MS = 5000;
@@ -80,6 +81,11 @@ function boolOr(v, fallback) {
   return fallback;
 }
 
+function normalizeSendVia(v) {
+  const s = clean(v, 40).toLowerCase();
+  return s === 'welink' ? 'welink' : 'smtp';
+}
+
 function resolveMailConfig(raw) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const mailbox = clean(c.mailbox || c.email || c.user || c.username, 200);
@@ -99,13 +105,80 @@ function resolveMailConfig(raw) {
     smtpHost, smtpPort, smtpSecure,
     imapHost, imapPort, imapSecure,
     pollIntervalMs,
+    sendVia: normalizeSendVia(c.sendVia || c.mailSendChannel || c.sendChannel),
+    welinkCliPath: clean(c.welinkCliPath || c.welink_cli_path, 500),
     fromName: clean(c.fromName, 100) || 'DevFlow',
   };
 }
 
 function mailConfigured(raw) {
   const c = resolveMailConfig(raw);
+  if (c.sendVia === 'welink') return true;
   return !!(EMAIL_RE.test(c.mailbox) && c.authCode && c.smtpHost && c.imapHost);
+}
+
+function candidateWelinkConfigFiles(root = '') {
+  const out = [];
+  const explicit = clean(process.env.DEVFLOW_WELINK_CONFIG_FILE, 2000);
+  if (explicit) out.push(explicit);
+  try { out.push(path.join(os.homedir(), 'env', 'gitee-release.ini')); } catch { /* ignore */ }
+  if (root) out.push(path.join(String(root), 'env', 'gitee-release.ini'));
+  out.push(path.join(process.cwd(), 'env', 'gitee-release.ini'));
+  return [...new Set(out)];
+}
+
+function resolveWelinkCliPath(cfg = {}, root = '') {
+  const stored = clean(cfg.welinkCliPath || cfg.welink_cli_path, 500);
+  if (stored) return stored;
+  const envCli = clean(process.env.DEVFLOW_WELINK_CLI_PATH, 500);
+  if (envCli) return envCli;
+  for (const file of candidateWelinkConfigFiles(root)) {
+    try {
+      if (!file || !fs.existsSync(file)) continue;
+      const sec = readIniSection(file, 'welink');
+      const fromFile = clean(sec.cli_path || sec.clipath, 500);
+      if (fromFile) return fromFile;
+    } catch { /* ignore */ }
+  }
+  return 'welink-cli';
+}
+
+function buildWelinkMailArgs({ to, subject, body, attachments = [] } = {}) {
+  const args = ['mail', 'send', '--to', String(to || ''), '--subject', String(subject || ''), '--body', String(body || '')];
+  for (const it of Array.isArray(attachments) ? attachments : []) {
+    const p = typeof it === 'string' ? it : (it && typeof it === 'object' ? (it.path || it.file) : '');
+    if (p) args.push('--attachment', String(p));
+  }
+  return args;
+}
+
+function execWelinkOnce(bin, args, opts) {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, opts, (err, stdout, stderr) => {
+      if (err) {
+        const e = new Error(String(stderr || stdout || err.message || err));
+        e.code = err.code;
+        e.stdout = stdout;
+        e.stderr = stderr;
+        reject(e);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+async function runWelinkCli(cliPath, args, timeoutMs = 30000) {
+  const opts = { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' };
+  try {
+    return await execWelinkOnce(cliPath, args, opts);
+  } catch (e) {
+    if (process.platform === 'win32' && (e.code === 'ENOENT' || e.code === 'EINVAL')) {
+      const comspec = process.env.ComSpec || 'cmd.exe';
+      return execWelinkOnce(comspec, ['/d', '/s', '/c', cliPath, ...args], opts);
+    }
+    throw e;
+  }
 }
 
 function normalizeRefs(refs) {
@@ -249,6 +322,11 @@ function sanitizeEmailHtml(html) {
 function buildEmailHtml(markdown, inlineImages) {
   const body = replaceLocalImages(markdown, inlineImages);
   const frag = sanitizeEmailHtml(buildMarkdownIt().render(body));
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${MAIL_CSS}</style></head><body><div class="df-mail">${frag}</div></body></html>`;
+}
+
+function buildRichEmailHtml(html) {
+  const frag = sanitizeEmailHtml(String(html || ''));
   return `<!doctype html><html><head><meta charset="utf-8"><style>${MAIL_CSS}</style></head><body><div class="df-mail">${frag}</div></body></html>`;
 }
 
@@ -447,7 +525,13 @@ class EmailChannel extends BaseChannel {
     const authCode = clean(stored[`${active}AuthCode`], 500) || (legacyForActive ? clean(stored.authCode, 500) : '');
     const mergedStored = { ...stored, provider: active, mailbox, authCode };
     const base = super.resolveConfig({ ...opts, storedConfig: mergedStored });
-    return { ...base, config: { ...base.config, provider: active } };
+    const sendVia = normalizeSendVia(mergedStored.sendVia || mergedStored.mailSendChannel || mergedStored.sendChannel);
+    const config = { ...base.config, provider: active, sendVia };
+    let enabled = base.enabled;
+    if (sendVia === 'welink') {
+      enabled = opts.enabledByUser ? !!opts.storedEnabled : true;
+    }
+    return { ...base, config, enabled };
   }
 
   isConfigured(cfg) { return mailConfigured(cfg); }
@@ -500,6 +584,13 @@ class EmailChannel extends BaseChannel {
 
   async connectClient(rawConfig, ctx = {}) {
     const c = resolveMailConfig(rawConfig);
+    if (c.sendVia === 'welink' && (!EMAIL_RE.test(c.mailbox) || !c.authCode)) {
+      // WeLink 发送渠道只需要 CLI，不需要 IMAP 收信配置；跳过收信连接
+      this.imap = null;
+      this.config = c;
+      this.report(true, null);
+      return;
+    }
     if (!EMAIL_RE.test(c.mailbox) || !c.authCode) throw new Error('email mailbox/authCode missing');
     const imapAuth = { user: c.mailbox, pass: c.authCode };
     if (!c.imapHost) throw new Error('email imap host missing');
@@ -719,12 +810,22 @@ class EmailChannel extends BaseChannel {
     return this._transport;
   }
 
+  async runWelinkCli(args, { cliPath = '', timeoutMs = 30000 } = {}) {
+    const w = this.watchCtx || {};
+    const root = w.root || '';
+    const bin = clean(cliPath || resolveWelinkCliPath(this.config || {}, root), 500) || 'welink-cli';
+    return runWelinkCli(bin, args, timeoutMs);
+  }
+
   async send({ conversationId, userId, text, extra, attachments } = {}) {
     const config = this.currentConfig();
-    if (!EMAIL_RE.test(config.mailbox) || !config.authCode) {
-      throw new Error('email mailbox/authCode missing');
+    const sendViaWeLink = config.sendVia === 'welink';
+    if (!sendViaWeLink) {
+      if (!EMAIL_RE.test(config.mailbox) || !config.authCode) {
+        throw new Error('email mailbox/authCode missing');
+      }
+      if (!config.smtpHost) throw new Error('email smtp host missing');
     }
-    if (!config.smtpHost) throw new Error('email smtp host missing');
     const ex = extra && typeof extra === 'object' ? extra : {};
     const to = pickRecipient([ex.to, conversationId, userId]);
     if (!to) throw new Error('email recipient invalid');
@@ -732,18 +833,37 @@ class EmailChannel extends BaseChannel {
     const subject = subjectBase ? (/^re:/i.test(subjectBase) ? subjectBase : `Re: ${subjectBase}`) : 'DevFlow';
     const inlineImages = [];
     const bodyText = String(text == null ? '' : text);
-    const html = buildEmailHtml(bodyText, inlineImages);
+    const richHtml = typeof ex.html === 'string' && ex.html.trim() ? ex.html : '';
+    const html = richHtml ? buildRichEmailHtml(richHtml) : buildEmailHtml(bodyText, inlineImages);
     const extraAttachments = collectOutgoingAttachments(attachments, inlineImages);
     const allAttachments = [...inlineImages, ...extraAttachments];
+    if (sendViaWeLink) {
+      const w = this.watchCtx || {};
+      const cliPath = resolveWelinkCliPath(config, w.root || '');
+      const body = bodyText || (richHtml ? htmlToText(richHtml) : '');
+      const args = buildWelinkMailArgs({
+        to,
+        subject: subjectBase || 'DevFlow',
+        body,
+        attachments: allAttachments.map((a) => a && a.path).filter(Boolean),
+      });
+      try {
+        await this.runWelinkCli(args, { cliPath });
+      } catch (e) {
+        throw new Error(`welink mail send failed: ${(e && e.message) || e}`);
+      }
+      return;
+    }
     const messageId = clean(ex.messageId, 500).replace(/[\r\n]+/g, '');
     const references = normalizeRefs(ex.references);
     if (messageId) references.push(messageId);
     const refsUniq = [...new Set(references)].slice(-20);
+    const plainText = richHtml ? (bodyText || htmlToText(richHtml)) : bodyText;
     const mail = {
       from: { name: config.fromName || 'DevFlow', address: config.mailbox },
       to,
       subject,
-      text: bodyText || (allAttachments.length ? 'See HTML mail / attachments.' : ''),
+      text: plainText || (allAttachments.length ? 'See HTML mail / attachments.' : ''),
       html,
       headers: { 'X-DevFlow-Bot': '1' },
       ...(allAttachments.length ? { attachments: allAttachments } : {}),
@@ -804,6 +924,7 @@ instance.internals = {
   resolveMailConfig,
   inferProvider,
   buildEmailHtml,
+  buildRichEmailHtml,
   replaceLocalImages,
   collectOutgoingAttachments,
   htmlToText,
@@ -811,6 +932,9 @@ instance.internals = {
   normalizeRefs,
   getHeader,
   mailConfigured,
+  normalizeSendVia,
+  resolveWelinkCliPath,
+  buildWelinkMailArgs,
 };
 
 module.exports = instance;

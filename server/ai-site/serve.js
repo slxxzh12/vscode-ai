@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { loginPage, listPage, formPage, runPage } from './pages.js';
+import { loginPage, listPage, formPage, runPage, apiDocPage, actionPage, jsFormPage, jsResultPage } from './pages.js';
 import { listPlugins, readPlugin, readLogo } from './plugins.js';
-import { staticContentType } from '../proxy-static.js';
+import { createJsRunStore, resolveJsResultFile, runJsPlugin } from './js-runner.js';
+import { staticContentType } from '../proxy/proxy-static.js';
 
 const COOKIE = 'df_ai_auth';
 
@@ -14,6 +16,29 @@ function sendHtml(res, status, html) {
 function sendJson(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
+}
+function sendJsResult(res, out) {
+  const result = out && out.result ? out.result : { kind: 'json', json: null };
+  if (result.kind === 'csv') {
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(String(result.csv || ''));
+    return;
+  }
+  if (result.kind === 'markdown') {
+    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(String(result.markdown || ''));
+    return;
+  }
+  if (result.kind === 'file') {
+    let abs;
+    try { abs = resolveJsResultFile(out.dataDir, result.file); } catch (e) { return sendJson(res, 404, { error: e.code || 'not-found' }); }
+    const data = fs.readFileSync(abs);
+    const fn = String(result.file || 'file').split('/').pop();
+    res.writeHead(200, { 'Content-Type': staticContentType(abs), 'Content-Length': String(data.length), 'Content-Disposition': `attachment; filename="${encodeURIComponent(fn)}"`, 'Cache-Control': 'no-store' });
+    res.end(data);
+    return;
+  }
+  sendJson(res, 200, result.json === undefined ? null : result.json);
 }
 function readBody(req, limit = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -47,13 +72,33 @@ function clientIp(req) {
   return String(ip).replace(/^::ffff:/, '');
 }
 
-export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '' }) {
+export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '', siteDir = '' }) {
+  const siteRoot = siteDir ? path.resolve(siteDir) : path.join(os.tmpdir(), 'df-ai-site');
+  const jsRuns = createJsRunStore({ dir: path.join(siteRoot, 'js-runs') });
+  function rootsOf(cfg) {
+    if (Array.isArray(cfg?.pluginRoots) && cfg.pluginRoots.length) return cfg.pluginRoots;
+    return cfg?.pluginRoot ? [cfg.pluginRoot] : [];
+  }
+  function tokenFromHeader(req) {
+    const h = req.headers || {};
+    const authz = String(h.authorization || '');
+    const m = authz.match(/^Bearer\s+(.+)$/i);
+    if (m) return m[1].trim();
+    const k = String(h['x-df-token'] || '').trim();
+    return k;
+  }
   function cookieSecret() {
     return auth.getSecret();
   }
   function authUser(req) {
     const cfg = getConfig();
     if (!cfg.requireAuth) return { id: '', employeeId: '', username: 'anonymous' };
+    const headerToken = tokenFromHeader(req);
+    if (headerToken) {
+      let u = null;
+      try { u = auth.verify(headerToken); } catch { u = null; }
+      return u || null;
+    }
     const raw = parseCookies(req)[COOKIE];
     if (!raw) return null;
     const dot = raw.lastIndexOf('.');
@@ -115,15 +160,20 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
     }
 
     const user = authUser(req);
-    if (!user) return sendHtml(res, 200, loginPage({ base }));
+    const isApiPath = p.startsWith('/__api/') || /^\/p\/[^/]+\/(api|run)$/.test(p) || /^\/__jsrun\/[^/]+/.test(p);
+    if (!user) {
+      if (isApiPath) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendHtml(res, 200, loginPage({ base }));
+    }
+    const roots = rootsOf(cfg);
 
     if (p === '/' && method === 'GET') {
-      return sendHtml(res, 200, listPage({ base, plugins: listPlugins(cfg.pluginRoot), authenticated: cfg.requireAuth }));
+      return sendHtml(res, 200, listPage({ base, plugins: listPlugins(roots), authenticated: cfg.requireAuth }));
     }
 
     const logoMatch = p.match(/^\/__assets\/logo\/([^/]+)$/);
     if (logoMatch && method === 'GET') {
-      const logo = readLogo(cfg.pluginRoot, decodeURIComponent(logoMatch[1]));
+      const logo = readLogo(roots, decodeURIComponent(logoMatch[1]));
       if (!logo) { res.writeHead(404); res.end(); return; }
       res.writeHead(200, { 'Content-Type': logo.contentType, 'Cache-Control': 'no-cache' });
       res.end(logo.data);
@@ -133,8 +183,96 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
     const formMatch = p.match(/^\/p\/([^/]+)$/);
     if (formMatch && method === 'GET') {
       let plugin;
-      try { plugin = readPlugin(cfg.pluginRoot, decodeURIComponent(formMatch[1])); } catch { res.writeHead(404); res.end('Not Found'); return; }
+      try { plugin = readPlugin(roots, decodeURIComponent(formMatch[1])); } catch { res.writeHead(404); res.end('Not Found'); return; }
+      if (plugin.type === 'js') return sendHtml(res, 200, apiDocPage({ base, plugin }));
+      if (plugin.type === 'js-action') {
+        if ((plugin.fields || []).length) return sendHtml(res, 200, jsFormPage({ base, plugin }));
+        return sendHtml(res, 200, actionPage({ base, plugin }));
+      }
       return sendHtml(res, 200, formPage({ base, plugin }));
+    }
+
+    const jsApiMatch = p.match(/^\/p\/([^/]+)\/api$/);
+    if (jsApiMatch && method === 'POST') {
+      let plugin;
+      try { plugin = readPlugin(roots, decodeURIComponent(jsApiMatch[1])); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+      if (plugin.type !== 'js') return sendJson(res, 404, { error: 'not-found' });
+      let body = {};
+      try {
+        const raw = await readBody(req, 10 * 1024 * 1024);
+        body = raw ? JSON.parse(raw) : {};
+      } catch { return sendJson(res, 400, { error: 'bad-json' }); }
+      const query = {};
+      for (const [k, v] of url.searchParams.entries()) query[k] = v;
+      try {
+        const out = await runJsPlugin({ plugin, payload: { body, query, headers: req.headers || {} }, user, siteDir: siteRoot });
+        if (user.employeeId) auth.recordUse?.(user.employeeId);
+        return sendJsResult(res, out);
+      } catch (e) {
+        logger?.warn?.('ai-site js api failed', (e && e.message) || e);
+        return sendJson(res, 500, { error: (e && e.code) || 'handler-error', message: String((e && e.message) || e) });
+      }
+    }
+
+    const jsRunMatch = p.match(/^\/p\/([^/]+)\/run$/);
+    if (jsRunMatch && method === 'POST') {
+      let plugin;
+      try { plugin = readPlugin(roots, decodeURIComponent(jsRunMatch[1])); } catch { res.writeHead(404); res.end('Not Found'); return; }
+      if (plugin.type !== 'js-action') { res.writeHead(404); res.end('Not Found'); return; }
+      let body = {};
+      try {
+        const raw = await readBody(req, 10 * 1024 * 1024);
+        const ct = String(req.headers?.['content-type'] || '').toLowerCase();
+        if (raw) {
+          if (ct.includes('application/json')) body = JSON.parse(raw);
+          else {
+            const form = new URLSearchParams(raw);
+            for (const [k, v] of form.entries()) body[k] = v;
+          }
+        }
+      } catch { body = {}; }
+      const missing = (plugin.fields || []).filter((f) => f.required && !String(body[f.key] ?? '').trim());
+      if (missing.length) return sendJson(res, 400, { error: 'required', fields: missing.map((f) => f.key) });
+      const allowed = new Set((plugin.fields || []).map((f) => f.key));
+      const values = {};
+      if (allowed.size) {
+        for (const k of Object.keys(body)) if (allowed.has(k)) values[k] = String(body[k] ?? '');
+      }
+      const startedAt = Date.now();
+      let record;
+      try {
+        const out = await runJsPlugin({ plugin, payload: { body: values, query: {}, headers: req.headers || {} }, user, siteDir: siteRoot });
+        if (user.employeeId) auth.recordUse?.(user.employeeId);
+        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', startedAt, finishedAt: Date.now(), result: out.result });
+      } catch (e) {
+        logger?.warn?.('ai-site js action failed', (e && e.message) || e);
+        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', startedAt, finishedAt: Date.now(), error: String((e && e.message) || e) });
+      }
+      res.writeHead(303, { Location: `${base}/__jsrun/${encodeURIComponent(record.id)}` });
+      res.end();
+      return;
+    }
+
+    const jsResultMatch = p.match(/^\/__jsrun\/([^/]+)$/);
+    if (jsResultMatch && method === 'GET') {
+      const rec = jsRuns.get(decodeURIComponent(jsResultMatch[1]));
+      if (!rec) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return; }
+      return sendHtml(res, 200, jsResultPage({ base, record: rec }));
+    }
+
+    const jsFileMatch = p.match(/^\/__jsrun\/([^/]+)\/file$/);
+    if (jsFileMatch && method === 'GET') {
+      const rec = jsRuns.get(decodeURIComponent(jsFileMatch[1]));
+      if (!rec || !rec.result || rec.result.kind !== 'file') { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return; }
+      let abs;
+      try { abs = resolveJsResultFile(path.join(siteRoot, 'plugin-data', rec.plugin), rec.result.file); }
+      catch { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return; }
+      let data;
+      try { data = fs.readFileSync(abs); } catch { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return; }
+      const fn = String(rec.result.file || 'file').split('/').pop();
+      res.writeHead(200, { 'Content-Type': staticContentType(abs), 'Content-Length': String(data.length), 'Content-Disposition': `attachment; filename="${encodeURIComponent(fn)}"`, 'Cache-Control': 'no-store' });
+      res.end(data);
+      return;
     }
 
     // 执行终端：独立页签展示实时输出，不再挤在表单页里。
@@ -151,7 +289,8 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
       let body = {};
       try { body = JSON.parse(await readBody(req)); } catch { return sendJson(res, 400, { error: 'bad-json' }); }
       let plugin;
-      try { plugin = readPlugin(cfg.pluginRoot, String(body.plugin || '')); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+      try { plugin = readPlugin(roots, String(body.plugin || '')); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+      if (plugin.type !== 'workflow') return sendJson(res, 404, { error: 'not-found' });
       const values = body.values && typeof body.values === 'object' ? body.values : {};
       const missing = plugin.fields.filter((f) => f.required && !String(values[f.key] ?? '').trim());
       if (missing.length) return sendJson(res, 400, { error: 'required', fields: missing.map((f) => f.key) });

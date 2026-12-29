@@ -17,6 +17,8 @@ interface RunTab { name: string; runId: string; label: string }
 const mainTab = ref('main');
 const pluginTabs = ref<PluginTab[]>([]);
 const runTabs = ref<RunTab[]>([]);
+const uploadBusy = ref(false);
+const uploadInput = ref<HTMLInputElement | null>(null);
 
 function normPath(p: string | undefined): string {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -109,6 +111,11 @@ function openPlugin(p: AiSitePlugin) {
   mainTab.value = name;
 }
 
+function openSitePlugin(p: AiSitePlugin) {
+  if (p.error) return;
+  window.open(`${accessUrl()}p/${encodeURIComponent(p.name)}`, '_blank', 'noopener');
+}
+
 async function submitPlugin(tab: PluginTab) {
   const p = tab.plugin;
   const missing = (p.fields || []).filter((f) => f.required && !String(tab.values[f.key] ?? '').trim());
@@ -139,6 +146,23 @@ async function submitPlugin(tab: PluginTab) {
     tab.msg = String((e as Error)?.message || e);
   } finally {
     tab.busy = false;
+  }
+}
+
+function pickPluginZip() { uploadInput.value?.click(); }
+async function onUploadPlugin(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  uploadBusy.value = true;
+  try {
+    const r = await api.uploadPlugin(file);
+    ElMessage.success(t('ai_site.plugins.upload_ok', { name: r.plugin }));
+  } catch (err) {
+    ElMessage.error(`${t('ai_site.plugins.upload')}: ${String((err as Error)?.message || err)}`);
+  } finally {
+    uploadBusy.value = false;
   }
 }
 
@@ -216,11 +240,21 @@ function closeTab(name: string | number) {
 
     <el-card shadow="never" class="aicard plugins">
       <template #header>
-        <div class="title">{{ $t('ai_site.result.output') }}</div>
+        <div class="head">
+          <div class="title">{{ $t('ai_site.result.output') }}</div>
+          <el-button size="small" :loading="uploadBusy" @click="pickPluginZip">{{ $t('ai_site.plugins.upload') }}</el-button>
+          <input ref="uploadInput" type="file" accept=".zip,application/zip" style="display: none" @change="onUploadPlugin" />
+        </div>
       </template>
+      <div class="hint">{{ $t('ai_site.plugins.upload_hint') }}</div>
       <el-table :data="api.plugins.value" size="small" :empty-text="$t('ai_site.plugins.empty')">
         <el-table-column :label="$t('ai_site.plugin.title')" prop="title" min-width="140" />
         <el-table-column :label="$t('ai_site.plugin.id')" prop="name" width="150" />
+        <el-table-column :label="$t('ai_site.plugin.type')" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ $t(`ai_site.plugin.type.${row.type || 'workflow'}`) }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('ai_site.plugin.description')" prop="description" min-width="240" show-overflow-tooltip />
         <el-table-column :label="$t('ai_site.plugin.status')" width="100">
           <template #default="{ row }">
@@ -230,7 +264,8 @@ function closeTab(name: string | number) {
         </el-table-column>
         <el-table-column :label="$t('ai_site.result.actions')" width="90" align="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link :disabled="!!row.error" @click="openPlugin(row)">{{ $t('ai_site.form.run') }}</el-button>
+            <el-button v-if="(row.type || 'workflow') === 'workflow'" size="small" type="primary" link :disabled="!!row.error" @click="openPlugin(row)">{{ $t('ai_site.form.run') }}</el-button>
+            <el-button v-else size="small" type="primary" link :disabled="!!row.error" @click="openSitePlugin(row)">{{ $t('ai_site.form.open') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -289,7 +324,7 @@ function closeTab(name: string | number) {
 .aiform { display: flex; flex-direction: column; gap: 2px; }
 .aiform :deep(.el-form-item) { margin-bottom: 8px; }
 .dirrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
-.dirrow .el-input { flex: 1; min-width: 260px; }
+.dirrow .el-input { flex: 0 1 320px; min-width: 180px; max-width: 320px; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 12px; }
 .actions { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
 .msg { color: var(--err); font-size: 12px; }

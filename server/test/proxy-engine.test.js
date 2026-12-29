@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildForwardPath, forwardHeaders, matchPrefix, createProxyEngine } from '../proxy-engine.js';
+import { buildForwardPath, forwardHeaders, matchPrefix, createProxyEngine } from '../proxy/proxy-engine.js';
 
 function mdvConfig(html) {
   const m = /<script type="application\/json" id="mdv-config">([\s\S]*?)<\/script>/.exec(html);

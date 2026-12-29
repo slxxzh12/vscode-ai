@@ -1,8 +1,8 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { resolveTarget, extractToken, injectUpstreamAuth, createProxyHandler } from '../llm-proxy.js';
-import { createCache } from '../llm-cache.js';
+import { resolveTarget, extractToken, injectUpstreamAuth, createProxyHandler } from '../proxy/llm-proxy.js';
+import { createCache } from '../proxy/llm-cache.js';
 
 test('resolveTarget 拼接 basePath（缺失则补、已含则用）', () => {
   assert.equal(resolveTarget('https://gw/v1', '/chat', '?a=1').toString(), 'https://gw/v1/chat?a=1');

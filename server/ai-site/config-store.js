@@ -33,8 +33,10 @@ export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false,
     pluginRoot = path.resolve(pluginRoot);
     const isDefaultPath = !!defRoot && pluginRoot === defRoot;
     // 旧配置把默认 demo_plugins 的绝对路径写进了文件；升级/换应用后按默认目录处理，跟随新应用。
-    const legacyDefault = input?.pluginRootDefault === undefined && prev.pluginRootDefault === undefined
-      && !!defRoot && path.basename(pluginRoot) === path.basename(defRoot);
+    let pathExists = true;
+    try { pathExists = fs.existsSync(pluginRoot); } catch { pathExists = false; }
+    const legacyDefault = !!defRoot && path.basename(pluginRoot) === path.basename(defRoot)
+      && (input?.pluginRootDefault === undefined || input?.pluginRootDefault === true || !pathExists);
     pluginRootDefault = isDefaultPath || legacyDefault;
     if (pluginRootDefault) {
       pluginRoot = '';   // 默认目录不落盘，运行时再拼当前应用目录
@@ -54,7 +56,7 @@ export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false,
 
 const LEGACY_DEFAULT_AI_SITE_PORT = 22300;
 
-export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, defaultPluginRoot = '', defaultPort = DEFAULT_AI_SITE_PORT } = {}) {
+export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', defaultPort = DEFAULT_AI_SITE_PORT } = {}) {
   let cfg = null;
 
   function load() {
@@ -79,11 +81,25 @@ export function createAiSiteConfigStore({ file, isPrefixTaken = () => false, def
 
   function effective() {
     const c = load();
+    const roots = [];
+    const push = (p) => {
+      const s = String(p || '').trim();
+      if (!s) return;
+      const abs = path.resolve(s);
+      if (!roots.includes(abs)) roots.push(abs);
+    };
+    if (c.pluginRoot) push(c.pluginRoot);
+    else {
+      push(dataPluginRoot);
+      push(defaultPluginRoot);
+    }
     return {
       ...c,
       pluginRoot: c.pluginRoot || defaultPluginRoot,
       pluginRootDefault: !c.pluginRoot,
       pluginRootDefaultPath: defaultPluginRoot,
+      dataPluginRoot: dataPluginRoot ? path.resolve(dataPluginRoot) : '',
+      pluginRoots: roots,
     };
   }
 

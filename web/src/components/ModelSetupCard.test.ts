@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import { locale } from '../i18n';
 import ModelSetupCard from './ModelSetupCard.vue';
 
-function mount() { return mountC(ModelSetupCard, {}); }
+function mount(opts: any = {}) { return mountC(ModelSetupCard, opts); }
 
 function cfg(provider: Record<string, unknown>) {
   return { path: 'x', exists: true, format: 'json', raw: '', config: { provider } };
@@ -82,6 +83,113 @@ describe('ModelSetupCard', () => {
     expect(w.find('.prov input[placeholder="Base URL"]').exists()).toBe(true);
   });
 
+  it('添加 JS代理供应商：展示 JS 接口列表，保存提交 jsProxy 与自动模型', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };
+      return {
+        ok: true,
+        json: async () => ({
+          ...cfg({ myjs: { name: 'Old JS Name', options: { jsProxy: true }, models: { m1: {} } } }),
+          jsProxyName: 'JS代理',
+          jsProxyNames: { myjs: 'JS代理' },
+          jsProxyEndpoints: [
+            { type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1', 'm2'] },
+            { type: 'image', method: 'POST', path: '/v1/images/generations', models: ['img1'] },
+          ],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.text()).toContain('/v1/chat/completions');
+    expect(w.text()).toContain('m1, m2');
+    expect(w.text()).toContain('/v1/images/generations');
+    expect(w.text()).toContain('JS代理');
+    expect(w.find('.prov input[placeholder="Base URL"]').exists()).toBe(false);
+    expect(w.find('.prov input[placeholder="API key"]').exists()).toBe(false);
+    expect(w.find('.prov input[placeholder="名称（可选）"]').exists()).toBe(false);
+    const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
+    await saveBtn.trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.providers[0]).toMatchObject({ id: 'myjs', name: 'JS代理', jsProxy: true, baseURL: '', apiKey: '' });
+    expect(body.providers[0].models).toEqual(['m1', 'm2', 'img1']);
+
+    const jsOpt = w.find('[data-test="add"] option[value="__jsproxy__"]');
+    expect(jsOpt.attributes('disabled')).toBeDefined();
+    await w.find('[data-test="add"]').setValue('__jsproxy__');
+    await flushPromises();
+    expect(w.findAll('.prov')).toHaveLength(1);
+  });
+
+  it('添加 JS代理供应商：不显示名称/Base URL/API key 输入，名称来自 JS', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ...cfg({}),
+        jsProxyName: 'JS代理',
+        jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1'] }],
+      }),
+    })));
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-test="add"]').setValue('__jsproxy__');
+    await flushPromises();
+    expect(w.findAll('.prov')).toHaveLength(1);
+    const added = w.findAll('.prov')[0];
+    expect(added.text()).toContain('JS代理');
+    expect(added.find('input[placeholder="Base URL"]').exists()).toBe(false);
+    expect(added.find('input[placeholder="API key"]').exists()).toBe(false);
+    expect(added.find('input[placeholder="名称（可选）"]').exists()).toBe(false);
+  });
+
+  it('选择 JS代理时自动直接读取最新 JS 接口与名称（无需手动重新读取）', async () => {
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      reads += 1;
+      if (reads === 1) {
+        return { ok: true, json: async () => ({ ...cfg({}), jsProxyName: '旧名称', jsProxyEndpoints: [] }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ...cfg({}),
+          jsProxyName: '新JS代理',
+          jsProxyEndpoints: [{ type: 'image', method: 'POST', path: '/v1/images/generations', models: ['img1'] }],
+          jsProxyModels: { image: ['img1'] },
+        }),
+      };
+    }));
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-test="add"]').setValue('__jsproxy__');
+    await flushPromises();
+    expect(reads).toBe(2);
+    expect(w.text()).toContain('新JS代理');
+    expect(w.text()).toContain('/v1/images/generations');
+    expect(w.text()).toContain('img1');
+  });
+
+  it('默认模型下拉只列出当前已配置模型', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ...cfg({
+          deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
+          corp: { options: { baseURL: 'https://gw/v1', apiKey: 'C' }, models: {} },
+        }),
+        model: 'deepseek/not-configured',
+      }),
+    })));
+    const w = mount();
+    await flushPromises();
+    const values = w.findAll('option').map((o) => o.attributes('value') || '');
+    expect(values).toContain('deepseek/deepseek-v4-flash');
+    expect(values).not.toContain('deepseek/not-configured');
+  });
+
   it('模型按已知规则默认勾选图像支持，用户可改并随保存提交', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };
@@ -111,6 +219,31 @@ describe('ModelSetupCard', () => {
     const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
     const body = JSON.parse(String((post[1] as RequestInit).body));
     expect(body.providers[0].modelVision).toEqual({ 'deepseek-v4-flash-vision-exp': false });
+  });
+
+  it('多个供应商模型名重复时告警并禁用保存', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({
+      a: { options: { baseURL: 'https://a/v1', apiKey: 'A' }, models: { shared: {} } },
+      b: { options: { baseURL: 'https://b/v1', apiKey: 'B' }, models: { shared: {} } },
+    }) })));
+    const w = mount();
+    await flushPromises();
+    expect(w.text()).toContain('模型名称不能重复');
+    const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
+    expect(saveBtn.attributes('disabled')).toBeDefined();
+  });
+
+  it('启用 JS 代理供应商时其他供应商置灰禁用', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({
+      myjs: { name: 'My JS', options: { jsProxy: true }, models: { m1: {} } },
+      deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
+    }) })));
+    const w = mount();
+    await flushPromises();
+    const disabled = w.findAll('.prov.disabled');
+    expect(disabled).toHaveLength(1);
+    expect(disabled[0].text()).toContain('deepseek');
+    expect(disabled[0].find('input').attributes('disabled')).toBeDefined();
   });
 
   it('移除已配置 provider 并在保存时提交 remove', async () => {

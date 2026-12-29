@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createVault } from '../llm-vault.js';
 import { createAuth } from '../auth/store.js';
-import { createLlmMount } from '../llm-mount.js';
-import { readZip } from '../collaboration/zip.js';
+import { createLlmMount } from '../proxy/llm-mount.js';
+import { readZip, buildZip } from '../collaboration/zip.js';
 
 function tmpVault() { return createVault({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dfm-')), 'llm.vault.json') }); }
 function tmpAuth() { return createAuth({ dir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dfauth-')), 'auth') }); }
@@ -131,6 +131,79 @@ test('未解锁时重载插件也可用、列表可读', async (t) => {
   assert.equal((await jpost(server, '/api/llm-admin/plugins/reload', {})).status, 200);
 });
 
+function postBinary(server, url, buf, contentType = 'application/zip') {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: server.address().port, path: url, method: 'POST',
+      headers: { 'Content-Type': contentType, 'Content-Length': buf.length },
+    }, (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => resolve({ status: res.statusCode, body: b })); });
+    req.on('error', reject);
+    req.end(buf);
+  });
+}
+
+test('上传 llm_js 插件 zip：保存到数据目录并解压为 default.mjs 后动态加载', async (t) => {
+  const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfpl-'));
+  const defaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfpldef-'));
+  fs.writeFileSync(path.join(defaultDir, 'default.mjs'), 'export default { name: "bundled", priority: 500 };');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dfdata-'));
+  const dataPluginsDir = path.join(root, 'demo_plugins', 'llm_proxy');
+  const stateFile = path.join(root, 'llm-proxy-plugin-state.json');
+  const vault = tmpVault();
+  vault.init('pw');
+  const mount = createLlmMount({
+    vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234,
+    pluginsDir, defaultPluginsDir: defaultDir, dataPluginsDir, pluginStateFile: stateFile, version: 'v20261229_000001',
+  });
+  await mount.ready;
+  const server = await startMount(mount);
+  t.after(() => server.close());
+  const zip = buildZip([{ name: 'my.js', data: 'export default { name: "uploaded", priority: 5 };' }]);
+  const r = await postBinary(server, '/api/llm-admin/plugins/upload', zip);
+  assert.equal(r.status, 200, r.body);
+  const body = JSON.parse(r.body);
+  assert.equal(body.ok, true);
+  assert.equal(body.file, 'default.mjs');
+  assert.ok(body.entries.some((e) => e.name === 'uploaded'));
+  assert.equal(fs.readFileSync(path.join(dataPluginsDir, 'default.mjs'), 'utf8'), 'export default { name: "uploaded", priority: 5 };');
+  assert.ok(fs.existsSync(path.join(dataPluginsDir, 'plugin.zip')));
+  const list = JSON.parse((await jget(server, '/api/llm-admin/plugins')).body);
+  assert.equal(list.uploaded, true);
+  assert.equal(list.dataDir, dataPluginsDir);
+  assert.equal(list.defaultDir, dataPluginsDir);
+});
+
+test('升级后首次启动才解压上传包，同版本后续启动不再解压', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dfdata-'));
+  const dataPluginsDir = path.join(root, 'demo_plugins', 'llm_proxy');
+  const stateFile = path.join(root, 'llm-proxy-plugin-state.json');
+  fs.mkdirSync(dataPluginsDir, { recursive: true });
+  fs.writeFileSync(path.join(dataPluginsDir, 'plugin.zip'), buildZip([
+    { name: 'default.mjs', data: 'export default { name: "from-zip", priority: 5 };' },
+  ]));
+  const vault = tmpVault(); vault.init('pw');
+  const first = createLlmMount({ vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234, dataPluginsDir, pluginStateFile: stateFile, version: 'v20261229_000002' });
+  await first.ready;
+  assert.match(fs.readFileSync(path.join(dataPluginsDir, 'default.mjs'), 'utf8'), /from-zip/);
+  const st1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(st1.count, 1);
+  assert.equal(st1.version, 'v20261229_000002');
+  assert.ok(st1.firstStartedAt > 0);
+
+  // 同版本第二次启动：不再解压（手工改过的 default.mjs 不被覆盖）
+  fs.writeFileSync(path.join(dataPluginsDir, 'default.mjs'), 'export default { name: "edited", priority: 5 };');
+  const second = createLlmMount({ vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234, dataPluginsDir, pluginStateFile: stateFile, version: 'v20261229_000002' });
+  await second.ready;
+  assert.match(fs.readFileSync(path.join(dataPluginsDir, 'default.mjs'), 'utf8'), /edited/);
+  const st2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(st2.count, 2);
+
+  // 升级到新版本后首次启动：重新解压
+  const third = createLlmMount({ vault, auth: tmpAuth(), host: '127.0.0.1', port: 1234, dataPluginsDir, pluginStateFile: stateFile, version: 'v20261230_000001' });
+  await third.ready;
+  assert.match(fs.readFileSync(path.join(dataPluginsDir, 'default.mjs'), 'utf8'), /from-zip/);
+});
+
 function startMount(mount) {
   const server = http.createServer((req, res) => { const url = new URL(req.url, 'http://x'); mount(req, res, url); });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
@@ -248,6 +321,35 @@ test('opencode-config 使用统一 token，支持 pid/model 过滤（多 provide
   assert.deepEqual(Object.keys(dlConfig.provider['devflow-glm'].models).sort(), ['g1', 'g2']);
   const dlBat = dlEntries.find((e) => e.name === 'Install.bat').data.toString('utf8');
   assert.match(dlBat, /copy \/Y "%DEST%\\opencode\.json"/);
+});
+
+test('导出 opencode.json：models 沿用当前配置字段，并写入默认 model', async (t) => {
+  const oc = fs.mkdtempSync(path.join(os.tmpdir(), 'dfoc-'));
+  fs.writeFileSync(path.join(oc, 'opencode.json'), JSON.stringify({
+    model: 'corp/b',
+    provider: {
+      corp: {
+        options: { baseURL: 'https://gw/v1', apiKey: 'K' },
+        models: { a: { name: 'A', attachment: true }, b: { name: 'B' } },
+      },
+    },
+  }));
+  const prev = process.env.DEVFLOW_OPENCODE_CONFIG;
+  process.env.DEVFLOW_OPENCODE_CONFIG = oc;
+  t.after(() => { if (prev === undefined) delete process.env.DEVFLOW_OPENCODE_CONFIG; else process.env.DEVFLOW_OPENCODE_CONFIG = prev; });
+  const vault = tmpVault();
+  vault.init('pw');
+  const auth = tmpAuth();
+  const mount = createLlmMount({ vault, auth, host: '127.0.0.1', port: 1234, opencodeDir: oc });
+  await mount.ready;
+  const server = await startMount(mount);
+  t.after(() => server.close());
+  const tok = makeToken(auth);
+  const r = JSON.parse((await jget(server, `/api/llm-admin/opencode-config?token=${tok.id}`)).body);
+  const cfg = JSON.parse(r.config);
+  assert.equal(cfg.model, 'devflow-corp/b');
+  assert.deepEqual(cfg.provider['devflow-corp'].models.a, { name: 'A', attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } });
+  assert.deepEqual(cfg.provider['devflow-corp'].models.b, { name: 'B' });
 });
 
 test('opencode-apply 把 devflow-* 写入本机 opencode.json，保留其它 provider 与 model', async (t) => {

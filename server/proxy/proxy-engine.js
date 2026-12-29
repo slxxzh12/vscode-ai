@@ -4,7 +4,8 @@ import https from 'node:https';
 import { DEFAULT_STATIC_SITE_PREFIX } from '@devflow/shared';
 import { WsFrameParser } from './proxy-ws-frames.js';
 import { serveStatic } from './proxy-static.js';
-import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from './markdown-viewer-assets.js';
+import { watchAccess } from './access-log.js';
+import { isMarkdownViewerAsset, serveMarkdownViewerAsset } from '../markdown-viewer-assets.js';
 
 const LOG_LIMIT = 500;
 const REPLACE_MAX_BODY = 20 * 1024 * 1024;
@@ -117,11 +118,28 @@ export function forwardHeaders(rule, req) {
   return out;
 }
 
-export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = null, defaultPptRoot = '' }) {
+export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = null, defaultPptRoot = '', accessLog = null, identifyUser = null }) {
   const target = rule.target;
   const isHttps = target.protocol === 'https';
   const mod = isHttps ? https : http;
   const start = Date.now();
+  let reqBytes = 0;
+  watchAccess({
+    res,
+    accessLog,
+    start,
+    build: ({ status, respBytes, durationMs }) => ({
+      proxy: rule.staticDir ? 'static' : 'nginx',
+      method: req.method,
+      url: req.url || '',
+      userId: typeof identifyUser === 'function' ? identifyUser(req) : '',
+      status,
+      reqBytes: reqBytes || Number(req.headers['content-length']) || 0,
+      respBytes,
+      durationMs,
+      ruleId: rule.id,
+    }),
+  });
   const logOn = !!rule.logRequests;
   const tag = `[nginx:${rule.name || rule.id}]`;
   const replacements = (rule.responseReplace || []).filter((r) => r && r.from);
@@ -298,18 +316,40 @@ export function proxyHttp({ rule, req, res, capture, emit = () => {}, logger = n
     } else if (!res.writableEnded) res.end();
   });
 
-  req.on('data', (chunk) => { if (cap) cap.reqBody(chunk); upstreamReq.write(chunk); });
+  req.on('data', (chunk) => { reqBytes += chunk.length; if (cap) cap.reqBody(chunk); upstreamReq.write(chunk); });
   req.on('end', () => upstreamReq.end());
   req.on('error', () => upstreamReq.destroy());
   res.on('close', () => { if (!upstreamReq.destroyed) upstreamReq.destroy(); });
 }
-export function proxyWs({ rule, req, socket, head, capture, logger = null }) {
+export function proxyWs({ rule, req, socket, head, capture, logger = null, accessLog = null, identifyUser = null }) {
   const target = rule.target;
   const isHttps = target.protocol === 'https';
   const mod = isHttps ? https : http;
   const logOn = !!rule.logRequests;
   const tag = `[nginx:${rule.name || rule.id}]`;
   const cap = rule.capture && capture ? capture.begin(rule.id, { method: 'GET', url: req.url, headers: req.headers, kind: 'ws' }) : null;
+  const startedAt = Date.now();
+  let c2sBytes = 0;
+  let s2cBytes = 0;
+  let logged = false;
+  const logWs = (status) => {
+    if (logged) return;
+    logged = true;
+    if (!accessLog || typeof accessLog.log !== 'function') return;
+    try {
+      accessLog.log({
+        proxy: 'nginx',
+        method: 'GET',
+        url: req.url || '',
+        userId: typeof identifyUser === 'function' ? identifyUser(req) : '',
+        status,
+        reqBytes: c2sBytes,
+        respBytes: s2cBytes,
+        durationMs: Date.now() - startedAt,
+        ruleId: rule.id,
+      });
+    } catch { /* ignore */ }
+  };
 
   const headers = forwardHeaders(rule, req);
   if (!headers.host) headers.host = rule.preserveHost !== false && req.headers.host ? req.headers.host : `${target.host}:${target.port}`;
@@ -341,15 +381,18 @@ export function proxyWs({ rule, req, socket, head, capture, logger = null }) {
     const c2s = cap ? new WsFrameParser(true) : null;
     const s2c = cap ? new WsFrameParser(false) : null;
     socket.on('data', (chunk) => {
+      c2sBytes += chunk.length;
       if (cap) for (const f of c2s.push(chunk)) cap.frame('c2s', f.opcode, f.payload);
       if (!upSocket.destroyed) upSocket.write(chunk);
     });
     upSocket.on('data', (chunk) => {
+      s2cBytes += chunk.length;
       if (cap) for (const f of s2c.push(chunk)) cap.frame('s2c', f.opcode, f.payload);
       if (!socket.destroyed) socket.write(chunk);
     });
     const done = () => {
       if (cap) cap.finish({ status: upRes.statusCode || 101, durationMs: Date.now() - start });
+      logWs(upRes.statusCode || 101);
       socket.destroy(); upSocket.destroy();
     };
     socket.on('close', done); socket.on('error', done);
@@ -359,13 +402,14 @@ export function proxyWs({ rule, req, socket, head, capture, logger = null }) {
 
   upstreamReq.on('error', () => {
     if (cap) cap.finish({ status: 502, durationMs: Date.now() - start });
+    logWs(502);
     socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
     socket.destroy();
   });
   upstreamReq.end();
 }
 
-export function createProxyEngine({ store, capture = null, logger = console, httpServer = null, onEvent = () => {}, rulesPollMs = 60_000, defaultPptRoot = '' }) {
+export function createProxyEngine({ store, capture = null, logger = console, httpServer = null, onEvent = () => {}, rulesPollMs = 60_000, defaultPptRoot = '', accessLog = null, identifyUser = null }) {
   const instances = new Map(); // id -> { rule, server, status, error }
   const logs = new Map();      // id -> entry[]
 
@@ -445,18 +489,18 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     const hit = findStaticRule(pathname);
     if (hit && hit.prefix) {
       const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: hit.prefix, stripPrefix: true, sitePrefix: '' };
-      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, accessLog, identifyUser, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     const builtinPrefix = builtinPptPrefix(pathname);
     if (builtinPrefix) {
       const rule = builtinPptRule(builtinPrefix);
-      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, accessLog, identifyUser, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     if (hit) {
       const rule = { ...hit.rule, staticDir: effectiveStaticDir(hit.rule), mode: 'path', pathPrefix: '', stripPrefix: true, sitePrefix: '' };
-      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
+      proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, accessLog, identifyUser, emit: (e) => pushLog(rule.id, e) });
       return true;
     }
     return false;
@@ -465,7 +509,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
   function handleHttp(req, res, url) {
     const rule = findPathRule(url.pathname);
     if (!rule) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not-found' })); return; }
-    proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) });
+    proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, accessLog, identifyUser, emit: (e) => pushLog(rule.id, e) });
   }
 
   function onUpgrade(req, socket, head) {
@@ -479,18 +523,18 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
       socket.destroy();
       return;
     }
-    proxyWs({ rule, req, socket, head, capture, logger });
+    proxyWs({ rule, req, socket, head, capture, logger, accessLog, identifyUser });
   }
 
   function listen(rule) {
-    const srv = http.createServer((req, res) => proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, emit: (e) => pushLog(rule.id, e) }));
+    const srv = http.createServer((req, res) => proxyHttp({ rule, req, res, capture, logger, defaultPptRoot, accessLog, identifyUser, emit: (e) => pushLog(rule.id, e) }));
     srv.on('upgrade', (req, socket, head) => {
       if (effectiveStaticDir(rule)) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
       }
-      proxyWs({ rule, req, socket, head, capture, logger });
+      proxyWs({ rule, req, socket, head, capture, logger, accessLog, identifyUser });
     });
     return new Promise((resolve, reject) => {
       srv.once('error', reject);
