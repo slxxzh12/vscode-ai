@@ -154,6 +154,12 @@ function formatSolutionLatest(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 const solutionLatestText = computed(() => formatSolutionLatest(solutionLatestAt.value));
+function formatSolutionLatestDate(ms: number): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 async function loadSolutionLatest() {
   const dir = String(docState.value.solution?.path || '').trim();
   const gen = ++solutionLatestGen;
@@ -197,6 +203,23 @@ const baseBranch = ref('master');
 const gitProvider = ref('auto');
 const detectStartDate = ref('');
 let lastDetectStartDate = '';
+const configLoaded = ref(false);
+let autoFillStartBusy = false;
+// 检测开始时间为空时，自动填入方案仓最新文档时间（按日期，文本可手动修改）。
+async function autoFillDetectStartFromLatest() {
+  if (!configLoaded.value || autoFillStartBusy) return;
+  if (String(detectStartDate.value || '').trim()) return;
+  const day = formatSolutionLatestDate(solutionLatestAt.value);
+  if (!day) return;
+  autoFillStartBusy = true;
+  detectStartDate.value = day;
+  try {
+    await saveDetectStartDate();
+  } finally {
+    autoFillStartBusy = false;
+  }
+}
+watch([solutionLatestAt, configLoaded], () => { void autoFillDetectStartFromLatest(); });
 interface DocResult { dir: string; ok: boolean; code?: string; message?: string }
 const docResults = ref<DocResult[]>([]);
 const docHint = ref('');
@@ -938,6 +961,9 @@ async function loadAutoDev() {
     gitProvider.value = 'auto';
     detectStartDate.value = '';
     lastDetectStartDate = '';
+  } finally {
+    configLoaded.value = true;
+    void autoFillDetectStartFromLatest();
   }
 }
 async function saveBaseBranch() {
@@ -1288,7 +1314,7 @@ function removeDir(i: number) {
 
 function chooseDir(i: number) {
   pickIndex.value = i;
-  pickPath.value = dirs.value[i] || '';
+  pickPath.value = dirs.value[i] || String(props.projectRoot || '').trim();
   pickError.value = '';
   pickOpen.value = true;
 }
@@ -1462,7 +1488,7 @@ function remember(p: string) {
             <template v-if="s === 'solution'">
               <div class="docrow branchrow">
                 <label class="docchk"><span>{{ $t('pipeline.detect_start') }}</span></label>
-                <input class="docinput" type="date" v-model="detectStartDate" @change="saveDetectStartDate" />
+                <input class="docinput detect-start-input" type="text" v-model="detectStartDate" :placeholder="$t('pipeline.detect_start_placeholder')" @change="saveDetectStartDate" />
               </div>
               <div class="dochint">{{ $t('pipeline.detect_start_hint') }}</div>
               <div class="dochint solutionlatest">

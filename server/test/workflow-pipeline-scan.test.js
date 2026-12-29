@@ -18,6 +18,8 @@ test('parseUsDate：解析 US 目录名日期（含旧 YYYY 年份、非法名�
 test('startDateDigits：YYYY-MM-DD / YYYYMMDD 归一化为数字，非法为空', () => {
   assert.equal(startDateDigits('2026-12-16'), '20261216');
   assert.equal(startDateDigits('20261216'), '20261216');
+  assert.equal(startDateDigits('2026-12-28 10:30:26'), '20261228');
+  assert.equal(startDateDigits('2026-12-28T10:30:26'), '20261228');
   assert.equal(startDateDigits('2026-02-30'), '');
   assert.equal(startDateDigits(''), '');
 });
@@ -80,6 +82,27 @@ test('listSolutionDirs / selectScanTargets：日期过滤、完成标记与 stat
   ]);
   assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '', stateItems, now }), []);
   assert.deepEqual(selectScanTargets({ solutionDir: path.join(root, 'missing'), startDate: '2026-12-16', stateItems, now }), []);
+});
+
+test('selectScanTargets：带时分秒的开始时间按方案实际更新时间精确过滤', () => {
+  const root = tmp('wp-scan-ts-');
+  const mk = (rel, ms) => {
+    const d = path.join(root, rel);
+    fs.mkdirSync(d, { recursive: true });
+    const f = path.join(d, 'a.md');
+    fs.writeFileSync(f, 'x', 'utf8');
+    const sec = ms / 1000;
+    fs.utimesSync(f, sec, sec);
+    fs.utimesSync(d, sec, sec);
+  };
+  const early = new Date(2026, 11, 28, 9, 0, 0, 0).getTime();
+  const late = new Date(2026, 11, 28, 11, 0, 0, 0).getTime();
+  mk('US000001-20261228-早方案', early);
+  mk('US000002-20261201-晚更新方案', late);
+  const hit = selectScanTargets({ solutionDir: root, startDate: '2026-12-28 10:30:26', stateItems: {}, now: Date.now() });
+  assert.deepEqual(hit, ['US000002-20261201-晚更新方案']);
+  const hit2 = selectScanTargets({ solutionDir: root, startDate: '2026-12-28 08:00:00', stateItems: {}, now: Date.now() });
+  assert.deepEqual(hit2, ['US000001-20261228-早方案', 'US000002-20261201-晚更新方案']);
 });
 
 test('失败自动重试：尝试上限、冷却期、门禁阻塞不自动重试', () => {

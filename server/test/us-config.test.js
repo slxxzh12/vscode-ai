@@ -68,6 +68,12 @@ test('us-config：detectStartDate 归一化 YYYY-MM-DD/YYYYMMDD，非法回空',
   assert.equal(store.read().detectStartDate, '2026-12-16');
   store.write({ detectStartDate: '2026-12-16' });
   assert.equal(store.read().detectStartDate, '2026-12-16');
+  store.write({ detectStartDate: '2026-12-28 10:30:26' });
+  assert.equal(store.read().detectStartDate, '2026-12-28 10:30:26');
+  store.write({ detectStartDate: '2026-12-28 9:5' });
+  assert.equal(store.read().detectStartDate, '2026-12-28 09:05:00');
+  store.write({ detectStartDate: '2026-12-28 25:00:00' });
+  assert.equal(store.read().detectStartDate, '');
   store.write({ detectStartDate: '2026-02-30' });
   assert.equal(store.read().detectStartDate, '');
   store.write({ detectStartDate: 'not-a-date' });

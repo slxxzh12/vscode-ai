@@ -75,6 +75,7 @@ test('静态上传：JWT 鉴权、指定目录解压并记录上传历史', asyn
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.record.path, 'demo/site');
+  assert.equal(body.record.sitePrefix, '/site1');
   assert.equal(body.record.fileName, 'web.zip');
   assert.equal(body.record.files, 2);
   assert.equal(body.record.employeeId, 'E1001');

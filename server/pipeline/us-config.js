@@ -12,17 +12,27 @@ export const DEFAULT_US_CONFIG = {
   gateCheck: false,
 };
 
-// 检测开始时间归一化：接受 YYYY-MM-DD 或 YYYYMMDD，非法日期回退空串
+// 检测开始时间归一化：接受 YYYY-MM-DD / YYYYMMDD，或带时分秒的 YYYY-MM-DD HH:mm[:ss]；非法回退空串
 export function normalizeDetectStartDate(raw) {
   const s = String(raw ?? '').trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  const dateOnly = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  const withTime = !dateOnly
+    ? s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/)
+    : null;
+  const m = dateOnly || withTime;
   if (!m) return '';
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
   const dt = new Date(Date.UTC(y, mo - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return '';
-  return `${m[1]}-${m[2]}-${m[3]}`;
+  if (!withTime) return `${m[1]}-${m[2]}-${m[3]}`;
+  const hh = Number(m[4]);
+  const mi = Number(m[5]);
+  const ss = Number(m[6] ?? '0');
+  if (!(hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59 && ss >= 0 && ss <= 59)) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${m[1]}-${m[2]}-${m[3]} ${p(hh)}:${p(mi)}:${p(ss)}`;
 }
 
 export function normalizeUsConfig(raw) {

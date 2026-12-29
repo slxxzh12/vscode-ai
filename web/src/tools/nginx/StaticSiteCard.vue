@@ -92,6 +92,12 @@ async function pickDir() {
   } catch (e) { msg.value = String((e as Error)?.message || e); }
 }
 
+function restoreDefaultDir() {
+  if (!defaultDir.value) return;
+  form.value = { ...form.value, staticDir: '' };
+  msg.value = '';
+}
+
 function clearDir() {
   form.value = { ...form.value, staticDir: '' };
 }
@@ -168,8 +174,9 @@ function statusText() {
 
       <div class="ssrow">
         <label class="ssdir">{{ $t('static_site.root_dir') }}<input v-model="dirText" class="ssin" data-field="static-dir" :placeholder="defaultDir || $t('nginx.static_dir_ph')" /></label>
-        <button class="ssbtn" @click="pickDir">{{ $t('nginx.pick_dir') }}</button>
-        <button v-if="form.staticDir" class="ssbtn" @click="clearDir">{{ $t('nginx.clear_dir') }}</button>
+        <button class="ssbtn" data-action="pick-dir" @click="pickDir">{{ $t('nginx.pick_dir') }}</button>
+        <button class="ssbtn" data-action="restore-default-dir" :disabled="!defaultDir || !form.staticDir" @click="restoreDefaultDir">{{ $t('static_site.restore_default_dir') }}</button>
+        <button v-if="form.staticDir && !defaultDir" class="ssbtn" @click="clearDir">{{ $t('nginx.clear_dir') }}</button>
       </div>
       <div class="sshint">{{ $t('static_site.root_hint') }}</div>
       <label class="sschk"><input v-model="form.spaFallback" type="checkbox" data-field="spa-fallback" />{{ $t('static_site.spa') }}</label>
@@ -204,11 +211,13 @@ function statusText() {
 .ssmode { opacity: .6; font-size: 12px; }
 .ssrow { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .sscard-body label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--tx2); }
-.ssdir { flex: 1; min-width: 260px; }
+.ssdir { flex: 0 1 320px; min-width: 180px; max-width: 320px; }
+.ssdir .ssin { width: 100%; box-sizing: border-box; }
 .sschk { flex-direction: row !important; align-items: center; gap: 6px; }
 .ssin { background: var(--bg2); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 4px 6px; }
 .sshint { font-size: 12px; color: var(--tx4); }
 .ssbtn { background: var(--bg2); border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.ssbtn:disabled { opacity: .5; cursor: default; }
 .ssbtn.primary { border-color: var(--ac2); color: var(--ac2); }
 .ssbtn.start { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 600; font-size: 14px; padding: 8px 22px; border-radius: 8px; }
 .ssbtn.start:hover { background: #15803d; border-color: #15803d; }

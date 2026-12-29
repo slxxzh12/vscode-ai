@@ -69,41 +69,49 @@ const uploadSite = ref('');
 const uploading = ref(false);
 const uploadErr = ref('');
 const defaultStaticDir = computed(() => String(api.site.value?.defaultStaticDir || '').trim());
-function siteOptionLabel(r: NginxRule) {
-  const name = String(r.name || r.id || '').trim();
-  const prefix = String(r.sitePrefix || '').trim();
-  return prefix ? `${name} · ${prefix}` : name;
-}
 const sites = computed(() => api.rules.value.filter((r) => !!r.staticDir || !!r.defaultStatic));
-interface UploadRootOption { id: string; label: string; root: string; defaultStatic: boolean }
+function normSitePrefix(v: string): string {
+  const s = String(v || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return s ? `/${s}` : '';
+}
+interface UploadRootOption { id: string; label: string; root: string; prefix: string; defaultStatic: boolean }
 const uploadRoots = computed<UploadRootOption[]>(() => {
   const out: UploadRootOption[] = sites.value.map((r) => {
     const root = String(r.staticDir || (r.defaultStatic ? defaultStaticDir.value : '') || '').trim();
     const name = String(r.name || r.id || '').trim();
+    const prefix = normSitePrefix(r.sitePrefix);
     return {
       id: String(r.id || ''),
-      label: root ? `${name} · ${root}` : name,
+      label: prefix ? `${name} · ${prefix}` : name,
       root,
+      prefix,
       defaultStatic: !!r.defaultStatic,
     };
   });
   if (!out.length && defaultStaticDir.value) {
     out.push({
       id: '',
-      label: `${t('static_upload.site_auto')} · ${defaultStaticDir.value}`,
+      label: t('static_upload.site_auto'),
       root: defaultStaticDir.value,
+      prefix: '',
       defaultStatic: true,
     });
   }
   return out;
 });
+const defaultUploadSiteId = computed(() => {
+  const pick = uploadRoots.value.find((x) => x.defaultStatic) || uploadRoots.value[0];
+  return pick ? pick.id : '';
+});
+const selectedUploadRoot = computed(() => uploadRoots.value.find((x) => x.id === uploadSite.value) || null);
+function restoreDefaultUploadSite() {
+  uploadSite.value = defaultUploadSiteId.value;
+  uploadErr.value = '';
+}
 function openUploadDialog() {
   uploadErr.value = '';
   const cur = uploadRoots.value.find((x) => x.id === uploadSite.value);
-  if (!cur) {
-    const pick = uploadRoots.value.find((x) => x.defaultStatic) || uploadRoots.value[0];
-    uploadSite.value = pick ? pick.id : '';
-  }
+  if (!cur) uploadSite.value = defaultUploadSiteId.value;
   uploadOpen.value = true;
 }
 function onUploadFileChange(file: UploadFile) {
@@ -246,9 +254,15 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
     <el-dialog v-model="uploadOpen" :title="$t('static_upload.dialog_title')" width="560px" append-to-body data-dialog="static-upload">
       <el-form label-position="top" class="urdlg">
         <el-form-item :label="$t('static_upload.root_dir')">
-          <el-select v-model="uploadSite" style="width: 100%" :placeholder="$t('static_upload.root_dir_ph')" data-field="upload-site">
-            <el-option v-for="o in uploadRoots" :key="o.id || '__default__'" :label="o.label" :value="o.id" />
-          </el-select>
+          <div class="urroot-row">
+            <el-select v-model="uploadSite" class="urroot-sel" :placeholder="$t('static_upload.root_dir_ph')" data-field="upload-site">
+              <el-option v-for="o in uploadRoots" :key="o.id || '__default__'" :label="o.label" :value="o.id" :title="o.root" />
+            </el-select>
+            <el-button size="small" :disabled="!uploadRoots.length || uploadSite === defaultUploadSiteId" data-action="restore-default-root" @click="restoreDefaultUploadSite">
+              {{ $t('term.restore_default') }}
+            </el-button>
+          </div>
+          <div v-if="selectedUploadRoot?.root" class="urroot-hint" :title="selectedUploadRoot.root">{{ selectedUploadRoot.root }}</div>
           <div v-if="!uploadRoots.length" class="urerr">{{ $t('static_upload.root_none') }}</div>
         </el-form-item>
         <el-form-item :label="$t('static_upload.sub_path')">
@@ -292,6 +306,9 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
 .urempty { color: var(--tx4); font-size: 12px; padding: 6px 0; }
 .urform { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .urdlg { padding: 0 2px; }
+.urroot-row { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+.urroot-sel { width: 240px; max-width: 100%; }
+.urroot-hint { width: 100%; margin-top: 4px; font-size: 12px; color: var(--tx4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .urup { width: 100%; }
 .urup :deep(.el-upload-dragger) { padding: 18px 10px; }
 .urup-text { color: var(--tx3); font-size: 12px; }

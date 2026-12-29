@@ -5,6 +5,7 @@ import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import SchedulerView from './SchedulerView.vue';
 import { requestSchedulerPrompt, clearSchedulerPrompt } from './schedulerIntent';
+import { t } from '../i18n';
 
 function ok(data: unknown) { return { ok: true, text: async () => JSON.stringify(data), json: async () => data } as any; }
 
@@ -27,20 +28,52 @@ async function mountTasks() {
 }
 
 describe('SchedulerView', () => {
-  it('顶部显示总成功/总失败，点任务进入详情', async () => {
+  it('顶部显示总成功/总失败，点任务弹框展示详情并可进入报告', async () => {
     const w = await mountTasks();
     expect(w.find('.sum-success .num').text()).toBe('2');
     expect(w.find('.sum-failed .num').text()).toBe('1');
     await w.find('.row').trigger('click');
     await flushPromises();
+    const modal = w.find('.task-info-modal');
+    expect(modal.exists()).toBe(true);
+    expect(modal.text()).toContain('scan');
+    expect(modal.text()).toContain(t('sched.type.shell'));
+    expect(modal.text()).toContain(t('sched.enabled'));
+    expect(w.find('.row').exists()).toBe(true);
+    await modal.find('.task-info-acts button.primary').trigger('click');
+    await flushPromises();
     expect(w.find('.sched-modal-mask').exists()).toBe(true);
     expect(w.find('.sched-modal .report-view').exists()).toBe(true);
-    expect(w.find('.row').exists()).toBe(true);
   });
 
-  it('最上面显示定时任务总开关，切换会调用后端并更新状态', async () => {
+  it('默认目录定时任务点击弹出详情框并展示命令、目录与最近作业信息', async () => {
+    const folder = 'C:/proj/默认工作流';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [{
+        id: 'wft1', name: '开发工作流', enabled: true, type: 'shell', command: 'node check.js',
+        uniqueKey: 'wftimer:200', workflowDir: folder, nextRunAt: 1700000000000,
+        schedule: { mode: 'interval', interval: { every: 15, unit: 'second' } },
+        recentJobs: [{ jobId: 'j9', status: 1, createTime: 1700000000000, runtime: 12 }],
+      }] });
+      if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
+      if (String(url).startsWith('/api/scheduler/jobs?')) return ok({ jobs: [] });
+      return ok({});
+    }));
+    const w = await mountTasks();
+    await w.find('.row').trigger('click');
+    await flushPromises();
+    const modal = w.find('.task-info-modal');
+    expect(modal.exists()).toBe(true);
+    expect(modal.text()).toContain(t('sched.detail.task_info'));
+    expect(modal.text()).toContain('wftimer:200');
+    expect(modal.text()).toContain(folder);
+    expect(modal.text()).toContain('node check.js');
+    expect(modal.text()).toContain('j9');
+  });
+
+  it('定时任务总开关只在定时任务页签内，默认关闭且切换会调用后端并更新状态', async () => {
     const calls: Array<{ url: string; method: string; body?: any }> = [];
-    let enabled = true;
+    let enabled = false;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
       const method = init.method || 'GET';
       calls.push({ url, method, body: init.body ? JSON.parse(init.body) : undefined });
@@ -53,19 +86,19 @@ describe('SchedulerView', () => {
     }));
     const w = mountC(SchedulerView, { props: { terminal: { on: () => () => {} } }, global: { plugins: [ElementPlus] } });
     await flushPromises();
-    expect(w.find('.master-switch').exists()).toBe(false);
+    expect(w.find('.bar .master-switch').exists()).toBe(false);
+    expect(w.find('.main-tabs + .master-switch').exists()).toBe(false);
     await w.findAll('.main-tabs button')[1].trigger('click');
     await flushPromises();
-    expect(w.find('.master-switch').exists()).toBe(true);
     expect(w.find('.body .master-switch').exists()).toBe(true);
     expect(w.find('.master-switch .master-label').text()).toMatch(/开启定时任务|Enable scheduled tasks/);
     const sw = w.findComponent({ name: 'ElSwitch' });
     expect(sw.exists()).toBe(true);
-    expect(sw.props('modelValue')).toBe(true);
-    await sw.vm.$emit('change', false);
-    await flushPromises();
-    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/master-switch' && c.body.enabled === false)).toBe(true);
     expect(sw.props('modelValue')).toBe(false);
+    await sw.vm.$emit('change', true);
+    await flushPromises();
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/scheduler/master-switch' && c.body.enabled === true)).toBe(true);
+    expect(sw.props('modelValue')).toBe(true);
     w.unmount();
   });
 

@@ -98,6 +98,49 @@
     var ymd = m[1] + m[2] + m[3];
     return validYmd(ymd) ? ymd : '';
   }
+  function startTimestampMs(raw) {
+    var s = String(raw || '').trim();
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    if (!validYmd(m[1] + m[2] + m[3])) return null;
+    var hh = Number(m[4]), mi = Number(m[5]), ss = Number(m[6] || '0');
+    if (!(hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59 && ss >= 0 && ss <= 59)) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh, mi, ss, 0).getTime();
+  }
+  function newestMtimeMs(dir) {
+    var max = 0;
+    var skip = { '.git': 1, node_modules: 1 };
+    var stack = [dir];
+    var count = 0;
+    while (stack.length && count < 20000) {
+      var cur = stack.pop();
+      var entries;
+      try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch (e) { continue; }
+      entries.forEach(function (e) {
+        if (skip[e.name]) return;
+        var full = path.join(cur, e.name);
+        if (e.isDirectory()) { stack.push(full); return; }
+        if (!e.isFile()) return;
+        count += 1;
+        try {
+          var st = fs.statSync(full);
+          if (st.mtimeMs > max) max = st.mtimeMs;
+        } catch (e2) { /* ignore */ }
+      });
+    }
+    if (!max) {
+      try { max = fs.statSync(dir).mtimeMs; } catch (e3) { max = 0; }
+    }
+    return max;
+  }
+  function planUpdatedAtMs(docsDir, us) {
+    try {
+      var out = git(docsDir, ['log', '-1', '--format=%ct', '--', us]);
+      var sec = Number(String(out || '').trim());
+      if (isFinite(sec) && sec > 0) return sec * 1000;
+    } catch (e) { /* fall through */ }
+    return newestMtimeMs(path.join(docsDir, us));
+  }
   function listUsDirs(root) {
     var entries;
     try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { return []; }
@@ -131,11 +174,17 @@
   function scanTargets(docsDir, startRaw, items) {
     var start = startDigits(startRaw) || startDigits(localYmd());
     if (!start) return [];
+    var startMs = startTimestampMs(startRaw);
     var now = Date.now();
     var out = [];
     listUsDirs(docsDir).forEach(function (us) {
-      var date = parseUsDate(us);
-      if (!date || date < start) return;
+      if (startMs !== null) {
+        var updated = planUpdatedAtMs(docsDir, us);
+        if (!updated || updated < startMs) return;
+      } else {
+        var date = parseUsDate(us);
+        if (!date || date < start) return;
+      }
       if (hasDoneSuccess(path.join(docsDir, us))) return;
       var it = items && items[us] ? items[us] : null;
       var st = it ? it.status : '';

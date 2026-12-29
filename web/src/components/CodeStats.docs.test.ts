@@ -322,7 +322,45 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('检测开始时间日期输入回显并修改即保存', async () => {
+  it('检测开始时间为空时自动填入方案仓最新文档时间（文本），可手动修改', async () => {
+    const latestMs = new Date(2026, 11, 28, 15, 30, 0).getTime();
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        return ok({ autoDev: true, autoMerge: true, baseBranch: 'master', gitProvider: 'auto', detectStartDate: body.detectStartDate ?? '', gateCheck: false });
+      }
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '默认', solutionDir: 'D:/repo/docs/version', codeDir: '' }] });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/solution-latest')) return ok({ ok: true, dir: 'D:/repo/docs/version', latestAt: latestMs, source: 'git' });
+      if (u.startsWith('/api/pipeline/defaults')) return ok({ root: 'D:/repo', docsDir: 'docs', paths: {}, detected: {} });
+      if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/repo', selected: true }, solution: { path: 'D:/repo/docs/version', selected: true } });
+      if (u.startsWith('/api/code/prefs')) return ok({});
+      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
+      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    const input = w.find('.detect-start-input');
+    expect(input.exists()).toBe(true);
+    expect(input.attributes('type')).toBe('text');
+    expect((input.element as HTMLInputElement).value).toBe('2026-12-28 15:30:00');
+    const post = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/config') && c[1]?.method === 'POST');
+    expect(post).toBeTruthy();
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ detectStartDate: '2026-12-28 15:30:00' });
+    await input.setValue('20261229');
+    await input.trigger('change');
+    await flushPromises();
+    expect(fn.mock.calls.some((c) => String(c[0]).startsWith('/api/pipeline/config') && JSON.parse(String(c[1]?.body || '{}')).detectStartDate === '20261229')).toBe(true);
+    w.unmount();
+  });
+
+  it('检测开始时间文本输入回显并修改即保存', async () => {
     const fn = vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
@@ -342,7 +380,7 @@ describe('CodeStats 代码生成流水线', () => {
     const w = mountC(CodeStats, { props: { tab: 'docs' } });
     await flushPromises();
     await flushPromises();
-    const input = w.find('input[type="date"]');
+    const input = w.find('.detect-start-input');
     expect(input.exists()).toBe(true);
     expect((input.element as HTMLInputElement).value).toBe('2026-12-16');
     await input.setValue('2026-12-01');
@@ -375,6 +413,30 @@ describe('CodeStats 代码生成流水线', () => {
     expect(pendingSchedulerOpen.value).toBeNull();
     w2.unmount();
     clearSchedulerOpen();
+  });
+
+  it('本地代码统计目录默认取当前工作目录，可修改但不保存', async () => {
+    mockFetch();
+    try { localStorage.clear(); } catch { /* ignore */ }
+    const w = mountC(CodeStats, { props: { tab: 'code', projectRoot: 'D:/work' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const dirInputs = () => w.findAll('.dinput');
+    expect(dirInputs().length).toBe(1);
+    expect((dirInputs()[0].element as HTMLInputElement).value).toBe('D:/work');
+    await dirInputs()[0].setValue('D:/custom');
+    await flushPromises();
+    const keys = Object.keys(localStorage);
+    expect(keys.some((k) => k.startsWith('devflow-codestat-dirs'))).toBe(false);
+
+    const addBtn = w.findAll('button').find((b) => b.text().includes('Add directory') || b.text().includes('添加目录'));
+    expect(addBtn).toBeTruthy();
+    await addBtn!.trigger('click');
+    await flushPromises();
+    const dlgInput = w.find('.dlg input');
+    expect(dlgInput.exists()).toBe(true);
+    expect((dlgInput.element as HTMLInputElement).value).toBe('D:/work');
+    w.unmount();
   });
 
   it('手机编程页签紧邻代码生成流水线，切换后渲染 ChannelsView', async () => {

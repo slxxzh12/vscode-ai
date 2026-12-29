@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { SchedulerJob } from '@devflow/shared/scheduler';
 import type { TaskView, TaskPrompt } from './useScheduler';
-import { formatTime, runStatusLabel, jobStatusClass } from './format';
+import { formatTime, runStatusLabel, jobStatusClass, scheduleSummary, typeLabel } from './format';
 import { formatNgaEvents } from './ngaProcess';
 import { t } from '../i18n';
 import { renderRemoteMarkdown } from '../markdown';
@@ -59,6 +59,7 @@ const verifyItems = computed(() => {
   return Array.isArray(items) ? items.filter((x: any) => x?.verify) : [];
 });
 const fallbackPrompt = computed(() => {
+  if (props.task.type === 'shell') return String(props.task.command || '');
   const ai = props.task.ai;
   if (props.task.type !== 'ai' || !ai) return '';
   if (ai.source === 'file') return props.task.filePath || '';
@@ -66,6 +67,12 @@ const fallbackPrompt = computed(() => {
   return ai.prompt || '';
 });
 const promptText = computed(() => activePrompt.value?.prompt || fallbackPrompt.value);
+const promptTitle = computed(() => (props.task.type === 'ai' ? t('sched.detail.prompt') : t('sched.field.command')));
+const taskTypeText = computed(() => typeLabel(String(props.task.type || 'shell')));
+const taskStatusText = computed(() => (props.task.enabled ? t('sched.enabled') : t('sched.status.paused')));
+const taskScheduleText = computed(() => (props.task.schedule ? scheduleSummary(props.task.schedule) : '—'));
+const taskLanguageText = computed(() => String(props.task.language || '').trim() || t('sched.language.default'));
+const taskNextRunText = computed(() => formatTime(props.task.nextRunAt));
 const promptMeta = computed(() => {
   const p = activePrompt.value;
   if (!p) return '';
@@ -85,8 +92,12 @@ const folderPath = computed(() => {
   const cwd = String(props.task.cwd || '').trim();
   if (cwd) return cwd;
   const fp = String(props.task.filePath || '').trim();
-  const i = Math.max(fp.lastIndexOf('\\'), fp.lastIndexOf('/'));
-  return i > 0 ? fp.slice(0, i) : '';
+  if (fp) {
+    const i = Math.max(fp.lastIndexOf('\\'), fp.lastIndexOf('/'));
+    if (i > 0) return fp.slice(0, i);
+  }
+  const wf = String((props.task as any).workflowDir || (props.task.ai as any)?.workflowDir || '').trim();
+  return wf;
 });
 function openFolder() {
   if (!folderPath.value) return;
@@ -256,6 +267,18 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <span class="rv-folder-label">{{ $t('sched.field.task_folder') }}</span>
       <button class="rv-folder" :title="folderPath" @click="openFolder">📁 {{ folderPath }}</button>
     </div>
+    <div class="rv-info" data-section="task-detail">
+      <div class="rv-info-title">{{ $t('sched.detail.task_info') }}</div>
+      <div class="rv-info-grid">
+        <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.field.type') }}</span><span class="rv-info-val">{{ taskTypeText }}</span></div>
+        <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.col.status') }}</span><span class="rv-info-val">{{ taskStatusText }}</span></div>
+        <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.detail.schedule') }}</span><span class="rv-info-val">{{ taskScheduleText }}</span></div>
+        <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.detail.next_run') }}</span><span class="rv-info-val">{{ taskNextRunText }}</span></div>
+        <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.field.language') }}</span><span class="rv-info-val">{{ taskLanguageText }}</span></div>
+        <div v-if="task.uniqueKey" class="rv-info-item"><span class="rv-info-label">{{ $t('sched.field.unique_key') }}</span><span class="rv-info-val" :title="task.uniqueKey">{{ task.uniqueKey }}</span></div>
+        <div v-if="task.traceId" class="rv-info-item"><span class="rv-info-label">traceId</span><span class="rv-info-val" :title="task.traceId">{{ task.traceId }}</span></div>
+      </div>
+    </div>
     <div class="rv-body">
       <div class="rv-list">
         <div class="rv-list-title">{{ $t('sched.detail.runs') }}</div>
@@ -276,18 +299,32 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <div class="rv-main">
         <div v-if="promptText" class="prompt-box">
           <div class="prompt-head">
-            <span class="prompt-title">{{ $t('sched.detail.prompt') }}</span>
+            <span class="prompt-title">{{ promptTitle }}</span>
             <select v-if="prompts.length > 1" v-model.number="activePromptId" class="prompt-ver">
               <option v-for="p in prompts" :key="p.id" :value="p.id">{{ formatTime(p.createdAt) }}</option>
             </select>
             <span v-if="promptMeta" class="prompt-meta">{{ promptMeta }}</span>
-            <button v-if="onEditPrompt" class="prompt-edit" @click="onEditPrompt(activePrompt?.id ?? null)">{{ $t('sched.prompt.edit') }}</button>
+            <button v-if="onEditPrompt && task.type === 'ai'" class="prompt-edit" @click="onEditPrompt(activePrompt?.id ?? null)">{{ $t('sched.prompt.edit') }}</button>
           </div>
           <pre class="prompt-text">{{ promptText }}</pre>
           <div v-if="activePrompt?.hash" class="prompt-hash" :title="activePrompt.hash">#{{ activePrompt.id }} · sha256: {{ activePrompt.hash }}</div>
         </div>
         <div v-if="activeJob" class="rv-exec-prompt">
           <JobPromptView :detail="jobPrompt" :loading="jobPromptLoading" />
+        </div>
+        <div v-if="activeJob" class="rv-job-info" data-section="job-detail">
+          <div class="rv-info-title">{{ $t('jobs.detail.title') }}</div>
+          <div class="rv-info-grid">
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.job') }}</span><span class="rv-info-val">{{ activeJob.jobId }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('sched.col.status') }}</span><span class="rv-info-val">{{ runStatusLabel(activeJob.status) }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.time') }}</span><span class="rv-info-val">{{ formatTime(activeJob.createTime) }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.runtime') }}</span><span class="rv-info-val">{{ activeJob.runtime == null ? '—' : `${activeJob.runtime} ms` }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.ip') }}</span><span class="rv-info-val">{{ activeJob.workIP || activeJob.createIP || '—' }}</span></div>
+            <div v-if="activeJob.uniqueKey" class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.unique_key') }}</span><span class="rv-info-val" :title="activeJob.uniqueKey">{{ activeJob.uniqueKey }}</span></div>
+            <div v-if="activeJob.traceId" class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.trace_id') }}</span><span class="rv-info-val" :title="activeJob.traceId">{{ activeJob.traceId }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">partition</span><span class="rv-info-val">P{{ activeJob.partitionId }}</span></div>
+            <div class="rv-info-item"><span class="rv-info-label">{{ $t('jobs.col.weight') }}</span><span class="rv-info-val">{{ activeJob.weight ?? 0 }}</span></div>
+          </div>
         </div>
         <div v-if="hasWorkflow || activeJob" class="rv-process">
           <div class="rv-process-head">
@@ -325,6 +362,12 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .rv-process-empty { padding: 8px 12px; text-align: left; }
 .rv-title { font-weight: 700; color: var(--tx1); }
 .rv-meta { color: var(--tx5); font-size: 12px; }
+.rv-info, .rv-job-info { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--bd); background: var(--bg1); }
+.rv-info-title { color: var(--tx5); font-size: 11px; margin-bottom: 4px; }
+.rv-info-grid { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; }
+.rv-info-item { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.rv-info-label { color: var(--tx5); flex: none; }
+.rv-info-val { color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-folder-row { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--bd); }
 .rv-folder-label { flex: none; color: var(--tx5); font-size: 11px; }
 .rv-folder { min-width: 0; background: transparent; border: none; padding: 0; color: var(--ac2); cursor: pointer; font-size: 12px; font-family: ui-monospace, Consolas, monospace; text-align: left; word-break: break-all; }

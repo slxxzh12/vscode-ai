@@ -103,6 +103,33 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
   }
 });
 
+test('15s 检测脚本：带时分秒的开始时间按方案更新时间过滤', async () => {
+  const docs = tmp('wtimer-docs-ts-');
+  const mkTimed = (rel, ms) => {
+    mkUs(docs, rel);
+    const d = path.join(docs, rel);
+    const f = path.join(d, 'a.md');
+    fs.writeFileSync(f, 'x', 'utf8');
+    const sec = ms / 1000;
+    fs.utimesSync(f, sec, sec);
+    fs.utimesSync(d, sec, sec);
+  };
+  mkTimed('US000001-20261228-早方案', new Date(2026, 11, 28, 9, 0, 0, 0).getTime());
+  mkTimed('US000002-20261201-晚更新方案', new Date(2026, 11, 28, 11, 0, 0, 0).getTime());
+  const pipelines = [
+    { id: 'repo_a', name: 'A', solutionDir: docs, codeDir: docs, config: { watch: true, autoDev: true, baseBranch: 'master', detectStartDate: '2026-12-28 10:30:26' } },
+  ];
+  const { server, port, calls } = await startStub({ pipelines, state: {} });
+  try {
+    const r = await runScript(prepareScript(), port);
+    assert.equal(r.code, 0, r.stderr || r.stdout);
+    assert.deepEqual(calls.map((c) => c.us), ['US000002-20261201-晚更新方案']);
+  } finally {
+    server.close();
+    fs.rmSync(docs, { recursive: true, force: true });
+  }
+});
+
 test('15s 检测脚本：目录不存在或方案都被完成/状态跳过时不入队', async () => {
   const docs = tmp('wtimer-docs-empty-');
   mkUs(docs, 'US000001-20261216-已完成', 'status=success\n');

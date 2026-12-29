@@ -42,6 +42,47 @@ function openTaskFolder(path: string) {
   showEditor.value = false;
 }
 const detailTask = ref<TaskView | null>(null);
+const infoTask = ref<TaskView | null>(null);
+const infoJob = computed(() => (infoTask.value?.recentJobs || [])[0] || null);
+const infoFolder = computed(() => {
+  const t = infoTask.value;
+  if (!t) return '';
+  const cwd = String(t.cwd || '').trim();
+  if (cwd) return cwd;
+  const fp = String(t.filePath || '').trim();
+  if (fp) {
+    const i = Math.max(fp.lastIndexOf('\\'), fp.lastIndexOf('/'));
+    if (i > 0) return fp.slice(0, i);
+  }
+  return String((t as any).workflowDir || (t.ai as any)?.workflowDir || '').trim();
+});
+const infoType = computed(() => typeLabel(String(infoTask.value?.type || 'shell')));
+const infoStatus = computed(() => (infoTask.value?.enabled ? t('sched.enabled') : t('sched.status.paused')));
+const infoSchedule = computed(() => (infoTask.value?.schedule ? scheduleSummary(infoTask.value.schedule) : '—'));
+const infoLanguage = computed(() => String(infoTask.value?.language || '').trim() || t('sched.language.default'));
+const infoPrompt = computed(() => {
+  const tk = infoTask.value;
+  if (!tk) return '';
+  if (tk.type === 'shell') return String(tk.command || '');
+  if (tk.type !== 'ai' || !tk.ai) return '';
+  if (tk.ai.source === 'file') return String(tk.filePath || '');
+  if (tk.ai.source === 'command') return String(tk.ai.commandName || '');
+  return String(tk.ai.prompt || '');
+});
+const infoPromptTitle = computed(() => (infoTask.value?.type === 'ai' ? t('sched.detail.prompt') : t('sched.field.command')));
+function openTaskInfo(task: TaskView) { infoTask.value = task; }
+function closeTaskInfo() { infoTask.value = null; }
+function openReportFromInfo() {
+  const task = infoTask.value;
+  infoTask.value = null;
+  if (task) openDetail(task);
+}
+function openFolderFromInfo() {
+  const path = infoFolder.value;
+  if (!path) return;
+  window.dispatchEvent(new CustomEvent('df-open-folder', { detail: { path } }));
+  infoTask.value = null;
+}
 const mainTab = ref<'tasks' | 'jobs' | 'stats'>('jobs');
 const navTaskId = ref('');
 const navJobId = ref('');
@@ -1005,7 +1046,7 @@ onBeforeUnmount(() => {
         <div v-else-if="!state.tasks.length" class="empty">{{ $t('sched.filter.empty') }}</div>
         <template v-for="grp in taskGroups" :key="grp.key">
           <div v-if="grp.tasks.length" class="task-group-head">{{ grp.title }}</div>
-          <div v-for="t in grp.tasks" :key="t.id" class="row" @click="openDetail(t)">
+          <div v-for="t in grp.tasks" :key="t.id" class="row" @click="openTaskInfo(t)">
           <div class="rowmain">
             <div class="name">
               <span class="badge" :class="t.type"><span class="bi">{{ taskIcon(t) }}</span>{{ typeLabel(t.type) }}</span>
@@ -1048,6 +1089,47 @@ onBeforeUnmount(() => {
     </div>
       <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" :select-only="navSelectOnly" />
       <JobsStatsView v-else />
+
+      <div v-if="infoTask" class="overlay task-info-overlay" data-section="task-info-modal" @click.self="closeTaskInfo">
+        <div class="modal task-info-modal">
+          <div class="task-info-head">
+            <h3>{{ $t('sched.detail.task_info') }}</h3>
+            <span class="task-info-name" :title="infoTask.name">{{ infoTask.name }}</span>
+            <div class="spacer" />
+            <button class="task-info-close" @click="closeTaskInfo">×</button>
+          </div>
+          <div class="task-info-grid">
+            <div class="task-info-item"><span class="task-info-label">{{ $t('sched.field.type') }}</span><span class="task-info-val">{{ infoType }}</span></div>
+            <div class="task-info-item"><span class="task-info-label">{{ $t('sched.col.status') }}</span><span class="task-info-val">{{ infoStatus }}</span></div>
+            <div class="task-info-item"><span class="task-info-label">{{ $t('sched.detail.schedule') }}</span><span class="task-info-val">{{ infoSchedule }}</span></div>
+            <div class="task-info-item"><span class="task-info-label">{{ $t('sched.detail.next_run') }}</span><span class="task-info-val">{{ formatTime(infoTask.nextRunAt) }}</span></div>
+            <div class="task-info-item"><span class="task-info-label">{{ $t('sched.field.language') }}</span><span class="task-info-val">{{ infoLanguage }}</span></div>
+            <div v-if="infoTask.uniqueKey" class="task-info-item"><span class="task-info-label">{{ $t('sched.field.unique_key') }}</span><span class="task-info-val" :title="infoTask.uniqueKey">{{ infoTask.uniqueKey }}</span></div>
+            <div v-if="infoTask.traceId" class="task-info-item"><span class="task-info-label">traceId</span><span class="task-info-val" :title="infoTask.traceId">{{ infoTask.traceId }}</span></div>
+          </div>
+          <div v-if="infoFolder" class="task-info-folder">
+            <span class="task-info-label">{{ $t('sched.field.task_folder') }}</span>
+            <button :title="infoFolder" @click="openFolderFromInfo">📁 {{ infoFolder }}</button>
+          </div>
+          <div v-if="infoPrompt" class="task-info-prompt">
+            <div class="task-info-label">{{ infoPromptTitle }}</div>
+            <pre>{{ infoPrompt }}</pre>
+          </div>
+          <div v-if="infoJob" class="task-info-job">
+            <div class="task-info-label">{{ $t('jobs.detail.title') }}</div>
+            <div class="task-info-grid">
+              <div class="task-info-item"><span class="task-info-label">{{ $t('jobs.col.job') }}</span><span class="task-info-val">{{ infoJob.jobId }}</span></div>
+              <div class="task-info-item"><span class="task-info-label">{{ $t('sched.col.status') }}</span><span class="task-info-val">{{ runStatusLabel(infoJob.status) }}</span></div>
+              <div class="task-info-item"><span class="task-info-label">{{ $t('jobs.col.time') }}</span><span class="task-info-val">{{ formatTime(infoJob.createTime) }}</span></div>
+              <div class="task-info-item"><span class="task-info-label">{{ $t('jobs.col.runtime') }}</span><span class="task-info-val">{{ infoJob.runtime == null ? '—' : `${infoJob.runtime} ms` }}</span></div>
+            </div>
+          </div>
+          <div class="modalacts task-info-acts">
+            <button v-if="infoTask.id" class="primary" @click="openReportFromInfo">{{ $t('sched.open_report') }}</button>
+            <button @click="closeTaskInfo">{{ $t('common.close') }}</button>
+          </div>
+        </div>
+      </div>
 
     <div v-if="detailTask" class="sched-modal-mask" @click.self="detailTask = null">
       <section class="sched-modal" role="dialog" aria-modal="true">
@@ -1408,6 +1490,23 @@ onBeforeUnmount(() => {
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .modal { background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; padding: 16px; width: 460px; max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .modal.wide { width: 720px; }
+.modal.task-info-modal { width: 620px; max-width: 92vw; }
+.task-info-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.task-info-head .spacer { flex: 1; }
+.task-info-name { color: var(--tx2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-info-close { background: transparent; border: none; color: var(--tx3); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.task-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.task-info-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; }
+.task-info-label { color: var(--tx5); flex: none; }
+.task-info-val { color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-info-folder { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.task-info-folder button { min-width: 0; background: transparent; border: none; padding: 0; color: var(--ac2); cursor: pointer; font-size: 12px; font-family: ui-monospace, Consolas, monospace; text-align: left; word-break: break-all; }
+.task-info-folder button:hover { text-decoration: underline; }
+.task-info-prompt, .task-info-job { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--bd); font-size: 12px; }
+.task-info-prompt pre { margin: 0; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--tx2); font-family: inherit; }
+.task-info-acts { margin-top: 4px; }
+.task-info-acts button { background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 3px 12px; cursor: pointer; }
+.task-info-acts button.primary { background: var(--ac3, var(--ac2)); border-color: var(--ac3, var(--ac2)); color: #fff; }
 .modal h3 { margin: 0 0 6px; color: var(--tx1); }
 .modal label { display: flex; flex-direction: column; gap: 3px; color: var(--tx3); font-size: 12px; }
 .modal label.inline { flex-direction: row; align-items: center; gap: 6px; }

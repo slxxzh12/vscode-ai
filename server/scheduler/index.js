@@ -48,7 +48,7 @@ export function createScheduler({
   try {
     const raw = JSON.parse(fs.readFileSync(masterSwitchFile, 'utf8'));
     if (raw && typeof raw.enabled === 'boolean') masterEnabled = raw.enabled;
-  } catch { /* default enabled */ }
+  } catch { /* default disabled */ }
   function getMasterEnabled() { return masterEnabled === true; }
   async function setMasterEnabled(value) {
     const next = value === true;

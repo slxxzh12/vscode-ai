@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { runGitRaw } from '../git-log.js';
 import { US_RE, FEATURE_RE } from '../pipeline/us-detect.js';
 
@@ -36,10 +37,67 @@ export function parseUsDate(name) {
 
 export function startDateDigits(raw) {
   const s = String(raw ?? '').trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  // 兼容带时分秒的完整时间（如 2026-12-28 10:30:26），按日期部分参与方案目录比较
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{1,2}:\d{1,2}(?::\d{1,2})?)?$/)
+    || s.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (!m) return '';
   const ymd = `${m[1]}${m[2]}${m[3]}`;
   return validYmd(ymd) ? ymd : '';
+}
+
+// 带时分秒的开始时间（YYYY-MM-DD HH:mm:ss）转本地时间戳：用于按方案实际更新时间精确过滤
+export function parseStartTimestampMs(raw) {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const hh = Number(m[4]);
+  const mi = Number(m[5]);
+  const ss = Number(m[6] ?? '0');
+  if (!validYmd(`${m[1]}${m[2]}${m[3]}`)) return null;
+  if (!(hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59 && ss >= 0 && ss <= 59)) return null;
+  return new Date(y, mo - 1, d, hh, mi, ss, 0).getTime();
+}
+
+function newestMtimeMs(dir) {
+  let max = 0;
+  const skip = new Set(['.git', 'node_modules']);
+  const stack = [dir];
+  let count = 0;
+  while (stack.length && count < 20000) {
+    const cur = stack.pop();
+    let entries;
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (skip.has(e.name)) continue;
+      const full = path.join(cur, e.name);
+      if (e.isDirectory()) { stack.push(full); continue; }
+      if (!e.isFile()) continue;
+      count += 1;
+      try {
+        const st = fs.statSync(full);
+        if (st.mtimeMs > max) max = st.mtimeMs;
+      } catch { /* ignore */ }
+    }
+  }
+  if (!max) {
+    try { max = fs.statSync(dir).mtimeMs; } catch { max = 0; }
+  }
+  return max;
+}
+
+// 方案最近更新时间：优先 git 最近一次触及该方案目录的提交时间，非 git 仓库回退文件最新 mtime
+export function planUpdatedAtMs(solutionDir, us) {
+  try {
+    const out = execFileSync('git', ['-C', solutionDir, 'log', '-1', '--format=%ct', '--', us], {
+      stdio: ['ignore', 'pipe', 'ignore'], timeout: 8000,
+    }).toString().trim();
+    const sec = Number((out.split(/\r?\n/)[0] || '').trim());
+    if (Number.isFinite(sec) && sec > 0) return sec * 1000;
+  } catch { /* fall through to fs mtime */ }
+  return newestMtimeMs(path.join(solutionDir, us));
 }
 
 export function hasDoneSuccess(usDir) {
@@ -87,10 +145,18 @@ export function isAutoRetryableFailure(item, now = Date.now()) {
 export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now = Date.now() } = {}) {
   const start = startDateDigits(startDate);
   if (!start || !solutionDir) return [];
+  const startMs = parseStartTimestampMs(startDate);
   const out = [];
   for (const us of listSolutionDirs(solutionDir)) {
-    const date = parseUsDate(us);
-    if (!date || date < start) continue;
+    if (startMs !== null) {
+      // 精确到时分秒：按方案实际最近更新时间过滤（不早于该时间点）
+      const updated = planUpdatedAtMs(solutionDir, us);
+      if (!updated || updated < startMs) continue;
+    } else {
+      // 仅日期：按方案目录名日期过滤（含当天）
+      const date = parseUsDate(us);
+      if (!date || date < start) continue;
+    }
     if (hasDoneSuccess(path.join(solutionDir, us))) continue;
     const item = stateItems?.[us];
     const status = item?.status;

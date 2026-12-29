@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import SchedulerReportView from './SchedulerReportView.vue';
+import { t } from '../i18n';
 
 const task = { id: 't1', name: 'scan', enabled: true, type: 'shell', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } } as any;
 const jobs = [
@@ -33,6 +34,29 @@ describe('SchedulerReportView', () => {
     await flushPromises();
     expect(w.findAll('.report-item').length).toBe(2);
     expect(w.find('.md-body').html()).toContain('<h1>报告一</h1>');
+  });
+
+  it('详情展示任务信息与命令，默认 shell 定时任务也可查看详情', async () => {
+    const shellTask = {
+      ...task,
+      name: '默认开发工作流',
+      type: 'shell',
+      command: 'node check.js',
+      language: 'zh-CN',
+      uniqueKey: 'wftimer:200',
+      nextRunAt: 1700000000000,
+    } as any;
+    const w = mountView({ task: shellTask });
+    await flushPromises();
+    const info = w.find('[data-section="task-detail"]');
+    expect(info.exists()).toBe(true);
+    expect(info.text()).toContain(t('sched.detail.task_info'));
+    expect(info.text()).toContain(t('sched.type.shell'));
+    expect(info.text()).toContain(t('sched.enabled'));
+    expect(info.text()).toContain(t('sched.every', { every: 1, unit: t('sched.unit.hour') }));
+    expect(info.text()).toContain('wftimer:200');
+    expect(w.find('.prompt-title').text()).toBe(t('sched.field.command'));
+    expect(w.find('.prompt-text').text()).toBe('node check.js');
   });
 
   it('切换作业显示对应报告', async () => {

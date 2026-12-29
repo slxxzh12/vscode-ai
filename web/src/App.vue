@@ -667,9 +667,16 @@ function onSearchOpenMessage(text: string, sessionId?: string, tabName?: string)
   onOpenMessage(text, sessionId, tabName);
 }
 function onSearchOpenSession(sessionId: string, name?: string) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
   closeMessageSearch();
+  const live = terminal.state.sessions.find((x) => x.id === sid);
+  if (live) {
+    openLiveSession(live.id, live.agentId || undefined);
+    return;
+  }
   rail.value = 'explorer';
-  void openHistorySession(sessionId, name);
+  void openHistorySession(sid, name);
 }
 function onSearchEditSession(sessionId: string, name?: string) {
   closeMessageSearch();

@@ -186,7 +186,9 @@ describe('StaticSitesView', () => {
     await w.find('[data-action="open-upload-dialog"]').trigger('click');
     await flushPromises();
     expect(w.text()).toContain(t('static_upload.dialog_title'));
-    expect(w.text()).toContain('site · C:/www');
+    expect(w.text()).toContain('site · /index');
+    expect(w.find('.urroot-hint').text()).toBe('C:/www');
+    expect(w.find('[data-action="restore-default-root"]').exists()).toBe(true);
     const input = w.find('input[type="file"]');
     expect(input.exists()).toBe(true);
     const file = new File(['zip'], 'web.zip', { type: 'application/zip' });
@@ -202,17 +204,19 @@ describe('StaticSitesView', () => {
     w.unmount();
   });
 
-  it('清空自定义根目录后回显默认路径', async () => {
+  it('自定义根目录后可点击恢复默认目录回显默认路径', async () => {
     const w = mountC(StaticSitesView);
     await flushPromises();
     const card = w.find('.sscard[data-rule-id]');
     const input = card.find('[data-field="static-dir"]');
+    const restore = card.find('[data-action="restore-default-dir"]');
     await input.setValue('C:/custom');
     expect((input.element as HTMLInputElement).value).toBe('C:/custom');
-    const clear = card.findAll('.ssrow .ssbtn').find((b) => b.text() === t('nginx.clear_dir'));
-    expect(clear).toBeTruthy();
-    await clear!.trigger('click');
+    expect(restore.text()).toBe(t('static_site.restore_default_dir'));
+    expect(restore.attributes('disabled')).toBeUndefined();
+    await restore.trigger('click');
     expect((card.find('[data-field="static-dir"]').element as HTMLInputElement).value).toBe('D:/app/demo_ppt');
+    expect(restore.attributes('disabled')).toBeDefined();
     w.unmount();
   });
 });
