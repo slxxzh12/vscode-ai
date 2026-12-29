@@ -171,3 +171,55 @@ test('createSelfUpgrader：下载失败 / 包版本不比当前新 → 状态 er
   assert.equal(fs.readdirSync(root).some((n) => n.startsWith('.void-upgrade-')), false);
   assert.equal(fs.readdirSync(tmpDir).length, 0, '失败时系统临时目录也已清理');
 });
+
+test('createSelfUpgrader：从本地目录 zip 直接升级，不下载且保留源压缩包', async () => {
+  const root = tmpRoot();
+  const app = makeApp(root);
+  const srcDir = tmpRoot();
+  const newVersion = 'v20260929_120000';
+  const folder = 'void-ai-windows-x64-' + newVersion;
+  const localZip = path.join(srcDir, folder + '.zip');
+  fs.writeFileSync(localZip, packageZip(folder, newVersion));
+  let fetchCalls = 0;
+  let launched = null;
+  const up = createSelfUpgrader({
+    appDir: app,
+    version: 'v20260101_000000',
+    getPort: () => 45678,
+    env: {},
+    platform: 'win32',
+    check: async () => ({
+      ok: true, hasUpdate: true, latest: newVersion,
+      source: 'local', localZipPath: localZip, assetName: folder + '.zip',
+    }),
+    fetchFn: async () => { fetchCalls += 1; return new Response('x', { status: 500 }); },
+    launchNext: async (info) => { launched = info; },
+    logger: { info() {}, warn() {} },
+  });
+  const first = await up.start();
+  assert.equal(first.state, 'extracting');
+  const st = await waitState(up, 'restarting');
+  assert.equal(st.state, 'restarting', st.error);
+  assert.equal(fetchCalls, 0, '本地升级不发起网络下载');
+  const target = path.join(root, folder);
+  assert.equal(st.targetDir, target);
+  assert.equal(st.zipPath, localZip);
+  assert.equal(fs.existsSync(localZip), true, '源目录中的压缩包保留');
+  assert.equal(fs.readFileSync(path.join(target, 'version.txt'), 'utf8').trim(), newVersion);
+  assert.equal(fs.readFileSync(path.join(target, 'data', 'port.txt'), 'utf8').trim(), '45678');
+  assert.ok(launched && launched.targetDir === target && launched.port === 45678);
+});
+
+test('createSelfUpgrader：本地升级包路径不存在时返回 no-asset', async () => {
+  const root = tmpRoot();
+  const app = makeApp(root);
+  const up = createSelfUpgrader({
+    appDir: app, version: 'v20260101_000000', env: {}, platform: 'win32',
+    logger: { warn() {} },
+    check: async () => ({
+      ok: true, hasUpdate: true, latest: 'v20260929_120000',
+      source: 'local', localZipPath: path.join(root, 'missing.zip'),
+    }),
+  });
+  await assert.rejects(up.start(), (e) => e.code === 'no-asset');
+});

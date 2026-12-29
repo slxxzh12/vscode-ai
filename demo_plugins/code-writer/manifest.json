@@ -1,21 +1,34 @@
 {
   "name": "写代码",
-  "description": "按 workflow/config.json 的代码仓与命令，先切到当前 git 用户分支，再读取本次方案目录开始编码",
+  "description": "上传方案 zip 或填写 Gitee/GitHub/GitLab 合并请求链接，写入代码流水线的方案目录并启动开发工作流（生成代码 + 开发自验证）",
   "workflow": "workflow/workflow.md",
   "logo": "logo.svg",
   "fields": [
     {
-      "key": "solutionDir",
-      "label": "本次方案目录",
-      "type": "text",
-      "required": true,
-      "placeholder": "例如：<方案仓>/docs/version/US000001-2021-需求名称"
+      "key": "planZip",
+      "label": "方案 zip 包",
+      "type": "file",
+      "accept": ".zip"
     },
     {
-      "key": "codeDir",
-      "label": "代码仓目录覆盖",
+      "key": "mergeUrl",
+      "label": "或填写合并请求链接（MR/PR）",
       "type": "text",
-      "placeholder": "留空则使用 workflow/config.json 里的 codeDir"
+      "placeholder": "例如：https://gitee.com/<owner>/<repo>/pulls/<number>"
+    },
+    {
+      "key": "us",
+      "label": "US 目录名（完整，如 US000123-20261230-名称）",
+      "type": "text",
+      "required": true,
+      "placeholder": "US000123-20261230-名称"
+    },
+    {
+      "key": "dts",
+      "label": "DTS 单号",
+      "type": "text",
+      "required": true,
+      "placeholder": "例如：DTS20261230001"
     }
   ]
 }

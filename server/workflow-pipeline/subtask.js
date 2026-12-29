@@ -16,9 +16,23 @@ export function safeUs(us) {
 }
 
 export const CODEGEN_WF_NAME = '300_代码生成工作流';
-export const CODEGEN_WF_NAMES = [CODEGEN_WF_NAME, '300_Code_Generation_Workflow'];
+export const CODEGEN_WF_NAMES = [
+  CODEGEN_WF_NAME,
+  '300_Code_Generation_Workflow',
+  '200_开发工作流',
+  '200_Development_Workflow',
+];
 
-// 定位代码生成工作流目录：优先 <root>/300_...（旧布局）；
+function looksLikeWorkflowDir(dir, name = '') {
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+    if (/^300_/i.test(name)) return true;
+    if (fs.existsSync(path.join(dir, '.workflow.json'))) return true;
+    return fs.readdirSync(dir, { withFileTypes: true }).some((e) => e.isFile() && /\.md$/i.test(e.name));
+  } catch { return false; }
+}
+
+// 定位代码生成/开发工作流目录：优先 <root>/300_...（旧布局）或 <root>/200_开发工作流；
 // 否则在二级 <root>/<工作流目录>/300_... 里找（挂在开发工作流下）。
 // root 兼容顶层语言目录（<workflowsDir>/<lang>/...）：先按当前语言解析，再回退原始目录。
 export function findCodegenWorkflow(workflowsDir) {
@@ -27,7 +41,7 @@ export function findCodegenWorkflow(workflowsDir) {
   for (const base of bases) {
     for (const name of CODEGEN_WF_NAMES) {
       const top = path.join(base, name);
-      if (fs.existsSync(top)) return { dir: top, parentDir: base, name };
+      if (looksLikeWorkflowDir(top, name)) return { dir: top, parentDir: base, name };
     }
     let entries = [];
     try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
@@ -37,7 +51,7 @@ export function findCodegenWorkflow(workflowsDir) {
       const parentDir = path.join(base, e.name);
       for (const name of CODEGEN_WF_NAMES) {
         const cand = path.join(parentDir, name);
-        if (fs.existsSync(cand)) return { dir: cand, parentDir, name };
+        if (looksLikeWorkflowDir(cand, name)) return { dir: cand, parentDir, name };
       }
     }
   }
@@ -68,7 +82,7 @@ function copyTree(from, to) {
 }
 
 // 生成给 AI 的任务提示词（路径 + 指令；中文属工作流提示词数据，非 UI 文案）。
-export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null }) {
+export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, dts = '' }) {
   const slash = (p) => String(p || '').replace(/\\/g, '/');
   const usDir = slash(path.join(docsDir, us));
   const lines = [
@@ -80,6 +94,7 @@ export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', veri
     `- 文档仓：${slash(docsDir)}`,
     `- 代码仓：${slash(codeDir)}`,
     `- 基准分支：${base || 'master'}`,
+    ...(dts ? [`- DTS 单号：${dts}`] : []),
     '',
     '请先阅读方案目录下的 方案设计.md、验收清单.md（及其引用的文件），理解需求后再按后续步骤执行。',
     '',
@@ -90,8 +105,8 @@ export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', veri
 }
 
 // 复制 sourceWorkflowDir 全部文件到 <subtaskRoot>/<repoId>/<safeUs>/<stamp>_<hash>/，
-// 删除复制来的 100_*.md，写入生成的 100_任务提示词.md。
-export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, now = Date.now } = {}) {
+// 删除复制来的 100_*.md，在最前面写入生成的 001_任务提示词.md。
+export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, dts = '', now = Date.now } = {}) {
   if (!subtaskRoot || !sourceWorkflowDir || !us) return { error: 'bad-args' };
   if (!fs.existsSync(sourceWorkflowDir)) return { error: 'no-source' };
   const at = typeof now === 'function' ? now() : now;
@@ -106,9 +121,9 @@ export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, 
         if (/^100_.*\.md$/i.test(name)) fs.rmSync(path.join(d, name), { force: true });
       }
     }
-    const prompt = subtaskPrompt({ us, docsDir, codeDir, base, verifyDir, verifyDocs, setup });
+    const prompt = subtaskPrompt({ us, docsDir, codeDir, base, verifyDir, verifyDocs, setup, dts });
     for (const d of promptTargets) {
-      fs.writeFileSync(path.join(d, '100_任务提示词.md'), prompt, 'utf8');
+      fs.writeFileSync(path.join(d, '001_任务提示词.md'), prompt, 'utf8');
       writeWorkflowHintIntoDir(d, dir, codeDir);
     }
     return { dir, workflowId };

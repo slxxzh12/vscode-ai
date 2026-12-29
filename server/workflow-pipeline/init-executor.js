@@ -601,6 +601,16 @@ export function createInitExecutor({
     }
 
     const ok = errors.length === 0;
+    if (ok) {
+      try {
+        const lines = [
+          '# void.done - docs init done marker (auto-generated, do not edit)',
+          'status=success',
+          `updatedAt=${new Date().toISOString()}`,
+        ];
+        fs.writeFileSync(path.join(base, 'void.done'), lines.join('\n') + '\n', 'utf8');
+      } catch { /* best-effort */ }
+    }
     const gitProvider = providerFromUrls(urls.length ? urls : repoResults.map((x) => x && x.url).filter(Boolean));
     return {
       ok,

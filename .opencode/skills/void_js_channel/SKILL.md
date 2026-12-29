@@ -41,6 +41,23 @@ node "<skill目录>/scripts/request.mjs" --text "..." --conversation-id js-defau
 
 4. 也可以直接在「消息接入 → JS 接口接入」页签下方的测试对话框发送指令（效果相同）。
 
+## JS 接口直接添加 AI 任务
+
+「JS 接口接入」入口用于添加 AI 任务（可指定工作目录与要实现的功能），接口仅本机可调用：
+
+- `POST /api/channels/js/task`，请求体：
+
+```json
+{ "prompt": "要实现的功能描述", "workDir": "工作目录路径", "name": "可选任务名称", "run": true }
+```
+
+- 返回固定 JSON：`{ "status": "ok|failed", "reply": "...", "task": { "id": "...", "name": "..." }, "job": { "jobId": "..." } }`
+  - `prompt` 必填（要实现的功能，作为 AI 任务提示词）；`workDir` 缺省时用「消息接入」里的默认工作目录，目录不存在会返回 `failed`。
+  - 默认创建一次性 AI 任务并立即入队执行；`run:false` 只创建不执行；`once:false` 可配合 `schedule` 创建周期任务。
+  - 不同 `workDir` 使用不同 traceId，会启动不同 Agent 会话；同一工作目录复用会话。
+- `GET /api/channels/js/tasks`：列出调度任务（含最近作业状态），供「JS 接口接入」页签任务列表展示。
+- 页面：在「消息接入 → JS 接口接入」页签的「任务」区块填写工作目录与要实现的功能即可添加任务；点击任务可直接跳「定时任务 → 任务队列」查看/进入工作流。
+
 ## 往任务队列添加任务
 
 本通道也可以配合任务队列（定时任务/一次性任务）使用，入口如下：

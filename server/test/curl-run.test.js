@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import zlib from 'node:zlib';
 import { tokenizeCurl, buildCurlArgs, runCurl, splitResponse } from '../curl-run.js';
 
 test('tokenizeCurl：空格分词与引号', () => {
@@ -55,4 +57,25 @@ test('runCurl：真跑一次 curl --version', async () => {
   if (r.error === 'curl-not-found') return;
   assert.equal(r.ok, true);
   assert.match(r.stdout, /curl/i);
+});
+
+test('runCurl：gzip 响应自动解压，中文不乱码且返回头与响应体拆分正确', async () => {
+  const server = http.createServer((req, res) => {
+    const body = Buffer.from(JSON.stringify({ text: '中文测试' }), 'utf8');
+    const gz = zlib.gzipSync(body);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', 'Content-Length': gz.length });
+    res.end(gz);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    const r = await runCurl(`curl http://127.0.0.1:${port}/x`);
+    if (r.error === 'curl-not-found') return;
+    assert.equal(r.status, 200);
+    assert.match(r.headers, /Content-Encoding: gzip/i);
+    assert.equal(r.body, '{"text":"中文测试"}');
+    assert.equal(r.stdout, '{"text":"中文测试"}');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

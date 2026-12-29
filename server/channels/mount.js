@@ -73,6 +73,21 @@ export function createChannelsMount({ channels, projects = null, root = process.
         const out = { status: r?.status === 'ok' ? 'ok' : 'failed', reply: String(r?.reply ?? '') };
         return sendJson(res, 200, out);
       }
+      if (p === '/api/channels/js/task' && req.method === 'POST') {
+        if (!isLoopback(req)) return sendJson(res, 403, { status: 'failed', reply: t('channels.js.local_only') });
+        if (typeof channels.jsTaskCreate !== 'function') return sendJson(res, 501, { status: 'failed', reply: 'unsupported' });
+        const body = await readBody(req);
+        const r = await channels.jsTaskCreate(body || {});
+        const out = { status: r?.status === 'ok' ? 'ok' : 'failed', reply: String(r?.reply ?? '') };
+        if (r?.task) out.task = r.task;
+        if (r?.job) out.job = r.job;
+        return sendJson(res, 200, out);
+      }
+      if (p === '/api/channels/js/tasks' && req.method === 'GET') {
+        if (typeof channels.jsTasksList !== 'function') return sendJson(res, 501, { status: 'failed', tasks: [] });
+        const r = await channels.jsTasksList({ limit: Number(url.searchParams.get('limit') || 200) || 200 });
+        return sendJson(res, 200, r);
+      }
       if (p === '/api/channels/agent/send' && req.method === 'POST') {
         if (!isLoopback(req)) return sendJson(res, 403, { error: 'local-only' });
         const token = String(req.headers?.['x-df-channel-token'] || '').trim();

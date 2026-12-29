@@ -97,6 +97,8 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.equal(fs.existsSync(path.join(base, 'docs', 'version')), true);
   assert.ok(fs.existsSync(path.join(base, '.opencode', 'rules', 'docs', 'one.md')));
   assert.ok(fs.existsSync(path.join(base, 'AGENTS.md')));
+  const doneTxt = fs.readFileSync(path.join(base, 'void.done'), 'utf8');
+  assert.ok(doneTxt.includes('status=success'), '初始化成功后应在根目录写入 void.done 完成标记');
   const wfSpec = calls.find(isWorkflowSpec);
   assert.ok(wfSpec, '生成阶段应走 run-workflow-steps');
   assert.ok(argOf(wfSpec, 'dir').endsWith('workflows'));
@@ -283,6 +285,7 @@ test('init-executor：生成失败保留 clone/init 结果并报错', async () =
   assert.ok(r.result.errors.some((e) => e.includes('generate')));
   assert.ok(fs.existsSync(path.join(base, 'code', 'one', 'docs', 'one.md')));
   assert.equal(fs.existsSync(path.join(base, 'docs', 'knowledge', 'README.md')), false);
+  assert.equal(fs.existsSync(path.join(base, 'void.done')), false, '初始化失败不写 void.done 完成标记');
 });
 
 test('prepareInitWorkflow：复制步骤并替换占位符', () => {

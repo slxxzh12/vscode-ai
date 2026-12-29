@@ -96,6 +96,7 @@ function extraArgs(argv) {
   const extra = [];
   if (!long('--silent') && !long('--verbose') && !shortHas('s') && !shortHas('v')) extra.push('-s', '-S');
   if (!long('--dump-header') && !argv.some((a) => a.startsWith('--dump-header=')) && !shortHas('D')) extra.push('-D', '-');
+  if (!long('--compressed') && !argv.some((a) => a.startsWith('--compressed='))) extra.push('--compressed');
   return extra;
 }
 

@@ -4,6 +4,7 @@ import { createAiSiteConfigStore } from './config-store.js';
 import { createAiSiteRunner } from './runner.js';
 import { createAiSiteServe } from './serve.js';
 import { createAiSiteMount } from './mount.js';
+import { createJsRunStore } from './js-runner.js';
 import { listPlugins } from './plugins.js';
 import { createAuth } from '../auth/index.js';
 
@@ -13,11 +14,12 @@ function matchPrefix(prefix, pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined } = {}) {
+export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined, apiBase = '' } = {}) {
   const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot, dataPluginRoot, ...(defaultPort ? { defaultPort } : {}) });
   const authStore = auth || createAuth({ dir: path.join(path.dirname(dir), 'auth'), logger });
   const runner = createAiSiteRunner({ runsDir: path.join(dir, 'runs'), onStateChange: onRunState, ...runnerOptions });
-  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist, siteDir: dir });
+  const jsRuns = createJsRunStore({ dir: path.join(dir, 'js-runs') });
+  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist, siteDir: dir, jsRuns, apiBase });
   let server = null;
   let listenKey = '';
   let state = { status: 'stopped', error: null };
@@ -101,7 +103,7 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
   }
 
   const mount = createAiSiteMount({
-    configStore, apply, runner,
+    configStore, apply, runner, siteDir: dir, jsRuns, apiBase,
     status: () => ({ ...status(), mode: configStore.get().mode, enabled: configStore.get().enabled }),
     pluginsRoot: () => configStore.get().pluginRoots,
     dataPluginRoot: () => configStore.get().dataPluginRoot,

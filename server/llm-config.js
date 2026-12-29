@@ -43,13 +43,12 @@ export function loadOpencodeProviders({ dir = opencodeConfigDir() } = {}) {
       jsProxy,
     });
   }
-  const active = providers.some((p) => p.jsProxy) ? providers.filter((p) => p.jsProxy) : providers;
   const model = typeof json.model === 'string' ? json.model : '';
   const modelPid = model.includes('/') ? model.split('/')[0] : '';
-  const defaultProvider = modelPid && active.some((p) => p.id === modelPid)
+  const defaultProvider = modelPid && providers.some((p) => p.id === modelPid)
     ? modelPid
-    : (active[0] ? active[0].id : null);
-  return { providers: active, defaultProvider, model };
+    : (providers[0] ? providers[0].id : null);
+  return { providers, defaultProvider, model };
 }
 
 function jwtSubject(token) {
@@ -158,8 +157,8 @@ export function buildOpencodeConfig({ host, port, providerId, baseURL, basePath,
     $schema: 'https://opencode.ai/config.json',
     provider: {
       [`devflow-${providerId}`]: {
-        npm: '@ai-sdk/openai-compatible',
-        name: `DevFlow ${providerId}`,
+        api: clientBase,
+        name: 'void-ai',
         options: { baseURL: clientBase, apiKey: token },
         models: modelMap,
       },
@@ -167,7 +166,7 @@ export function buildOpencodeConfig({ host, port, providerId, baseURL, basePath,
   };
 }
 
-export function buildOpencodeConfigMulti({ host, port, token, providers = [], sourceConfig = null }) {
+export function buildOpencodeConfigMulti({ host, port, token, providers = [], sourceConfig = null, detailLog = false }) {
   const provider = {};
   const exported = [];
   const srcProviders = sourceConfig && typeof sourceConfig === 'object' && sourceConfig.provider && typeof sourceConfig.provider === 'object' && !Array.isArray(sourceConfig.provider)
@@ -207,6 +206,7 @@ export function buildOpencodeConfigMulti({ host, port, token, providers = [], so
   }
   if (defaultModel) out.model = defaultModel;
   out.provider = provider;
+  if (detailLog) out.logLevel = 'DEBUG';
   return out;
 }
 

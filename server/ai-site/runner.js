@@ -12,6 +12,15 @@ const FILE_LIMIT = 5000;
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
 function inside(root, file) { return file === root || file.startsWith(root + path.sep); }
+function safeUploadName(name, fallback = 'upload.bin') {
+  let s = path.basename(String(name || '')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').trim();
+  if (!s) s = fallback;
+  if (s.length > 120) {
+    const ext = path.extname(s).slice(0, 20);
+    s = s.slice(0, Math.max(1, 120 - ext.length)) + ext;
+  }
+  return s;
+}
 
 function walk(dir, base = '', out = { list: [], count: 0 }) {
   if (out.count > FILE_LIMIT) return out;
@@ -70,7 +79,7 @@ export function createAiSiteRunner({
     for (const cb of run.listeners) { try { cb(event); } catch { /* ignore */ } }
   }
 
-  function createRun({ pluginName, pluginTitle = pluginName, pluginDir, workflowPath, values = {}, user = '', ip = '' }) {
+  function createRun({ pluginName, pluginTitle = pluginName, pluginDir, workflowPath, values = {}, files = [], env = {}, user = '', ip = '' }) {
     const id = crypto.randomUUID();
     const runDir = path.join(runsDir, id);
     fs.mkdirSync(path.join(runDir, 'output'), { recursive: true });
@@ -82,7 +91,21 @@ export function createAiSiteRunner({
     if (inside(pluginDir, sourceDir) && fs.existsSync(sourceDir)) {
       fs.cpSync(sourceDir, runDir, { recursive: true });
     }
-    fs.writeFileSync(path.join(runDir, 'input.json'), JSON.stringify(values, null, 2), 'utf8');
+    const inputValues = { ...(values && typeof values === 'object' && !Array.isArray(values) ? values : {}) };
+    if (Array.isArray(files) && files.length) {
+      const upDir = path.join(runDir, 'uploads');
+      fs.mkdirSync(upDir, { recursive: true });
+      for (const f of files) {
+        if (!f || !f.field || !Buffer.isBuffer(f.buffer) || !f.buffer.length) continue;
+        const name = safeUploadName(`${f.field}-${f.name || 'file'}`, `${f.field}.bin`);
+        const rel = `uploads/${name}`;
+        const target = path.resolve(runDir, rel);
+        if (!inside(path.resolve(runDir), target)) continue;
+        fs.writeFileSync(target, f.buffer);
+        inputValues[String(f.field)] = rel;
+      }
+    }
+    fs.writeFileSync(path.join(runDir, 'input.json'), JSON.stringify(inputValues, null, 2), 'utf8');
 
     const meta = {
       id, plugin: pluginName, user, ip, startedAt: Date.now(), finishedAt: 0,
@@ -121,8 +144,9 @@ export function createAiSiteRunner({
     }
 
     try {
+      const runEnv = withAgentEnv({ ...process.env, ...(env && typeof env === 'object' ? env : {}) });
       child = spawnFn(wrapped.bin, wrapped.args, {
-        cwd: runDir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: withAgentEnv(),
+        cwd: runDir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runEnv,
       });
     } catch (e) {
       finish(-1, true, String(e && e.message || e));

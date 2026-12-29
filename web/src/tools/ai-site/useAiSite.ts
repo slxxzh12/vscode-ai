@@ -15,10 +15,29 @@ export interface AiSiteConfig {
 export interface AiSiteStatus { status: 'running' | 'stopped' | 'error'; error: string | null; mode?: string; enabled?: boolean }
 export interface AiSitePluginField {
   key: string; label: string; type: string; required?: boolean;
-  options?: string[]; default?: string; placeholder?: string;
+  options?: string[]; default?: string; placeholder?: string; accept?: string;
   min?: number; max?: number; step?: number;
 }
-export interface AiSitePlugin { name: string; type?: string; title: string; description: string; hasLogo: boolean; fields: AiSitePluginField[]; error: string | null }
+export interface AiSitePluginResultColumn { key: string; label: string; width?: number }
+export interface AiSitePluginResultConfig {
+  type?: string; rows?: string; columns?: AiSitePluginResultColumn[];
+  summary?: { key: string; label?: string }[];
+}
+export interface AiSitePluginUi { submitText?: string; result?: AiSitePluginResultConfig }
+export interface AiSitePlugin {
+  name: string; type?: string; title: string; description: string; hasLogo: boolean;
+  fields: AiSitePluginField[]; ui?: AiSitePluginUi | null; error: string | null;
+}
+export interface AiSiteRecord {
+  id: string; plugin: string; pluginTitle: string; user: string;
+  userInfo?: { id?: string; employeeId?: string; username?: string } | null;
+  ui?: AiSitePluginUi | null;
+  startedAt: number; finishedAt: number; status: string; error: string | null;
+  result: any; fileUrl?: string;
+}
+export interface AiSiteRunResult {
+  ok?: boolean; runId?: string; recordId?: string; result?: any; fileUrl?: string; error?: string; message?: string;
+}
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -33,7 +52,10 @@ export interface AiSiteApi {
   config: Ref<AiSiteConfig | null>;
   status: Ref<AiSiteStatus | null>;
   plugins: Ref<AiSitePlugin[]>;
+  records: Ref<AiSiteRecord[]>;
   load: () => Promise<void>;
+  loadRecords: () => Promise<void>;
+  runPlugin: (plugin: string, values: Record<string, string>, files?: Record<string, { name: string; data: string }>) => Promise<AiSiteRunResult>;
   save: (patch: Partial<AiSiteConfig>) => Promise<AiSiteConfig>;
   start: () => Promise<void>;
   stop: () => Promise<void>;
@@ -45,10 +67,18 @@ export function useAiSite(): AiSiteApi {
   const config = ref<AiSiteConfig | null>(null);
   const status = ref<AiSiteStatus | null>(null);
   const plugins = ref<AiSitePlugin[]>([]);
+  const records = ref<AiSiteRecord[]>([]);
 
   async function loadPlugins() {
     const j = await jfetch('/api/ai-site/plugins');
     plugins.value = Array.isArray(j.items) ? j.items : [];
+  }
+
+  async function loadRecords() {
+    try {
+      const j = await jfetch('/api/ai-site/records');
+      records.value = Array.isArray(j.items) ? j.items : [];
+    } catch { records.value = []; }
   }
 
   async function load(): Promise<void> {
@@ -56,6 +86,13 @@ export function useAiSite(): AiSiteApi {
     config.value = j.config as AiSiteConfig;
     status.value = j.status as AiSiteStatus;
     await loadPlugins();
+    await loadRecords();
+  }
+
+  function runPlugin(plugin: string, values: Record<string, string>, files?: Record<string, { name: string; data: string }>): Promise<AiSiteRunResult> {
+    const body: Record<string, unknown> = { plugin, values };
+    if (files && Object.keys(files).length) body.files = files;
+    return jfetch('/api/ai-site/run', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
   }
 
   async function save(patch: Partial<AiSiteConfig>): Promise<AiSiteConfig> {
@@ -92,5 +129,5 @@ export function useAiSite(): AiSiteApi {
     return { plugin: String(j.plugin || ''), items: plugins.value };
   }
 
-  return { config, status, plugins, load, save, start, stop, pickFolder, uploadPlugin };
+  return { config, status, plugins, records, load, loadRecords, runPlugin, save, start, stop, pickFolder, uploadPlugin };
 }

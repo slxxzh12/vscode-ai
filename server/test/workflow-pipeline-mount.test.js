@@ -65,7 +65,7 @@ test('GET state 与 POST run 入队 codegen', async () => {
   assert.ok(enqueued.name.includes('A'), '任务名应带上流水线名');
   assert.equal(enqueued.codegen.pipelineName, 'A');
   assert.ok(enqueued.codegen.subtaskDir, 'codegen.subtaskDir 应有值');
-  assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '100_任务提示词.md')));
+  assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '001_任务提示词.md')));
   const normCode = path.resolve(dir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}`, 16), '同仓应按代码仓路径固定分区');
   assert.equal(enqueued.uniqueKey, `${normCode}#US1`, '同一方案稳定一个 uniqueKey');
@@ -162,7 +162,7 @@ test('POST run：未完成方案已有上次 sessionId 时直接续接会话并�
   fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
   const subtaskDir = path.join(dir, 'subtask');
   fs.mkdirSync(subtaskDir, { recursive: true });
-  fs.writeFileSync(path.join(subtaskDir, '100_任务提示词.md'), '# p\n');
+  fs.writeFileSync(path.join(subtaskDir, '001_任务提示词.md'), '# p\n');
   const stateFile = path.join(dir, 'state-repo_a.json');
   const state = createStateStore({ file: stateFile });
   const us = 'US_CONT-20261216-未完成';
@@ -278,6 +278,29 @@ test('POST /api/pipeline/init 入队 init 任务；非法 base 返回 400', asyn
   const bad2 = fakeRes();
   await mount(req('POST', '/api/pipeline/init', { base: path.join(dir, 'missing') }), bad2);
   assert.equal(bad2.code, 400);
+});
+
+test('GET /api/pipeline/init/done 按根目录 void.done 判断是否已初始化', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-init-done-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler } = initScheduler(dir);
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const r1 = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/done?base=' + encodeURIComponent(base)), r1);
+  assert.equal(r1.code, 200);
+  assert.equal(r1.body.done, false);
+
+  fs.writeFileSync(path.join(base, 'void.done'), 'status=success\n', 'utf8');
+  const r2 = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/done?base=' + encodeURIComponent(base)), r2);
+  assert.equal(r2.code, 200);
+  assert.equal(r2.body.done, true);
+
+  const bad = fakeRes();
+  await mount(req('GET', '/api/pipeline/init/done'), bad);
+  assert.equal(bad.code, 400);
+  assert.equal(bad.body.error, 'bad-base');
 });
 
 test('POST /api/pipeline/init 支持手动填写多个代码仓地址与分支；非法 URL/分支返回 400', async () => {

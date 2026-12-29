@@ -6,7 +6,7 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, getInitDone, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, loadReviewMonitor, saveReviewMonitor, uploadPlanZip, startPlanTask, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
 import { detectDocDefaults, defaultDocPaths, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
@@ -72,6 +72,52 @@ const manualTaskError = ref('');
 const manualTaskHint = ref('');
 const manualTaskId = ref('');
 const manualJobId = ref('');
+const planZipFile = ref<File | null>(null);
+const planZipUs = ref('');
+const planZipDts = ref('');
+const planZipBusy = ref(false);
+const planZipHint = ref('');
+const planZipError = ref('');
+const planZipTaskId = ref('');
+const planZipJobId = ref('');
+function onPlanZipChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  planZipFile.value = input.files && input.files[0] ? input.files[0] : null;
+  planZipError.value = '';
+  planZipHint.value = '';
+}
+async function submitPlanZipTask() {
+  if (planZipBusy.value) return;
+  const file = planZipFile.value;
+  const us = String(planZipUs.value || '').trim();
+  const dts = String(planZipDts.value || '').trim();
+  if (!file) { planZipError.value = t('pipeline.zip_task_need_file'); return; }
+  if (!us) { planZipError.value = t('pipeline.zip_task_need_us'); return; }
+  planZipBusy.value = true;
+  planZipError.value = '';
+  planZipHint.value = '';
+  planZipTaskId.value = '';
+  planZipJobId.value = '';
+  try {
+    await uploadPlanZip({ file, id: activePipelineId.value || undefined, us, dts });
+    const r = await startPlanTask({ id: activePipelineId.value || undefined, us, dts });
+    if (r.error) throw new Error(r.error);
+    if (r.taskId) planZipTaskId.value = String(r.taskId);
+    if (r.jobId) planZipJobId.value = String(r.jobId);
+    planZipHint.value = t('pipeline.zip_task_done', { job: r.jobId || '-' });
+  } catch (e: any) {
+    planZipError.value = t('pipeline.zip_task_failed', { msg: String(e?.message || e) });
+  } finally {
+    planZipBusy.value = false;
+  }
+}
+function openPlanZipTask() {
+  if (!planZipTaskId.value && !planZipJobId.value) return;
+  requestSchedulerOpen({
+    ...(planZipTaskId.value ? { taskId: planZipTaskId.value } : {}),
+    ...(planZipJobId.value ? { jobId: planZipJobId.value } : {}),
+  });
+}
 const verifyRunning = ref(false);
 const verifyError = ref('');
 const verifyHint = ref('');
@@ -191,6 +237,11 @@ const watchOn = ref(false);
 const watchBusy = ref(false);
 const watchPending = ref(0);
 const watchLastScan = ref(0);
+const reviewOn = ref(false);
+const reviewBusy = ref(false);
+const reviewPending = ref(0);
+const reviewLastScan = ref(0);
+const reviewError = ref('');
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 // 多流水线（多代码仓）页签：每个仓一份独立配置，同一时刻一个活动仓
 const pipelines = ref<{ id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; verifyDir?: string }[]>([]);
@@ -548,7 +599,10 @@ const aiAnalyzeTaskId = ref('');
 const aiAnalyzeBase = ref('');
 const aiAnalyzeSessionId = ref('');
 const aiAnalyzeAgentId = ref('');
-const baseChoiceOpen = ref(false);
+const aiAnalyzeWorkflowPath = ref('');
+const aiProgressOpen = ref(false);
+const initChoiceOpen = ref(false);
+let manualInitBase = '';
 const aiDialogOpen = ref(false);
 const aiSlots = ref<Record<string, AiSlotRow>>(emptyAiSlots());
 const aiRepos = ref<AiRepoRow[]>([]);
@@ -582,6 +636,8 @@ async function pollDocAnalyze(jobId: string, gen: number): Promise<(DocAnalyzeDe
     const sid = String(res.agentSessionId || '').trim();
     if (sid) aiAnalyzeSessionId.value = sid;
     if (res.agentId) aiAnalyzeAgentId.value = String(res.agentId);
+    const wp = String((res as any).workflowPath || '').trim();
+    if (wp) aiAnalyzeWorkflowPath.value = wp;
     const st = Number(s.status);
     if (st !== 0 && st !== 3 && st !== 4) return res;
     await sleep(1500);
@@ -590,8 +646,22 @@ async function pollDocAnalyze(jobId: string, gen: number): Promise<(DocAnalyzeDe
 function openAiAnalyzeSession() {
   const sid = aiAnalyzeSessionId.value.trim();
   if (!sid) return;
-  props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined);
+  const wp = aiAnalyzeWorkflowPath.value.trim();
+  if (wp) props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined, wp);
+  else props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined);
 }
+function openAiWorkflowOrTask() {
+  const sid = aiAnalyzeSessionId.value.trim();
+  if (sid) {
+    aiProgressOpen.value = false;
+    openAiAnalyzeSession();
+    return;
+  }
+  if (!aiAnalyzeTaskId.value && !aiAnalyzeJobId.value) return;
+  aiProgressOpen.value = false;
+  openAiTask();
+}
+function closeAiProgress() { aiProgressOpen.value = false; }
 function openAiDialog(res: DocAnalyzeDetectResult) {
   const slots = emptyAiSlots();
   for (const s of DOC_SLOTS) {
@@ -647,6 +717,7 @@ async function runDocAnalyze() {
   if (docState.value.base.path !== root) docState.value.base.path = root;
   aiGen += 1; const gen = aiGen;
   aiAnalyzeRunning.value = true;
+  aiProgressOpen.value = true;
   docError.value = '';
   docHint.value = '';
   aiAnalyzeBase.value = root;
@@ -654,6 +725,7 @@ async function runDocAnalyze() {
   aiAnalyzeTaskId.value = '';
   aiAnalyzeSessionId.value = '';
   aiAnalyzeAgentId.value = '';
+  aiAnalyzeWorkflowPath.value = '';
   try {
     await persistDocState();
     const r = await startDocAnalyze(root);
@@ -671,11 +743,14 @@ async function runDocAnalyze() {
     if (!result || gen !== aiGen) return;
     if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
     if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
+    const wp = String((result as any).workflowPath || '').trim();
+    if (wp) aiAnalyzeWorkflowPath.value = wp;
     if (!result.ok) {
       docError.value = aiErrText(result.error || (result.errors && result.errors[0]) || 'agent-failed');
       return;
     }
     await applyDetectedGitProvider(result.gitProvider);
+    aiProgressOpen.value = false;
     openAiDialog(result);
     docHint.value = t('codestat.docs.ai_analyze_done');
   } catch (e: any) {
@@ -724,6 +799,8 @@ async function confirmAiDialog() {
   aiAnalyzeRunning.value = true;
   docError.value = '';
   docHint.value = '';
+  let applyOk = false;
+  let codePath = '';
   try {
     const r = await applyDocAnalyze(root, repos, slotsPayload);
     if (r.error) throw new Error(r.error);
@@ -739,10 +816,12 @@ async function confirmAiDialog() {
     const result = await pollDocAnalyze(jobId, gen) as DocAnalyzeApplyResult | null;
     if (!result || gen !== aiGen) return;
     aiApplyResult.value = result;
-    appliedRepos.value = Array.isArray(result.repos) ? result.repos : [];
+    const appliedList = Array.isArray(result.repos) ? result.repos : [];
+    appliedRepos.value = appliedList;
     await applyDetectedGitProvider(result.gitProvider);
-    if (result.codePath && !docState.value.code.path.trim()) {
-      docState.value.code.path = result.codePath;
+    codePath = String(result.codePath || '').trim();
+    if (codePath && !docState.value.code.path.trim()) {
+      docState.value.code.path = codePath;
       docState.value.code.selected = true;
       await persistDocState();
     }
@@ -751,16 +830,22 @@ async function confirmAiDialog() {
       docError.value = t('codestat.docs.ai_analyze_apply_failed') + (errs[0] || result.error ? ': ' + (errs[0] || result.error) : '');
     } else {
       docHint.value = t('codestat.docs.ai_analyze_apply_done');
+      applyOk = true;
     }
+    const repoLines = appliedList
+      .filter((x) => x && x.url)
+      .map((x) => [String(x.url), String(x.branch || '').trim()].filter(Boolean).join(' '));
+    if (repoLines.length) codeRepoUrls.value = repoLines.join('\n');
     await enableWatchAfterAnalyze();
-    if (result.ok !== false && !errs.length) {
-      void runDocAudit(root, String(result.codePath || docState.value.code.path || '').trim());
-    }
   } catch (e: any) {
     if (gen === aiGen) docError.value = aiErrText(e?.message || String(e));
   } finally {
     if (gen === aiGen) { aiApplyRunning.value = false; aiAnalyzeRunning.value = false; }
   }
+  if (!applyOk || gen !== aiGen) return;
+  await runSmartInit(root);
+  if (gen !== aiGen) return;
+  void runDocAudit(root, codePath || docState.value.code.path || '');
 }
 
 // —— 文档梳理（audit 报告 + 确认后 audit-write 写入）——
@@ -913,18 +998,9 @@ async function onBaseChange() {
   if (docState.value.base.path !== root) docState.value.base.path = root;
   if (!root) return;
   docState.value.base.selected = true;
-  lastPromptedRoot = root;
+  manualInitBase = '';
   await persistDocState();
   await autoNamePipeline(root);
-  baseChoiceOpen.value = true;
-}
-function chooseBaseDefaults() {
-  baseChoiceOpen.value = false;
-  void applyDocDefaults();
-}
-function chooseBaseAiAnalyze() {
-  baseChoiceOpen.value = false;
-  void runDocAnalyze();
 }
 
 async function pickDocDir(slot: DocSlot | 'base') {
@@ -1019,6 +1095,39 @@ async function loadWatch() {
     watchLastScan.value = Number(r.lastScanAt || 0);
   } catch { /* ignore */ }
 }
+async function loadReviewWatch() {
+  try {
+    const r = await loadReviewMonitor(activePipelineId.value || undefined);
+    reviewOn.value = !!r.running;
+    reviewPending.value = Number(r.pending || 0);
+    reviewLastScan.value = Number(r.lastScanAt || 0);
+    reviewError.value = String(r.error || '');
+  } catch { /* ignore */ }
+}
+async function onCodegenMonitorChange(e: Event) {
+  const target = e.target as HTMLInputElement;
+  await toggleWatch();
+  target.checked = watchOn.value;
+}
+async function toggleReviewMonitor(e: Event) {
+  const target = e.target as HTMLInputElement;
+  const v = !!target.checked;
+  reviewBusy.value = true;
+  docError.value = '';
+  try {
+    const r = await saveReviewMonitor(v, activePipelineId.value || undefined);
+    reviewOn.value = !!r.running;
+    reviewPending.value = Number(r.pending || 0);
+    reviewLastScan.value = Number(r.lastScanAt || 0);
+    reviewError.value = String(r.error || '');
+  } catch {
+    target.checked = !v;
+    reviewOn.value = !v;
+    docError.value = t('pipeline.config_failed');
+  } finally {
+    reviewBusy.value = false;
+  }
+}
 // —— 多流水线（多代码仓）页签：加载 / 新建 / 切换 / 删除 ——
 async function loadPipelines(migrate = true) {
   try {
@@ -1108,6 +1217,7 @@ async function switchPipeline(id: string) {
     }
     await loadAutoDev();
     await loadWatch();
+    await loadReviewWatch();
   } catch { docError.value = t('pipeline.config_failed'); }
 }
 async function removePipelineById(id: string) {
@@ -1129,6 +1239,7 @@ async function removePipelineById(id: string) {
       applyPipelineDirs(pipelines.value.find((p) => p.id === activePipelineId.value));
       await loadAutoDev();
       await loadWatch();
+      await loadReviewWatch();
     }
   } catch { docError.value = t('pipeline.config_failed'); }
 }
@@ -1185,18 +1296,6 @@ function onAutoDevChange(e: Event) {
 function onAutoMergeChange(e: Event) {
   void toggleAutoMerge((e.target as HTMLInputElement).checked);
 }
-async function toggleGateCheck(v: boolean) {
-  try {
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, gateCheck: v });
-    gateCheck.value = cfg.gateCheck === true;
-  } catch {
-    gateCheck.value = !v;
-    docError.value = t('pipeline.config_failed');
-  }
-}
-function onGateCheckChange(e: Event) {
-  void toggleGateCheck((e.target as HTMLInputElement).checked);
-}
 function agentsHint(r: any): string {
   const a = r?.agents;
   if (!a?.ok) return '';
@@ -1229,16 +1328,63 @@ onMounted(() => {
   void loadAutoDev();
   void loadPipelines();
   void loadWatch();
-  watchTimer = setInterval(() => { void loadWatch(); }, 5000);
+  void loadReviewWatch();
+  watchTimer = setInterval(() => { void loadWatch(); void loadReviewWatch(); }, 5000);
 });
+function hasSpecifiedInitDirs(): boolean {
+  return DOC_SLOTS.some((s) => s !== 'verify' && !!String(docState.value[s]?.path || '').trim());
+}
+const initButtonText = computed(() => (
+  hasSpecifiedInitDirs() ? t('codestat.docs.init_or_update') : t('codestat.docs.init')
+));
 async function runInitSamples() {
   const base = normalizeDocRoot(docState.value.base.path);
   if (docState.value.base.path !== base) docState.value.base.path = base;
-  if (base && base !== lastPromptedRoot) await autoFillFromBase(base);
   const hasPath = !!docState.value.base.path.trim() || DOC_SLOTS.some((s) => docState.value[s].path.trim());
   if (!hasPath) { docError.value = t('codestat.docs.init_need'); return; }
+  if (!base || manualInitBase !== base) {
+    let done = false;
+    if (base) {
+      try { done = !!(await getInitDone(base)).done; } catch { done = false; }
+    }
+    if (done) {
+      try {
+        await ElMessageBox.confirm(
+          t('codestat.docs.init_done_confirm'),
+          t('codestat.docs.init_done_dialog_title'),
+          { type: 'info', confirmButtonText: t('codestat.docs.init_done_update'), cancelButtonText: t('common.cancel') },
+        );
+      } catch { return; }
+      manualInitBase = base;
+    } else {
+      initChoiceOpen.value = true;
+      return;
+    }
+  }
+  if (!hasSpecifiedInitDirs()) {
+    try {
+      await ElMessageBox.confirm(
+        t('codestat.docs.init_use_defaults_confirm'),
+        t('codestat.docs.init_use_defaults_title'),
+        { type: 'info', confirmButtonText: t('common.ok'), cancelButtonText: t('common.cancel') },
+      );
+    } catch { return; }
+    await applyDocDefaults();
+  }
+  docHint.value = '';
   await persistDocState();   // 同步给后台定时任务使用
   await runSmartInit(base || docState.value.base.path);
+}
+function chooseInitManual() {
+  manualInitBase = normalizeDocRoot(docState.value.base.path);
+  initChoiceOpen.value = false;
+  docError.value = '';
+  docHint.value = t('codestat.docs.init_choice_manual_hint');
+}
+function chooseInitAi() {
+  initChoiceOpen.value = false;
+  manualInitBase = '';
+  void runDocAnalyze();
 }
 async function runDocUpdate() {
   const list = selectedDocDirs(docState.value);
@@ -1426,55 +1572,108 @@ function remember(p: string) {
           </div>
           <button type="button" class="ptab padd" :title="$t('pipeline.tab_add')" @click="addPipeline">＋</button>
         </div>
-        <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
-        <div class="docrow">
-          <label class="docchk autodev">
-            <input type="checkbox" :checked="autoDev" @change="onAutoDevChange" />
-            <span>{{ $t('codestat.docs.auto_dev') }}</span>
-          </label>
-          <label class="docchk autodev" :class="{ dim: !autoDev }">
-            <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
-            <span>{{ $t('codestat.docs.auto_merge') }}</span>
-          </label>
-        </div>
-        <label class="docchk autodev" :class="{ dim: !autoDev }">
-          <input type="checkbox" :checked="gateCheck" :disabled="!autoDev" @change="onGateCheckChange" />
-          <span>{{ $t('codestat.docs.gate_check') }}</span>
-        </label>
-        <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
-        <div class="dochint" :class="{ warn: !gateCheck }">{{ gateCheck ? $t('pipeline.gate_check_hint') : $t('pipeline.gate_check_off_hint') }}</div>
-        <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
-        <div class="docrow branchrow">
-          <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>
-          <input class="docinput" v-model="baseBranch" :placeholder="$t('pipeline.target_branch_ph')" @change="saveBaseBranch" />
-        </div>
-        <div class="dochint">{{ $t('pipeline.target_branch_hint') }}</div>
-        <div class="docrow branchrow">
-          <label class="docchk"><span>{{ $t('pipeline.git_provider') }}</span></label>
-          <select class="docinput docselect" v-model="gitProvider" @change="saveGitProvider">
-            <option value="auto">{{ $t('pipeline.git_provider_auto') }}</option>
-            <option value="gitee">Gitee</option>
-            <option value="github">GitHub</option>
-            <option value="gitlab">GitLab</option>
-            <option value="workflow">{{ $t('pipeline.git_provider_workflow') }}</option>
-          </select>
-        </div>
-        <div class="dochint">{{ $t('pipeline.git_provider_hint') }}</div>
-        <div class="docdefaults">
-          <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
-          <button class="pick" :disabled="aiAnalyzeRunning || aiApplyRunning || docInitRunning || !docState.base.path.trim()" @click="runDocAnalyze">
-            {{ (aiAnalyzeRunning || aiApplyRunning) ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze') }}
-          </button>
-          <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
-        </div>
         <div class="docgroup">
-          <div class="docgroup-title">{{ $t('codestat.docs.group_docs') }}</div>
           <div class="docrow baserow">
             <label class="docchk"><span>{{ $t('codestat.docs.base') }}</span></label>
             <input class="docinput" v-model="docState.base.path" :placeholder="$t('codestat.docs.placeholder')" @change="onBaseChange" />
             <button class="pick" @click="pickDocDir('base')">{{ $t('top.choose') }}</button>
           </div>
           <div class="dochint">{{ $t('codestat.docs.base_hint') }}</div>
+        </div>
+        <div class="dochint">{{ $t('codestat.docs.hint') }}</div>
+        <div class="docdefaults">
+          <button class="pick" @click="applyDocDefaults">{{ $t('codestat.docs.apply_defaults') }}</button>
+          <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
+        </div>
+        <div class="docbigbtns">
+          <button class="bigbtn" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning" @click="runInitSamples">
+            {{ docInitRunning ? $t('codestat.docs.initializing') : initButtonText }}
+          </button>
+          <button class="bigbtn" :class="{ watching: watchOn }" :disabled="watchBusy || docInitRunning" @click="toggleWatch">
+            {{ watchBusy ? $t('codestat.docs.starting') : (watchOn ? $t('codestat.docs.watch_stop') : $t('codestat.docs.watch_start')) }}
+          </button>
+        </div>
+        <div v-if="watchOn" class="dochint">
+          {{ $t('codestat.docs.watch_running') }}
+          <template v-if="watchPending"> · {{ $t('codestat.docs.watch_pending', { count: watchPending }) }}</template>
+          <template v-if="watchLastScan"> · {{ $t('codestat.docs.watch_last', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</template>
+        </div>
+        <div v-if="initPhases.length || initJobId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span>{{ $t('codestat.docs.init_progress') }}</span>
+            <button v-if="initJobId || initTaskId" type="button" class="initprogress-link" @click="openInitTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+          <div v-for="p in initPhases" :key="p.id" class="initphase" :class="'st-' + p.status">
+            <span class="initdot" aria-hidden="true"></span>
+            <span class="initphase-name">{{ $t('codestat.docs.init_phase_' + p.id) }}</span>
+            <span class="initphase-st">{{ $t('codestat.docs.init_status.' + p.status) }}</span>
+            <span v-if="initPhaseDetail(p)" class="initphase-detail">{{ initPhaseDetail(p) }}</span>
+          </div>
+        </div>
+        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId || aiAnalyzeSessionId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span class="ai-progress-label">
+              <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
+              {{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}
+            </span>
+            <button v-if="aiAnalyzeSessionId" type="button" class="initprogress-link ai-session-link" :title="aiAnalyzeSessionId" @click="openAiAnalyzeSession">
+              {{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}
+            </button>
+            <button v-if="aiAnalyzeJobId || aiAnalyzeTaskId" type="button" class="initprogress-link" @click="openAiTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+        </div>
+        <div v-if="auditRunning || auditWriteRunning || auditJobId || auditSessionId || auditTaskId" class="initprogress" role="status" aria-live="polite">
+          <div class="initprogress-title">
+            <span class="ai-progress-label">
+              <span v-if="auditRunning || auditWriteRunning" class="ai-spinner" aria-hidden="true"></span>
+              {{ auditWriteRunning ? $t('codestat.docs.audit_writing') : (auditRunning ? $t('codestat.docs.audit_running') : $t('codestat.docs.audit_title')) }}
+            </span>
+            <button v-if="auditSessionId" type="button" class="initprogress-link ai-session-link audit-session-link" :title="auditSessionId" @click="openAuditSession">
+              {{ $t('codestat.docs.ai_analyze_session', { id: auditSessionId }) }}
+            </button>
+            <button v-if="auditJobId || auditTaskId" type="button" class="initprogress-link" @click="openAuditTask">
+              {{ $t('codestat.docs.view_task') }} →
+            </button>
+          </div>
+        </div>
+        <div v-if="auditWriteResult?.updatedFiles?.length" class="doc-applied" role="status" aria-live="polite">
+          <div class="initprogress-title"><span>{{ $t('codestat.docs.audit_write_done') }}</span></div>
+          <div v-for="f in auditWriteResult.updatedFiles" :key="f" class="appliedrow">
+            <span class="appliedpath" :title="f">{{ f }}</span>
+          </div>
+        </div>
+        <div v-if="appliedSlotRows.length || appliedRepos.length || aiApplyRunning" class="doc-applied" role="status" aria-live="polite">
+          <div class="initprogress-title"><span>{{ $t('codestat.docs.ai_analyze_applied') }}</span></div>
+          <div v-for="r in appliedSlotRows" :key="r.slot" class="appliedrow">
+            <span class="appliedlabel">{{ r.label }}</span>
+            <span class="appliedpath" :title="r.path">{{ r.path }}</span>
+          </div>
+          <div v-if="aiApplyRunning" class="dochint">{{ $t('codestat.docs.ai_analyze_apply_running') }}</div>
+          <div v-for="(r, i) in appliedRepos" :key="i" class="appliedrow">
+            <span class="appliedlabel">{{ aiActionLabel(r.action) }}</span>
+            <span class="appliedpath" :title="(r.path || '')">{{ (r.branch || $t('codestat.docs.ai_analyze_branch_ph')) }} · {{ r.path || '' }}</span>
+            <span v-if="r.reason || r.error" class="docerr">{{ r.reason || r.error }}</span>
+          </div>
+        </div>
+        <div v-if="docError" class="docerr">{{ docError }}</div>
+        <div v-if="auditError" class="docerr">{{ auditError }}</div>
+        <div v-if="docInitHint" class="docdone">{{ docInitHint }}</div>
+        <div v-if="docHint" class="docdone">{{ docHint }}</div>
+        <div v-if="auditHint" class="docdone audit-hint">{{ auditHint }}</div>
+        <div v-if="docResults.length" class="docres">
+          <div v-for="r in docResults" :key="r.dir" class="docresrow" :class="{ ok: r.ok, bad: !r.ok }">
+            <span class="docstatus">{{ r.ok ? $t('codestat.docs.ok') : $t('codestat.docs.failed') }}</span>
+            <span class="docdir">{{ r.dir }}</span>
+            <span class="docmsg">{{ r.message || r.code || '' }}</span>
+          </div>
+        </div>
+        <template v-if="docState.base.path.trim()">
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('codestat.docs.group_docs') }}</div>
           <template v-for="s in docsGroupSlots" :key="s">
             <div class="docrow">
               <label class="docchk">
@@ -1574,92 +1773,67 @@ function remember(p: string) {
           <div v-if="verifyHint" class="docdone">{{ verifyHint }}</div>
           <div v-if="verifyError" class="docerr">{{ verifyError }}</div>
         </div>
-        <div v-if="initPhases.length || initJobId" class="initprogress" role="status" aria-live="polite">
-          <div class="initprogress-title">
-            <span>{{ $t('codestat.docs.init_progress') }}</span>
-            <button v-if="initJobId || initTaskId" type="button" class="initprogress-link" @click="openInitTask">
-              {{ $t('codestat.docs.view_task') }} →
-            </button>
-          </div>
-          <div v-for="p in initPhases" :key="p.id" class="initphase" :class="'st-' + p.status">
-            <span class="initdot" aria-hidden="true"></span>
-            <span class="initphase-name">{{ $t('codestat.docs.init_phase_' + p.id) }}</span>
-            <span class="initphase-st">{{ $t('codestat.docs.init_status.' + p.status) }}</span>
-            <span v-if="initPhaseDetail(p)" class="initphase-detail">{{ initPhaseDetail(p) }}</span>
-          </div>
-        </div>
-        <div class="docbigbtns">
-          <button class="bigbtn" :disabled="docInitRunning || docRunning" @click="runInitSamples">
-            {{ docInitRunning ? $t('codestat.docs.initializing') : $t('codestat.docs.init') }}
-          </button>
-          <button class="bigbtn" :class="{ watching: watchOn }" :disabled="watchBusy || docInitRunning" @click="toggleWatch">
-            {{ watchBusy ? $t('codestat.docs.starting') : (watchOn ? $t('codestat.docs.watch_stop') : $t('codestat.docs.watch_start')) }}
-          </button>
-        </div>
-        <div v-if="watchOn" class="dochint">
-          {{ $t('codestat.docs.watch_running') }}
-          <template v-if="watchPending"> · {{ $t('codestat.docs.watch_pending', { count: watchPending }) }}</template>
-          <template v-if="watchLastScan"> · {{ $t('codestat.docs.watch_last', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</template>
-        </div>
-        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId || aiAnalyzeSessionId" class="initprogress" role="status" aria-live="polite">
-          <div class="initprogress-title">
-            <span class="ai-progress-label">
-              <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
-              {{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}
-            </span>
-            <button v-if="aiAnalyzeSessionId" type="button" class="initprogress-link ai-session-link" :title="aiAnalyzeSessionId" @click="openAiAnalyzeSession">
-              {{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}
-            </button>
-            <button v-if="aiAnalyzeJobId || aiAnalyzeTaskId" type="button" class="initprogress-link" @click="openAiTask">
-              {{ $t('codestat.docs.view_task') }} →
-            </button>
+        <div class="docgroup">
+          <div class="docgroup-title">{{ $t('pipeline.monitors_title') }}</div>
+          <div class="monitorgrid">
+            <div class="monitorcard" :class="{ on: watchOn }">
+              <label class="docchk autodev">
+                <input type="checkbox" :checked="watchOn" :disabled="watchBusy || docInitRunning" @change="onCodegenMonitorChange" />
+                <span>{{ $t('pipeline.monitor_codegen') }}</span>
+              </label>
+              <div class="dochint">{{ $t('pipeline.monitor_codegen_hint') }}</div>
+              <div class="monitorstatus">
+                <span class="monitorstate" :class="{ on: watchOn }">{{ watchOn ? $t('pipeline.monitor_running') : $t('pipeline.monitor_stopped') }}</span>
+                <span v-if="watchPending"> · {{ $t('pipeline.monitor_pending', { count: watchPending }) }}</span>
+                <span v-if="watchLastScan"> · {{ $t('pipeline.monitor_last_scan', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</span>
+              </div>
+            </div>
+            <div class="monitorcard" :class="{ on: reviewOn }">
+              <label class="docchk autodev">
+                <input type="checkbox" :checked="reviewOn" :disabled="reviewBusy" @change="toggleReviewMonitor" />
+                <span>{{ $t('pipeline.monitor_review') }}</span>
+              </label>
+              <div class="dochint">{{ $t('pipeline.monitor_review_hint') }}</div>
+              <div class="monitorstatus">
+                <span class="monitorstate" :class="{ on: reviewOn }">{{ reviewOn ? $t('pipeline.monitor_running') : $t('pipeline.monitor_stopped') }}</span>
+                <span v-if="reviewPending"> · {{ $t('pipeline.monitor_pending', { count: reviewPending }) }}</span>
+                <span v-if="reviewLastScan"> · {{ $t('pipeline.monitor_last_scan', { time: new Date(reviewLastScan).toLocaleTimeString() }) }}</span>
+              </div>
+              <div v-if="reviewError" class="docerr">{{ $t('pipeline.monitor_error', { msg: reviewError }) }}</div>
+            </div>
           </div>
         </div>
-        <div v-if="auditRunning || auditWriteRunning || auditJobId || auditSessionId || auditTaskId" class="initprogress" role="status" aria-live="polite">
-          <div class="initprogress-title">
-            <span class="ai-progress-label">
-              <span v-if="auditRunning || auditWriteRunning" class="ai-spinner" aria-hidden="true"></span>
-              {{ auditWriteRunning ? $t('codestat.docs.audit_writing') : (auditRunning ? $t('codestat.docs.audit_running') : $t('codestat.docs.audit_title')) }}
-            </span>
-            <button v-if="auditSessionId" type="button" class="initprogress-link ai-session-link audit-session-link" :title="auditSessionId" @click="openAuditSession">
-              {{ $t('codestat.docs.ai_analyze_session', { id: auditSessionId }) }}
-            </button>
-            <button v-if="auditJobId || auditTaskId" type="button" class="initprogress-link" @click="openAuditTask">
-              {{ $t('codestat.docs.view_task') }} →
-            </button>
+        <div class="docgroup">
+          <div class="docrow">
+            <label class="docchk autodev">
+              <input type="checkbox" :checked="autoDev" @change="onAutoDevChange" />
+              <span>{{ $t('codestat.docs.auto_dev') }}</span>
+            </label>
+            <label class="docchk autodev" :class="{ dim: !autoDev }">
+              <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
+              <span>{{ $t('codestat.docs.auto_merge') }}</span>
+            </label>
           </div>
+          <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
+          <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
+          <div class="docrow branchrow">
+            <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>
+            <input class="docinput" v-model="baseBranch" :placeholder="$t('pipeline.target_branch_ph')" @change="saveBaseBranch" />
+          </div>
+          <div class="dochint">{{ $t('pipeline.target_branch_hint') }}</div>
+          <div class="docrow branchrow">
+            <label class="docchk"><span>{{ $t('pipeline.git_provider') }}</span></label>
+            <select class="docinput docselect" v-model="gitProvider" @change="saveGitProvider">
+              <option value="auto">{{ $t('pipeline.git_provider_auto') }}</option>
+              <option value="gitee">Gitee</option>
+              <option value="github">GitHub</option>
+              <option value="gitlab">GitLab</option>
+              <option value="workflow">{{ $t('pipeline.git_provider_workflow') }}</option>
+            </select>
+          </div>
+          <div class="dochint">{{ $t('pipeline.git_provider_hint') }}</div>
         </div>
-        <div v-if="auditWriteResult?.updatedFiles?.length" class="doc-applied" role="status" aria-live="polite">
-          <div class="initprogress-title"><span>{{ $t('codestat.docs.audit_write_done') }}</span></div>
-          <div v-for="f in auditWriteResult.updatedFiles" :key="f" class="appliedrow">
-            <span class="appliedpath" :title="f">{{ f }}</span>
-          </div>
-        </div>
-        <div v-if="appliedSlotRows.length || appliedRepos.length || aiApplyRunning" class="doc-applied" role="status" aria-live="polite">
-          <div class="initprogress-title"><span>{{ $t('codestat.docs.ai_analyze_applied') }}</span></div>
-          <div v-for="r in appliedSlotRows" :key="r.slot" class="appliedrow">
-            <span class="appliedlabel">{{ r.label }}</span>
-            <span class="appliedpath" :title="r.path">{{ r.path }}</span>
-          </div>
-          <div v-if="aiApplyRunning" class="dochint">{{ $t('codestat.docs.ai_analyze_apply_running') }}</div>
-          <div v-for="(r, i) in appliedRepos" :key="i" class="appliedrow">
-            <span class="appliedlabel">{{ aiActionLabel(r.action) }}</span>
-            <span class="appliedpath" :title="(r.path || '')">{{ (r.branch || $t('codestat.docs.ai_analyze_branch_ph')) }} · {{ r.path || '' }}</span>
-            <span v-if="r.reason || r.error" class="docerr">{{ r.reason || r.error }}</span>
-          </div>
-        </div>
-        <div v-if="docError" class="docerr">{{ docError }}</div>
-        <div v-if="auditError" class="docerr">{{ auditError }}</div>
-        <div v-if="docInitHint" class="docdone">{{ docInitHint }}</div>
-        <div v-if="docHint" class="docdone">{{ docHint }}</div>
-        <div v-if="auditHint" class="docdone audit-hint">{{ auditHint }}</div>
-        <div v-if="docResults.length" class="docres">
-          <div v-for="r in docResults" :key="r.dir" class="docresrow" :class="{ ok: r.ok, bad: !r.ok }">
-            <span class="docstatus">{{ r.ok ? $t('codestat.docs.ok') : $t('codestat.docs.failed') }}</span>
-            <span class="docdir">{{ r.dir }}</span>
-            <span class="docmsg">{{ r.message || r.code || '' }}</span>
-          </div>
-        </div>
+        </template>
       </div>
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
@@ -1686,6 +1860,26 @@ function remember(p: string) {
           <div class="dochint">{{ $t('pipeline.submit_task_hint') }}</div>
           <div v-if="manualTaskHint" class="docdone">{{ manualTaskHint }}</div>
           <div v-if="manualTaskError" class="docerr">{{ manualTaskError }}</div>
+        </div>
+        <div class="submit-task" :aria-label="$t('pipeline.zip_task_title')">
+          <div class="submit-task-title">{{ $t('pipeline.zip_task_title') }}</div>
+          <input class="docinput zipfile-input" type="file" accept=".zip" :disabled="planZipBusy" @change="onPlanZipChange" />
+          <input class="docinput" type="text" v-model="planZipUs" :placeholder="$t('pipeline.zip_task_us_ph')" :disabled="planZipBusy" />
+          <input class="docinput" type="text" v-model="planZipDts" :placeholder="$t('pipeline.zip_task_dts_ph')" :disabled="planZipBusy" />
+          <div class="submit-task-row">
+            <button
+              type="button"
+              class="submit-task-btn"
+              :disabled="planZipBusy || !planZipFile || !planZipUs.trim()"
+              @click="submitPlanZipTask"
+            >{{ planZipBusy ? $t('pipeline.zip_task_running') : $t('pipeline.zip_task_btn') }}</button>
+            <button v-if="planZipTaskId || planZipJobId" type="button" class="initprogress-link" @click="openPlanZipTask">
+              {{ $t('pipeline.zip_task_view') }}
+            </button>
+          </div>
+          <div class="dochint">{{ $t('pipeline.zip_task_hint') }}</div>
+          <div v-if="planZipHint" class="docdone">{{ planZipHint }}</div>
+          <div v-if="planZipError" class="docerr">{{ planZipError }}</div>
         </div>
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
@@ -1742,15 +1936,38 @@ function remember(p: string) {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="baseChoiceOpen" :title="$t('codestat.docs.base_choice_title')" width="min(520px, 92vw)" append-to-body>
+    <el-dialog v-model="initChoiceOpen" :title="$t('codestat.docs.init_choice_title')" width="min(520px, 92vw)" append-to-body>
       <div class="base-choice">
-        <div class="dochint">{{ $t('codestat.docs.base_choice_hint', { root: docState.base.path }) }}</div>
+        <div class="dochint">{{ $t('codestat.docs.init_choice_hint', { root: docState.base.path }) }}</div>
         <div class="base-choice-actions">
-          <el-button @click="baseChoiceOpen = false">{{ $t('common.cancel') }}</el-button>
-          <el-button type="primary" plain class="base-choice-default" @click="chooseBaseDefaults">{{ $t('codestat.docs.base_choice_default') }}</el-button>
-          <el-button type="primary" class="base-choice-ai" @click="chooseBaseAiAnalyze">{{ $t('codestat.docs.base_choice_ai') }}</el-button>
+          <el-button @click="initChoiceOpen = false">{{ $t('common.cancel') }}</el-button>
+          <el-button type="primary" plain class="init-choice-manual" @click="chooseInitManual">{{ $t('codestat.docs.init_choice_manual') }}</el-button>
+          <el-button type="primary" class="init-choice-ai" @click="chooseInitAi">{{ $t('codestat.docs.init_choice_ai') }}</el-button>
         </div>
       </div>
+    </el-dialog>
+
+    <el-dialog v-model="aiProgressOpen" :title="$t('codestat.docs.ai_progress_title')" width="min(520px, 92vw)" append-to-body :close-on-click-modal="false" destroy-on-close>
+      <div class="ai-progress-dlg">
+        <div class="ai-progress-row">
+          <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
+          <span>{{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}</span>
+        </div>
+        <div v-if="docError && !aiAnalyzeRunning" class="docerr">{{ docError }}</div>
+        <div v-if="aiAnalyzeTaskId || aiAnalyzeJobId || aiAnalyzeSessionId" class="ai-task-box">
+          <button type="button" class="ai-task-link" @click="openAiWorkflowOrTask">
+            <span class="ai-task-name">{{ $t('codestat.docs.ai_progress_task', { name: $t('pipeline.docscan_task_name') }) }}</span>
+            <span class="ai-task-go">{{ $t('codestat.docs.ai_progress_enter') }} →</span>
+          </button>
+          <div v-if="aiAnalyzeSessionId" class="dochint ai-task-session">{{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}</div>
+          <button v-if="aiAnalyzeTaskId || aiAnalyzeJobId" type="button" class="initprogress-link" @click="openAiTask(); aiProgressOpen = false">
+            {{ $t('codestat.docs.view_task') }} →
+          </button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="closeAiProgress">{{ $t('common.close') }}</el-button>
+      </template>
     </el-dialog>
 
     <el-dialog v-model="aiDialogOpen" :title="$t('codestat.docs.ai_analyze_title')" width="min(920px, 92vw)" append-to-body>
@@ -1866,6 +2083,13 @@ function remember(p: string) {
 .docrow { display: flex; align-items: center; gap: 10px; }
 .docgroup { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
 .docgroup-title { font-size: 12px; font-weight: 700; color: var(--tx1); }
+.monitorgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.monitorcard { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg1); }
+.monitorcard.on { border-color: var(--ac); }
+.monitorstatus { font-size: 12px; color: var(--tx3); }
+.monitorstate::before { content: '●'; margin-right: 4px; color: var(--tx3); }
+.monitorstate.on { color: var(--ac); }
+.monitorstate.on::before { color: var(--ac); }
 .docselect { flex: 0 0 auto; min-width: 140px; }
 .coderow .docchk { min-width: 90px; }
 .repourlsrow { align-items: flex-start; }
@@ -1947,6 +2171,14 @@ function remember(p: string) {
 .ai-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--bd); border-top-color: var(--ac, #2563eb); border-radius: 50%; animation: ai-spin .8s linear infinite; }
 @keyframes ai-spin { to { transform: rotate(360deg); } }
 .ai-session-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-progress-dlg { display: flex; flex-direction: column; gap: 12px; }
+.ai-progress-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tx1); }
+.ai-task-box { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--bd2); border-radius: 6px; background: var(--bg2); }
+.ai-task-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: var(--ac2, #3b82f6); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; }
+.ai-task-link:hover { text-decoration: underline; }
+.ai-task-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-task-go { flex: none; }
+.ai-task-session { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .base-choice { display: flex; flex-direction: column; gap: 14px; }
 .base-choice-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .audit-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--tx2); line-height: 1.7; }

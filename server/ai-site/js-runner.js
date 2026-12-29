@@ -111,11 +111,14 @@ export function createJsRunStore({ dir, keep = 50 } = {}) {
   function create(rec = {}) {
     ensure();
     const id = crypto.randomUUID();
+    const u = rec.userInfo && typeof rec.userInfo === 'object' ? rec.userInfo : null;
     const data = {
       id,
       plugin: String(rec.plugin || ''),
       pluginTitle: String(rec.pluginTitle || rec.plugin || ''),
-      user: String(rec.user || ''),
+      user: String(rec.user || u?.username || u?.employeeId || ''),
+      userInfo: u ? { id: String(u.id || ''), employeeId: String(u.employeeId || ''), username: String(u.username || '') } : null,
+      ui: rec.ui && typeof rec.ui === 'object' ? rec.ui : null,
       startedAt: Number(rec.startedAt || Date.now()),
       finishedAt: Number(rec.finishedAt || Date.now()),
       status: rec.error ? 'error' : 'success',
@@ -134,5 +137,19 @@ export function createJsRunStore({ dir, keep = 50 } = {}) {
     if (!file) return null;
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
   }
-  return { create, get };
+  function list(limit = keep) {
+    let entries = [];
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
+    const items = [];
+    for (const e of entries) {
+      if (!e.isFile() || !e.name.endsWith('.json')) continue;
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(root, e.name), 'utf8'));
+        if (rec && rec.id) items.push(rec);
+      } catch { /* ignore */ }
+    }
+    items.sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0));
+    return items.slice(0, Math.max(1, limit));
+  }
+  return { create, get, list };
 }

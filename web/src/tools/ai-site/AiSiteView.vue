@@ -6,19 +6,28 @@ import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
 import AiRunView from '../../ai-run/AiRunView.vue';
 import AuthSettingsHint from '../../auth/AuthSettingsHint.vue';
-import { useAiSite, type AiSiteConfig, type AiSitePlugin } from './useAiSite';
+import AiResultView from './AiResultView.vue';
+import { useAiSite, type AiSiteConfig, type AiSitePlugin, type AiSiteRecord } from './useAiSite';
 
 const api = useAiSite();
 const form = ref<AiSiteConfig | null>(null);
 const msg = ref('');
 const busy = ref(false);
-interface PluginTab { name: string; plugin: AiSitePlugin; values: Record<string, any>; busy: boolean; msg: string }
-interface RunTab { name: string; runId: string; label: string }
-const mainTab = ref('main');
-const pluginTabs = ref<PluginTab[]>([]);
-const runTabs = ref<RunTab[]>([]);
 const uploadBusy = ref(false);
 const uploadInput = ref<HTMLInputElement | null>(null);
+
+const toolOpen = ref(false);
+const toolPlugin = ref<AiSitePlugin | null>(null);
+const toolValues = ref<Record<string, any>>({});
+const toolFiles = ref<Record<string, File | null>>({});
+const toolBusy = ref(false);
+const toolMsg = ref('');
+const toolResult = ref<any>(null);
+const toolFileUrl = ref('');
+const toolRunId = ref('');
+
+const recordOpen = ref(false);
+const activeRecord = ref<AiSiteRecord | null>(null);
 
 function normPath(p: string | undefined): string {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -96,57 +105,100 @@ async function toggle() {
 async function copyAccess() { await copyText(accessUrl()); ElMessage.success(t('nginx.copied')); }
 function openSite() { window.open(accessUrl(), '_blank', 'noopener'); }
 
-function openPlugin(p: AiSitePlugin) {
+function openTool(p: AiSitePlugin) {
   if (p.error) return;
-  const name = `p:${p.name}`;
-  if (!pluginTabs.value.some((x) => x.name === name)) {
-    const values: Record<string, any> = {};
-    for (const f of p.fields || []) {
-      if (f.type === 'checkbox') values[f.key] = f.default === 'true';
-      else if (f.type === 'number') values[f.key] = f.default !== undefined && f.default !== '' ? Number(f.default) : undefined;
-      else values[f.key] = f.default ?? '';
-    }
-    pluginTabs.value.push({ name, plugin: p, values, busy: false, msg: '' });
+  const values: Record<string, any> = {};
+  for (const f of p.fields || []) {
+    if (f.type === 'file') { values[f.key] = ''; continue; }
+    if (f.type === 'checkbox') values[f.key] = f.default === 'true';
+    else if (f.type === 'number') values[f.key] = f.default !== undefined && f.default !== '' ? Number(f.default) : undefined;
+    else values[f.key] = f.default ?? '';
   }
-  mainTab.value = name;
+  toolPlugin.value = p;
+  toolValues.value = values;
+  toolFiles.value = {};
+  toolMsg.value = '';
+  toolResult.value = null;
+  toolFileUrl.value = '';
+  toolRunId.value = '';
+  toolBusy.value = false;
+  toolOpen.value = true;
 }
 
-function openSitePlugin(p: AiSitePlugin) {
-  if (p.error) return;
-  window.open(`${accessUrl()}p/${encodeURIComponent(p.name)}`, '_blank', 'noopener');
+function onPickFile(key: string, e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0] || null;
+  toolFiles.value = { ...toolFiles.value, [key]: file };
 }
 
-async function submitPlugin(tab: PluginTab) {
-  const p = tab.plugin;
-  const missing = (p.fields || []).filter((f) => f.required && !String(tab.values[f.key] ?? '').trim());
+function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result || '');
+      const i = s.indexOf(',');
+      resolve(i >= 0 ? s.slice(i + 1) : s);
+    };
+    r.onerror = () => reject(r.error || new Error('read failed'));
+    r.readAsDataURL(file);
+  });
+}
+
+const toolSubmitText = computed(() => toolPlugin.value?.ui?.submitText || t('ai_site.form.run'));
+
+async function submitTool() {
+  const p = toolPlugin.value;
+  if (!p) return;
+  const missing = (p.fields || []).filter((f) => f.required
+    && (f.type === 'file' ? !toolFiles.value[f.key] : !String(toolValues.value[f.key] ?? '').trim()));
   if (missing.length) {
     ElMessage.warning(t('ai_site.required', { name: missing.map((f) => f.label).join(', ') }));
     return;
   }
-  tab.busy = true;
-  tab.msg = '';
+  toolBusy.value = true;
+  toolMsg.value = '';
+  toolResult.value = null;
+  toolFileUrl.value = '';
+  toolRunId.value = '';
   try {
     const values: Record<string, string> = {};
+    const files: Record<string, { name: string; data: string }> = {};
     for (const f of p.fields || []) {
-      if (f.type === 'checkbox') { if (tab.values[f.key]) values[f.key] = '1'; }
-      else values[f.key] = String(tab.values[f.key] ?? '');
+      if (f.type === 'file') {
+        const file = toolFiles.value[f.key];
+        if (file) files[f.key] = { name: file.name, data: await readFileBase64(file) };
+        continue;
+      }
+      if (f.type === 'checkbox') { if (toolValues.value[f.key]) values[f.key] = '1'; }
+      else values[f.key] = String(toolValues.value[f.key] ?? '');
     }
-    const r = await fetch('/api/ai-site/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plugin: p.name, values }),
-    });
-    const j: any = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
-    const name = `r:${j.runId}`;
-    if (!runTabs.value.some((x) => x.name === name)) {
-      runTabs.value.push({ name, runId: j.runId, label: `${p.title} · ${t('ai_site.run.title')}` });
+    const j = await api.runPlugin(p.name, values, files);
+    if (j.runId) {
+      toolRunId.value = j.runId;
+    } else {
+      toolResult.value = j.result ?? null;
+      toolFileUrl.value = j.fileUrl || '';
+      await api.loadRecords();
     }
-    mainTab.value = name;
   } catch (e) {
-    tab.msg = String((e as Error)?.message || e);
+    toolMsg.value = String((e as Error)?.message || e);
   } finally {
-    tab.busy = false;
+    toolBusy.value = false;
   }
+}
+
+function openRecord(rec: AiSiteRecord) {
+  activeRecord.value = rec;
+  recordOpen.value = true;
+}
+function recordFileUrl(rec: AiSiteRecord): string {
+  if (rec.fileUrl) return rec.fileUrl;
+  const file = rec.result && rec.result.kind === 'file' ? String(rec.result.file || '') : '';
+  if (!file) return '';
+  return `/api/ai-site/plugin-file?plugin=${encodeURIComponent(rec.plugin)}&path=${encodeURIComponent(file)}`;
+}
+function fmtTime(ts: number): string {
+  try { return new Date(Number(ts) || 0).toLocaleString(); } catch { return String(ts || ''); }
 }
 
 function pickPluginZip() { uploadInput.value?.click(); }
@@ -166,19 +218,23 @@ async function onUploadPlugin(e: Event) {
   }
 }
 
-function closeTab(name: string | number) {
-  const key = String(name);
-  pluginTabs.value = pluginTabs.value.filter((x) => x.name !== key);
-  runTabs.value = runTabs.value.filter((x) => x.name !== key);
-  if (mainTab.value === key) mainTab.value = 'main';
-}
 </script>
 
 <template>
   <div v-if="form" class="aibody-wrap">
-    <el-tabs v-model="mainTab" type="border-card" class="aitabs" @tab-remove="closeTab">
-      <el-tab-pane name="main" :closable="false" :label="$t('ai_site.title')">
-        <div class="aibody">
+    <div class="ai-layout">
+      <aside class="reclist" data-section="records">
+        <div class="rechead">{{ $t('ai_site.records.title') }}</div>
+        <div v-if="!api.records.value.length" class="hint">{{ $t('ai_site.records.empty') }}</div>
+        <button v-for="rec in api.records.value" :key="rec.id" class="recitem" type="button" @click="openRecord(rec)">
+          <span class="recname">{{ rec.pluginTitle || rec.plugin }}</span>
+          <span class="recmeta">{{ rec.userInfo?.username || rec.user }} · {{ fmtTime(rec.startedAt) }}</span>
+          <el-tag size="small" :type="rec.status === 'error' ? 'danger' : 'success'">
+            {{ rec.status === 'error' ? $t('ai_site.record.error') : $t('ai_site.record.success') }}
+          </el-tag>
+        </button>
+      </aside>
+      <div class="aimain aibody">
     <div class="accessbar" data-field="access-url">
       <span>{{ $t('nginx.access_url') }}: <a class="urllink" :href="accessUrl()" target="_blank" rel="noopener" :title="accessUrl()"><code>{{ accessUrl() }}</code></a></span>
       <el-button size="small" @click="copyAccess">{{ $t('nginx.copy') }}</el-button>
@@ -264,53 +320,113 @@ function closeTab(name: string | number) {
         </el-table-column>
         <el-table-column :label="$t('ai_site.result.actions')" width="90" align="right">
           <template #default="{ row }">
-            <el-button v-if="(row.type || 'workflow') === 'workflow'" size="small" type="primary" link :disabled="!!row.error" @click="openPlugin(row)">{{ $t('ai_site.form.run') }}</el-button>
-            <el-button v-else size="small" type="primary" link :disabled="!!row.error" @click="openSitePlugin(row)">{{ $t('ai_site.form.open') }}</el-button>
+            <el-button size="small" type="primary" link :disabled="!!row.error" @click="openTool(row)">
+              {{ (row.type || 'workflow') === 'workflow' ? $t('ai_site.form.run') : $t('ai_site.form.open') }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
+      </div>
+    </div>
 
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane v-for="tab in pluginTabs" :key="tab.name" :name="tab.name" :label="tab.plugin.title" closable>
-        <div class="pluginform">
+    <el-dialog
+      v-model="toolOpen"
+      :title="toolPlugin?.title || ''"
+      width="82%"
+      top="5vh"
+      append-to-body
+      class="ai-tool-dialog"
+      data-dialog="plugin"
+    >
+      <div v-if="toolPlugin" class="toolbody">
+        <p class="hint">{{ toolPlugin.description }}</p>
+        <template v-if="toolPlugin.type === 'js'">
+          <p><b>{{ $t('ai_site.api.method') }}:</b> POST</p>
+          <p><b>{{ $t('ai_site.api.endpoint') }}:</b> <code>{{ `${accessUrl()}p/${encodeURIComponent(toolPlugin.name)}/api` }}</code></p>
+          <p class="hint">{{ $t('ai_site.api.auth_hint') }}</p>
+          <p class="hint">{{ $t('ai_site.api.body_hint') }}</p>
+        </template>
+        <template v-else>
           <el-form label-position="top" class="runform">
-            <el-form-item v-for="f in tab.plugin.fields || []" :key="f.key" :label="f.label + (f.required ? ' *' : '')">
-              <el-select v-if="f.type === 'select'" v-model="tab.values[f.key]" style="width: 100%">
+            <el-form-item v-for="f in toolPlugin.fields || []" :key="f.key" :label="f.label + (f.required ? ' *' : '')">
+              <template v-if="f.type === 'file'">
+                <input type="file" :accept="f.accept || ''" @change="(e: Event) => onPickFile(f.key, e)" />
+                <span v-if="toolFiles[f.key]" class="hint">{{ toolFiles[f.key]?.name }}</span>
+              </template>
+              <el-select v-else-if="f.type === 'select'" v-model="toolValues[f.key]" style="width: 100%">
                 <el-option v-for="o in f.options || []" :key="o" :label="o" :value="o" />
               </el-select>
-              <el-input v-else-if="f.type === 'textarea'" v-model="tab.values[f.key]" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :placeholder="f.placeholder || ''" />
-              <el-input-number v-else-if="f.type === 'number'" v-model="tab.values[f.key]" :min="f.min" :max="f.max" :step="f.step" controls-position="right" style="width: 100%" />
-              <el-switch v-else-if="f.type === 'checkbox'" v-model="tab.values[f.key]" />
-              <el-date-picker v-else-if="f.type === 'date'" v-model="tab.values[f.key]" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-              <el-input v-else v-model="tab.values[f.key]" :type="f.type === 'password' ? 'password' : 'text'" :placeholder="f.placeholder || ''" />
+              <el-input v-else-if="f.type === 'textarea'" v-model="toolValues[f.key]" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :placeholder="f.placeholder || ''" />
+              <el-input-number v-else-if="f.type === 'number'" v-model="toolValues[f.key]" :min="f.min" :max="f.max" :step="f.step" controls-position="right" style="width: 100%" />
+              <el-switch v-else-if="f.type === 'checkbox'" v-model="toolValues[f.key]" />
+              <el-date-picker v-else-if="f.type === 'date'" v-model="toolValues[f.key]" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+              <el-input v-else v-model="toolValues[f.key]" :type="f.type === 'password' ? 'password' : 'text'" :placeholder="f.placeholder || ''" />
             </el-form-item>
-            <el-empty v-if="!(tab.plugin.fields || []).length" :description="$t('ai_site.form.fields_hint')" :image-size="60" />
+            <el-empty v-if="!(toolPlugin.fields || []).length" :description="$t('ai_site.form.fields_hint')" :image-size="60" />
           </el-form>
           <div class="pluginform-actions">
-            <el-button size="small" type="primary" :loading="tab.busy" @click="submitPlugin(tab)">{{ $t('ai_site.form.run') }}</el-button>
+            <el-button size="small" type="primary" :loading="toolBusy" @click="submitTool">{{ toolSubmitText }}</el-button>
+            <span v-if="toolMsg" class="msg">{{ toolMsg }}</span>
           </div>
-          <div v-if="tab.msg" class="msg">{{ tab.msg }}</div>
-        </div>
-      </el-tab-pane>
+          <div v-if="toolRunId" class="toolresult">
+            <AiRunView :run-id="toolRunId" api-root="/api/ai-site" :show-back="false" />
+          </div>
+          <div v-else-if="toolResult" class="toolresult">
+            <AiResultView :result="toolResult" :ui="toolPlugin.ui" :file-url="toolFileUrl" />
+          </div>
+        </template>
+      </div>
+    </el-dialog>
 
-      <el-tab-pane v-for="run in runTabs" :key="run.name" :name="run.name" :label="run.label" closable>
-        <AiRunView :run-id="run.runId" api-root="/api/ai-site" :show-back="false" />
-      </el-tab-pane>
-    </el-tabs>
+    <el-dialog
+      v-model="recordOpen"
+      :title="$t('ai_site.record.detail')"
+      width="72%"
+      top="6vh"
+      append-to-body
+      data-dialog="record"
+    >
+      <div v-if="activeRecord" class="recbody">
+        <el-descriptions :column="2" size="small" border>
+          <el-descriptions-item :label="$t('ai_site.record.user')">{{ activeRecord.userInfo?.username || activeRecord.user || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('ai_site.record.employee_id')">{{ activeRecord.userInfo?.employeeId || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('ai_site.record.plugin')">{{ activeRecord.pluginTitle || activeRecord.plugin }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('ai_site.record.time')">{{ fmtTime(activeRecord.startedAt) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('ai_site.record.status')">
+            <el-tag size="small" :type="activeRecord.status === 'error' ? 'danger' : 'success'">
+              {{ activeRecord.status === 'error' ? $t('ai_site.record.error') : $t('ai_site.record.success') }}
+            </el-tag>
+          </el-descriptions-item>
+        </el-descriptions>
+        <div class="recrestitle">{{ $t('ai_site.record.result') }}</div>
+        <div v-if="activeRecord.error" class="msg">{{ activeRecord.error }}</div>
+        <AiResultView v-else :result="activeRecord.result" :ui="activeRecord.ui" :file-url="recordFileUrl(activeRecord)" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .aibody-wrap { height: 100%; min-height: 0; overflow: auto; }
-.aitabs { display: block; }
-.aitabs :deep(.el-tabs__content) { overflow: visible; }
-.aitabs :deep(.el-tab-pane) { height: auto; }
+.ai-layout { display: flex; gap: 10px; align-items: flex-start; padding: 6px; box-sizing: border-box; }
+.aimain { flex: 1; min-width: 0; padding: 0; }
+.reclist { width: 260px; flex: none; position: sticky; top: 6px; max-height: calc(100vh - 120px); overflow: auto; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg1); padding: 6px; box-sizing: border-box; }
+.rechead { font-weight: 600; font-size: 13px; color: var(--tx1); padding: 2px 4px 6px; }
+.recitem { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 6px 8px; cursor: pointer; font: inherit; color: inherit; }
+.recitem:hover { background: var(--bg2); border-color: var(--bd); }
+.recname { font-size: 13px; color: var(--tx1); font-weight: 600; }
+.recmeta { font-size: 11px; color: var(--tx4); word-break: break-all; }
 .pluginform { padding: 4px 2px; }
-.pluginform-actions { margin-top: 10px; }
+.pluginform-actions { margin-top: 10px; display: flex; align-items: center; gap: 8px; }
+.toolbody { min-height: 300px; }
+.toolresult { margin-top: 10px; }
+.recrestitle { margin: 12px 0 6px; font-weight: 600; color: var(--tx1); font-size: 13px; }
 .aibody { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px; box-sizing: border-box; }
+@media (max-width: 900px) {
+  .ai-layout { flex-direction: column; }
+  .reclist { width: 100%; position: static; max-height: 220px; }
+}
 .aicard { min-width: 0; }
 .aicard.users, .aicard.plugins { display: block; }
 .aicard.users :deep(.el-card__body), .aicard.plugins :deep(.el-card__body) { overflow: visible; }
@@ -343,4 +459,5 @@ function closeTab(name: string | number) {
 @media (max-width: 1100px) {
   .aibody { grid-template-columns: 1fr; grid-template-rows: auto; }
 }
+:deep(.ai-tool-dialog .el-dialog__body) { max-height: 74vh; overflow: auto; }
 </style>

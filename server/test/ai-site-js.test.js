@@ -110,6 +110,19 @@ test('js 插件：CSV / Markdown / 文件路径输出与文件下载', () => wit
   assert.equal(await file.text(), 'hello');
 }));
 
+test('js-action 插件：manifest 元数据与统一执行接口内联返回结果并记录用户信息', () => withJsServer(async ({ port, jwt }) => {
+  const h = { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' };
+  const meta = await fetch(`http://127.0.0.1:${port}/__api/plugin/clickme`, { headers: h }).then((r) => r.json());
+  assert.equal(meta.plugin.name, 'clickme');
+  assert.equal(meta.plugin.type, 'js-action');
+  const res = await fetch(`http://127.0.0.1:${port}/__api/exec`, { method: 'POST', headers: h, body: JSON.stringify({ plugin: 'clickme', values: {} }) });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.ok, true);
+  assert.ok(j.recordId);
+  assert.deepEqual(j.result, { kind: 'json', json: { user: 'alice', ok: true } });
+}));
+
 test('js-action 插件：POST /p/<name>/run 执行并跳转结果页，结果页展示 JSON', () => withJsServer(async ({ port, jwt }) => {
   const r = await fetch(`http://127.0.0.1:${port}/p/clickme/run`, { method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, redirect: 'manual' });
   assert.equal(r.status, 303);

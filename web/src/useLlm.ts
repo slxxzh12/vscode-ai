@@ -15,7 +15,6 @@ export interface LlmStatus {
   jsProxyEndpoints?: JsProxyEndpoint[];
   jsProxyModels?: Record<string, string[]>;
   jsProxyName?: string;
-  jsProxyNames?: Record<string, string>;
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -50,9 +49,10 @@ export function useLlm() {
       if (!res.ok) throw new Error((body as any).message || (body as any).error || `HTTP ${res.status}`);
       return body as { ok: boolean; entries: LlmPluginEntry[]; file: string; dir?: string };
     },
-    config: (token: string, selections: { id: string; models: string[] }[]) => {
+    config: (token: string, selections: { id: string; models: string[] }[], detailLog = false) => {
       const q = new URLSearchParams({ token });
       for (const sel of selections) for (const m of sel.models) { q.append('pid', sel.id); q.append('model', m); }
+      if (detailLog) q.set('log', 'debug');
       return json<{ config: string }>(`/api/llm-admin/opencode-config?${q.toString()}`);
     },
     opencodeConfig: () => json<OpencodeConfigFile>('/api/llm-admin/opencode'),

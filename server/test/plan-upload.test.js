@@ -1,0 +1,91 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildZip } from '../collaboration/zip.js';
+import { normalizeUsDirName, putPlanZip, putPlanFiles } from '../pipeline/plan-upload.js';
+import { parseMergeUrl, fetchMrDocs } from '../pipeline/mr-docs.js';
+
+const US = 'US000123-20261230-演示方案';
+
+function tmp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
+function zipOf(entries) {
+  return buildZip(entries.map(([name, text]) => ({ name, data: Buffer.from(text) })));
+}
+
+test('normalizeUsDirName：只接受单层 US 目录名', () => {
+  assert.equal(normalizeUsDirName(US), US);
+  assert.throws(() => normalizeUsDirName('US000123'), (e) => e.code === 'bad-us');
+  assert.throws(() => normalizeUsDirName('F0001-a/US000123-20261230-x'), (e) => e.code === 'bad-us');
+  assert.throws(() => normalizeUsDirName('../US000123-20261230-x'), (e) => e.code === 'bad-us');
+});
+
+test('putPlanZip：解压到 solutionDir/<us>，zip 自带同名 US 顶层目录时自动去重一层', async () => {
+  const solutionDir = tmp('df-plan-sol-');
+  const z1 = zipOf([
+    [`${US}/方案设计.md`, '# 方案'],
+    [`${US}/验收清单.md`, '- [ ] A'],
+  ]);
+  const r1 = await putPlanZip({ solutionDir, us: US, zipBuffer: z1 });
+  assert.equal(r1.us, US);
+  assert.equal(fs.readFileSync(path.join(solutionDir, US, '方案设计.md'), 'utf8'), '# 方案');
+  assert.ok(!fs.existsSync(path.join(solutionDir, US, US)));
+
+  const z2 = zipOf([['方案设计.md', '# 直接内容']]);
+  await putPlanZip({ solutionDir, us: 'US000124-20261230-直接', zipBuffer: z2 });
+  assert.equal(fs.readFileSync(path.join(solutionDir, 'US000124-20261230-直接', '方案设计.md'), 'utf8'), '# 直接内容');
+  await assert.rejects(() => putPlanZip({ solutionDir, us: 'bad', zipBuffer: z2 }), (e) => e.code === 'bad-us');
+});
+
+test('putPlanFiles：写入文件并拒绝越界路径', () => {
+  const solutionDir = tmp('df-plan-files-');
+  const r = putPlanFiles({ solutionDir, us: US, files: [{ rel: '方案设计.md', data: Buffer.from('# x') }] });
+  assert.equal(r.files, 1);
+  assert.equal(fs.readFileSync(path.join(solutionDir, US, '方案设计.md'), 'utf8'), '# x');
+  assert.throws(() => putPlanFiles({ solutionDir, us: US, files: [{ rel: '../evil.md', data: Buffer.from('x') }] }), (e) => e.code === 'bad-path');
+});
+
+test('parseMergeUrl：识别 GitHub / Gitee / GitLab 的 MR/PR 链接', () => {
+  assert.deepEqual(parseMergeUrl('https://github.com/o/r/pull/12'), { provider: 'github', host: 'github.com', protocol: 'https:', owner: 'o', repo: 'r', repoPath: 'o/r', number: '12' });
+  assert.equal(parseMergeUrl('https://gitee.com/o/r/pulls/7').provider, 'gitee');
+  assert.equal(parseMergeUrl('https://gitee.com/o/r/pulls/7').number, '7');
+  const gl = parseMergeUrl('https://gitlab.com/g/sub/r/-/merge_requests/9');
+  assert.equal(gl.provider, 'gitlab');
+  assert.equal(gl.repoPath, 'g/sub/r');
+  assert.equal(gl.number, '9');
+  assert.throws(() => parseMergeUrl('not-a-url'), (e) => e.code === 'bad-merge-url');
+});
+
+test('fetchMrDocs：按 US 过滤 MR 变更文件并取回内容（mock fetch）', async () => {
+  const seen = [];
+  const fetchFn = async (url) => {
+    seen.push(url);
+    if (url.includes('/pulls/7?')) return { ok: true, status: 200, json: async () => ({ head: { sha: 'sha1' } }) };
+    if (url.includes('/pulls/7/files')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ([
+          { filename: `docs/version/${US}/方案设计.md`, status: 'modified', raw_url: 'https://gitee.com/raw/plan' },
+          { filename: 'docs/version/other/README.md', status: 'modified', raw_url: 'https://gitee.com/raw/other' },
+          { filename: `docs/version/${US}/deleted.md`, status: 'removed', raw_url: 'https://gitee.com/raw/deleted' },
+        ]),
+      };
+    }
+    if (url === 'https://gitee.com/raw/plan') return { ok: true, status: 200, arrayBuffer: async () => Buffer.from('# 方案') };
+    if (url.startsWith('https://api.github.com/repos/o/r/pulls/12')) {
+      if (url.endsWith('/pulls/12')) return { ok: true, status: 200, json: async () => ({ head: { sha: 'gh1' } }) };
+      if (url.includes('/files')) return { ok: true, status: 200, json: async () => ([{ filename: `${US}/方案设计.md`, status: 'added' }]) };
+    }
+    if (url.startsWith('https://raw.githubusercontent.com/o/r/gh1/')) return { ok: true, status: 200, arrayBuffer: async () => Buffer.from('# gh') };
+    return { ok: false, status: 404, json: async () => ({}), text: async () => 'not found' };
+  };
+  const r = await fetchMrDocs({ url: 'https://gitee.com/o/r/pulls/7', us: US, fetchFn });
+  assert.equal(r.provider, 'gitee');
+  assert.deepEqual(r.files.map((f) => f.rel), ['方案设计.md']);
+  assert.equal(r.files[0].data.toString('utf8'), '# 方案');
+  const g = await fetchMrDocs({ url: 'https://github.com/o/r/pull/12', us: US, fetchFn });
+  assert.equal(g.files[0].rel, '方案设计.md');
+  assert.equal(g.files[0].data.toString('utf8'), '# gh');
+  assert.ok(seen.some((u) => u.includes('/pulls/7/files')));
+});

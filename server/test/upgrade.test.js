@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildZip } from '../collaboration/zip.js';
 import { compareVersion, createUpgradeChecker, pickUpgradeAsset, UPGRADE_PAGE_URL } from '../upgrade.js';
+
+function makeLocalZip(version) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgdir-'));
+  const name = `void-ai-windows-x64-${version}.zip`;
+  const zipPath = path.join(dir, name);
+  fs.writeFileSync(zipPath, buildZip([
+    { name: `void-ai-windows-x64-${version}/version.txt`, data: version + '\n' },
+  ]));
+  return { dir, name, zipPath };
+}
 
 const okRes = (tag) => ({ ok: true, json: async () => ({ tag_name: tag }) });
 
@@ -150,4 +164,168 @@ test('createUpgradeChecker：失败时有缓存回退 stale；无缓存 ok:false
   const bad = await fresh.check();
   assert.equal(bad.ok, false);
   assert.equal(bad.hasUpdate, false);
+});
+
+test('createUpgradeChecker：本地目录有更新 zip 时触发升级（远端不可用也能检测）', async () => {
+  const version = 'v20261229_120000';
+  const { dir, name, zipPath } = makeLocalZip(version);
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32',
+    arch: 'x64',
+    bundledOpencode: false,
+    fetchImpl: async () => { throw new Error('offline'); },
+    getLocalDir: () => dir,
+  });
+  const r = await checker.check();
+  assert.equal(r.ok, true);
+  assert.equal(r.hasUpdate, true);
+  assert.equal(r.latest, version);
+  assert.equal(r.source, 'local');
+  assert.equal(r.localZipPath, zipPath);
+  assert.equal(r.assetName, name);
+  assert.equal(r.error, undefined);
+});
+
+test('createUpgradeChecker：本地目录与远端同时有更新时取更高版本，同版本优先本地', async () => {
+  const localVersion = 'v20261229_120000';
+  const { dir } = makeLocalZip(localVersion);
+  const remoteRes = (tag) => ({
+    ok: true,
+    json: async () => ([{
+      tag_name: tag,
+      assets: [{ name: `void-ai-windows-x64-${tag}.zip`, browser_download_url: `http://x/${tag}.zip` }],
+    }]),
+  });
+  const remoteNewer = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => remoteRes('v20261230_000000'),
+    getLocalDir: () => dir,
+  });
+  const r1 = await remoteNewer.check(true, { manual: true });
+  assert.equal(r1.source, 'remote');
+  assert.equal(r1.latest, 'v20261230_000000');
+  assert.equal(r1.hasUpdate, true);
+
+  const same = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => remoteRes(localVersion),
+    getLocalDir: () => dir,
+  });
+  const r2 = await same.check(true, { manual: true });
+  assert.equal(r2.source, 'local');
+  assert.equal(r2.latest, localVersion);
+  assert.equal(r2.hasUpdate, true);
+});
+
+test('createUpgradeChecker：本地目录无更高版本时不触发升级；目录不存在静默忽略', async () => {
+  const { dir } = makeLocalZip('v20260101_000000');
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => okRes('v20260101_000000'),
+    getLocalDir: () => path.join(dir, 'missing'),
+  });
+  const r = await checker.check(true);
+  assert.equal(r.ok, true);
+  assert.equal(r.hasUpdate, false);
+});
+
+test('createUpgradeChecker：远端 http-403 但本地检测目录可用时不报失败', async () => {
+  const { dir } = makeLocalZip('v20260101_000000');
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }),
+    getLocalDir: () => dir,
+  });
+  const r = await checker.check(true, { manual: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.hasUpdate, false);
+  assert.equal(r.source, 'local');
+  assert.equal(r.latest, 'v20260101_000000');
+  assert.equal(r.error, undefined);
+
+  const noDir = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) }),
+    getLocalDir: () => path.join(dir, 'missing'),
+  });
+  const bad = await noDir.check(true, { manual: true });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'http-403');
+});
+
+test('createUpgradeChecker：同端口当天自动检查只请求一次，手动检查不受限，次日恢复', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgstate-'));
+  const stateFile = path.join(dir, 'upgrade-last-check.json');
+  let t = new Date(2026, 11, 29, 10, 0, 0).getTime();
+  let n = 0;
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101',
+    stateFile,
+    now: () => t,
+    fetchImpl: async () => { n += 1; return okRes('v20260929'); },
+  });
+  const r1 = await checker.check();
+  assert.equal(r1.ok, true);
+  assert.equal(n, 1);
+  const r2 = await checker.check(true);
+  assert.equal(n, 1, '当天自动刷新不再请求远端');
+  assert.equal(r2.latest, 'v20260929');
+  t += 60 * 1000;
+  await checker.check(true, { manual: true });
+  assert.equal(n, 2, '手动检查不受当天限制');
+  t = new Date(2026, 11, 30, 10, 0, 0).getTime();
+  await checker.check(true);
+  assert.equal(n, 3, '次日自动检查恢复');
+});
+
+test('createUpgradeChecker：自动检查失败也记为当天已检查，避免反复打接口', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgstate-'));
+  const stateFile = path.join(dir, 'upgrade-last-check.json');
+  let n = 0;
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101',
+    stateFile,
+    now: () => new Date(2026, 11, 29, 10, 0, 0).getTime(),
+    fetchImpl: async () => { n += 1; return { ok: false, status: 403, json: async () => ({}) }; },
+  });
+  const r1 = await checker.check();
+  assert.equal(r1.ok, false);
+  assert.equal(r1.error, 'http-403');
+  await checker.check(true);
+  assert.equal(n, 1);
+  await checker.check(true, { manual: true });
+  assert.equal(n, 2);
+});
+
+test('createUpgradeChecker：自动检查本地已找到更新时不再请求远端，手动检查仍合并远端', async () => {
+  const localVersion = 'v20261229_120000';
+  const { dir } = makeLocalZip(localVersion);
+  let n = 0;
+  const remoteRes = {
+    ok: true,
+    json: async () => ([{
+      tag_name: 'v20261230_000000',
+      assets: [{ name: 'void-ai-windows-x64-v20261230_000000.zip', browser_download_url: 'http://x/new.zip' }],
+    }]),
+  };
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    fetchImpl: async () => { n += 1; return remoteRes; },
+    getLocalDir: () => dir,
+  });
+  const auto = await checker.check();
+  assert.equal(auto.source, 'local');
+  assert.equal(auto.latest, localVersion);
+  assert.equal(n, 0, '本地已找到更新，自动检查不请求远端');
+  const manual = await checker.check(true, { manual: true });
+  assert.equal(manual.source, 'remote');
+  assert.equal(manual.latest, 'v20261230_000000');
+  assert.equal(n, 1);
 });

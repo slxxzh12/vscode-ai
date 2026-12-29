@@ -41,6 +41,18 @@ pre{background:#e9edf2;border:1px solid #ccd4de;border-radius:8px;padding:10px;w
 .rundot.error,.rundot.timeout{background:#ef4444}
 @keyframes runpulse{0%,100%{opacity:1}50%{opacity:.35}}
 .term{flex:1;min-height:0;margin:0;padding:14px 16px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#1b2430;color:#cfd9e6;border:1px solid #2b3644;border-radius:10px;font:12.5px/1.55 ui-monospace,Consolas,"Cascadia Mono","Courier New",monospace}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:24px;z-index:50}
+.modal[hidden]{display:none}
+.modalbox{width:min(1100px,94vw);height:min(88vh,900px);overflow:auto;background:#f7f9fb;border:1px solid #b9c4d2;border-radius:12px;box-shadow:0 18px 50px rgba(15,23,42,.28);padding:16px 20px;box-sizing:border-box}
+.modalhead{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.modalhead b{flex:1;font-size:16px;color:#111827}
+.modalhead a{font-size:20px;line-height:1;color:#5b6776;padding:0 4px}
+.restable{width:100%;border-collapse:collapse;margin-top:10px;background:#fff;font-size:13px}
+.restable th,.restable td{border:1px solid #d5dce6;padding:6px 8px;text-align:left;vertical-align:top;word-break:break-word}
+.restable th{background:#e9eef4;color:#334155;font-weight:600}
+.tablewrap{overflow:auto;max-height:420px;border-radius:8px}
+.summary{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 4px;color:#4b5866;font-size:13px}
+.summary b{color:#111827}
 `;
 
 function shell(title, body) {
@@ -62,18 +74,234 @@ export function listPage({ base = '', plugins = [], authenticated = false }) {
   const cards = plugins.map((p) => {
     const inner = `<span class="logo">${p.hasLogo ? `<img class="logo" src="${esc(`${base}/__assets/logo/${encodeURIComponent(p.name)}`)}" alt="" />` : '🧩'}</span>
 <span><b>${esc(p.title)}</b><small>${esc(p.description || '')}${p.error ? ` · ${esc(t('ai_site.plugins.bad'))}` : ''}</small></span>`;
-    if (!p.error && p.type === 'js-action' && !(p.fields || []).length) {
-      return `<form class="cardform" method="POST" action="${esc(`${base}/p/${encodeURIComponent(p.name)}/run`)}"><button class="card" type="submit">${inner}</button></form>`;
-    }
-    return `<a class="card" href="${esc(`${base}/p/${encodeURIComponent(p.name)}`)}">${inner}</a>`;
+    return `<a class="card" data-plugin="${esc(p.name)}" data-bad="${p.error ? '1' : ''}" href="${esc(`${base}/p/${encodeURIComponent(p.name)}`)}">${inner}</a>`;
   }).join('');
+  const L = {
+    running: t('ai_site.form.running'),
+    done: t('ai_site.run.status.success'),
+    err: t('ai_site.jsrun.failed'),
+    empty: t('ai_site.result.empty'),
+    file: t('ai_site.jsrun.file'),
+    apiTitle: t('ai_site.api.title'),
+    apiMethod: t('ai_site.api.method'),
+    apiEndpoint: t('ai_site.api.endpoint'),
+    apiAuthHint: t('ai_site.api.auth_hint'),
+    apiBodyHint: t('ai_site.api.body_hint'),
+    apiCurlHint: t('ai_site.api.curl_hint'),
+  };
+  const script = `
+(function(){
+  const base = ${JSON.stringify(base)};
+  const L = ${JSON.stringify(L)};
+  const modal = document.getElementById('modal');
+  const mtitle = document.getElementById('mtitle');
+  const mbody = document.getElementById('mbody');
+  const ESC = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+  function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return ESC[c]; }); }
+  function fileToBase64(file){ return new Promise(function(resolve, reject){ var r = new FileReader(); r.onload = function(){ var s = String(r.result || ''); resolve(s.indexOf(',') >= 0 ? s.slice(s.indexOf(',') + 1) : s); }; r.onerror = function(){ reject(r.error || new Error('read failed')); }; r.readAsDataURL(file); }); }
+  function closeModal(){ modal.hidden = true; mbody.innerHTML = ''; }
+  document.getElementById('mclose').addEventListener('click', function(e){ e.preventDefault(); closeModal(); });
+  modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !modal.hidden) closeModal(); });
+  function fieldHtml(f){
+    const req = f.required ? ' required' : '';
+    const id = 'fld_' + f.key;
+    if (f.type === 'checkbox') {
+      return '<label><input id="' + id + '" type="checkbox" name="' + esc(f.key) + '" value="1"' + (f.default === 'true' ? ' checked' : '') + ' /> ' + esc(f.label) + '</label>';
+    }
+    if (f.type === 'file') {
+      const acc = f.accept ? ' accept="' + esc(f.accept) + '"' : '';
+      return '<label for="' + id + '">' + esc(f.label) + (f.required ? ' *' : '') + '</label><input type="file" id="' + id + '" name="' + esc(f.key) + '"' + req + acc + ' />';
+    }
+    let input = '';
+    if (f.type === 'textarea') input = '<textarea id="' + id + '" name="' + esc(f.key) + '"' + req + ' placeholder="' + esc(f.placeholder || '') + '">' + esc(f.default || '') + '</textarea>';
+    else if (f.type === 'select') {
+      const opts = (f.options || []).map(function(o){ return '<option value="' + esc(o) + '"' + (String(f.default) === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('');
+      input = '<select id="' + id + '" name="' + esc(f.key) + '"' + req + '>' + opts + '</select>';
+    } else {
+      const attrs = ['type="' + esc(f.type || 'text') + '"', 'id="' + id + '"', 'name="' + esc(f.key) + '"'];
+      if (f.required) attrs.push('required');
+      if (f.placeholder !== undefined) attrs.push('placeholder="' + esc(f.placeholder) + '"');
+      if (f.default !== undefined) attrs.push('value="' + esc(f.default) + '"');
+      if (f.min !== undefined) attrs.push('min="' + esc(f.min) + '"');
+      if (f.max !== undefined) attrs.push('max="' + esc(f.max) + '"');
+      if (f.step !== undefined) attrs.push('step="' + esc(f.step) + '"');
+      input = '<input ' + attrs.join(' ') + ' />';
+    }
+    return '<label for="' + id + '">' + esc(f.label) + (f.required ? ' *' : '') + '</label>' + input;
+  }
+  function getByPath(obj, pathStr){
+    if (!pathStr) return undefined;
+    const parts = String(pathStr).split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length; i++){ if (cur == null) return undefined; cur = cur[parts[i]]; }
+    return cur;
+  }
+  function detectRows(json){
+    if (Array.isArray(json)) return json;
+    if (json && typeof json === 'object'){
+      const keys = ['items','list','rows','data','records','results'];
+      for (let i = 0; i < keys.length; i++) if (Array.isArray(json[keys[i]])) return json[keys[i]];
+      const ks = Object.keys(json);
+      for (let i = 0; i < ks.length; i++) if (Array.isArray(json[ks[i]])) return json[ks[i]];
+    }
+    return null;
+  }
+  function renderTable(columns, rows){
+    const cols = (columns && columns.length) ? columns : (rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]).map(function(k){ return { key:k, label:k }; }) : []);
+    let h = '<div class="tablewrap"><table class="restable"><thead><tr>' + cols.map(function(c){ return '<th>' + esc(c.label || c.key) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    h += rows.map(function(r){ return '<tr>' + cols.map(function(c){ let v = r && typeof r === 'object' ? getByPath(r, c.key) : ''; if (v && typeof v === 'object') { try { v = JSON.stringify(v); } catch(e){ v = String(v); } } return '<td>' + esc(v == null ? '' : v) + '</td>'; }).join('') + '</tr>'; }).join('');
+    h += '</tbody></table></div>';
+    return h;
+  }
+  function renderResult(plugin, payload){
+    const out = payload && payload.result ? payload.result : null;
+    if (!out) return '<p class="muted">' + esc(L.empty) + '</p>';
+    const ui = (plugin && plugin.ui && plugin.ui.result) || {};
+    const type = ui.type && ui.type !== 'auto' ? ui.type : '';
+    if (type === 'csv' || (!type && out.kind === 'csv')) return '<pre>' + esc(out.csv || '') + '</pre>';
+    if (type === 'markdown' || (!type && out.kind === 'markdown')) return '<pre>' + esc(out.markdown || '') + '</pre>';
+    if (type === 'file' || out.kind === 'file') {
+      return '<p>' + esc(L.file) + ': <a href="' + esc(payload.fileUrl || '') + '">' + esc(out.file || '') + '</a></p>';
+    }
+    const json = out.kind === 'json' ? out.json : out;
+    if (type === 'table' || (!type && detectRows(json))) {
+      const rows = ui.rows ? getByPath(json, ui.rows) : detectRows(json);
+      if (Array.isArray(rows)) {
+        let h = '';
+        if (Array.isArray(ui.summary)) {
+          const parts = ui.summary.map(function(x){ const v = json && typeof json === 'object' ? getByPath(json, x.key) : ''; return '<span class="sumitem">' + esc(x.label || x.key) + ': <b>' + esc(v == null ? '' : v) + '</b></span>'; });
+          if (parts.length) h += '<div class="summary">' + parts.join('') + '</div>';
+        }
+        return h + renderTable(ui.columns, rows);
+      }
+    }
+    let text = '';
+    try { text = JSON.stringify(json, null, 2); } catch(e) { text = String(json); }
+    return '<pre>' + esc(text) + '</pre>';
+  }
+  function pollRun(runId, statusEl, pre, btn){
+    const statusMap = ${JSON.stringify({
+      running: t('ai_site.run.status.running'),
+      success: t('ai_site.run.status.success'),
+      error: t('ai_site.run.status.error'),
+      timeout: t('ai_site.run.status.timeout'),
+    })};
+    const ANSI = new RegExp(String.fromCharCode(27) + '\\\\[[0-9;?]*[ -/]*[@-~]', 'g');
+    function clean(s){ return String(s || '').replace(ANSI, '').replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n'); }
+    async function tick(){
+      try {
+        const r = await fetch(base + '/__api/runs/' + encodeURIComponent(runId));
+        if (r.ok) {
+          const m = await r.json();
+          const text = clean(m.log || '');
+          if (pre.textContent !== text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }
+          statusEl.textContent = statusMap[m.status] || m.status || '';
+          if (m.status !== 'running') { btn.disabled = false; return; }
+        }
+      } catch(e) {}
+      setTimeout(tick, 700);
+    }
+    tick();
+  }
+  async function openPlugin(name){
+    let plugin;
+    try {
+      const r = await fetch(base + '/__api/plugin/' + encodeURIComponent(name));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      plugin = (await r.json()).plugin;
+    } catch(e){ return; }
+    mtitle.textContent = plugin.title || plugin.name;
+    let html = '<p class="muted">' + esc(plugin.description || '') + '</p>';
+    if (plugin.type === 'js') {
+      const endpoint = base + '/p/' + encodeURIComponent(plugin.name) + '/api';
+      const q = String.fromCharCode(34);
+      const curl = 'curl -X POST ' + q + endpoint + q + ' -H ' + q + 'Content-Type: application/json' + q + ' -H ' + q + 'Authorization: Bearer <token>' + q + ' -d ' + q + '{' + q + 'key' + q + ':' + q + 'value' + q + '}' + q;
+      html += '<p><b>' + esc(L.apiMethod) + ':</b> POST</p>' +
+        '<p><b>' + esc(L.apiEndpoint) + ':</b> <code>' + esc(endpoint) + '</code></p>' +
+        '<p class="muted">' + esc(L.apiAuthHint) + '</p>' +
+        '<p class="muted">' + esc(L.apiBodyHint) + '</p>' +
+        '<p class="muted">' + esc(L.apiCurlHint) + '</p>' +
+        '<pre>' + esc(curl) + '</pre>';
+      mbody.innerHTML = html;
+      modal.hidden = false;
+      return;
+    }
+    const fields = (plugin.fields || []).map(fieldHtml).join('');
+    const submitText = (plugin.ui && plugin.ui.submitText) || ${JSON.stringify(t('ai_site.form.run'))};
+    html += '<form id="pform" class="card">' + fields +
+      '<p><button type="submit">' + esc(submitText) + '</button> <span id="pstatus" class="muted"></span></p>' +
+      '</form><div id="presult"></div>';
+    mbody.innerHTML = html;
+    modal.hidden = false;
+    const form = document.getElementById('pform');
+    const btn = form.querySelector('button[type=submit]');
+    const statusEl = document.getElementById('pstatus');
+    const resultEl = document.getElementById('presult');
+    form.addEventListener('submit', async function(ev){
+      ev.preventDefault();
+      const values = {};
+      const files = {};
+      const els = form.elements;
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        if (!el.name) continue;
+        if (el.type === 'file') {
+          const file = el.files && el.files[0];
+          if (file) files[el.name] = { name: file.name, data: await fileToBase64(file) };
+          continue;
+        }
+        if (el.type === 'checkbox') { if (el.checked) values[el.name] = '1'; }
+        else values[el.name] = el.value;
+      }
+      btn.disabled = true; statusEl.textContent = L.running; resultEl.innerHTML = '';
+      try {
+        if (plugin.type === 'workflow') {
+          const res = await fetch(base + '/__api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: plugin.name, values: values, files: files }) });
+          const j = await res.json();
+          if (!res.ok || !j.runId) throw new Error(j.error || ('HTTP ' + res.status));
+          const pre = document.createElement('pre');
+          pre.className = 'term';
+          pre.style.minHeight = '260px';
+          resultEl.appendChild(pre);
+          pollRun(j.runId, statusEl, pre, btn);
+        } else {
+          const res = await fetch(base + '/__api/exec', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: plugin.name, values: values, files: files }) });
+          const j = await res.json();
+          if (!res.ok) throw new Error(j.message || j.error || ('HTTP ' + res.status));
+          statusEl.textContent = L.done;
+          resultEl.innerHTML = renderResult(plugin, j);
+          btn.disabled = false;
+        }
+      } catch(e) {
+        statusEl.textContent = L.err + ': ' + String(e && e.message || e);
+        btn.disabled = false;
+      }
+    });
+  }
+  const cards = document.querySelectorAll('a.card[data-plugin]');
+  for (let i = 0; i < cards.length; i++) {
+    cards[i].addEventListener('click', function(e){
+      if (cards[i].getAttribute('data-bad') === '1') return;
+      e.preventDefault();
+      openPlugin(cards[i].getAttribute('data-plugin'));
+    });
+  }
+})();
+`;
   return shell(t('ai_site.title'),
     `<header><h1>${esc(t('ai_site.title'))}</h1>${authenticated ? `<a href="${esc(`${base}/__logout`)}">${esc(t('ai_site.logout'))}</a>` : ''}</header>
-<main>${plugins.length ? `<div class="grid">${cards}</div>` : `<p class="muted">${esc(t('ai_site.plugins.empty'))}</p>`}</main>`);
+<main>${plugins.length ? `<div class="grid">${cards}</div>` : `<p class="muted">${esc(t('ai_site.plugins.empty'))}</p>`}</main>
+<div id="modal" class="modal" hidden><div class="modalbox"><div class="modalhead"><b id="mtitle"></b><a id="mclose" href="#">×</a></div><div id="mbody"></div></div></div>
+<script>${script}</script>`);
 }
 
 function fieldHtml(f) {
   const label = `<label>${esc(f.label)}${f.required ? ' *' : ''}</label>`;
+  if (f.type === 'file') {
+    const acc = f.accept ? ` accept="${esc(f.accept)}"` : '';
+    return `${label}<input type="file" name="${esc(f.key)}"${f.required ? ' required' : ''}${acc} />`;
+  }
   if (f.type === 'textarea') {
     return `${label}<textarea name="${esc(f.key)}"${f.required ? ' required' : ''} placeholder="${esc(f.placeholder || '')}">${esc(f.default || '')}</textarea>`;
   }
@@ -98,24 +326,30 @@ function fieldHtml(f) {
 
 export function formPage({ base = '', plugin }) {
   const fields = (plugin.fields || []).map(fieldHtml).join('');
-  const hasFile = (plugin.fields || []).some((f) => f.type === 'file');
   const script = `
 const base = ${JSON.stringify(base)};
 const form = document.getElementById('f');
 const statusEl = document.getElementById('status');
 const RUNNING = ${JSON.stringify(t('ai_site.form.running'))};
 const btn = form.querySelector('button[type=submit]');
+function fileToBase64(file){ return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => { const s = String(r.result || ''); resolve(s.indexOf(',') >= 0 ? s.slice(s.indexOf(',') + 1) : s); }; r.onerror = () => reject(r.error || new Error('read failed')); r.readAsDataURL(file); }); }
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const values = {};
+  const files = {};
   for (const el of form.elements) {
     if (!el.name) continue;
+    if (el.type === 'file') {
+      const file = el.files && el.files[0];
+      if (file) files[el.name] = { name: file.name, data: await fileToBase64(file) };
+      continue;
+    }
     if (el.type === 'checkbox') { if (el.checked) values[el.name] = '1'; }
     else values[el.name] = el.value;
   }
   btn.disabled = true; statusEl.textContent = RUNNING;
   try {
-    const res = await fetch(base + '/__api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: ${JSON.stringify(plugin.name)}, values }) });
+    const res = await fetch(base + '/__api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: ${JSON.stringify(plugin.name)}, values, files }) });
     const j = await res.json();
     if (!res.ok || !j.runId) throw new Error(j.error || ('HTTP ' + res.status));
     // 同页签内跳转，不新开窗口
@@ -131,7 +365,6 @@ form.addEventListener('submit', async (ev) => {
 <main>
 <p class="muted">${esc(plugin.description || '')}</p>
 <form id="f" class="card">${fields}
-${hasFile ? `<p class="muted">${esc(t('ai_site.form.file_unsupported'))}</p>` : ''}
 <p><button type="submit">${esc(t('ai_site.form.run'))}</button> <span id="status" class="muted"></span></p>
 </form>
 <p class="muted">${esc(t('ai_site.run.new_tab_hint'))}</p>

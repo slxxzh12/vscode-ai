@@ -537,6 +537,7 @@ export function createConsumer({
           }
           const wfEnv = {
             ...AGENT_ENV,
+            ...((task.ai && task.ai.env && typeof task.ai.env === 'object' && !Array.isArray(task.ai.env)) ? task.ai.env : {}),
             ...(opencodeDataDir ? { XDG_DATA_HOME: opencodeDataDir } : {}),
             DEVFLOW_CONTINUE_NUDGE_FILE: path.join(ctx.outputDir, 'continue-nudge.json'),
             ...(callback ? { DEVFLOW_JOB_ID: callback.jobId, DEVFLOW_JOB_TOKEN: callback.token, DEVFLOW_JOB_CALLBACK: callback.url } : {}),

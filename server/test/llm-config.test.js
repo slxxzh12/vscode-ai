@@ -87,9 +87,26 @@ test('loadOpencodeProviders 返回原始 model（供默认模型）', () => {
 test('buildOpencodeConfig 生成 opencode.json 结构', () => {
   const c = buildOpencodeConfig({ host: '192.168.1.5', port: 22222, providerId: 'corp', baseURL: 'https://gw/v1', token: 'JWT', models: ['gpt-4o'] });
   const p = c.provider['devflow-corp'];
+  assert.equal(p.api, 'http://192.168.1.5:22222/api/llm/corp/v1');
+  assert.equal(p.npm, undefined);
+  assert.equal(p.name, 'void-ai');
   assert.equal(p.options.baseURL, 'http://192.168.1.5:22222/api/llm/corp/v1');
   assert.equal(p.options.apiKey, 'JWT');
   assert.deepEqual(p.models, { 'gpt-4o': {} });
+});
+
+test('buildOpencodeConfigMulti detailLog 写入 logLevel DEBUG', () => {
+  const on = buildOpencodeConfigMulti({
+    host: 'h', port: 1, token: 'JWT',
+    providers: [{ id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] }],
+    detailLog: true,
+  });
+  assert.equal(on.logLevel, 'DEBUG');
+  const off = buildOpencodeConfigMulti({
+    host: 'h', port: 1, token: 'JWT',
+    providers: [{ id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] }],
+  });
+  assert.equal(off.logLevel, undefined);
 });
 
 test('resolveApiKeys 解析 {env:} 并去空去重', () => {
@@ -197,7 +214,7 @@ test('resolveRelayModel：无 provider 返回 null', () => {
   assert.equal(resolveRelayModel('image', opts), null);
 });
 
-test('存在 JS 代理供应商时只返回 JS 供应商，其他供应商停用', () => {
+test('JS 代理供应商与普通 LLM 中转供应商可同时返回', () => {
   const dir = dirWith({
     model: 'deepseek/x',
     provider: {
@@ -206,7 +223,8 @@ test('存在 JS 代理供应商时只返回 JS 供应商，其他供应商停用
     },
   });
   const r = loadOpencodeProviders({ dir });
-  assert.deepEqual(r.providers.map((p) => p.id), ['myjs']);
-  assert.equal(r.defaultProvider, 'myjs');
-  assert.equal(getProvider('deepseek', { dir }), null);
+  assert.deepEqual(r.providers.map((p) => p.id), ['deepseek', 'myjs']);
+  assert.equal(r.defaultProvider, 'deepseek');
+  assert.ok(getProvider('deepseek', { dir }));
+  assert.equal(getProvider('myjs', { dir }).jsProxy, true);
 });

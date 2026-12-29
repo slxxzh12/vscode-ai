@@ -545,12 +545,15 @@ test('/api/git/changes POST 非仓库 400、坏日期 400、路径不存在 404'
   assert.equal(nf.status, 404);
 });
 
-test('/api/git/branches 与 checkout：列出并切换分支', async (t) => {
+test('/api/git/branches 与 checkout：列出分支并拉起控制台执行 git switch', async (t) => {
   const repo = makeRepo();
   fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
   commit(repo, 'init', '2026-09-01T10:00:00');
   git(repo, ['branch', 'feature/x']);
-  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root: repo }] }));
+  const calls = [];
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root: repo }] }), {
+    openGitSwitchConsoleFn: (root, branch) => { calls.push([root, branch]); return true; },
+  });
   t.after(() => server.close());
   const r = await request(server, '/api/git/branches?project=p');
   const j = JSON.parse(r.body);
@@ -558,26 +561,30 @@ test('/api/git/branches 与 checkout：列出并切换分支', async (t) => {
   assert.ok(j.branches.includes('feature/x'));
   const co = await post(server, '/api/git/checkout', { project: 'p', branch: 'feature/x' });
   assert.equal(JSON.parse(co.body).ok, true);
-  const r2 = await request(server, '/api/git/branches?project=p');
-  assert.equal(JSON.parse(r2.body).current, 'feature/x');
+  assert.deepEqual(calls, [[repo, 'feature/x']]);
   const bad = await post(server, '/api/git/checkout', { project: 'p', branch: '-x' });
   assert.equal(bad.status, 400);
+  const injected = await post(server, '/api/git/checkout', { project: 'p', branch: 'a&calc' });
+  assert.equal(injected.status, 400);
+  assert.equal(calls.length, 1);
 });
 
-test('/api/git/branches 含远端分支，checkout 远端分支会建同名本地分支', async (t) => {
+test('/api/git/branches 含远端分支，checkout 透传远端分支名拉起控制台', async (t) => {
   const repo = makeRepo();
   fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
   commit(repo, 'init', '2026-09-01T10:00:00');
   git(repo, ['update-ref', 'refs/remotes/origin/feat/remote', 'HEAD']);
-  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root: repo }] }));
+  const calls = [];
+  const server = await start(new Projects({ projects: [{ id: 'p', name: 'P', root: repo }] }), {
+    openGitSwitchConsoleFn: (root, branch) => { calls.push([root, branch]); return true; },
+  });
   t.after(() => server.close());
   const r = await request(server, '/api/git/branches?project=p');
   const j = JSON.parse(r.body);
   assert.ok(j.branches.includes('feat/remote'), '远端分支以短名列出');
   const co = await post(server, '/api/git/checkout', { project: 'p', branch: 'feat/remote' });
   assert.equal(JSON.parse(co.body).ok, true);
-  const r2 = await request(server, '/api/git/branches?project=p');
-  assert.equal(JSON.parse(r2.body).current, 'feat/remote');
+  assert.deepEqual(calls, [[repo, 'feat/remote']]);
 });
 
 test('/api/open-file 项目内文件返回 projectId/rel', async (t) => {

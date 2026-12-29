@@ -91,7 +91,6 @@ describe('ModelSetupCard', () => {
         json: async () => ({
           ...cfg({ myjs: { name: 'Old JS Name', options: { jsProxy: true }, models: { m1: {} } } }),
           jsProxyName: 'JS代理',
-          jsProxyNames: { myjs: 'JS代理' },
           jsProxyEndpoints: [
             { type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1', 'm2'] },
             { type: 'image', method: 'POST', path: '/v1/images/generations', models: ['img1'] },
@@ -172,6 +171,37 @@ describe('ModelSetupCard', () => {
     expect(w.text()).toContain('img1');
   });
 
+  it('重新加载：重载插件并保留未保存的 JS代理选择，刷新接口列表', async () => {
+    let reads = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/llm-admin/plugins/reload')) {
+        return { ok: true, json: async () => ({ entries: [] }) };
+      }
+      reads += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          ...cfg({}),
+          jsProxyName: 'JS代理',
+          jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: [] }],
+          ...(reads > 2 ? { jsProxyModels: { chat: ['m9'] } } : {}),
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-test="add"]').setValue('__jsproxy__');
+    await flushPromises();
+    expect(w.findAll('.prov')).toHaveLength(1);
+    const reloadBtn = w.findAll('button').find((b) => b.text() === '重新读取')!;
+    await reloadBtn.trigger('click');
+    await flushPromises();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/llm-admin/plugins/reload') && (c[1] as RequestInit | undefined)?.method === 'POST')).toBe(true);
+    expect(w.findAll('.prov')).toHaveLength(1);
+    expect(w.text()).toContain('m9');
+  });
+
   it('默认模型下拉只列出当前已配置模型', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
@@ -233,17 +263,47 @@ describe('ModelSetupCard', () => {
     expect(saveBtn.attributes('disabled')).toBeDefined();
   });
 
-  it('启用 JS 代理供应商时其他供应商置灰禁用', async () => {
+  it('JS 代理与普通 LLM 中转供应商可共存，JS 代理只能添加一个', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({
       myjs: { name: 'My JS', options: { jsProxy: true }, models: { m1: {} } },
       deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
     }) })));
     const w = mount();
     await flushPromises();
-    const disabled = w.findAll('.prov.disabled');
-    expect(disabled).toHaveLength(1);
-    expect(disabled[0].text()).toContain('deepseek');
-    expect(disabled[0].find('input').attributes('disabled')).toBeDefined();
+    expect(w.findAll('.prov.disabled')).toHaveLength(0);
+    const deepseek = w.findAll('.prov').find((p) => p.text().includes('deepseek'))!;
+    expect(deepseek.find('input').attributes('disabled')).toBeUndefined();
+    expect(w.findAll('option').map((o) => o.attributes('value') || '')).toContain('deepseek/deepseek-v4-flash');
+    expect(w.findAll('option').map((o) => o.attributes('value') || '')).not.toContain('myjs/m1');
+    expect(w.find('[data-test="add"] option[value="__jsproxy__"]').attributes('disabled')).toBeDefined();
+    expect(w.find('[data-test="add"] option[value="glm"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('JS代理模型不作为默认模型选项；devflow-* 客户端条目可选且不报模型重复', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ...cfg({
+          myjs: { name: 'JS代理', options: { jsProxy: true }, models: { m1: {} } },
+          'devflow-myjs': {
+            name: 'void-ai',
+            options: { baseURL: 'http://127.0.0.1:22222/api/llm/myjs/v1', apiKey: 'JWT' },
+            models: { m1: {} },
+          },
+        }),
+        jsProxyName: 'JS代理',
+        jsProxyModels: { chat: ['m1'] },
+        model: 'myjs/m1',
+      }),
+    })));
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const values = w.findAll('option').map((o) => o.attributes('value') || '');
+    expect(values).not.toContain('myjs/m1');
+    expect(values).toContain('devflow-myjs/m1');
+    expect(w.text()).not.toContain('模型名称不能重复');
+    const modelSelect = w.findAll('select').find((s) => s.findAll('option').some((o) => o.attributes('value') === 'devflow-myjs/m1'))!;
+    expect((modelSelect.element as HTMLSelectElement).value).toBe('');
   });
 
   it('移除已配置 provider 并在保存时提交 remove', async () => {

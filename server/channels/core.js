@@ -2286,6 +2286,118 @@ export function createChannels({
     return { status: 'ok', reply };
   }
 
+  // JS 接口通道：添加 AI 任务（可指定工作目录与要实现的功能），默认一次性任务并立即入队执行。
+  function resolveJsTaskCwd(raw) {
+    const rawDir = String(raw.workDir ?? raw.cwd ?? raw.dir ?? '').trim();
+    if (rawDir) {
+      const dir = path.resolve(rawDir);
+      if (!dirExists(dir)) return { error: 'workdir-missing', dir: rawDir };
+      return { cwd: dir };
+    }
+    const globalDir = store.workDir();
+    if (globalDir) {
+      if (!dirExists(globalDir)) return { error: 'workdir-missing', dir: globalDir };
+      return { cwd: path.resolve(globalDir) };
+    }
+    return { error: 'workdir-required' };
+  }
+
+  async function jsTaskCreate(rawMsg = {}) {
+    if (!scheduler || !scheduler.store || !scheduler.engine || !scheduler.queue) {
+      return { status: 'failed', reply: 'scheduler-unavailable' };
+    }
+    const raw = rawMsg && typeof rawMsg === 'object' ? rawMsg : {};
+    const prompt = String(raw.prompt ?? raw.text ?? raw.content ?? raw.feature ?? '').trim();
+    if (!prompt) return { status: 'failed', reply: t('channels.js.task_prompt_required') };
+    const w = resolveJsTaskCwd(raw);
+    if (w.error === 'workdir-missing') return { status: 'failed', reply: t('channels.js.task_workdir_missing', { dir: w.dir }) };
+    if (w.error) return { status: 'failed', reply: t('channels.js.task_workdir_required') };
+    const cwd = w.cwd;
+    const firstLine = prompt.split(/\r?\n/)[0].trim().slice(0, 40);
+    const name = String(raw.name || '').trim() || firstLine || t('channels.js.task_default_name');
+    const once = raw.once !== false;
+    const schedule = raw.schedule && typeof raw.schedule === 'object' && !Array.isArray(raw.schedule)
+      ? raw.schedule
+      : (once ? { mode: 'interval', interval: { every: 365, unit: 'day' } } : { mode: 'interval', interval: { every: 30, unit: 'minute' } });
+    const userId = String(raw.userId || 'js-local').trim() || 'js-local';
+    const conversationId = String(raw.conversationId || 'js-default').trim() || 'js-default';
+    const origin = { channel: 'js', userId, conversationId, extra: { workDir: cwd } };
+    // 不同工作目录必须使用不同会话：用目录归一化路径哈希作为 traceId（同目录复用会话，不同目录互不串）。
+    const traceId = 'js-' + crypto.createHash('sha1').update(normPath(cwd)).digest('hex').slice(0, 16);
+    const input = {
+      name,
+      type: 'ai',
+      ai: { source: 'prompt', prompt },
+      cwd,
+      runCwd: cwd,
+      schedule,
+      once,
+      enabled: once ? false : true,
+      traceId,
+    };
+    let r = await createTaskFromInput({ store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input, meta: taskMeta(origin) });
+    if (r.error === 'dir-taken') {
+      // 同一工作目录已有一个占位任务时，第二个起落库到 manifests/<id>（cwd=null），执行目录仍用 runCwd。
+      r = await createTaskFromInput({ store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input: { ...input, cwd: null }, meta: taskMeta(origin) });
+    }
+    if (r.error) return { status: 'failed', reply: r.error };
+    store.recordTaskOrigin(r.task.id, origin);
+    let job = null;
+    if (raw.run !== false && once) {
+      const rr = await scheduler.engine.manualRun(r.task.id);
+      if (rr && rr.error) return { status: 'failed', reply: rr.error, task: r.task };
+      job = rr && rr.job ? rr.job : null;
+    }
+    return {
+      status: 'ok',
+      reply: t('channels.js.task_created', { name: r.task.name, id: r.task.id }),
+      task: r.task,
+      ...(job ? { job } : {}),
+    };
+  }
+
+  async function jsTasksList(rawMsg = {}) {
+    if (!scheduler || !scheduler.store) return { status: 'ok', tasks: [] };
+    const raw = rawMsg && typeof rawMsg === 'object' ? rawMsg : {};
+    const limit = Math.min(Math.max(Number(raw.limit) || 200, 1), 500);
+    const list = typeof scheduler.store.listTasks === 'function' ? scheduler.store.listTasks() : [];
+    const sorted = list.slice().sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, limit);
+    const taskIds = sorted.map((t) => t.id).filter(Boolean);
+    let jobs = [];
+    if (taskIds.length && scheduler.queue && typeof scheduler.queue.listJobs === 'function') {
+      try { jobs = await scheduler.queue.listJobs({ taskIds, limit: Math.min(1000, taskIds.length * 5 + 50) }); } catch { jobs = []; }
+    }
+    const latest = {};
+    for (const j of jobs || []) {
+      const tid = String(j && j.taskId || '');
+      if (!tid) continue;
+      const prev = latest[tid];
+      if (!prev || Number(j.createTime) > Number(prev.createTime)) latest[tid] = j;
+    }
+    const tasks = sorted.map((task) => {
+      const j = latest[task.id] || null;
+      const origin = typeof store.getTaskOrigin === 'function' ? store.getTaskOrigin(task.id) : null;
+      const prompt = task.type === 'ai' && task.ai && task.ai.source === 'prompt'
+        ? String(task.ai.prompt || '')
+        : (task.type === 'shell' ? String(task.command || '') : '');
+      return {
+        id: task.id,
+        name: task.name,
+        type: task.type,
+        cwd: task.cwd || '',
+        enabled: task.enabled !== false,
+        once: !!task.once,
+        prompt,
+        source: origin ? String(origin.channel || '') : '',
+        createdAt: Number(task.createdAt) || 0,
+        lastJobId: j ? String(j.jobId || '') : '',
+        lastJobStatus: j ? Number(j.status) : null,
+        lastJobTime: j ? Number(j.createTime) || 0 : 0,
+      };
+    });
+    return { status: 'ok', tasks };
+  }
+
   // 通道接口测试：由插件实现 testInterface(config)，用合并后的当前配置校验用户提供的接口
   async function testChannel(channel, override = {}) {
     const slot = String(channel || '').trim();
@@ -2428,6 +2540,8 @@ export function createChannels({
     recoverInterrupted,
     testChannel,
     jsRequest,
+    jsTaskCreate,
+    jsTasksList,
     agentSend: sendAgentMessage,
     sendEmailReport,
     handleSchedulerEvent,

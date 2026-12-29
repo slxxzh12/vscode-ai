@@ -26,7 +26,7 @@ describe('useUpgrade', () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => { calls.push(String(u)); return { ok: true, json: async () => ({ ok: true, current: 'v1', latest: 'v3', hasUpdate: true, url: 'http://d' }) }; }));
     const { checkNow, useUpgrade } = await fresh();
     await checkNow();
-    expect(calls[0]).toBe('/api/upgrade?refresh=1');
+    expect(calls[0]).toBe('/api/upgrade?refresh=1&manual=1');
     expect(useUpgrade().upgrade.value?.latest).toBe('v3');
   });
 
@@ -78,7 +78,7 @@ describe('useUpgrade', () => {
     await refreshUpgrade();
     expect(calls.length).toBe(0);
     await refreshUpgrade(true);
-    expect(calls[0]).toBe('/api/upgrade?refresh=1');
+    expect(calls[0]).toBe('/api/upgrade?refresh=1&manual=1');
     await checkNow();
     expect(calls.length).toBe(2);
   });
@@ -98,5 +98,21 @@ describe('useUpgrade', () => {
     expect(calls[0]).toBe('/api/upgrade');
     await refreshUpgrade();
     expect(calls[1]).toBe('/api/upgrade?refresh=1');
+  });
+
+  it('升级检测目录配置：读取与保存 /api/upgrade/config', async () => {
+    const reqs: Array<{ url: string; method?: string; body?: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      reqs.push({ url: String(u), method: init?.method, body: init?.body ? String(init.body) : undefined });
+      if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, dir: 'D:\\updates' }) };
+      return { ok: true, json: async () => ({ dir: 'D:\\updates' }) };
+    }));
+    const { loadUpgradeConfig, saveUpgradeConfig } = await fresh();
+    expect(await loadUpgradeConfig()).toBe('D:\\updates');
+    expect(reqs[0].url).toBe('/api/upgrade/config');
+    const saved = await saveUpgradeConfig('D:\\updates');
+    expect(saved).toEqual({ ok: true, dir: 'D:\\updates' });
+    expect(reqs[1].method).toBe('POST');
+    expect(JSON.parse(reqs[1].body || '{}')).toEqual({ dir: 'D:\\updates' });
   });
 });

@@ -298,7 +298,6 @@ const projects = ref<ProjectInfo[]>([]);
 const currentProject = ref<string | null>(null);
 const gitBranch = ref('');
 const gitBranches = ref<string[]>([]);
-const branchSelRef = ref<HTMLSelectElement | null>(null);
 const projMenuOpen = ref(false);
 const rail = ref<'explorer' | 'stat' | 'proxy'>('explorer');
 // 工具页签意图：切到 explorer 并打开对应工具页签（磁贴 / 活动栏图标触发）
@@ -970,21 +969,19 @@ watch(currentProjectInfo, () => {
 }, { immediate: true });
 // 每次打开目录下拉都刷新一次，避免外部 git 操作后列表过期
 watch(projMenuOpen, (open) => { if (open) void loadGitBranches(); });
-// 切换分支：乐观更新，失败回滚并提示（工作区有改动时 git 会拒绝）
+// 切换分支：拉起命令行窗口执行 git switch，不在页面/服务端里等待
 async function selectGitBranch(branch: string): Promise<boolean> {
   const pid = currentProject.value || '';
-  const prev = gitBranch.value;
-  if (!pid || !branch || branch === prev) return true;
-  gitBranch.value = branch;
+  if (!pid || !branch || branch === gitBranch.value) return true;
   const r = await projectsApi.checkout(pid, branch);
   if (r.ok) {
-    window.dispatchEvent(new CustomEvent('df-refresh-tree'));
-    void loadGitBranches();
+    // 黑框里 git switch 完成后刷新分支与文件树
+    window.setTimeout(() => {
+      void loadGitBranches();
+      window.dispatchEvent(new CustomEvent('df-refresh-tree'));
+    }, 1200);
     return true;
   }
-  gitBranch.value = prev;
-  await nextTick();
-  if (branchSelRef.value) branchSelRef.value.value = prev;
   alert(t('top.branch_switch_failed', { msg: r.message || r.error || '' }));
   return false;
 }

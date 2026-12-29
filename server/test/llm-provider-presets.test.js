@@ -129,14 +129,33 @@ test('mergeConfiguredProviders：跨供应商模型名重复报错', () => {
   }), (e) => e.code === 'bad-config' && /duplicate/.test(e.message));
 });
 
-test('mergeConfiguredProviders：存在 JS 代理时忽略其他供应商的模型冲突', () => {
-  const r = mergeConfiguredProviders({
+test('mergeConfiguredProviders：JS 代理与普通供应商共存且模型名重复仍报错', () => {
+  assert.throws(() => mergeConfiguredProviders({
     current: {},
     selections: [
       { id: 'myjs', jsProxy: true, apiKey: '', models: ['shared-model'] },
       { id: 'deepseek', apiKey: 'K', models: ['shared-model'] },
     ],
+  }), (e) => e.code === 'bad-config' && /duplicate/.test(e.message));
+  const r = mergeConfiguredProviders({
+    current: {},
+    selections: [
+      { id: 'myjs', jsProxy: true, apiKey: '', models: ['js-model'] },
+      { id: 'deepseek', apiKey: 'K', models: ['deepseek-v4-flash'] },
+    ],
   });
   assert.equal(r.provider.myjs.options.jsProxy, true);
   assert.ok(r.provider.deepseek);
+  assert.equal(r.provider.deepseek.options.apiKey, 'K');
+});
+
+test('validateSelections / mergeConfiguredProviders：只允许一个 JS 代理供应商', () => {
+  assert.throws(() => validateSelections([
+    { id: 'js1', jsProxy: true, models: [] },
+    { id: 'js2', jsProxy: true, models: [] },
+  ]), (e) => e.code === 'bad-config' && /jsProxy/.test(e.message));
+  assert.throws(() => mergeConfiguredProviders({
+    current: { js1: { options: { jsProxy: true }, models: {} } },
+    selections: [{ id: 'js2', jsProxy: true, apiKey: '', models: [] }],
+  }), (e) => e.code === 'bad-config' && /jsProxy/.test(e.message));
 });

@@ -77,6 +77,11 @@ function sendOpencodeZip(res, config) {
   return res.end(zip);
 }
 
+function isDetailLog(url) {
+  const v = String(url.searchParams.get('log') || url.searchParams.get('logLevel') || '').toLowerCase();
+  return v === 'debug' || v === '1' || v === 'true' || url.searchParams.get('detailLog') === '1';
+}
+
 function pickModels(available, asked) {
   if (!asked.length) return available;
   const filtered = available.filter((m) => asked.includes(m));
@@ -366,20 +371,13 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
       if (seg[0] === 'opencode' && !seg[1] && method === 'GET') {
         const cfg = readActiveConfig({ dir: opencodeDir });
         const provs = (cfg.config && cfg.config.provider) || {};
-        const jsIds = Object.entries(provs)
-          .filter(([, p]) => p && p.options && p.options.jsProxy === true)
-          .map(([id]) => id);
-        const jsProxyNames = {};
-        for (const id of jsIds) {
-          const n = currentProviderName(id);
-          if (n) jsProxyNames[id] = n;
-        }
+        const jsId = Object.entries(provs)
+          .find(([, p]) => p && p.options && p.options.jsProxy === true)?.[0] || '';
         return sendJson(res, 200, {
           ...cfg,
           jsProxyEndpoints: currentEndpoints(),
           jsProxyModels: currentModels(),
-          jsProxyName: currentProviderName(jsIds[0] || '') || currentProviderName(''),
-          jsProxyNames,
+          jsProxyName: currentProviderName(jsId) || currentProviderName(''),
         });
       }
       if (seg[0] === 'opencode' && !seg[1] && method === 'POST') {
@@ -448,7 +446,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (rec.revoked) return sendJson(res, 400, { error: 'token revoked' });
         const providers = providersFromSelections(b.providers, currentContext);
         const built = buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() });
-        const saved = mergeClientProviders({ dir: opencodeDir, providers: built.provider });
+        const saved = mergeClientProviders({ dir: opencodeDir, providers: built.provider, model: built.model || '' });
         return sendJson(res, 200, { ok: true, path: saved.path, backups: saved.backups, providers: Object.keys(built.provider) });
       }
       if (seg[0] === 'opencode-config' && method === 'GET') {
@@ -457,7 +455,8 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const providers = url.searchParams.has('pid') ? selectionsToProviders(url, currentContext) : configuredProviders(currentContext);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
-        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() }), null, 2);
+        const detailLog = isDetailLog(url);
+        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig(), detailLog }), null, 2);
         if (url.searchParams.get('download') === '1') return sendOpencodeZip(res, config);
         return sendJson(res, 200, { config });
       }
@@ -467,7 +466,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (!rec) return sendJson(res, 404, { error: 'token not found' });
         const providers = url.searchParams.has('pid') ? selectionsToProviders(url, currentContext) : configuredProviders(currentContext);
         if (!providers.length) return sendJson(res, 404, { error: 'provider not found' });
-        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig() }), null, 2);
+        const config = JSON.stringify(buildOpencodeConfigMulti({ host, port, token: rec.jwt, providers, sourceConfig: currentSourceConfig(), detailLog: isDetailLog(url) }), null, 2);
         return sendOpencodeZip(res, config);
       }
       if (seg[0] === 'test-example' && method === 'GET') {

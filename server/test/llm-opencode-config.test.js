@@ -126,6 +126,62 @@ test('mergeClientProviders：空 providers 清空所有 devflow-*', () => {
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(r.path, 'utf8')).provider), ['keep']);
 });
 
+test('mergeClientProviders：顶层 model 指向 JS代理 时改指 devflow-<id>/<model>', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({
+    model: 'test/deepseek-v4-pro',
+    provider: {
+      test: { options: { jsProxy: true }, models: { 'deepseek-v4-pro': {} } },
+      'devflow-old': {},
+    },
+  }));
+  mergeClientProviders({
+    dir,
+    providers: {
+      'devflow-test': {
+        options: { baseURL: 'http://127.0.0.1:22222/api/llm/test/v1', apiKey: 'JWT' },
+        models: { 'deepseek-v4-pro': {} },
+      },
+    },
+    model: 'devflow-test/deepseek-v4-pro',
+  });
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'opencode.json'), 'utf8'));
+  assert.equal(saved.model, 'devflow-test/deepseek-v4-pro');
+});
+
+test('mergeClientProviders：model 为空时写入默认模型，指向已移除 provider 时回退', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ provider: { keep: {} } }));
+  mergeClientProviders({
+    dir,
+    providers: {
+      'devflow-test': {
+        options: { baseURL: 'http://127.0.0.1:22222/api/llm/test/v1' },
+        models: { m1: {} },
+      },
+    },
+    model: 'devflow-test/m1',
+  });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'opencode.json'), 'utf8')).model, 'devflow-test/m1');
+
+  const dir2 = tmpDir();
+  fs.writeFileSync(path.join(dir2, 'opencode.json'), JSON.stringify({
+    model: 'devflow-gone/m1',
+    provider: { 'devflow-gone': {} },
+  }));
+  mergeClientProviders({
+    dir: dir2,
+    providers: {
+      'devflow-test': {
+        options: { baseURL: 'http://127.0.0.1:22222/api/llm/test/v1' },
+        models: { m1: {} },
+      },
+    },
+    model: 'devflow-test/m1',
+  });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir2, 'opencode.json'), 'utf8')).model, 'devflow-test/m1');
+});
+
 test('mergeClientProviders：无文件时新建并补 $schema', () => {
   const dir = tmpDir();
   const r = mergeClientProviders({ dir, providers: { 'devflow-x': { options: { baseURL: 'http://x' } } } });

@@ -28,7 +28,8 @@ export async function loadEmailPlugins(root, { logger = console } = {}) {
         const mod = await import(`${pathToFileURL(full).href}?v=${st.mtimeMs}_${st.size}`);
         const raw = mod && mod.default !== undefined ? mod.default : mod;
         const list = Array.isArray(raw) ? raw : [raw];
-        plugins = list.filter((p) => p && typeof p === 'object' && typeof p.send === 'function');
+        // demo_plugins/email 同时存放服务商预设/公共代码/通道实现，只把带 send 且不是通道插件（无 start）的对象当作 JS 邮件插件
+        plugins = list.filter((p) => p && typeof p === 'object' && typeof p.send === 'function' && typeof p.start !== 'function');
       } catch (e) {
         logger?.warn?.(`email plugin load failed (${file}): ${(e && e.message) || e}`);
         plugins = [];

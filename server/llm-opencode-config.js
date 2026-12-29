@@ -42,12 +42,17 @@ export function validateManaged({ provider, model } = {}) {
   if (model !== undefined && typeof model !== 'string') fail('bad-config', 'model must be a string');
   if (provider === undefined) return;
   if (!isPlainObject(provider)) fail('bad-config', 'provider must be an object');
+  let jsProxyCount = 0;
   for (const [id, p] of Object.entries(provider)) {
     if (!isPlainObject(p)) fail('bad-config', `provider.${id} must be an object`);
     if (p.options !== undefined) {
       if (!isPlainObject(p.options)) fail('bad-config', `provider.${id}.options must be an object`);
       const o = p.options;
       if (o.jsProxy !== undefined && typeof o.jsProxy !== 'boolean') fail('bad-config', `provider.${id}.options.jsProxy must be a boolean`);
+      if (o.jsProxy === true) {
+        jsProxyCount += 1;
+        if (jsProxyCount > 1) fail('bad-config', 'only one jsProxy provider is allowed');
+      }
       if (o.baseURL !== undefined && typeof o.baseURL !== 'string') fail('bad-config', `provider.${id}.options.baseURL must be a string`);
       if (o.apiKey !== undefined && typeof o.apiKey !== 'string') fail('bad-config', `provider.${id}.options.apiKey must be a string`);
       if (o.apiKeys !== undefined && (!Array.isArray(o.apiKeys) || o.apiKeys.some((k) => typeof k !== 'string'))) {
@@ -125,9 +130,44 @@ export function mergeAndWrite({ dir = opencodeConfigDir(), provider, model, now 
   return { path: target, backups, config };
 }
 
+function isJsProxyProvider(p) {
+  return !!(p && typeof p === 'object' && p.options && p.options.jsProxy === true);
+}
+
+function providerHasModel(p, modelId) {
+  if (!p || typeof p !== 'object') return false;
+  if (isJsProxyProvider(p)) return false;
+  const models = p.models && typeof p.models === 'object' && !Array.isArray(p.models) ? Object.keys(p.models) : [];
+  return !models.length || models.includes(modelId);
+}
+
+function splitModelRef(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  const i = s.indexOf('/');
+  if (i <= 0 || i === s.length - 1) return null;
+  return { providerId: s.slice(0, i), modelId: s.slice(i + 1) };
+}
+
+// JS代理供应商本身不含 baseURL/API Key，opencode 不能直接使用其模型；
+// 顶层 model 指向它时改指向生成的 devflow-<id>/<model>，否则回退到给定默认模型。
+function resolveClientModel(merged, currentModel, fallbackModel) {
+  const ref = splitModelRef(currentModel);
+  const has = (id) => Object.prototype.hasOwnProperty.call(merged, id);
+  if (ref && has(ref.providerId) && providerHasModel(merged[ref.providerId], ref.modelId)) return currentModel;
+  if (ref && has(ref.providerId) && isJsProxyProvider(merged[ref.providerId])) {
+    const clientId = `devflow-${ref.providerId}`;
+    if (has(clientId) && providerHasModel(merged[clientId], ref.modelId)) return `${clientId}/${ref.modelId}`;
+  }
+  if (typeof fallbackModel === 'string' && fallbackModel) {
+    const fb = splitModelRef(fallbackModel);
+    if (fb && has(fb.providerId) && providerHasModel(merged[fb.providerId], fb.modelId)) return fallbackModel;
+  }
+  return '';
+}
+
 // 把「客户端接入中转站」的 devflow-* 条目合并进 opencode.json：
-// 保留其它 provider 与顶层 model 不动，只清掉旧的 devflow-* 再写入当前选中项（幂等同步）。
-export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}, now = new Date() } = {}) {
+// 保留其它 provider 与有效顶层 model，只清掉旧的 devflow-* 再写入当前选中项（幂等同步）。
+export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}, model = '', now = new Date() } = {}) {
   const current = readActiveConfig({ dir });
   if (current.exists && current.config === null) fail('bad-existing', 'existing config is not valid JSON');
   fs.mkdirSync(dir, { recursive: true });
@@ -157,6 +197,8 @@ export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}
   }
   for (const [id, p] of Object.entries(providers || {})) merged[id] = p;
   config.provider = merged;
+  const nextModel = resolveClientModel(merged, config.model, model);
+  if (nextModel) config.model = nextModel; else delete config.model;
 
   const tmp = target + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', 'utf8');

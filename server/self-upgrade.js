@@ -202,7 +202,7 @@ export function createSelfUpgrader({
     return { ...state, percent, supported: g.ok, reason: g.code || '', message: g.message || '' };
   }
 
-  async function run(info, assetUrl) {
+  async function run(info, assetUrl, { local = false } = {}) {
     const parentDir = path.dirname(path.resolve(appDir));
     let tempDir = '';
     let tempZip = '';
@@ -213,35 +213,44 @@ export function createSelfUpgrader({
       await fsp.mkdir(tmpDir, { recursive: true });
       const assetName = String(info.assetName || fileNameFromUrl(assetUrl) || '');
       const zipName = safeZipFileName(assetName, info.latest || version);
-      const zipPath = path.join(parentDir, zipName);
-      tempZip = path.join(tmpDir, `.void-upgrade-${process.pid}-${now()}-${zipName}.download`);
-      await fsp.rm(tempZip, { force: true }).catch(() => {});
-      const res = await fetchFn(assetUrl, {
-        redirect: 'follow',
-        headers: { 'User-Agent': 'devflow' },
-      });
-      if (!res || !res.ok || !res.body) {
-        throw makeError('download-failed', translate('upgrade.err_download', { msg: 'HTTP ' + (res?.status || 0) }));
+      let zipPath = '';
+      if (local) {
+        zipPath = path.resolve(assetUrl);
+        let st = null;
+        try { st = await fsp.stat(zipPath); } catch { st = null; }
+        if (!st || !st.isFile()) throw makeError('no-asset', translate('upgrade.err_no_asset'));
+        state = { ...state, zipPath, total: st.size, downloaded: st.size, state: 'extracting' };
+      } else {
+        zipPath = path.join(parentDir, zipName);
+        tempZip = path.join(tmpDir, `.void-upgrade-${process.pid}-${now()}-${zipName}.download`);
+        await fsp.rm(tempZip, { force: true }).catch(() => {});
+        const res = await fetchFn(assetUrl, {
+          redirect: 'follow',
+          headers: { 'User-Agent': 'devflow' },
+        });
+        if (!res || !res.ok || !res.body) {
+          throw makeError('download-failed', translate('upgrade.err_download', { msg: 'HTTP ' + (res?.status || 0) }));
+        }
+        const total = Number(res.headers?.get?.('content-length')) || 0;
+        state = { ...state, state: 'downloading', total, downloaded: 0 };
+        const counter = new Transform({
+          transform(chunk, _enc, cb) {
+            state = { ...state, downloaded: state.downloaded + chunk.length };
+            cb(null, chunk);
+          },
+        });
+        await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tempZip));
+        // 下载完成后从系统临时目录拷贝到软件父目录（跨盘不能用 rename，拷贝后再清理临时文件）
+        tempCopy = zipPath + '.copying';
+        await fsp.rm(tempCopy, { force: true }).catch(() => {});
+        await fsp.copyFile(tempZip, tempCopy);
+        await fsp.rm(zipPath, { force: true }).catch(() => {});
+        await fsp.rename(tempCopy, zipPath);
+        tempCopy = '';
+        await fsp.rm(tempZip, { force: true }).catch(() => {});
+        tempZip = '';
+        state = { ...state, zipPath, downloaded: total || state.downloaded, state: 'extracting' };
       }
-      const total = Number(res.headers?.get?.('content-length')) || 0;
-      state = { ...state, state: 'downloading', total, downloaded: 0 };
-      const counter = new Transform({
-        transform(chunk, _enc, cb) {
-          state = { ...state, downloaded: state.downloaded + chunk.length };
-          cb(null, chunk);
-        },
-      });
-      await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tempZip));
-      // 下载完成后从系统临时目录拷贝到软件父目录（跨盘不能用 rename，拷贝后再清理临时文件）
-      tempCopy = zipPath + '.copying';
-      await fsp.rm(tempCopy, { force: true }).catch(() => {});
-      await fsp.copyFile(tempZip, tempCopy);
-      await fsp.rm(zipPath, { force: true }).catch(() => {});
-      await fsp.rename(tempCopy, zipPath);
-      tempCopy = '';
-      await fsp.rm(tempZip, { force: true }).catch(() => {});
-      tempZip = '';
-      state = { ...state, zipPath, downloaded: total || state.downloaded, state: 'extracting' };
 
       tempDir = path.join(parentDir, `.void-upgrade-${process.pid}-${now()}`);
       await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
@@ -313,12 +322,23 @@ export function createSelfUpgrader({
     if (!info || !info.hasUpdate) {
       throw makeError('no-update', translate('upgrade.err_no_update'));
     }
-    const assetUrl = String(info.assetUrl || '').trim();
-    if (!assetUrl || !/^https?:\/\//i.test(assetUrl)) {
+    const localZip = String(info.localZipPath || '').trim();
+    const remoteUrl = String(info.assetUrl || '').trim();
+    const useLocal = info.source === 'local' || (!!localZip && !/^https?:\/\//i.test(localZip));
+    let assetUrl = remoteUrl;
+    if (useLocal) {
+      const zipPath = path.resolve(localZip || '');
+      let st = null;
+      try { st = fs.statSync(zipPath); } catch { st = null; }
+      if (!localZip || !path.isAbsolute(localZip) || !st || !st.isFile()) {
+        throw makeError('no-asset', translate('upgrade.err_no_asset'));
+      }
+      assetUrl = zipPath;
+    } else if (!assetUrl || !/^https?:\/\//i.test(assetUrl)) {
       throw makeError('no-asset', translate('upgrade.err_no_asset'));
     }
     state = {
-      state: 'downloading',
+      state: useLocal ? 'extracting' : 'downloading',
       version: String(info.latest || ''),
       downloaded: 0,
       total: 0,
@@ -329,7 +349,7 @@ export function createSelfUpgrader({
       startedAt: now(),
       finishedAt: 0,
     };
-    task = run(info, assetUrl).catch(() => { /* 错误已记录在 status */ }).finally(() => { task = null; });
+    task = run(info, assetUrl, { local: useLocal }).catch(() => { /* 错误已记录在 status */ }).finally(() => { task = null; });
     return status();
   }
 

@@ -13,8 +13,12 @@ import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { getSolutionLatest } from '../pipeline/solution-meta.js';
-import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt, resolveVerifyDir } from '../pipeline/self-verify.js';
+import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt, resolveVerifyDir, verifyShotsDir } from '../pipeline/self-verify.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
+import { docAuthorOf } from './detect.js';
+import { putPlanZip, putPlanFiles, normalizeUsDirName } from '../pipeline/plan-upload.js';
+import { fetchMrDocs } from '../pipeline/mr-docs.js';
+import { scanReviewMonitor } from '../pipeline/review-monitor.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -36,6 +40,21 @@ function readBody(req, limit = 1024 * 1024) {
     req.on('end', () => {
       try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); }
     });
+    req.on('error', reject);
+  });
+}
+
+function readBufferBody(req, limit = 64 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+      total += buf.length;
+      if (total > limit) { reject(Object.assign(new Error('too-large'), { code: 'too-large' })); req.destroy(); return; }
+      chunks.push(buf);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -149,7 +168,7 @@ export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console, today = () => localYmd(),
   runCodegen = null, aiBin = 'opencode', resolveAgent = null, opencodeDataDir = null,
-  verifyDirFor = null,
+  verifyDirFor = null, appDir = process.cwd(), reviewerRoot = '',
 }) {
   const resolveVerify = (id, entry = null) => {
     try {
@@ -185,7 +204,25 @@ export function createWorkflowPipelineMount({
     write: (c) => registry.configStore(activeId()).write(c),
   };
 
-  const subtaskRoot = workflowsDir ? path.join(path.dirname(workflowsDir), 'workflows_timer_subtask') : '';
+  // 复制出来的开发工作流放到任务工作目录（代码仓）下，避免 Agent 读取工作目录外文件时触发权限问题；
+  // 同时写入 .git/info/exclude，避免工作流副本被提交进代码仓。
+  const subtaskRootFor = (codeDir) => {
+    const dir = String(codeDir || '').trim();
+    return dir ? path.join(dir, '.devflow', 'workflows') : '';
+  };
+  const ensureWorkflowExclude = (codeDir) => {
+    try {
+      const gitDir = path.join(String(codeDir || '').trim(), '.git');
+      if (!fs.existsSync(gitDir)) return;
+      const file = path.join(gitDir, 'info', 'exclude');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      let text = '';
+      try { text = fs.readFileSync(file, 'utf8'); } catch { text = ''; }
+      if (!/^\s*\.devflow\/workflows\/?\s*$/m.test(text)) {
+        fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n.devflow/workflows/\n`.replace(/^\n/, ''), 'utf8');
+      }
+    } catch { /* ignore */ }
+  };
   const continuing = new Map();
   const contKey = (id, us) => `${id}#${us}`;
   const isContinuingJob = (jobId) => {
@@ -288,8 +325,9 @@ export function createWorkflowPipelineMount({
     const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
     if (!subtaskDir || !fs.existsSync(subtaskDir)) {
       const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
+      ensureWorkflowExclude(codeDir);
       const sub = createSubtaskWorkflow({
-        subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+        subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
         verifyDir, verifyDocs,
       });
       if (sub.error) return null;
@@ -567,8 +605,9 @@ export function createWorkflowPipelineMount({
     const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
     const verifyDir = resolveVerify(id, entry);
     const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
+    ensureWorkflowExclude(codeDir);
     const sub = createSubtaskWorkflow({
-      subtaskRoot, sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+      subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
       verifyDir, verifyDocs,
     });
     if (sub.error) return { error: sub.error, message: sub.message };
@@ -613,7 +652,7 @@ export function createWorkflowPipelineMount({
       writeOffset(docsDir, head);
       await commitOffset(docsDir, { message: `chore(monitor): offset ${String(head).slice(0, 7)}` }).catch(() => {});
     }
-    try { pruneSubtasks({ subtaskRoot }); } catch (e) { logger?.warn?.('subtask prune failed', (e && e.message) || e); }
+    try { pruneSubtasks({ subtaskRoot: subtaskRootFor(codeDir) }); } catch (e) { logger?.warn?.('subtask prune failed', (e && e.message) || e); }
     return {
       ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId,
       ...(delayed ? { delayed: true, timerAt } : {}),
@@ -644,6 +683,12 @@ export function createWorkflowPipelineMount({
         const r = await enqueueInit(body?.base, body?.repos, body?.urls);
         if (r.error) return sendJson(res, r.error === 'bad-base' || r.error === 'bad-url' || r.error === 'bad-branch' ? 400 : 500, r);
         return sendJson(res, 200, r);
+      }
+      if (p === '/api/pipeline/init/done' && req.method === 'GET') {
+        const base = String(url.searchParams.get('base') || '').trim();
+        if (!base) return sendJson(res, 400, { error: 'bad-base' });
+        const done = fs.existsSync(path.join(path.resolve(base), 'void.done'));
+        return sendJson(res, 200, { done });
       }
       if (p === '/api/pipeline/init/status' && req.method === 'GET') {
         const jobId = String(url.searchParams.get('jobId') || '').trim();
@@ -722,6 +767,18 @@ export function createWorkflowPipelineMount({
         }
         if (!job) return sendJson(res, 404, { error: 'not-found' });
         let result = parseJobResult(job);
+        if (!String(result.workflowPath || '').trim()) {
+          try {
+            const task = job.taskId && scheduler.store.getTask ? scheduler.store.getTask(job.taskId) : null;
+            const mode = String(task?.docscan?.mode || 'detect');
+            const wfName = mode === 'audit' ? 'code_pipeline_audit'
+              : mode === 'audit-write' ? 'code_pipeline_audit_write'
+                : mode === 'apply' ? '' : 'code_pipeline_scan';
+            const runDir = scheduler.store.runDirFor ? scheduler.store.runDirFor(job.taskId, job.jobId) : '';
+            const wfDir = wfName && runDir ? path.join(runDir, 'workflows', wfName) : '';
+            if (wfDir && fs.existsSync(wfDir)) result = { ...result, workflowPath: wfDir };
+          } catch { /* ignore */ }
+        }
         if (!String(result.agentSessionId || result.ngaSessionId || result.sessionId || '').trim()) {
           const sid = sessionIdOfJob(job.taskId, job.jobId, job);
           if (sid) result = { ...result, agentSessionId: sid };
@@ -750,6 +807,131 @@ export function createWorkflowPipelineMount({
           if (entry.solutionDir) stateFor(activeId()).write(resetBaseline(entry.solutionDir, []));
         }
         return sendJson(res, 200, next);
+      }
+      if (p === '/api/pipeline/upload-plan' && req.method === 'POST') {
+        let buf;
+        try {
+          buf = await readBufferBody(req);
+        } catch (e) {
+          return sendJson(res, e && e.code === 'too-large' ? 413 : 400, { error: String((e && e.message) || e || 'bad-body') });
+        }
+        const id = String(url.searchParams.get('id') || '').trim();
+        const entry = id ? registry.get(id) : registry.active();
+        if (!entry) return sendJson(res, 404, { error: 'not-found' });
+        const solutionDir = String(entry.solutionDir || '').trim();
+        const codeDir = String(entry.codeDir || '').trim();
+        const verifyDir = String(entry.verifyDir || '').trim();
+        if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
+        if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
+        try {
+          const r = await putPlanZip({ solutionDir, us: url.searchParams.get('us') || '', zipBuffer: buf });
+          return sendJson(res, 200, {
+            ok: true, id: entry.id, solutionDir: r.solutionDir, codeDir, verifyDir,
+            us: r.us, dir: r.dir, dts: String(url.searchParams.get('dts') || '').trim(),
+          });
+        } catch (e) {
+          return sendJson(res, 400, { error: (e && e.code) || 'upload-failed', message: String((e && e.message) || e) });
+        }
+      }
+      if (p === '/api/pipeline/upload-plan-url' && req.method === 'POST') {
+        const body = await readBody(req, 8 * 1024 * 1024);
+        const id = String(body?.id || '').trim() || activeId();
+        const entry = registry.get(id) || registry.active();
+        if (!entry) return sendJson(res, 404, { error: 'not-found' });
+        const solutionDir = String(entry.solutionDir || '').trim();
+        const codeDir = String(entry.codeDir || '').trim();
+        const verifyDir = String(entry.verifyDir || '').trim();
+        if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
+        if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
+        let us = '';
+        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
+        const mergeUrl = String(body?.url || body?.mergeUrl || '').trim();
+        if (!mergeUrl) return sendJson(res, 400, { error: 'bad-merge-url' });
+        try {
+          const fetched = await fetchMrDocs({ url: mergeUrl, us });
+          const r = putPlanFiles({ solutionDir, us, files: fetched.files });
+          return sendJson(res, 200, {
+            ok: true, id: entry.id, solutionDir: r.solutionDir, codeDir, verifyDir,
+            us: r.us, dir: r.dir, files: r.files, dts: String(body?.dts || '').trim(),
+            provider: fetched.provider, mr: fetched.number,
+          });
+        } catch (e) {
+          return sendJson(res, 400, { error: (e && e.code) || 'merge-fetch-failed', message: String((e && e.message) || e) });
+        }
+      }
+      if (p === '/api/pipeline/start-plan-task' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body?.id || '').trim() || activeId();
+        const entry = registry.get(id) || registry.active();
+        if (!entry) return sendJson(res, 404, { error: 'not-found' });
+        const docsDir = String(entry.solutionDir || '').trim();
+        const codeDir = String(entry.codeDir || '').trim();
+        let us = '';
+        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
+        const dts = String(body?.dts || '').trim().slice(0, 120);
+        if (!docsDir || !codeDir) return sendJson(res, 400, { error: 'bad-pipeline-dirs' });
+        const usDir = path.join(docsDir, us);
+        let usStat = null;
+        try { usStat = fs.statSync(usDir); } catch { usStat = null; }
+        if (!usStat || !usStat.isDirectory()) return sendJson(res, 400, { error: 'us-dir-missing' });
+        const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
+        if (!sourceWorkflowDir) return sendJson(res, 500, { error: 'no-workflow' });
+        const cfg = registry.configStore(id).read();
+        const base = String(cfg.baseBranch || 'master').trim() || 'master';
+        const verifyDir = resolveVerify(id, entry);
+        const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
+        ensureWorkflowExclude(codeDir);
+        const sub = createSubtaskWorkflow({
+          subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base, verifyDir, verifyDocs, dts,
+        });
+        if (sub.error) return sendJson(res, 500, { error: sub.error, message: sub.message || '' });
+        let branchUser = '';
+        try {
+          const author = await docAuthorOf(docsDir, us);
+          branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
+        } catch { branchUser = ''; }
+        const env = {
+          DEVFLOW_PIPELINE_US: us,
+          DEVFLOW_PIPELINE_DOCS_DIR: docsDir,
+          DEVFLOW_PIPELINE_CODE_DIR: codeDir,
+          DEVFLOW_PIPELINE_BASE: base,
+          DEVFLOW_PIPELINE_AUTO_MERGE: cfg.autoMerge === false ? '0' : '1',
+          DEVFLOW_PIPELINE_BRANCH_USER: branchUser,
+          DEVFLOW_GIT_PROVIDER: cfg.gitProvider || 'auto',
+          DEVFLOW_VERIFY_SHOTS_DIR: verifyShotsDir(codeDir, us),
+          ...(dts ? { DEVFLOW_DTS: dts } : {}),
+        };
+        const seg = us.split('/').pop() || us;
+        const taskInput = {
+          name: t('pipeline.plan_task_name', { us: seg, dts: dts || '-' }),
+          type: 'ai',
+          once: true,
+          enabled: true,
+          cwd: codeDir,
+          workflowDir: sub.dir,
+          uniqueKey: `planflow:${id}:${us}`,
+          ai: {
+            source: 'prompt',
+            prompt: '',
+            workflowDir: sub.dir,
+            workflowProjectCwd: codeDir,
+            env,
+          },
+          schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+        };
+        const created = await createTaskFromInput({
+          store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input: taskInput, meta: {},
+        });
+        if (created.error) return sendJson(res, 400, { error: created.error });
+        let run = null;
+        try { run = await scheduler.engine.manualRun(created.task.id); } catch (e) { run = { error: String((e && e.message) || e) }; }
+        if (run && run.error) return sendJson(res, 409, { error: run.error, taskId: created.task.id });
+        return sendJson(res, 200, {
+          ok: true, id, us, dts, solutionDir: docsDir, codeDir, verifyDir, workflowDir: sub.dir,
+          taskId: created.task.id,
+          jobId: run?.job?.jobId || '',
+          job: run?.job || null,
+        });
       }
       if (p === '/api/pipeline/run' && req.method === 'POST') {
         const body = await readBody(req);
@@ -836,6 +1018,51 @@ export function createWorkflowPipelineMount({
         const s = stateFor(activeId()).read();
         const pending = Object.values(s.items || {}).filter((x) => x.status === 'pending').length;
         return sendJson(res, 200, { running: !!(cfg.watch && cfg.autoDev), pending, lastScanAt: s.lastScanAt || 0, solutionDir: s.solutionDir || '', error: null });
+      }
+      if (p === '/api/pipeline/review-monitor' && req.method === 'GET') {
+        const qid = String(url.searchParams.get('id') || '').trim();
+        const id = qid && registry.get(qid) ? qid : activeId();
+        const cfg = registry.configStore(id).read();
+        const s = stateFor(id).read();
+        const rm = s.reviewMonitor || {};
+        return sendJson(res, 200, {
+          running: cfg.reviewMonitor === true,
+          pending: Number(rm.pending) || 0,
+          lastScanAt: Number(rm.lastScanAt) || 0,
+          error: rm.lastError || '',
+          config: cfg,
+        });
+      }
+      if (p === '/api/pipeline/review-monitor' && req.method === 'POST') {
+        const body = await readBody(req);
+        const rawId = String(body?.id || '').trim();
+        const id = rawId && registry.get(rawId) ? rawId : activeId();
+        const cfg = registry.configStore(id).read();
+        const on = body?.enabled !== false;
+        const next = registry.configStore(id).write({ ...cfg, reviewMonitor: on });
+        const s = stateFor(id).read();
+        const rm = s.reviewMonitor || {};
+        return sendJson(res, 200, {
+          running: next.reviewMonitor === true,
+          pending: Number(rm.pending) || 0,
+          lastScanAt: Number(rm.lastScanAt) || 0,
+          error: rm.lastError || '',
+          config: next,
+        });
+      }
+      if (p === '/api/pipeline/review-scan' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body?.id || '').trim() || activeId();
+        try {
+          const r = await scanReviewMonitor({
+            id, registry, stateFor, scheduler, createTaskFromInput,
+            appDir, reviewerRoot, logger, force: body?.force === true,
+          });
+          return sendJson(res, r.ok ? 200 : 400, r);
+        } catch (e) {
+          logger?.warn?.('review scan failed', (e && e.message) || e);
+          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+        }
       }
       if (p === '/api/pipeline/watch' && req.method === 'POST') {
         const body = await readBody(req);

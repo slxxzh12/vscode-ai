@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'number', 'checkbox', 'date', 'color', 'password', 'email', 'url', 'tel', 'range']);
+const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'number', 'checkbox', 'date', 'color', 'password', 'email', 'url', 'tel', 'range', 'file']);
 const PLUGIN_TYPES = new Set(['workflow', 'js', 'js-action']);
+const RESULT_TYPES = new Set(['auto', 'table', 'json', 'markdown', 'csv', 'file']);
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 
 function err(code, message) { const e = new Error(message || code); e.code = code; return e; }
@@ -52,11 +53,44 @@ function normalizeFields(raw) {
     }
     if (f?.placeholder !== undefined) field.placeholder = String(f.placeholder);
     if (f?.default !== undefined) field.default = String(f.default);
+    if (type === 'file' && f?.accept !== undefined) field.accept = String(f.accept);
     for (const k of ['min', 'max', 'step']) if (f?.[k] !== undefined) field[k] = Number(f[k]);
     out.push(field);
     seen.add(key);
   }
   return out;
+}
+
+function normalizeUi(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ui = {};
+  if (raw.submitText !== undefined) ui.submitText = String(raw.submitText);
+  const resRaw = raw.result && typeof raw.result === 'object' && !Array.isArray(raw.result) ? raw.result : null;
+  if (resRaw) {
+    const typeRaw = String(resRaw.type || 'auto').trim().toLowerCase();
+    const result = { type: RESULT_TYPES.has(typeRaw) ? typeRaw : 'auto' };
+    if (resRaw.rows !== undefined) result.rows = String(resRaw.rows);
+    if (Array.isArray(resRaw.columns)) {
+      result.columns = resRaw.columns.map((c) => {
+        const key = String(c?.key || '').trim();
+        if (!key) return null;
+        const col = { key, label: String(c?.label ?? key) };
+        if (c?.width !== undefined && Number.isFinite(Number(c.width))) col.width = Number(c.width);
+        return col;
+      }).filter(Boolean);
+      if (!result.columns.length) delete result.columns;
+    }
+    if (Array.isArray(resRaw.summary)) {
+      result.summary = resRaw.summary.map((s) => {
+        const key = String(s?.key || '').trim();
+        if (!key) return null;
+        return { key, label: String(s?.label ?? key) };
+      }).filter(Boolean);
+      if (!result.summary.length) delete result.summary;
+    }
+    ui.result = result;
+  }
+  return Object.keys(ui).length ? ui : null;
 }
 
 export function resolvePluginPath(root, plugin, rel) {
@@ -87,6 +121,7 @@ export function normalizeManifest(raw, dirName) {
     entry: type === 'workflow' ? '' : entry,
     logo,
     fields: normalizeFields(raw?.fields),
+    ui: normalizeUi(raw?.ui),
   };
 }
 
@@ -139,13 +174,13 @@ export function listPlugins(root) {
       try {
         const p = readPlugin(rootAbs, e.name);
         item = {
-          name: p.name, type: p.type, title: p.title, description: p.description, fields: p.fields,
+          name: p.name, type: p.type, title: p.title, description: p.description, fields: p.fields, ui: p.ui,
           workflow: p.workflow, entry: p.entry, logo: p.logo,
           hasLogo: !!(p.logo && fs.existsSync(resolvePluginPath(rootAbs, p.name, p.logo))),
           error: null,
         };
       } catch (e2) {
-        item = { name: e.name, type: 'workflow', title: e.name, description: '', fields: [], workflow: '', entry: '', logo: '', hasLogo: false, error: (e2 && e2.code) || 'bad-manifest' };
+        item = { name: e.name, type: 'workflow', title: e.name, description: '', fields: [], ui: null, workflow: '', entry: '', logo: '', hasLogo: false, error: (e2 && e2.code) || 'bad-manifest' };
       }
       out.push(item);
     }

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadEmailPlugins, mergeMailMessage, runJsEmail, emailPluginDir } from '../channels/js-email.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'df-jsemail-'));
@@ -122,6 +125,13 @@ test('JS邮件：无插件时 handled=false 回落到默认发送；文件更新
   await runJsEmail({ root, message: { text: 'x', extra: { subject: 'a' } }, sendDefault: (p) => seen2.push(p) });
   assert.equal(seen2[0].extra.subject, 'v2');
   assert.equal(seen2[0].text, 'updated-content');
+});
+
+test('JS邮件：demo_plugins/email 内的通道/服务商/公共代码文件不会被当作 JS 邮件插件加载', async () => {
+  const list = await loadEmailPlugins(REPO_ROOT);
+  assert.ok(list.some((p) => p.name === 'email-default'), '应加载默认 JS 邮件插件 default.mjs');
+  assert.ok(list.every((p) => typeof p.send === 'function' && typeof p.start !== 'function'), '通道/服务商/公共文件应被过滤');
+  assert.ok(!list.some((p) => p.name === 'email'), '邮件通道模块不应被当作 JS 邮件插件');
 });
 
 test('mergeMailMessage 保留未覆盖字段并合并 extra', () => {

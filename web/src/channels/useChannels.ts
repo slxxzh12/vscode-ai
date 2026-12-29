@@ -90,6 +90,22 @@ export interface ChannelSimReplies { text: string; ts?: number }
 export interface ChannelSimulateResult { ok: boolean; replies: ChannelSimReplies[]; sessionId?: string; elapsedMs: number }
 export interface ChannelSendResult { ok: boolean; channel?: string; conversationId?: string }
 export interface ChannelJsResult { status: 'ok' | 'failed'; reply: string }
+export interface ChannelJsTaskItem {
+  id: string;
+  name: string;
+  type: string;
+  cwd: string;
+  enabled: boolean;
+  once: boolean;
+  prompt: string;
+  source: string;
+  createdAt: number;
+  lastJobId: string;
+  lastJobStatus: number | null;
+  lastJobTime: number;
+}
+export interface ChannelJsTaskCreateResult { status: 'ok' | 'failed'; reply?: string; task?: any; job?: any }
+export interface ChannelJsTasksResult { status: 'ok' | 'failed'; tasks: ChannelJsTaskItem[]; reply?: string }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -117,6 +133,8 @@ export interface ChannelsApi {
   clearSession: (payload: { channel: string; conversationId: string; agentId?: string }) => Promise<{ ok: boolean }>;
   testInterface: (payload: { channel: string; config?: Record<string, any> }) => Promise<ChannelInterfaceTestResult>;
   jsMessage: (payload: { text: string; userId?: string; conversationId?: string }) => Promise<ChannelJsResult>;
+  jsTaskCreate: (payload: { prompt: string; workDir?: string; name?: string; once?: boolean; run?: boolean }) => Promise<ChannelJsTaskCreateResult>;
+  jsTasks: () => Promise<ChannelJsTasksResult>;
   jsSkill: () => Promise<{ path: string; content: string }>;
 }
 
@@ -188,8 +206,14 @@ export function useChannels(): ChannelsApi {
   async function jsMessage(payload: { text: string; userId?: string; conversationId?: string }) {
     return jfetch('/api/channels/js/message', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelJsResult>;
   }
+  async function jsTaskCreate(payload: { prompt: string; workDir?: string; name?: string; once?: boolean; run?: boolean }) {
+    return jfetch('/api/channels/js/task', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelJsTaskCreateResult>;
+  }
+  async function jsTasks() {
+    return jfetch('/api/channels/js/tasks') as Promise<ChannelJsTasksResult>;
+  }
   async function jsSkill() {
     return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
   }
-  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, clearSession, testInterface, jsMessage, jsSkill };
+  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, clearSession, testInterface, jsMessage, jsTaskCreate, jsTasks, jsSkill };
 }

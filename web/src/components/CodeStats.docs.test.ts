@@ -100,7 +100,7 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('文档仓根目录选中 docs 结尾自动提升到上一级，弹窗选默认后创建并同步下方目录', async () => {
+  it('文档仓根目录选中 docs 结尾自动提升到上一级，初始化选自己指定后再次点击按默认目录初始化', async () => {
     const fn = vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
@@ -146,6 +146,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
     const onOpenSession = vi.fn();
     const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
     await flushPromises();
@@ -159,11 +160,27 @@ describe('CodeStats 代码生成流水线', () => {
     await flushPromises();
     expect((baseInput!.element as HTMLInputElement).value).toBe('D:/repo');
     expect(fn.mock.calls.some((c) => String(c[0]).startsWith('/api/pipeline/defaults'))).toBe(false);
-    const dlg = document.body.querySelector('.base-choice');
-    expect(dlg).toBeTruthy();
-    const defaultBtn = dlg!.querySelector('.base-choice-default') as HTMLButtonElement;
-    expect(defaultBtn).toBeTruthy();
-    defaultBtn.click();
+    expect(document.body.querySelector('.base-choice')).toBeFalsy();
+    const findInitPost = () => fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
+    const findInitBtn = () => w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+    let initBtn = findInitBtn();
+    expect(initBtn).toBeTruthy();
+    await initBtn!.trigger('click');
+    await flushPromises();
+    const choice = document.body.querySelector('.base-choice');
+    expect(choice).toBeTruthy();
+    const manualBtn = choice!.querySelector('.init-choice-manual') as HTMLButtonElement;
+    expect(manualBtn).toBeTruthy();
+    manualBtn.click();
+    await flushPromises();
+    await flushPromises();
+    expect(findInitPost()).toBeFalsy();
+    initBtn = findInitBtn();
+    expect(initBtn).toBeTruthy();
+    await initBtn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledTimes(1);
     await flushPromises();
     await flushPromises();
     const call = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/defaults'));
@@ -177,16 +194,6 @@ describe('CodeStats 代码生成流水线', () => {
     expect(values).toContain('D:/repo/docs/memory');
     expect(values).toContain('D:/repo/.opencode/skills');
     expect(values).toContain('D:/repo/code');
-    const findInitPost = () => fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
-    expect(findInitPost()).toBeFalsy();
-    await flushPromises();
-    await flushPromises();
-    expect(w.find('.initprogress').exists()).toBe(false);
-    const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
-    expect(initBtn).toBeTruthy();
-    await initBtn!.trigger('click');
-    await flushPromises();
-    await flushPromises();
     const initCall = findInitPost();
     expect(initCall).toBeTruthy();
     expect(JSON.parse(String(initCall?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
@@ -200,6 +207,50 @@ describe('CodeStats 代码生成流水线', () => {
     expect(document.body.textContent).toContain('ses_init_agent');
     enterBtn.click();
     expect(onOpenSession).toHaveBeenCalledWith('ses_init_agent', 'opencode');
+    w.unmount();
+  });
+
+  it('已初始化目录（存在 void.done）再次点击初始化时提示做文档更新，确认后直接执行初始化', async () => {
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/init/done')) return ok({ done: true });
+      if (u.startsWith('/api/pipeline/init/status')) {
+        return ok({
+          jobId: 'j_init', taskId: 'wpi_init', status: 1,
+          result: { ok: true, base: 'D:/repo', phases: [], warnings: [], errors: [] },
+        });
+      }
+      if (u === '/api/pipeline/init' && init?.method === 'POST') {
+        return ok({ ok: true, jobId: 'j_init', taskId: 'wpi_init', deduped: false });
+      }
+      if (u.startsWith('/api/doc-update')) {
+        return ok({
+          base: { path: 'D:/repo', selected: true },
+          knowledge: { path: 'D:/repo/docs/knowledge', selected: true },
+        });
+      }
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+    expect(initBtn).toBeTruthy();
+    await initBtn!.trigger('click');
+    await flushPromises();
+    expect(document.body.querySelector('.init-choice-ai')).toBeFalsy();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await flushPromises();
+    await flushPromises();
+    const initPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/init' && c[1]?.method === 'POST');
+    expect(initPost).toBeTruthy();
+    expect(JSON.parse(String(initPost?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
     w.unmount();
   });
 
@@ -458,7 +509,40 @@ describe('CodeStats 代码生成流水线', () => {
 });
 
 describe('CodeStats AI 识别目录', () => {
-  it('发起识别→弹窗确认→只覆盖勾选槽位→apply→展示已应用路径→自动开启方案监控', async () => {
+  it('已设置文档目录时初始化按钮显示为初始化或者更新知识库', async () => {
+    const fn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/init/status')) return ok({});
+      if (u.startsWith('/api/pipeline/defaults')) return ok({ root: 'D:/repo', docsDir: 'docs', paths: {}, detected: {} });
+      if (u.startsWith('/api/doc-update')) {
+        return ok({
+          base: { path: 'D:/repo', selected: true },
+          knowledge: { path: 'D:/repo/docs/knowledge', selected: true },
+          solution: { path: '', selected: false },
+          workflow: { path: '', selected: false },
+          experience: { path: '', selected: false },
+          skills: { path: '', selected: false },
+          rules: { path: '', selected: false },
+          code: { path: '', selected: false },
+        });
+      }
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const initBtn = w.findAll('.bigbtn').find((b) => b.text().match(/Initialize|初始化/));
+    expect(initBtn).toBeTruthy();
+    expect(initBtn!.text()).toMatch(/Initialize or update knowledge base|初始化或者更新知识库/);
+    w.unmount();
+  });
+
+  it('初始化选 AI 识别→弹窗确认→只覆盖勾选槽位→apply→接着初始化→自动开启方案监控并梳理文档', async () => {
     const docPosts: any[] = [];
     const applyPosts: any[] = [];
     const watchPosts: any[] = [];
@@ -482,7 +566,24 @@ describe('CodeStats AI 识别目录', () => {
       if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
       if (u.startsWith('/api/pipeline/watch') && init?.method === 'POST') { watchPosts.push(JSON.parse(String(init.body))); return ok({ running: true, pending: 0, lastScanAt: 0, config: { autoDev: true, autoMerge: false } }); }
       if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
-      if (u.startsWith('/api/pipeline/init/status')) return ok({});
+      if (u.startsWith('/api/pipeline/init/status')) {
+        if (u.includes('jobId=j_init')) {
+          return ok({ jobId: 'j_init', taskId: 'wpi_init', status: 1, result: {
+            ok: true, base: 'D:/repo',
+            phases: [
+              { id: 'readme', status: 'done', source: 'manual', urls: ['https://example.com/a/repo.git'] },
+              { id: 'clone', status: 'done', codeDir: 'D:/repo/code', repos: [{ name: 'repo', action: 'exists' }] },
+              { id: 'init', status: 'done', createdDirs: 0, rules: { copied: 0 } },
+              { id: 'generate', status: 'skipped', reason: 'no-code' },
+            ],
+            warnings: [], errors: [],
+          } });
+        }
+        return ok({});
+      }
+      if (u === '/api/pipeline/init' && init?.method === 'POST') {
+        return ok({ ok: true, jobId: 'j_init', taskId: 'wpi_init', deduped: false });
+      }
       if (u.startsWith('/api/pipeline/doc-analyze/apply') && init?.method === 'POST') {
         applyPosts.push(JSON.parse(String(init.body)));
         return ok({ ok: true, jobId: 'j_apply', taskId: 'ds_apply', deduped: false });
@@ -523,15 +624,19 @@ describe('CodeStats AI 识别目录', () => {
     await flushPromises();
     await flushPromises();
 
-    const picks = w.findAll('.docdefaults .pick');
-    expect(picks.length).toBeGreaterThanOrEqual(2);
-    await picks[1].trigger('click');
+    const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+    expect(initBtn).toBeTruthy();
+    await initBtn!.trigger('click');
+    await flushPromises();
+    const choice = document.body.querySelector('.base-choice');
+    expect(choice).toBeTruthy();
+    (choice!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
     await flushPromises();
     await flushPromises();
 
     expect(detectCalls.some((u) => u.includes('jobId=j_ai'))).toBe(true);
     expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
-    const dlg = document.body.querySelector('.el-dialog');
+    const dlg = document.body.querySelector('.ai-slot-row')?.closest('.el-dialog');
     expect(dlg).toBeTruthy();
     const dlgBtns = Array.from(dlg!.querySelectorAll('button'));
     const confirmBtn = dlgBtns[dlgBtns.length - 1];
@@ -551,6 +656,16 @@ describe('CodeStats AI 识别目录', () => {
     expect(watchPosts[0]).toEqual({ enabled: true });
     expect(w.find('.doc-applied').exists()).toBe(true);
     expect(w.find('.doc-applied').text()).toContain('D:/repo/docs/knowledge');
+    const initPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/init' && c[1]?.method === 'POST');
+    expect(initPost).toBeTruthy();
+    expect(JSON.parse(String(initPost?.[1]?.body))).toMatchObject({
+      base: 'D:/repo',
+      repos: [{ url: 'https://example.com/a/repo.git', branch: 'main' }],
+    });
+    const applyIdx = fn.mock.calls.findIndex((c) => String(c[0]).startsWith('/api/pipeline/doc-analyze/apply') && c[1]?.method === 'POST');
+    const initIdx = fn.mock.calls.findIndex((c) => String(c[0]) === '/api/pipeline/init' && c[1]?.method === 'POST');
+    expect(applyIdx).toBeGreaterThan(-1);
+    expect(initIdx).toBeGreaterThan(applyIdx);
 
     // apply 完成后自动发起文档梳理，报告弹窗后再确认写入
     await flushPromises();
@@ -619,9 +734,13 @@ describe('CodeStats AI 识别目录', () => {
       await flushPromises();
       await flushPromises();
 
+      const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+      expect(initBtn).toBeTruthy();
+      await initBtn!.trigger('click');
+      await flushPromises();
       const dlg = document.body.querySelector('.base-choice');
       expect(dlg).toBeTruthy();
-      (dlg!.querySelector('.base-choice-ai') as HTMLButtonElement).click();
+      (dlg!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
       await flushPromises();
       await flushPromises();
       await flushPromises();
@@ -645,6 +764,85 @@ describe('CodeStats AI 识别目录', () => {
       const values = slotInputs.map((i) => i.value);
       expect(values).toContain('D:/repo/docs/knowledge');
       expect(values).toContain('D:/repo/code');
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('AI 识别目录：弹出进度弹窗（转圈+工作流任务），点击任务进入工作流，完成后自动关闭', async () => {
+    vi.useFakeTimers();
+    try {
+      let statusCalls = 0;
+      const onOpenSession = vi.fn();
+      const wfPath = 'D:/repo/workflows/code_pipeline_scan';
+      const fn = vi.fn(async (url: string, init?: any) => {
+        const u = String(url);
+        if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/repo', selected: true } });
+        if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+        if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+        if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+        if (u.startsWith('/api/pipeline/init/status')) return ok({});
+        if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+          statusCalls += 1;
+          if (statusCalls === 1) {
+            return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, result: { agentSessionId: 'ses_live', agentId: 'opencode', workflowPath: wfPath } });
+          }
+          return ok({
+            jobId: 'j_ai', taskId: 'ds_doc', status: 1,
+            result: {
+              ok: true, base: 'D:/repo', codePath: 'D:/repo/code',
+              workflowPath: wfPath,
+              slots: { code: 'D:/repo/code', knowledge: 'D:/repo/docs/knowledge', solution: '', workflow: '', experience: '', skills: '', rules: '' },
+              sources: { code: 'default', knowledge: 'ai' },
+              repos: [],
+              errors: [],
+              agentSessionId: 'ses_live', agentId: 'opencode',
+            },
+          });
+        }
+        if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+          return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
+        }
+        return ok({});
+      });
+      vi.stubGlobal('fetch', fn);
+      const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
+      await flushPromises();
+      await flushPromises();
+
+      const baseInput = w.findAll('.docinput').find((i) => (i.element as HTMLInputElement).value === 'D:/repo');
+      expect(baseInput).toBeTruthy();
+      await baseInput!.setValue('D:/repo2');
+      await baseInput!.trigger('change');
+      await flushPromises();
+      await flushPromises();
+      const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
+      expect(initBtn).toBeTruthy();
+      await initBtn!.trigger('click');
+      await flushPromises();
+      const dlg = document.body.querySelector('.base-choice');
+      expect(dlg).toBeTruthy();
+      (dlg!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
+      await flushPromises();
+      await flushPromises();
+      await flushPromises();
+
+      const prog = document.body.querySelector('.ai-progress-dlg');
+      expect(prog).toBeTruthy();
+      expect(prog!.querySelector('.ai-spinner')).toBeTruthy();
+      const taskLink = prog!.querySelector('.ai-task-link') as HTMLButtonElement;
+      expect(taskLink).toBeTruthy();
+      expect(taskLink.textContent).toMatch(/文档目录识别|Docs directory analysis/);
+      taskLink.click();
+      await flushPromises();
+      expect(onOpenSession).toHaveBeenCalledWith('ses_live', 'opencode', wfPath);
+
+      await vi.advanceTimersByTimeAsync(1600);
+      await flushPromises();
+      await flushPromises();
+      await flushPromises();
+      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
       w.unmount();
     } finally {
       vi.useRealTimers();

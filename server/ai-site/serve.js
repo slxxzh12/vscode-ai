@@ -5,6 +5,7 @@ import path from 'node:path';
 import { loginPage, listPage, formPage, runPage, apiDocPage, actionPage, jsFormPage, jsResultPage } from './pages.js';
 import { listPlugins, readPlugin, readLogo } from './plugins.js';
 import { createJsRunStore, resolveJsResultFile, runJsPlugin } from './js-runner.js';
+import { cleanRunPayload } from './run-input.js';
 import { staticContentType } from '../proxy/proxy-static.js';
 
 const COOKIE = 'df_ai_auth';
@@ -72,9 +73,9 @@ function clientIp(req) {
   return String(ip).replace(/^::ffff:/, '');
 }
 
-export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '', siteDir = '' }) {
+export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '', siteDir = '', jsRuns: injectedRuns = null, apiBase = '' }) {
   const siteRoot = siteDir ? path.resolve(siteDir) : path.join(os.tmpdir(), 'df-ai-site');
-  const jsRuns = createJsRunStore({ dir: path.join(siteRoot, 'js-runs') });
+  const jsRuns = injectedRuns || createJsRunStore({ dir: path.join(siteRoot, 'js-runs') });
   function rootsOf(cfg) {
     if (Array.isArray(cfg?.pluginRoots) && cfg.pluginRoots.length) return cfg.pluginRoots;
     return cfg?.pluginRoot ? [cfg.pluginRoot] : [];
@@ -180,6 +181,47 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
       return;
     }
 
+    const pluginMetaMatch = p.match(/^\/__api\/plugin\/([^/]+)$/);
+    if (pluginMetaMatch && method === 'GET') {
+      let plugin;
+      try { plugin = readPlugin(roots, decodeURIComponent(pluginMetaMatch[1])); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+      return sendJson(res, 200, {
+        plugin: {
+          name: plugin.name, type: plugin.type, title: plugin.title, description: plugin.description,
+          fields: plugin.fields, ui: plugin.ui,
+        },
+      });
+    }
+
+    if (p === '/__api/exec' && method === 'POST') {
+      let body = {};
+      try { body = JSON.parse(await readBody(req, 10 * 1024 * 1024)); } catch { return sendJson(res, 400, { error: 'bad-json' }); }
+      let plugin;
+      try { plugin = readPlugin(roots, String(body.plugin || '')); } catch { return sendJson(res, 404, { error: 'not-found' }); }
+      if (plugin.type !== 'js-action' && plugin.type !== 'js') return sendJson(res, 404, { error: 'not-found' });
+      const rawValues = body.values && typeof body.values === 'object' ? body.values : {};
+      const missing = (plugin.fields || []).filter((f) => f.required && !String(rawValues[f.key] ?? '').trim());
+      if (missing.length) return sendJson(res, 400, { error: 'required', fields: missing.map((f) => f.key) });
+      const allowed = new Set((plugin.fields || []).map((f) => f.key));
+      const values = {};
+      for (const k of Object.keys(rawValues)) {
+        if (!allowed.size || allowed.has(k)) values[k] = String(rawValues[k] ?? '');
+      }
+      const startedAt = Date.now();
+      const userLabel = user.username || user.employeeId || user.id || '';
+      try {
+        const out = await runJsPlugin({ plugin, payload: { body: values, query: {}, headers: req.headers || {} }, user, siteDir: siteRoot });
+        if (user.employeeId) auth.recordUse?.(user.employeeId);
+        const record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: userLabel, userInfo: user, ui: plugin.ui, startedAt, finishedAt: Date.now(), result: out.result });
+        const fileUrl = out.result.kind === 'file' ? `${base}/__jsrun/${encodeURIComponent(record.id)}/file` : '';
+        return sendJson(res, 200, { ok: true, recordId: record.id, result: out.result, fileUrl });
+      } catch (e) {
+        logger?.warn?.('ai-site js exec failed', (e && e.message) || e);
+        jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: userLabel, userInfo: user, ui: plugin.ui, startedAt, finishedAt: Date.now(), error: String((e && e.message) || e) });
+        return sendJson(res, 500, { error: (e && e.code) || 'handler-error', message: String((e && e.message) || e) });
+      }
+    }
+
     const formMatch = p.match(/^\/p\/([^/]+)$/);
     if (formMatch && method === 'GET') {
       let plugin;
@@ -243,10 +285,10 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
       try {
         const out = await runJsPlugin({ plugin, payload: { body: values, query: {}, headers: req.headers || {} }, user, siteDir: siteRoot });
         if (user.employeeId) auth.recordUse?.(user.employeeId);
-        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', startedAt, finishedAt: Date.now(), result: out.result });
+        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', userInfo: user, ui: plugin.ui, startedAt, finishedAt: Date.now(), result: out.result });
       } catch (e) {
         logger?.warn?.('ai-site js action failed', (e && e.message) || e);
-        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', startedAt, finishedAt: Date.now(), error: String((e && e.message) || e) });
+        record = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: user.username || user.employeeId || '', userInfo: user, ui: plugin.ui, startedAt, finishedAt: Date.now(), error: String((e && e.message) || e) });
       }
       res.writeHead(303, { Location: `${base}/__jsrun/${encodeURIComponent(record.id)}` });
       res.end();
@@ -287,22 +329,21 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
 
     if (p === '/__api/run' && method === 'POST') {
       let body = {};
-      try { body = JSON.parse(await readBody(req)); } catch { return sendJson(res, 400, { error: 'bad-json' }); }
+      try { body = JSON.parse(await readBody(req, 64 * 1024 * 1024)); } catch { return sendJson(res, 400, { error: 'bad-json' }); }
       let plugin;
       try { plugin = readPlugin(roots, String(body.plugin || '')); } catch { return sendJson(res, 404, { error: 'not-found' }); }
       if (plugin.type !== 'workflow') return sendJson(res, 404, { error: 'not-found' });
-      const values = body.values && typeof body.values === 'object' ? body.values : {};
-      const missing = plugin.fields.filter((f) => f.required && !String(values[f.key] ?? '').trim());
-      if (missing.length) return sendJson(res, 400, { error: 'required', fields: missing.map((f) => f.key) });
-      const allowed = new Set(plugin.fields.map((f) => f.key));
-      const clean = {};
-      for (const k of Object.keys(values)) if (allowed.has(k)) clean[k] = String(values[k] ?? '');
+      const payload = cleanRunPayload(plugin, body);
+      if (payload.error) return sendJson(res, 400, { error: payload.error });
+      if (payload.missing.length) return sendJson(res, 400, { error: 'required', fields: payload.missing.map((f) => f.key) });
       let run;
       try {
         run = runner.createRun({
           pluginName: plugin.name, pluginTitle: plugin.title, pluginDir: plugin.dir,
           workflowPath: path.join(plugin.dir, plugin.workflow),
-          values: clean, user: user.username || user.employeeId || user.id || 'anonymous', ip: clientIp(req),
+          values: payload.values, files: payload.files,
+          env: apiBase ? { DEVFLOW_API_BASE: apiBase } : {},
+          user: user.username || user.employeeId || user.id || 'anonymous', ip: clientIp(req),
         });
       } catch (e) {
         logger?.warn?.('ai-site run failed', (e && e.message) || e);

@@ -5,6 +5,7 @@ import { locale, t } from '../i18n';
 import { useChannels, type ChannelMessageItem } from './useChannels';
 import { pickFolderPath } from '../pickFolder';
 import { renderRemoteMarkdown } from '../markdown';
+import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
 const JS_SKILL_PATH = '.opencode/skills/void_js_channel/SKILL.md';
 const QUEUE_SKILL_PATH = '.opencode/skills/void_queue_task/SKILL.md';
@@ -299,6 +300,80 @@ async function startNewSession(id: string) {
   ElMessage.success(t('channels.sim.new_session_done'));
   await Promise.allSettled([api.load(), refreshMessages()]);
   void scrollChatToBottom(ch);
+}
+
+const jsTasks = ref<any[]>([]);
+const jsTasksLoading = ref(false);
+const jsTaskPrompt = ref('');
+const jsTaskWorkDir = ref('');
+const jsTaskName = ref('');
+const jsTaskSubmitting = ref(false);
+const jsTaskError = ref('');
+const jsTaskHint = ref('');
+async function loadJsTasks() {
+  jsTasksLoading.value = true;
+  try {
+    const r = await api.jsTasks();
+    jsTasks.value = Array.isArray(r?.tasks) ? r.tasks : [];
+  } catch { jsTasks.value = []; }
+  finally { jsTasksLoading.value = false; }
+}
+function jsTaskWorkDirOptions(current: string) {
+  const cur = String(current || '').trim();
+  const list = projects.value.map((p) => ({ value: p.root, label: dirBaseName(p.root), title: p.root }));
+  if (cur && !list.some((x) => x.value === cur)) list.unshift({ value: cur, label: dirBaseName(cur), title: cur });
+  return list;
+}
+async function pickJsTaskWorkDir() {
+  try {
+    const p = await pickFolderPath('/api/projects/pick');
+    if (p) jsTaskWorkDir.value = p;
+  } catch (e: any) { jsTaskError.value = String(e?.message || e); }
+}
+async function addJsTask() {
+  const prompt = String(jsTaskPrompt.value || '').trim();
+  if (!prompt || jsTaskSubmitting.value) return;
+  jsTaskSubmitting.value = true;
+  jsTaskError.value = '';
+  jsTaskHint.value = '';
+  try {
+    const r = await api.jsTaskCreate({
+      prompt,
+      workDir: String(jsTaskWorkDir.value || '').trim(),
+      name: String(jsTaskName.value || '').trim() || undefined,
+    });
+    if (r?.status !== 'ok') throw new Error(String(r?.reply || 'failed'));
+    jsTaskHint.value = String(r.reply || t('channels.js.task_created', { name: r.task?.name || '', id: r.task?.id || '' }));
+    jsTaskPrompt.value = '';
+    jsTaskName.value = '';
+    await loadJsTasks();
+  } catch (e: any) {
+    jsTaskError.value = t('channels.js_task.failed', { msg: String(e?.message || e) });
+  } finally { jsTaskSubmitting.value = false; }
+}
+function openJsTask(row: any) {
+  if (!row) return;
+  const taskId = String(row.id || '').trim();
+  const jobId = String(row.lastJobId || '').trim();
+  if (!taskId && !jobId) return;
+  requestSchedulerOpen({ ...(taskId ? { taskId } : {}), ...(jobId ? { jobId } : {}) });
+}
+function jsTaskStatusKey(row: any): string {
+  const map: Record<number, string> = {
+    0: 'jobs.status.queued',
+    1: 'jobs.status.success',
+    2: 'jobs.status.failed',
+    3: 'jobs.status.running',
+    4: 'jobs.status.pending',
+  };
+  return map[Number(row?.lastJobStatus)] || '';
+}
+function jsTaskStatusType(row: any): 'info' | 'success' | 'danger' | 'warning' {
+  const s = Number(row?.lastJobStatus);
+  if (s === 1) return 'success';
+  if (s === 2) return 'danger';
+  if (s === 3) return 'warning';
+  return 'info';
 }
 
 async function toggleJsSkill() {
@@ -756,7 +831,7 @@ function syncForm() {
 }
 
 onMounted(async () => {
-  try { await Promise.all([api.load(), loadAgents(), loadProjects(), refreshMessages()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
+  try { await Promise.all([api.load(), loadAgents(), loadProjects(), refreshMessages(), loadJsTasks()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
   msgTimer = setInterval(() => { void refreshMessages(); void api.loadStatus(); }, 5000);
 });
 onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } });
@@ -1091,6 +1166,84 @@ function ifaceCheckText(c: any): string {
                 <div v-if="jsSkillError" class="cv-msg">{{ jsSkillError }}</div>
                 <div v-else class="cv-md" v-html="renderMd(jsSkillContent)"></div>
               </div>
+            </div>
+            <div v-if="ch.id === 'js'" class="cv-js-tasks">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.js_task.title') }}</div>
+                <el-button size="small" :loading="jsTasksLoading" @click="loadJsTasks">{{ $t('channels.js_task.refresh') }}</el-button>
+              </div>
+              <div class="cv-hint">{{ $t('channels.js_task.hint') }}</div>
+              <div class="cv-hint cv-mono-hint">{{ $t('channels.js_task.api_hint') }}</div>
+              <div class="cv-js-task-form">
+                <div class="cv-js-task-field">
+                  <div class="cv-hint">{{ $t('channels.js_task.workdir') }}</div>
+                  <div class="cv-pick-row">
+                    <el-select
+                      v-model="jsTaskWorkDir"
+                      size="small"
+                      filterable
+                      allow-create
+                      default-first-option
+                      clearable
+                      :placeholder="$t('channels.js_task.workdir_ph')"
+                    >
+                      <el-option v-for="p in jsTaskWorkDirOptions(jsTaskWorkDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
+                    </el-select>
+                    <el-button size="small" @click="pickJsTaskWorkDir">{{ $t('channels.workdir.browse') }}</el-button>
+                  </div>
+                </div>
+                <div class="cv-js-task-field">
+                  <div class="cv-hint">{{ $t('channels.js_task.name') }}</div>
+                  <el-input v-model="jsTaskName" size="small" :placeholder="$t('channels.js_task.name_ph')" />
+                </div>
+                <div class="cv-js-task-field">
+                  <div class="cv-hint">{{ $t('channels.js_task.prompt') }}</div>
+                  <el-input
+                    v-model="jsTaskPrompt"
+                    type="textarea"
+                    :rows="3"
+                    resize="vertical"
+                    :placeholder="$t('channels.js_task.prompt_ph')"
+                  />
+                </div>
+                <div class="cv-js-task-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="jsTaskSubmitting"
+                    :disabled="!jsTaskPrompt.trim()"
+                    @click="addJsTask"
+                  >{{ jsTaskSubmitting ? $t('channels.js_task.adding') : $t('channels.js_task.add') }}</el-button>
+                </div>
+              </div>
+              <div v-if="jsTaskHint" class="cv-hint">{{ jsTaskHint }}</div>
+              <div v-if="jsTaskError" class="cv-msg">{{ jsTaskError }}</div>
+              <el-table v-if="jsTasks.length" :data="jsTasks" size="small" border class="cv-js-task-table">
+                <el-table-column :label="$t('channels.js_task.col_name')" min-width="180">
+                  <template #default="{ row }">
+                    <div class="cv-js-task-name">{{ row.name || row.id }}</div>
+                    <el-tag size="small" type="info">{{ row.source === 'js' ? $t('channels.js_task.source_js') : $t('channels.js_task.source_other') }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="$t('channels.js_task.col_workdir')" min-width="160">
+                  <template #default="{ row }"><span :title="row.cwd || ''">{{ row.cwd || '-' }}</span></template>
+                </el-table-column>
+                <el-table-column :label="$t('channels.js_task.col_status')" width="90">
+                  <template #default="{ row }">
+                    <el-tag v-if="jsTaskStatusKey(row)" size="small" :type="jsTaskStatusType(row)">{{ $t(jsTaskStatusKey(row)) }}</el-tag>
+                    <span v-else>-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="$t('channels.js_task.col_time')" width="150">
+                  <template #default="{ row }">{{ formatTime(row.lastJobTime || row.createdAt) }}</template>
+                </el-table-column>
+                <el-table-column width="90">
+                  <template #default="{ row }">
+                    <el-button size="small" link type="primary" @click="openJsTask(row)">{{ $t('channels.js_task.enter') }}</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-else class="cv-hint">{{ $t('channels.js_task.empty') }}</div>
             </div>
             <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
             <div v-if="ch.hasTest" class="cv-iface-test">
@@ -1596,6 +1749,12 @@ function ifaceCheckText(c: any): string {
 .cv-mono-hint { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
 .cv-js-skill { margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
 .cv-js-skill-body { border: 1px solid var(--bd); border-radius: 6px; padding: 8px; background: var(--bg3); display: flex; flex-direction: column; gap: 6px; }
+.cv-js-tasks { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
+.cv-js-task-form { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--bd); border-radius: 6px; background: var(--bg3); }
+.cv-js-task-field { display: flex; flex-direction: column; gap: 4px; }
+.cv-js-task-actions { display: flex; justify-content: flex-end; }
+.cv-js-task-table { font-size: 12px; }
+.cv-js-task-name { font-weight: 600; color: var(--tx1); word-break: break-word; margin-bottom: 2px; }
 .cv-field-example { margin: 6px 0 0; padding: 6px 8px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--tx2); }
 .cv-field-select { width: 100%; max-width: 420px; }
 .cv-add { align-self: flex-start; }

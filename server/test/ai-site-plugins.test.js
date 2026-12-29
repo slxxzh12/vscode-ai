@@ -17,6 +17,14 @@ function setup() {
       { key: 'bad', label: '坏', type: 'file' },
       { key: 'bad2', label: '坏2', type: 'bogus' },
     ],
+    ui: {
+      submitText: '开始',
+      result: {
+        type: 'table', rows: 'items',
+        columns: [{ key: 'id', label: 'ID', width: 80 }, { key: '', label: '坏' }],
+        summary: [{ key: 'total', label: '总数' }],
+      },
+    },
   }));
   fs.writeFileSync(path.join(p, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   fs.writeFileSync(path.join(p, 'workflow', 'prompt.md'), '# go');
@@ -30,10 +38,16 @@ test('plugins：扫描/解析/忽略非法字段', () => {
   assert.equal(items[0].name, 'translate');
   assert.equal(items[0].title, '翻译助手');
   assert.equal(items[0].hasLogo, true);
-  assert.deepEqual(items[0].fields.map((f) => f.key), ['text', 'lang']);
+  assert.deepEqual(items[0].fields.map((f) => f.key), ['text', 'lang', 'bad']);
+  assert.equal(items[0].fields[2].type, 'file');
   assert.equal(items[0].fields[1].type, 'select');
   assert.deepEqual(items[0].fields[1].options, ['中文', '英文']);
   assert.equal(items[0].error, null);
+  assert.equal(items[0].ui.submitText, '开始');
+  assert.equal(items[0].ui.result.type, 'table');
+  assert.equal(items[0].ui.result.rows, 'items');
+  assert.deepEqual(items[0].ui.result.columns, [{ key: 'id', label: 'ID', width: 80 }]);
+  assert.deepEqual(items[0].ui.result.summary, [{ key: 'total', label: '总数' }]);
 });
 
 test('plugins：缺 manifest 的目录跳过', () => {

@@ -65,6 +65,42 @@ test('mount: run endpoint creates a run and exposes meta/files/input', async () 
   assert.equal(input.status, 200);
 });
 
+test('mount：js-action 插件本地执行返回结果，使用记录可查并包含用户信息与结果', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-aisite-mount-js-'));
+  const pluginRoot = path.join(root, 'plugins');
+  const dir = path.join(pluginRoot, 'greet');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+    type: 'js-action', name: '问候查询', entry: 'index.mjs',
+    fields: [{ key: 'who', label: '谁', type: 'text', required: true }],
+    ui: { result: { type: 'table', rows: 'items', columns: [{ key: 'who', label: '谁' }] } },
+  }));
+  fs.writeFileSync(path.join(dir, 'index.mjs'), 'export default async (ctx) => ({ total: 1, items: [{ who: ctx.body.who, at: "t" }] });');
+  const store = {
+    cfg: { pluginRoot: '', mode: 'path', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, listenHost: '0.0.0.0' },
+    get() { return { ...this.cfg }; },
+    save(patch) { this.cfg = { ...this.cfg, ...patch }; return { ...this.cfg }; },
+  };
+  const mount = createAiSiteMount({
+    configStore: store, runner: { createRun: () => ({ id: 'r1' }) },
+    pluginsRoot: () => pluginRoot, siteDir: path.join(root, 'site'),
+    apply: async () => {}, status: () => ({ status: 'stopped' }),
+  });
+  const r = await call(mount, { method: 'POST', path: '/api/ai-site/run', body: { plugin: 'greet', values: { who: 'alice' } } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.ok(r.body.recordId);
+  assert.deepEqual(r.body.result, { kind: 'json', json: { total: 1, items: [{ who: 'alice', at: 't' }] } });
+  const rec = await call(mount, { path: '/api/ai-site/records' });
+  assert.equal(rec.status, 200);
+  assert.equal(rec.body.items.length, 1);
+  const item = rec.body.items[0];
+  assert.equal(item.plugin, 'greet');
+  assert.equal(item.userInfo.username, 'local');
+  assert.deepEqual(item.result, r.body.result);
+  assert.equal(item.ui.result.type, 'table');
+});
+
 test('mount：配置读写、插件预览；旧用户端点 410', async () => {
   const { pluginRoot, applied } = setup();
   const store = {

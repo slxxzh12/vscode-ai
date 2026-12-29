@@ -33,7 +33,6 @@ export interface OpencodeConfigFile {
   jsProxyEndpoints?: JsProxyEndpoint[];
   jsProxyModels?: Record<string, string[]>;
   jsProxyName?: string;
-  jsProxyNames?: Record<string, string>;
 }
 
 export function apiKeysOf(options: OpencodeProviderOptions | undefined): string[] {

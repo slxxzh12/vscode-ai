@@ -85,7 +85,9 @@ export default {
   assert.deepEqual(ocFile.jsProxyEndpoints[0].models, ['m1', 'm2']);
   assert.deepEqual(ocFile.jsProxyModels, { chat: ['m1', 'm2'], embedding: ['e1'] });
   assert.equal(ocFile.jsProxyName, 'JS代理');
-  assert.deepEqual(ocFile.jsProxyNames, {});
+  assert.equal('jsProxyNames' in ocFile, false);
+  assert.equal('jsProxyModelsByProvider' in ocFile, false);
+  assert.equal('jsProxyEndpointsByProvider' in ocFile, false);
 
   const saved = await jpost(server, '/api/llm-admin/opencode', {
     providers: [{ id: 'myjs', name: 'My JS', jsProxy: true, apiKey: '', baseURL: '', models: [] }],
@@ -110,7 +112,7 @@ export default {
   assert.deepEqual(st.jsProxyModels, { chat: ['m1', 'm2'], embedding: ['e1'] });
   const ocAfter = JSON.parse((await jget(server, '/api/llm-admin/opencode')).body);
   assert.equal(ocAfter.jsProxyName, 'JS代理');
-  assert.equal(ocAfter.jsProxyNames.myjs, 'JS代理');
+  assert.equal('jsProxyNames' in ocAfter, false);
   const epRes = JSON.parse((await jget(server, '/api/llm-admin/js-proxy?provider=myjs')).body);
   assert.equal(epRes.endpoints[0].type, 'chat');
   assert.deepEqual(epRes.endpoints[0].models, ['m1', 'm2']);
@@ -124,4 +126,14 @@ export default {
   const parsed = JSON.parse(cfg.config);
   assert.equal(parsed.provider['devflow-myjs'].options.baseURL, 'http://127.0.0.1:1234/api/llm/myjs/v1');
   assert.deepEqual(Object.keys(parsed.provider['devflow-myjs'].models), ['m1']);
+
+  // 顶层 model 指向 JS代理 本身时，写入本机 opencode.json 会改指生成的 devflow-* 客户端条目
+  const withBrokenModel = JSON.parse(fs.readFileSync(path.join(oc, 'opencode.json'), 'utf8'));
+  withBrokenModel.model = 'myjs/m1';
+  fs.writeFileSync(path.join(oc, 'opencode.json'), JSON.stringify(withBrokenModel, null, 2), 'utf8');
+  const applied = await jpost(server, '/api/llm-admin/opencode-apply', { token: tok.id, providers: [{ id: 'myjs', models: ['m1'] }] });
+  assert.equal(applied.status, 200);
+  const afterApply = JSON.parse(fs.readFileSync(path.join(oc, 'opencode.json'), 'utf8'));
+  assert.equal(afterApply.model, 'devflow-myjs/m1');
+  assert.equal(afterApply.provider['devflow-myjs'].options.baseURL, 'http://127.0.0.1:1234/api/llm/myjs/v1');
 });

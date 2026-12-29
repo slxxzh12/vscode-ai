@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { createChannelStore } from '../channels/store.js';
 import { createChannels } from '../channels/core.js';
 import { createChannelsMount } from '../channels/mount.js';
+import { SchedulerStore } from '../scheduler/store.js';
+import { createEngine } from '../scheduler/engine.js';
 import { setLocale } from '../i18n.js';
 
 setLocale('zh-CN');
@@ -109,6 +111,91 @@ test('js 接口：Agent 返回 failed 时透传 failed 状态与 reply', async (
   const r2 = await core.jsRequest({ text: '' });
   assert.equal(r2.status, 'failed');
   await core.stop();
+});
+
+function fakeScheduler() {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  let seq = 0;
+  const jobs = [];
+  const queue = {
+    jobs,
+    async enqueueTask(task, opts = {}) {
+      const job = { jobId: `j${++seq}`, taskId: task.id, status: 0, trigger: opts.trigger || 'schedule', result: null, createTime: Date.now() + seq };
+      jobs.unshift(job);
+      return { job };
+    },
+    async listJobs({ taskIds = null } = {}) { return taskIds ? jobs.filter((j) => taskIds.includes(j.taskId)) : jobs.slice(); },
+    async recordPrompt() { return { ok: true }; },
+    async summary() { return { queued: jobs.length, running: 0, pending: 0, success: 0, failed: 0, total: jobs.length }; },
+    async getJob(id) { return jobs.find((j) => j.jobId === id) || null; },
+  };
+  const engine = createEngine({ store, queue, now: () => 1000 });
+  return { store, engine, queue, jobs };
+}
+
+test('js 任务接口：按工作目录添加 AI 任务（一次性立即入队），不同目录不同会话 trace', async () => {
+  const dir = tmp();
+  const dirA = tmp();
+  const dirB = tmp();
+  const sch = fakeScheduler();
+  const core = createChannels({
+    dir, root: REPO_ROOT, sessionManager: new FakeSessionManager(), scheduler: sch,
+    projects: { listProjects: () => [] },
+    resolveAgent: () => ({ id: 'a1', name: 'Alpha', cmd: 'agent-one' }), listAgents: () => [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }],
+    logger: { info() {}, warn() {} }, enableChannelGateway: false,
+  });
+  const rA = await core.jsTaskCreate({ prompt: '实现 A 功能', workDir: dirA, name: '任务A' });
+  assert.equal(rA.status, 'ok');
+  assert.equal(rA.task.type, 'ai');
+  assert.equal(rA.task.cwd, path.resolve(dirA));
+  assert.equal(rA.task.ai.prompt, '实现 A 功能');
+  assert.equal(rA.task.once, true);
+  assert.ok(rA.job && rA.job.jobId, '默认立即入队执行');
+  const rB = await core.jsTaskCreate({ prompt: '实现 B 功能', workDir: dirB });
+  assert.equal(rB.status, 'ok');
+  assert.notEqual(rB.task.traceId, rA.task.traceId, '不同工作目录不同 traceId/session');
+  const rSame = await core.jsTaskCreate({ prompt: '同目录第二个任务', workDir: dirA });
+  assert.equal(rSame.task.traceId, rA.task.traceId, '同目录复用 traceId/session');
+  const bad = await core.jsTaskCreate({ prompt: 'x', workDir: path.join(dirA, 'not-exist') });
+  assert.equal(bad.status, 'failed');
+  const missingPrompt = await core.jsTaskCreate({ prompt: '', workDir: dirA });
+  assert.equal(missingPrompt.status, 'failed');
+  const list = await core.jsTasksList();
+  assert.equal(list.status, 'ok');
+  assert.ok(list.tasks.length >= 3);
+  const itemA = list.tasks.find((x) => x.id === rA.task.id);
+  assert.equal(itemA.cwd, path.resolve(dirA));
+  assert.ok(itemA.lastJobId);
+  assert.equal(itemA.source, 'js');
+});
+
+test('JS 接口任务路由：POST /api/channels/js/task 与 GET /api/channels/js/tasks', async () => {
+  const seen = [];
+  const mount = createChannelsMount({
+    channels: {
+      jsTaskCreate: async (body) => {
+        seen.push(body);
+        return { status: 'ok', reply: '已添加', task: { id: 't1', name: body.name || 'n' }, job: { jobId: 'j1' } };
+      },
+      jsTasksList: async () => ({ status: 'ok', tasks: [{ id: 't1', name: 'n', lastJobId: 'j1' }] }),
+    },
+    logger: { error() {} },
+  });
+  const created = callMount(mount, { path: '/api/channels/js/task', body: { prompt: '功能', workDir: 'D:/x' } });
+  await mount(created.req, created.res);
+  assert.equal(created.res.status, 200);
+  assert.deepEqual(JSON.parse(created.res.body), { status: 'ok', reply: '已添加', task: { id: 't1', name: 'n' }, job: { jobId: 'j1' } });
+  assert.deepEqual(seen.at(-1), { prompt: '功能', workDir: 'D:/x' });
+
+  const remote = callMount(mount, { path: '/api/channels/js/task', body: { prompt: '功能' }, ip: '10.0.0.8' });
+  await mount(remote.req, remote.res);
+  assert.equal(remote.res.status, 403);
+
+  const listed = callMount(mount, { method: 'GET', path: '/api/channels/js/tasks' });
+  await mount(listed.req, listed.res);
+  assert.equal(listed.res.status, 200);
+  assert.equal(JSON.parse(listed.res.body).tasks[0].id, 't1');
 });
 
 function callMount(mount, { method = 'POST', path: p = '/', body = null, ip = '127.0.0.1' } = {}) {

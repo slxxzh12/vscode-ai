@@ -6,6 +6,8 @@ import { fmtTime } from '../collaboration/usagePeers';
 import ModelSetupCard from './ModelSetupCard.vue';
 import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
+import { requestToolTab } from '../uiIntents';
+import { usePostmanWorkbench } from '../tools/postman/usePostmanWorkbench';
 
 const api = useLlm();
 const authApi = useAuth();
@@ -16,10 +18,7 @@ const err = ref('');
 const expanded = ref<string | null>(null);
 const rowKeys = ref<string[]>([]);
 const allModelKeys = () => (st.value?.providers || []).flatMap((p) => p.models.map((m) => `${p.id}::${m}`));
-const configText = ref('');
-const copied = ref(false);
 const applyMsg = ref('');
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
 const userTokenMap = computed(() => {
   const m = new Map<string, LlmToken>();
   for (const tk of tokens.value) if (tk.employeeId && !m.has(tk.employeeId)) m.set(tk.employeeId, tk);
@@ -28,44 +27,26 @@ const userTokenMap = computed(() => {
 interface UserRow { user: AuthUser; token: LlmToken | null }
 const userRows = computed<UserRow[]>(() => authUsers.value.map((u) => ({ user: u, token: userTokenMap.value.get(u.employeeId) || null })));
 
-// —— 中转接口说明/curl 示例（每个已配置 provider 的每个模型都生成一条）——
-interface TestCurlItem { key: string; label: string; url: string; curl: string }
-function providerRelayBase(p: { id: string; baseURL: string; basePath?: string }): string {
-  let bp = '';
-  if (typeof p.basePath === 'string') bp = p.basePath.replace(/\/+$/, '');
-  else {
-    try { bp = new URL(p.baseURL).pathname.replace(/\/+$/, ''); } catch { bp = ''; }
-  }
-  return `http://${st.value?.host}:${st.value?.port}/api/llm/${encodeURIComponent(p.id)}${bp}`;
+const postman = usePostmanWorkbench();
+const postmanRunningKey = ref('');
+async function runInPostman(command: string, key: string) {
+  if (!command || postman.busy.value) return;
+  postmanRunningKey.value = key;
+  postman.clear();
+  postman.curlCmd.value = command;
+  requestToolTab('postman');
+  try { await postman.runCurlCmd(); } catch { /* msg 已写入 Postman 工具 */ }
+  finally { postmanRunningKey.value = ''; }
 }
-const expandedToken = computed(() => tokens.value.find((x) => x.id === expanded.value) || null);
-const showTestLinks = ref(false);
-const testCurls = computed<TestCurlItem[]>(() => {
-  const out: TestCurlItem[] = [];
-  const jwt = expandedToken.value?.jwt || '<JWT>';
-  for (const p of st.value?.providers || []) {
-    const base = providerRelayBase(p);
-    const models = Array.isArray(p.models) && p.models.length ? p.models : ['<model>'];
-    for (const model of models) {
-      const url = `${base}/chat/completions`;
-      out.push({
-        key: `${p.id}::${model}`,
-        label: `${p.id} · ${model}`,
-        url,
-        curl: `curl "${url}" -H "Content-Type: application/json" -H "Authorization: Bearer ${jwt}" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}]}'`,
-      });
-    }
-  }
-  return out;
-});
-const copiedCurlKey = ref('');
-let curlTimer: ReturnType<typeof setTimeout> | null = null;
-async function copyCurl(item: TestCurlItem) {
+const copiedExampleKey = ref('');
+let exampleTimer: ReturnType<typeof setTimeout> | null = null;
+async function copyExample(text: string, key: string) {
+  if (!text) return;
   try {
-    await navigator.clipboard.writeText(item.curl);
-    copiedCurlKey.value = item.key;
-    if (curlTimer) clearTimeout(curlTimer);
-    curlTimer = setTimeout(() => { copiedCurlKey.value = ''; }, 1500);
+    await navigator.clipboard.writeText(text);
+    copiedExampleKey.value = key;
+    if (exampleTimer) clearTimeout(exampleTimer);
+    exampleTimer = setTimeout(() => { copiedExampleKey.value = ''; }, 1500);
   } catch { /* ignore */ }
 }
 
@@ -122,8 +103,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   if (tokenTimer) { clearInterval(tokenTimer); tokenTimer = null; }
-  if (copyTimer) clearTimeout(copyTimer);
-  if (curlTimer) clearTimeout(curlTimer);
+  if (exampleTimer) clearTimeout(exampleTimer);
 });
 
 async function run(fn: () => Promise<unknown>) {
@@ -150,43 +130,30 @@ function onExpandChange(row: UserRow, expandedRows: UserRow[]) {
   const isOpen = (expandedRows || []).some((r) => r.user.id === row.user.id);
   if (isOpen) {
     if (expanded.value !== row.token.id) {
-      showTestLinks.value = false;
       expanded.value = row.token.id;
       rowKeys.value = allModelKeys();
-      configText.value = '';
       loadExamples(row.token);
     }
   } else if (expanded.value === row.token.id) {
     expanded.value = null;
-    showTestLinks.value = false;
   }
-}
-async function genConfig(tk: LlmToken) {
-  await run(async () => {
-    const r = await api.config(tk.id, selectedProviders());
-    configText.value = r.config;
-  });
-}
-function bundleUrl(tk: LlmToken) {
-  const q = new URLSearchParams({ token: tk.id });
-  for (const sel of selectedProviders()) for (const m of sel.models) { q.append('pid', sel.id); q.append('model', m); }
-  return `/api/llm-admin/opencode-bundle?${q.toString()}`;
 }
 function opencodeJsonUrl(tk: LlmToken) {
   return `/api/llm-admin/opencode-bundle?token=${encodeURIComponent(tk.id)}`;
+}
+function allProviders() {
+  return (st.value?.providers || []).filter((p) => p.models.length).map((p) => ({ id: p.id, models: [...p.models] }));
 }
 // 把当前 token + 选中模型的 devflow-* 客户端条目直接写入本机 opencode.json（保留其它 provider）
 async function applyConfig(tk: LlmToken) {
   applyMsg.value = '';
   await run(async () => {
-    const r = await api.applyOpencodeConfig({ token: tk.id, providers: selectedProviders() });
+    const selected = selectedProviders();
+    const r = await api.applyOpencodeConfig({ token: tk.id, providers: selected.length ? selected : allProviders() });
     applyMsg.value = t('llm.config.applied', { n: r.providers.length, path: r.path });
   });
 }
 const examples = ref<{ nonStream: string; stream: string } | null>(null);
-const testing = ref(false);
-const testStatus = ref<number | null>(null);
-const testOut = ref('');
 function primarySel() {
   const s = selectedProviders()[0];
   return s ? { id: s.id, model: s.models[0] } : null;
@@ -198,52 +165,10 @@ async function loadExamples(tk: LlmToken) {
   const q = new URLSearchParams({ token: tk.id, pid: p.id, model: p.model });
   try { examples.value = await fetch(`/api/llm-admin/test-example?${q}`).then((x) => x.json()); } catch { /* ignore */ }
 }
-async function runTest(tk: LlmToken, stream: boolean) {
-  err.value = '';
-  const sel = selectedProviders()[0];
-  if (!sel) { err.value = t('llm.test.need_selection'); return; }
-  const p = st.value?.providers.find((x) => x.id === sel.id);
-  let basePath = '';
-  if (typeof p?.basePath === 'string') basePath = p.basePath.replace(/\/+$/, '');
-  else {
-    try { basePath = new URL(p?.baseURL || '').pathname.replace(/\/+$/, ''); } catch { basePath = ''; }
-  }
-  const url = `/api/llm/${encodeURIComponent(sel.id)}${basePath}/chat/completions`;
-  testing.value = true; testStatus.value = null; testOut.value = '';
-  try {
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk.jwt}` },
-      body: JSON.stringify({ model: sel.models[0], messages: [{ role: 'user', content: 'Hello!' }], ...(stream ? { stream: true } : {}) }),
-    });
-    testStatus.value = r.status;
-    if (!r.body) { testOut.value = await r.text(); return; }
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      testOut.value += dec.decode(value, { stream: true });
-    }
-  } catch (e: any) {
-    err.value = t('llm.failed', { msg: e?.message || e });
-  } finally {
-    testing.value = false;
-  }
-}
 watch(() => rowKeys.value.join('|'), () => {
   const tk = tokens.value.find((x) => x.id === expanded.value);
   if (expanded.value && tk) loadExamples(tk);
 });
-async function copyConfig() {
-  if (!configText.value) return;
-  try {
-    await navigator.clipboard.writeText(configText.value);
-    copied.value = true;
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copied.value = false; }, 1500);
-  } catch { /* ignore */ }
-}
 </script>
 
 <template>
@@ -276,28 +201,6 @@ async function copyConfig() {
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div v-if="row.token && expanded === row.token.id" class="tok-body">
-              <div class="row">
-                <el-button size="small" type="primary" @click="genConfig(row.token)">{{ $t('llm.config.generate') }}</el-button>
-                <el-button size="small" :disabled="!configText" @click="copyConfig">{{ copied ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
-                <el-button size="small" tag="a" :href="opencodeJsonUrl(row.token)" download>{{ $t('llm.config.download_json') }}</el-button>
-                <el-button size="small" tag="a" :href="bundleUrl(row.token)" download>{{ $t('llm.config.download') }}</el-button>
-                <el-button size="small" @click="applyConfig(row.token)">{{ $t('llm.config.apply_local') }}</el-button>
-                <el-button size="small" @click="rowKeys = allModelKeys()">{{ $t('llm.config.all') }}</el-button>
-                <el-button size="small" @click="rowKeys = []">{{ $t('llm.config.none') }}</el-button>
-                <el-button size="small" data-action="test-links" @click="showTestLinks = !showTestLinks">{{ $t('llm.token.test_links') }}</el-button>
-              </div>
-              <div v-if="showTestLinks" class="testcurls">
-                <div v-for="item in testCurls" :key="item.key" class="testcurl">
-                  <div class="row">
-                    <b class="tlabel">{{ item.label }}</b>
-                    <a class="urllink" :href="item.url" target="_blank" rel="noopener">{{ item.url }}</a>
-                    <el-button size="small" data-action="copy-test-curl" @click="copyCurl(item)">{{ copiedCurlKey === item.key ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
-                  </div>
-                  <pre class="cfg">{{ item.curl }}</pre>
-                </div>
-                <div v-if="!testCurls.length" class="muted">{{ $t('llm.test.need_selection') }}</div>
-              </div>
-              <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
               <div v-for="p in st?.providers || []" :key="p.id" class="pvgroup">
                 <div class="pvname">{{ p.name || p.id }}</div>
                 <div v-if="p.models.length" class="models">
@@ -310,16 +213,18 @@ async function copyConfig() {
               <div v-if="examples" class="tests">
                 <div class="tlabel">{{ $t('llm.test.non_stream') }}</div>
                 <pre class="cfg">{{ examples.nonStream }}</pre>
-                <el-button size="small" :disabled="testing" @click="runTest(row.token, false)">{{ $t('llm.test.run') }}</el-button>
+                <div class="row">
+                  <el-button size="small" data-action="postman-example-non-stream" :disabled="!examples.nonStream || postmanRunningKey === 'example:nonStream'" @click="runInPostman(examples.nonStream, 'example:nonStream')">{{ $t('llm.test.postman') }}</el-button>
+                  <el-button size="small" data-action="copy-example-non-stream" :disabled="!examples.nonStream" @click="copyExample(examples.nonStream, 'nonStream')">{{ copiedExampleKey === 'nonStream' ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
+                </div>
                 <div class="tlabel">{{ $t('llm.test.stream') }}</div>
                 <pre class="cfg">{{ examples.stream }}</pre>
-                <el-button size="small" :disabled="testing" @click="runTest(row.token, true)">{{ $t('llm.test.run') }}</el-button>
-                <div v-if="testing || testStatus !== null" class="tlabel">{{ $t('llm.test.response') }} <span v-if="testStatus !== null">· HTTP {{ testStatus }}</span></div>
-                <pre v-if="testing || testOut" class="cfg">{{ testOut }}<span v-if="testing" class="cursor">▊</span></pre>
+                <div class="row">
+                  <el-button size="small" data-action="postman-example-stream" :disabled="!examples.stream || postmanRunningKey === 'example:stream'" @click="runInPostman(examples.stream, 'example:stream')">{{ $t('llm.test.postman') }}</el-button>
+                  <el-button size="small" data-action="copy-example-stream" :disabled="!examples.stream" @click="copyExample(examples.stream, 'stream')">{{ copiedExampleKey === 'stream' ? $t('llm.config.copied') : $t('llm.config.copy') }}</el-button>
+                </div>
               </div>
               <div v-else-if="!selectedProviders().length" class="muted">{{ $t('llm.test.need_selection') }}</div>
-              <div class="muted">{{ $t('llm.config.download_hint') }}</div>
-              <pre v-if="configText" class="cfg">{{ configText }}</pre>
             </div>
           </template>
         </el-table-column>
@@ -374,11 +279,19 @@ async function copyConfig() {
             <span v-else class="muted">{{ $t('llm.token.no_token') }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.actions')" min-width="190" align="right">
+        <el-table-column :label="$t('auth.col.actions')" min-width="320" align="right">
           <template #default="{ row }">
-            <el-button v-if="row.token" size="small" type="primary" tag="a" :href="opencodeJsonUrl(row.token)" download data-action="download-opencode-json">
-              {{ $t('llm.config.download_json') }}
-            </el-button>
+            <div v-if="row.token" class="actcell">
+              <div class="actbtns">
+                <el-button size="small" type="primary" tag="a" :href="opencodeJsonUrl(row.token)" download data-action="download-opencode-json">
+                  {{ $t('llm.config.download_json') }}
+                </el-button>
+                <el-button size="small" data-action="apply-local-opencode" @click="applyConfig(row.token)">
+                  {{ $t('llm.config.apply_local') }}
+                </el-button>
+              </div>
+              <div v-if="applyMsg" class="muted">{{ applyMsg }}</div>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -398,14 +311,13 @@ button.ghost { background: var(--bg5); color: var(--tx2); border-color: var(--bd
 button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--tx4); font-size: 12px; }
 .empcell { display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
-.testcurls { display: flex; flex-direction: column; gap: 8px; }
-.testcurl { display: flex; flex-direction: column; gap: 4px; }
-.urllink { color: var(--ac2); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
-.urllink:hover { text-decoration: underline; }
 .err { color: var(--err); font-size: 12px; }
 .sw { font-weight: 400; font-size: 12px; display: flex; gap: 4px; align-items: center; }
 .toktable { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }
 .tok-body { padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--bg1); }
+.actcell { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.actbtns { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
+.actbtns :deep(.el-button + .el-button) { margin-left: 0; }
 .tok-revoked { margin-left: 6px; }
 .online-cell { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); }
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }

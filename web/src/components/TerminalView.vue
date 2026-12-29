@@ -32,7 +32,7 @@ import { useMessageHistory } from '../useMessageHistory';
 import { t, locale } from '../i18n';
 import { useVersion } from '../useVersion';
 import { useSkillsInstall } from '../useSkillsInstall';
-import { useUpgrade, refreshUpgrade, clearUpgrade } from '../useUpgrade';
+import { useUpgrade, refreshUpgrade, clearUpgrade, loadUpgradeConfig, saveUpgradeConfig } from '../useUpgrade';
 import { autoCheckUpgrade, setAutoCheckUpgrade, upgradeAsked, setUpgradeAsked } from '../upgradePrefs';
 import { useSelfUpgrade, upgradeStatusText } from '../useSelfUpgrade';
 import { canRestart, restartHintKey, planConfirm, type PortRuntimeState } from './portRestart';
@@ -420,6 +420,9 @@ watch([settingsOpen, settingsTab, overloadOpen], ([open, tab, overload]) => {
   if ((open && tab === 'active') || overload) startMemoryPolling();
   else stopMemoryPolling();
 });
+watch([settingsOpen, settingsTab], ([open, tab]) => {
+  if (open && tab === 'about') void fetchUpgradeDir();
+});
 function closeOverload() {
   overloadOpen.value = false;
 }
@@ -477,6 +480,35 @@ async function revealAppDir() {
   try { await fetch('/api/app-dir/reveal', { method: 'POST' }); } catch { /* ignore */ }
 }
 const { upgrade: upgradeInfo, loading: upgradeLoading, checkNow } = useUpgrade();
+const upgradeLocalDir = ref('');
+const upgradeDirSaving = ref(false);
+const upgradeDirErr = ref('');
+async function fetchUpgradeDir() {
+  upgradeLocalDir.value = await loadUpgradeConfig();
+}
+async function saveUpgradeLocalDir() {
+  if (upgradeDirSaving.value) return;
+  upgradeDirSaving.value = true;
+  upgradeDirErr.value = '';
+  const r = await saveUpgradeConfig(upgradeLocalDir.value);
+  upgradeDirSaving.value = false;
+  if (!r.ok) {
+    upgradeDirErr.value = r.error === 'invalid-dir' ? t('upgrade.err_bad_dir') : String(r.message || r.error || t('upgrade.failed'));
+    return;
+  }
+  upgradeLocalDir.value = r.dir || '';
+  await refreshUpgrade(true);
+}
+async function browseUpgradeLocalDir() {
+  try {
+    const picked = await pickFolderPath('/api/projects/pick');
+    if (!picked) return;
+    upgradeLocalDir.value = picked;
+    await saveUpgradeLocalDir();
+  } catch (e: any) {
+    upgradeDirErr.value = String(e?.message || e);
+  }
+}
 const {
   status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
 } = useSelfUpgrade();
@@ -2345,6 +2377,7 @@ onMounted(async () => {
   loadAgentSids();
   void loadComposerPrefs();
   void loadStartupPrefs();
+  void fetchUpgradeDir();
   loadTabNames();
   msgHistory.setNames(tabNames.value);   // 回灌会话自定义名，供左侧「全部会话」树展示
   loadTabDescs();
@@ -2553,10 +2586,19 @@ onBeforeUnmount(() => {
               <div class="settitle">{{ $t('upgrade.check') }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.current') }}</span><span class="aboutv">{{ appVersion || '-' }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.latest') }}</span><span class="aboutv">{{ upgradeInfo?.latest || '-' }}</span></div>
+              <div v-if="upgradeInfo?.hasUpdate && upgradeInfo?.source === 'local'" class="aboutrow"><span class="aboutk">{{ $t('upgrade.source') }}</span><span class="aboutv">{{ $t('upgrade.source_local') }}</span></div>
               <div v-if="upgradeInfo?.error" class="aboutrow"><span class="aboutk"></span><span class="aboutv warn">{{ $t('upgrade.failed_detail', { msg: upgradeInfo.error }) }}</span></div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.download_url') }}</span>
                 <a class="aboutv link" :href="upgradeInfo?.url || RELEASES_URL" target="_blank" rel="noopener">{{ upgradeInfo?.url || RELEASES_URL }}</a>
               </div>
+              <div class="aboutrow upgdirrow">
+                <span class="aboutk">{{ $t('upgrade.local_dir') }}</span>
+                <input v-model="upgradeLocalDir" class="ainput upgdirinput" :placeholder="$t('upgrade.local_dir_placeholder')" @keyup.enter="saveUpgradeLocalDir" />
+                <button class="upgbtn" :disabled="upgradeDirSaving" @click="browseUpgradeLocalDir">{{ $t('upgrade.browse') }}</button>
+                <button class="upgbtn" :disabled="upgradeDirSaving" @click="saveUpgradeLocalDir">{{ upgradeDirSaving ? $t('upgrade.saving') : $t('upgrade.save') }}</button>
+              </div>
+              <div class="cfghint">{{ $t('upgrade.local_dir_hint') }}</div>
+              <div v-if="upgradeDirErr" class="cfghint warn">{{ upgradeDirErr }}</div>
               <div class="aboutrow"><span class="aboutk"></span>
                 <button class="upgbtn" :disabled="upgradeLoading" @click="runCheckNow">{{ upgradeLoading ? $t('upgrade.checking') : $t('upgrade.check_now') }}</button>
                 <button
@@ -2582,8 +2624,6 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div class="aboutrow"><span class="aboutk">{{ $t('term.about.email') }}</span><a class="aboutv link" href="mailto:samuel.tsang@outlook.com">samuel.tsang@outlook.com</a></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.tiktok') }}</span><span class="aboutv">slxxzh12</span></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.instagram') }}</span><span class="aboutv">slxxzh12</span></div>
             </div>
             <div class="setsec">
               <div class="settitle">{{ $t('term.about.license') }}</div>
@@ -3005,6 +3045,8 @@ onBeforeUnmount(() => {
 .upgbtn { background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 4px 12px; cursor: pointer; font-size: 12px; }
 .upgbtn:hover { border-color: var(--ac); color: var(--ac); }
 .upgbtn:disabled { opacity: .55; cursor: default; }
+.upgdirrow { flex-wrap: wrap; }
+.upgdirinput { flex: 1; min-width: 180px; }
 .wxqrlink { display: inline-block; line-height: 0; }
 .aboutrow.wechat { align-items: flex-start; }
 .aboutcol { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }

@@ -214,12 +214,18 @@
     var list = (d && d.pipelines) || [];
     return Promise.all(list.map(function (p) {
       var cfg = p.config || {};
-      if (!cfg.watch || !cfg.autoDev) return null;
+      var jobs = [];
+      // Review comments & conflict monitor: the server dedupes with a cooldown, so repeated calls stay cheap.
+      if (cfg.reviewMonitor) {
+        if (doEnqueue) jobs.push(post('/api/pipeline/review-scan', { id: p.id }).catch(function () { return null; }));
+        else console.log(JSON.stringify({ dryRun: true, action: { reviewScan: p.id } }));
+      }
+      if (!cfg.watch || !cfg.autoDev) return Promise.all(jobs);
       var docsDir = String(p.solutionDir || '').trim();
-      if (!docsDir) return null;
+      if (!docsDir) return Promise.all(jobs);
       var branch = String(cfg.baseBranch || 'master').trim() || 'master';
       var startRaw = String(cfg.detectStartDate || '').trim() || localYmd();
-      return getState(p.id).then(function (st) {
+      jobs.push(getState(p.id).then(function (st) {
         var items = (st && st.items) || {};
         var now = Date.now();
         var busy = Object.keys(items).some(function (k) {
@@ -232,7 +238,8 @@
         return targets.reduce(function (chain, us) {
           return chain.then(function () { return run({ id: p.id, us: us }); });
         }, Promise.resolve());
-      });
+      }));
+      return Promise.all(jobs);
     }));
   }).then(function () { console.log(JSON.stringify({ ok: true })); })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });

@@ -17,5 +17,22 @@
       "required": true,
       "placeholder": "例如：z001000000, z00535752"
     }
-  ]
+  ],
+  "ui": {
+    "submitText": "执行",
+    "result": {
+      "type": "table",
+      "rows": "items",
+      "summary": [
+        { "key": "total", "label": "记录数" }
+      ],
+      "columns": [
+        { "key": "id", "label": "ID", "width": 70 },
+        { "key": "at", "label": "时间", "width": 200 },
+        { "key": "employeeId", "label": "工号", "width": 140 },
+        { "key": "user", "label": "用户", "width": 140 },
+        { "key": "greeting", "label": "问候语", "width": 200 }
+      ]
+    }
+  }
 }

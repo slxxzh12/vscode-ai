@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { mountC } from '../test-utils';
 import ChannelsView from './ChannelsView.vue';
+import { pendingSchedulerOpen, clearSchedulerOpen } from '../scheduler/schedulerIntent';
 
 function ok(payload: unknown) {
   return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
@@ -197,6 +198,51 @@ describe('ChannelsView 密钥展示', () => {
     const mail2 = posts[1].channels.find((c: any) => c.id === 'email');
     expect(mail2.config.qqAuthCode).toBe('new-auth-code');
 
+    w.unmount();
+  });
+
+  it('JS 接口接入：显示任务列表、可添加任务（工作目录+功能），点击任务可跳转任务队列', async () => {
+    clearSchedulerOpen();
+    const taskPosts: any[] = [];
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    const tasks = [{ id: 't_js1', name: '实现功能A', type: 'ai', cwd: 'D:/proj', enabled: false, once: true, prompt: '实现功能A', source: 'js', createdAt: 1000, lastJobId: 'j_js1', lastJobStatus: 3, lastJobTime: 2000 }];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/js/tasks')) return ok({ status: 'ok', tasks });
+      if (u.startsWith('/api/channels/js/task') && init?.method === 'POST') {
+        taskPosts.push(JSON.parse(String(init.body || '{}')));
+        return ok({ status: 'ok', reply: '已添加任务', task: { id: 't_js2', name: '实现功能B' }, job: { jobId: 'j_js2' } });
+      }
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages: [] });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [{ id: 'p1', name: 'P', root: 'D:/proj' }] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.cv-js-tasks').exists()).toBe(true);
+    expect(w.find('.cv-js-tasks').text()).toContain('实现功能A');
+    const enterBtn = w.findAll('.cv-js-tasks .el-table button').find((b) => b.text().length > 0);
+    expect(enterBtn).toBeTruthy();
+    await enterBtn!.trigger('click');
+    expect(pendingSchedulerOpen.value).toMatchObject({ taskId: 't_js1', jobId: 'j_js1' });
+    clearSchedulerOpen();
+
+    const ta = w.find('.cv-js-task-form textarea');
+    await ta.setValue('实现功能B');
+    const addBtn = w.findAll('.cv-js-task-form button').find((b) => b.classes().includes('el-button--primary'));
+    expect(addBtn).toBeTruthy();
+    await addBtn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(taskPosts.at(-1)).toMatchObject({ prompt: '实现功能B' });
     w.unmount();
   });
 });

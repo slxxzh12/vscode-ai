@@ -6,6 +6,7 @@ export interface UpgradeInfo {
   url: string; downloadUrl: string; checkedAt: number; stale?: boolean; error?: string;
   canUpgrade?: boolean; upgradeReason?: string; upgradeMessage?: string;
   assetName?: string; assetUrl?: string;
+  source?: string; localZipPath?: string;
 }
 
 const upgrade = ref<UpgradeInfo | null>(null);
@@ -41,12 +42,48 @@ export async function checkNow(): Promise<void> {
 export async function refreshUpgrade(force = false): Promise<void> {
   if (!force && !autoEnabled()) return;
   try {
-    const r = await fetch('/api/upgrade?refresh=1');
+    const r = await fetch(force ? '/api/upgrade?refresh=1&manual=1' : '/api/upgrade?refresh=1');
     apply(r.ok ? ((await r.json()) as UpgradeInfo) : null);
   } catch { /* ignore */ }
 }
 
 export function clearUpgrade(): void { upgrade.value = null; }
+
+export interface UpgradeConfigResult {
+  ok: boolean; dir?: string; error?: string; message?: string;
+}
+
+export async function loadUpgradeConfig(): Promise<string> {
+  try {
+    const r = await fetch('/api/upgrade/config');
+    if (!r.ok) return '';
+    const d = await r.json();
+    return String((d && d.dir) || '');
+  } catch {
+    return '';
+  }
+}
+
+export async function saveUpgradeConfig(dir: string): Promise<UpgradeConfigResult> {
+  try {
+    const r = await fetch('/api/upgrade/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: String(dir || '') }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      return {
+        ok: false,
+        error: String((d && (d.error || d.message)) || `HTTP ${r.status}`),
+        message: String((d && d.message) || ''),
+      };
+    }
+    return { ok: true, dir: String((d && d.dir) || '') };
+  } catch (e) {
+    return { ok: false, error: String((e && (e as Error).message) || e) };
+  }
+}
 
 // 升级图标文字：带上最新版本号，避免只显示笼统的「新版本」
 export function upgradeBadgeText(info: Pick<UpgradeInfo, 'latest'> | null | undefined, base: string): string {

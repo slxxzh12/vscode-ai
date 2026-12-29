@@ -19,12 +19,17 @@ function isHttpUrl(v) {
 export function validateSelections(value) {
   if (!Array.isArray(value)) fail('bad-config', 'providers must be an array');
   const ids = new Set();
+  let jsProxyCount = 0;
   for (const sel of value) {
     if (!sel || typeof sel !== 'object' || Array.isArray(sel)) fail('bad-config', 'selection must be an object');
     if (typeof sel.id !== 'string' || !sel.id) fail('bad-config', 'selection.id required');
     if (ids.has(sel.id)) fail('bad-config', `duplicate provider id: ${sel.id}`);
     ids.add(sel.id);
     if (sel.jsProxy !== undefined && typeof sel.jsProxy !== 'boolean') fail('bad-config', 'jsProxy must be a boolean');
+    if (sel.jsProxy === true) {
+      jsProxyCount += 1;
+      if (jsProxyCount > 1) fail('bad-config', 'only one jsProxy provider is allowed');
+    }
     if (!presetById(sel.id)) {
       if (!CUSTOM_ID_RE.test(sel.id)) fail('bad-config', `invalid provider id: ${sel.id}`);
       if (sel.jsProxy !== true && !isHttpUrl(sel.baseURL)) fail('bad-config', `provider ${sel.id} requires baseURL`);
@@ -105,11 +110,13 @@ export function mergeConfiguredProviders({ current = {}, selections = [], remove
     out[sel.id] = { ...existing, name, options: opts, models };
   }
   const entries = Object.entries(out);
-  const active = entries.some(([, p]) => p && p.options && p.options.jsProxy === true)
-    ? entries.filter(([, p]) => p && p.options && p.options.jsProxy === true)
-    : entries;
+  const jsProxyIds = entries
+    .filter(([, p]) => p && p.options && p.options.jsProxy === true)
+    .map(([id]) => id);
+  if (jsProxyIds.length > 1) fail('bad-config', `only one jsProxy provider is allowed: ${jsProxyIds.join(', ')}`);
   const owners = new Map();
-  for (const [id, p] of active) {
+  for (const [id, p] of entries) {
+    if (id.startsWith('devflow-')) continue;
     for (const modelId of Object.keys((p && p.models) || {})) {
       if (!owners.has(modelId)) owners.set(modelId, []);
       owners.get(modelId).push(id);

@@ -290,25 +290,26 @@ export function createDocAnalyzeExecutor({
       try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
       if (res?.spawnError || res?.timedOut || (res?.exitCode !== undefined && res?.exitCode !== null && res.exitCode !== 0)) {
         const err = res?.timedOut ? 'timeout' : (res?.spawnError ? sanitizeErr(res.spawnError) : 'agent-failed');
-        return { ok: false, error: err, result: { ok: false, base, error: err, ...sessionInfo } };
+        return { ok: false, error: err, result: { ok: false, base, error: err, workflowPath: wf.dir, ...sessionInfo } };
       }
       if (mode === 'audit') {
         const report = parseAuditReport(rawText);
         if (!report) {
-          return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', ...sessionInfo } };
+          return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', workflowPath: wf.dir, ...sessionInfo } };
         }
-        const result = { ok: true, error: null, base, docsPath, codePath, report, ...sessionInfo };
+        const result = { ok: true, error: null, base, docsPath, codePath, workflowPath: wf.dir, report, ...sessionInfo };
         return { ok: true, error: null, result };
       }
       const writeRes = parseAuditWriteResult(rawText);
       if (!writeRes) {
-        return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', ...sessionInfo } };
+        return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', workflowPath: wf.dir, ...sessionInfo } };
       }
       const ok = writeRes.ok !== false;
       const result = {
         ok,
         error: ok ? null : 'write-failed',
         base, docsPath, codePath,
+        workflowPath: wf.dir,
         summary: writeRes.summary,
         updatedFiles: writeRes.updatedFiles,
         ...sessionInfo,
@@ -377,11 +378,11 @@ export function createDocAnalyzeExecutor({
     try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
     if (res?.spawnError || res?.timedOut || (res?.exitCode !== undefined && res?.exitCode !== null && res.exitCode !== 0)) {
       const err = res?.timedOut ? 'timeout' : (res?.spawnError ? sanitizeErr(res.spawnError) : 'agent-failed');
-      return { ok: false, error: err, result: { ok: false, base, error: err, ...sessionInfo } };
+      return { ok: false, error: err, result: { ok: false, base, error: err, workflowPath: wf.dir, ...sessionInfo } };
     }
     if (!raw) raw = parseDocAnalyzeJson(res?.stdout || '');
     if (!raw) {
-      return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', ...sessionInfo } };
+      return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', workflowPath: wf.dir, ...sessionInfo } };
     }
     const validated = validateDocAnalyzeResult(raw, base, { create: true });
     let repos = validated.repos;
@@ -390,6 +391,7 @@ export function createDocAnalyzeExecutor({
     const result = {
       ok: true,
       base,
+      workflowPath: wf.dir,
       slots: validated.slots,
       sources: validated.sources,
       missing: validated.missing,

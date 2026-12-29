@@ -1,100 +1,129 @@
-// JS 代理供应商共用插件（所有 JS 代理供应商都走这份代码，按 ctx.providerId 区分）。
-// 修改后在中转站面板点「重载插件」即生效；网页会读取这里导出的 providerName 显示名称、models 函数获取全部模型、读取 endpoints 展示模型接口列表。
-// 代理请求时执行 proxy(ctx)：ctx 带供应商 id、命中的接口、模型/模型类型、用户信息和用户原始请求；
-// 用 ctx.forward(url, { method, headers, body }) 转发到上游 LLM，流式响应（SSE）会原样透传给客户端。
-// 详细 ctx 字段见 server/proxy/llm-proxy.js 的 handleJsProxy。
+// ============================== JS 代理插件（模板，照抄即可写新的） ==============================
+// 插件就是一个 .mjs 文件，导出 4 样东西：
+//   providerName(providerId) -> 网页显示的供应商名称
+//   models(providerId)       -> 模型列表，按类型分组：{ chat: ['m1'], embedding: ['e1'] }
+//   endpoints                -> 接口列表：[{ type, method, path }]（网页按它展示「模型接口」）
+//   default                  -> { name, priority, providerName, models, endpoints, async proxy(ctx) }
+//
+// 新插件最简骨架（复制下面这段改改就能用）：
+//   export function providerName() { return '我的代理'; }
+//   export function models() { return { chat: ['my-model'] }; }
+//   export const endpoints = [{ type: 'chat', method: 'POST', path: '/v1/chat/completions' }];
+//   export default {
+//     name: 'my-proxy', priority: 100, providerName, models, endpoints,
+//     async proxy(ctx) {
+//       return ctx.forward('https://api.example.com/v1/chat/completions', {
+//         method: ctx.method,
+//         headers: { ...ctx.headers, authorization: 'Bearer <your-key>' },
+//         body: ctx.body,
+//       });
+//     },
+//   };
+//
+// proxy(ctx) 可用字段：ctx.providerId / method / path / query / headers / body / json / user
+//   ctx.forward(url, { method, headers, body })  转发上游（流式 SSE 会原样透传）
+//   ctx.send(status, headers, body)              自己直接返回响应
+//
+// 本文件是可直接运行的样例：配置从 env/llm_proxy.env 读取（不入库），照抄 env 里的键：
+//   LLM_PROXY_NAME=DeepSeek JS代理
+//   LLM_PROXY_BASE_URL=https://api.deepseek.com/v1
+//   LLM_PROXY_API_KEY=<your-upstream-key>
+//   LLM_PROXY_MODELS=deepseek-v4-pro,deepseek-flash
+//   LLM_PROXY_AUTH_MODE=bearer
+//   改完点「重新读取」生效。
 
-// ============================== 配置区 ==============================
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+// ---------- ① 读配置（照抄即可；换配置来源就改这里） ----------
+function readEnv() {
+  const file = [
+    process.env.DEVFLOW_LLM_PROXY_ENV,
+    path.join(HERE, '.env'),
+    path.resolve(HERE, '..', '..', 'env', 'llm_proxy.env'),
+    path.resolve(HERE, '..', '..', 'env', '.env'),
+    path.join(process.cwd(), 'env', 'llm_proxy.env'),
+  ].find((f) => f && fs.existsSync(f)) || '';
+  const env = {};
+  if (!file) return { file, env };
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return { file, env }; }
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim();
+    const i = s.indexOf('=');
+    if (!s || s.startsWith('#') || i <= 0) continue;
+    let v = s.slice(i + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    env[s.slice(0, i).trim()] = v;
+  }
+  return { file, env };
+}
+
+const { env: ENV } = readEnv();
 const CONFIG = {
-  // 每个 JS 代理供应商的上游 LLM 连接与显示名称（key 是供应商 id）；未配置时用 default。
-  providers: {
-    // 'my-js-proxy': { name: '我的 JS 代理', baseURL: 'https://api.example.com', apiKey: '<your-upstream-key>' },
-  },
-  default: { name: 'JS代理', baseURL: 'https://api.example.com', apiKey: '' },
-  // 上游鉴权方式：'bearer' | 'x-api-key' | 'both' | 'custom' | 'none'
-  authMode: 'bearer',
-  authHeader: 'x-upstream-token',
-  authPrefix: '',
-  extraHeaders: {},
-  modelAlias: {},
+  name: ENV.LLM_PROXY_NAME || 'JS Proxy',
+  baseURL: (ENV.LLM_PROXY_BASE_URL || '').replace(/\/+$/, ''),
+  apiKey: ENV.LLM_PROXY_API_KEY || '',
+  models: String(ENV.LLM_PROXY_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean),
+  authMode: ENV.LLM_PROXY_AUTH_MODE || 'bearer',
 };
 
-// ============================== 供应商名称 ==============================
-// 网页显示的供应商名称从这里读取（不再在界面手填）；可按 providerId 返回不同名称。
-export function providerName(providerId) {
-  const up = upstreamFor(providerId);
-  return String(up.name || 'JS代理').trim() || 'JS代理';
+// ---------- ② 返回给网页的 3 个导出（仿写时按需改返回值） ----------
+// 样例返回 'DeepSeek JS代理'；providerId 为当前唯一 JS 代理供应商的 id。
+export function providerName() {
+  return CONFIG.name;
 }
 
-// ============================== 模型列表 ==============================
-// 所有涉及的模型都从该函数获取：按接口类型（chat/image/embedding/audio/rerank...）分组返回模型名列表。
-export function models(providerId) {
-  return {
-    chat: ['replace-with-your-model'],
-    embedding: ['replace-with-your-embedding-model'],
-  };
+// 样例返回 { chat: ['deepseek-v4-pro', 'deepseek-flash'] }；有向量模型就加 embedding: ['e1']
+export function models() {
+  return { chat: CONFIG.models };
 }
 
-// ============================== 模型接口列表 ==============================
-// 网页直接展示「类型 / 方法 / 路径 / 模型」；模型列来自上面的 models 函数按 type 匹配。
+// 样例：type 要和 models() 的分组 key 对应；网页按 type 把模型对到接口上
 export const endpoints = [
   { type: 'chat', method: 'POST', path: '/v1/chat/completions' },
-  { type: 'embedding', method: 'POST', path: '/v1/embeddings' },
 ];
 
-function upstreamFor(providerId) {
-  return (CONFIG.providers && CONFIG.providers[providerId]) || CONFIG.default || {};
+// ---------- ③ 转发上游（仿写时主要改这里） ----------
+function upstreamUrl(reqPath, query) {
+  // 样例：BASE_URL=https://api.deepseek.com/v1 + path=/v1/chat/completions -> 不重复拼 /v1
+  const base = new URL(CONFIG.baseURL);
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const p = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
+  const pathname = basePath && p.startsWith(`${basePath}/`) ? p : `${basePath}${p}`;
+  return `${base.origin}${pathname}${query ? `?${query}` : ''}`;
 }
 
-function applyAuth(headers, key) {
+function upstreamHeaders(incoming) {
+  // 把客户端带来的中转 JWT 换成上游 key：默认 Bearer，可配 x-api-key
+  const headers = { ...incoming };
+  delete headers.host;
+  delete headers['content-length'];
   delete headers.authorization;
   delete headers['x-api-key'];
-  delete headers[CONFIG.authHeader];
-  if (!key || CONFIG.authMode === 'none') return;
-  if (CONFIG.authMode === 'bearer' || CONFIG.authMode === 'both') headers.authorization = `Bearer ${key}`;
-  if (CONFIG.authMode === 'x-api-key' || CONFIG.authMode === 'both') headers['x-api-key'] = key;
-  if (CONFIG.authMode === 'custom') headers[CONFIG.authHeader] = `${CONFIG.authPrefix || ''}${key}`;
+  if (!CONFIG.apiKey) return headers;
+  if (CONFIG.authMode === 'x-api-key') headers['x-api-key'] = CONFIG.apiKey;
+  else headers.authorization = `Bearer ${CONFIG.apiKey}`;
+  return headers;
 }
 
 export default {
-  name: 'llm-proxy-default',
-  priority: 500,
+  name: 'llm-proxy-default', // 插件名（可改）
+  priority: 500,             // 越小越先加载
   providerName,
   models,
   endpoints,
 
-  // JS 代理供应商请求入口：ctx.providerId 区分供应商，ctx.path 是请求路径，ctx.json/ctx.body 是用户请求。
+  // 样例：请求原样转发上游；要改写请求/响应、加额外接口，直接在这个 proxy(ctx) 里加逻辑
   async proxy(ctx) {
-    const up = upstreamFor(ctx.providerId);
-    const base = String(up.baseURL || '').replace(/\/+$/, '');
-    const url = `${base}${ctx.path}${ctx.query ? `?${ctx.query}` : ''}`;
-    const headers = { ...ctx.headers };
-    applyAuth(headers, up.apiKey || '');
-    for (const [k, v] of Object.entries(CONFIG.extraHeaders || {})) {
-      if (v !== undefined && v !== null && v !== '') headers[k] = String(v);
-    }
-    let body = ctx.body;
-    if (ctx.json && typeof ctx.json === 'object' && !Array.isArray(ctx.json)) {
-      const json = { ...ctx.json };
-      if (typeof json.model === 'string' && CONFIG.modelAlias[json.model]) json.model = CONFIG.modelAlias[json.model];
-      body = Buffer.from(JSON.stringify(json), 'utf8');
-    }
-    return ctx.forward(url, { method: ctx.method, headers, body });
-  },
-
-  // 普通供应商的转换钩子保留（不改变现有中转站行为）。
-  async onRequest(ctx) {
-    const json = ctx.json;
-    if (!json || typeof json !== 'object' || Array.isArray(json)) return;
-    if (typeof json.model === 'string' && CONFIG.modelAlias[json.model]) {
-      ctx.setJson({ ...json, model: CONFIG.modelAlias[json.model] });
-    }
-  },
-
-  async onUpstream(ctx) {
-    const headers = ctx.headers || (ctx.headers = {});
-    delete headers.host;
-    delete headers['content-length'];
-    applyAuth(headers, String(ctx.upstreamKey || '').trim());
+    const reqPath = String(ctx.path || '/').split('?')[0];
+    return ctx.forward(upstreamUrl(reqPath, ctx.query), {
+      method: ctx.method,
+      headers: upstreamHeaders(ctx.headers),
+      body: ctx.body,
+    });
   },
 };

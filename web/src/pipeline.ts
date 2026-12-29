@@ -11,7 +11,7 @@ async function api(method: string, path: string, body?: unknown) {
   return data;
 }
 
-export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
+export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; watch?: boolean; reviewMonitor?: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
 
 // 手动提交一个编码提示词：创建一次性 AI 任务并立即加入任务队列执行；cwd 冲突时回退无 cwd 重试。
 export async function submitCodingPrompt(input: { prompt: string; name?: string; cwd?: string | null }): Promise<{ task?: any; job?: any; jobId?: string; error?: string }> {
@@ -95,6 +95,52 @@ export function savePipelineConfig(input: Partial<PipelineConfig>): Promise<Pipe
 
 export function retryPipelineUs(us: string): Promise<{ ok: boolean }> {
   return api('POST', '/api/pipeline/retry', { us });
+}
+
+export interface ReviewMonitorStatus {
+  running: boolean;
+  pending: number;
+  lastScanAt: number;
+  error?: string;
+  config?: PipelineConfig;
+}
+
+export function loadReviewMonitor(id?: string): Promise<ReviewMonitorStatus> {
+  const qs = id ? `?id=${encodeURIComponent(id)}` : '';
+  return api('GET', `/api/pipeline/review-monitor${qs}`);
+}
+
+export function saveReviewMonitor(enabled: boolean, id?: string): Promise<ReviewMonitorStatus> {
+  return api('POST', '/api/pipeline/review-monitor', { enabled, ...(id ? { id } : {}) });
+}
+
+export function triggerReviewScan(id?: string, force = true): Promise<{ ok?: boolean; scheduled?: number; pending?: number; skipped?: boolean; reason?: string; error?: string }> {
+  return api('POST', '/api/pipeline/review-scan', { ...(id ? { id } : {}), force });
+}
+
+export interface PlanZipUploadResult {
+  ok?: boolean; id?: string; solutionDir?: string; codeDir?: string; us?: string; dir?: string; dts?: string; error?: string; message?: string;
+}
+
+export async function uploadPlanZip(input: { file: File; id?: string; us: string; dts?: string }): Promise<PlanZipUploadResult> {
+  const q = new URLSearchParams();
+  if (input.id) q.set('id', input.id);
+  if (input.us) q.set('us', input.us);
+  if (input.dts) q.set('dts', input.dts);
+  const res = await fetch(`/api/pipeline/upload-plan?${q.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: input.file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(String(data.error || data.message || `HTTP ${res.status}`));
+  return data;
+}
+
+export interface PlanTaskStartResult { ok?: boolean; id?: string; us?: string; taskId?: string; jobId?: string; error?: string; message?: string }
+
+export function startPlanTask(input: { id?: string; us: string; dts?: string }): Promise<PlanTaskStartResult> {
+  return api('POST', '/api/pipeline/start-plan-task', { ...input });
 }
 
 export interface PipelineUsItem {
@@ -211,6 +257,11 @@ export function getInitStatus(opts: { jobId?: string; base?: string }): Promise<
   if (opts.jobId) q.set('jobId', opts.jobId);
   else if (opts.base) q.set('base', opts.base);
   return api('GET', `/api/pipeline/init/status?${q.toString()}`);
+}
+
+export function getInitDone(base: string): Promise<{ done?: boolean }> {
+  const q = new URLSearchParams({ base });
+  return api('GET', `/api/pipeline/init/done?${q.toString()}`);
 }
 
 export interface DocAnalyzeRepo {

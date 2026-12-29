@@ -19,6 +19,7 @@ import { collectSessionMemory } from './session-memory.js';
 import { buildZip, safeZipName } from './collaboration/zip.js';
 import { pickFolder, pickAnyFile } from './native-dialog.js';
 import { revealInOs } from './reveal.js';
+import { openGitSwitchConsole, isSafeBranchName } from './git-switch-console.js';
 import { runScript, RUNNABLE_EXT } from './run-script.js';
 import { runCurl } from './curl-run.js';
 import { streamProject, replaceProject } from './project-search.js';
@@ -103,7 +104,7 @@ function readAbsText(abs, maxBytes = 1024 * 1024) {
   return { ...base, binary: false, content: fs.readFileSync(abs, 'utf8') };
 }
 
-export function createHttpApi({ projects, saveProjects = null, logger = console, repoRoot = process.cwd(), codeGroups = createCodeGroups({}), codePrefs = createCodePrefs({}), scanCacheDir = '', docUpdateStore = null, composerPrefs = createComposerPrefs({}), sessionProjects = createSessionProjects({}), windowState = createWindowState({}), startupPrefs = createStartupPrefs({}), currentProjectStore = null, startupAvailable = () => false, sessionManager = null, sessionMemory = collectSessionMemory, sessionLedger = null, pickFolderFn = pickFolder, pickAnyFileFn = pickAnyFile, revealInOsFn = revealInOs, runScriptFn = runScript, runCurlFn = runCurl, postmanHistory = null, notepadStore = null, fileStores = null, uploadDir = '' }) {
+export function createHttpApi({ projects, saveProjects = null, logger = console, repoRoot = process.cwd(), codeGroups = createCodeGroups({}), codePrefs = createCodePrefs({}), scanCacheDir = '', docUpdateStore = null, composerPrefs = createComposerPrefs({}), sessionProjects = createSessionProjects({}), windowState = createWindowState({}), startupPrefs = createStartupPrefs({}), currentProjectStore = null, startupAvailable = () => false, sessionManager = null, sessionMemory = collectSessionMemory, sessionLedger = null, pickFolderFn = pickFolder, pickAnyFileFn = pickAnyFile, revealInOsFn = revealInOs, openGitSwitchConsoleFn = openGitSwitchConsole, runScriptFn = runScript, runCurlFn = runCurl, postmanHistory = null, notepadStore = null, fileStores = null, uploadDir = '' }) {
   const sendJson = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(obj));
@@ -559,24 +560,15 @@ export function createHttpApi({ projects, saveProjects = null, logger = console,
         const body = await readJsonBody(req);
         const project = String(body.project || '');
         const branch = String(body.branch || '').trim();
-        if (!branch || branch.startsWith('-')) return sendJson(res, 400, { error: 'bad-branch' });
+        if (!isSafeBranchName(branch)) return sendJson(res, 400, { error: 'bad-branch' });
         let root = '';
         try { root = projects.rootOf(project); } catch { return sendJson(res, 404, { error: 'not-found' }); }
         if (!root) return sendJson(res, 404, { error: 'not-found' });
         try {
-          const locals = await listLocalBranches(root);
-          if (locals.includes(branch)) {
-            await runGitRaw(['-C', root, 'checkout', branch], { timeout: 30000 });
-            return sendJson(res, 200, { ok: true, branch });
-          }
-          // 本地没有：允许从远端分支创建同名本地分支（同名远端多个时优先 origin）
-          const remotes = await listRemoteBranches(root);
-          const matches = remotes.filter((r) => shortRemoteRef(r) === branch);
-          if (!matches.length) return sendJson(res, 400, { error: 'unknown-branch' });
-          const target = matches.find((r) => r.startsWith('origin/')) || matches[0];
-          await runGitRaw(['-C', root, 'checkout', '-b', branch, target], { timeout: 30000 });
-          try { await runGitRaw(['-C', root, 'branch', `--set-upstream-to=${target}`, branch], { timeout: 10000 }); } catch { /* 无 remote 配置时忽略 */ }
-          return sendJson(res, 200, { ok: true, branch, tracking: target });
+          // 直接拉起命令行窗口执行 git switch，不在服务端等待/阻塞界面。
+          const ok = openGitSwitchConsoleFn(root, branch);
+          if (!ok) return sendJson(res, 500, { ok: false, error: 'switch-failed' });
+          return sendJson(res, 200, { ok: true, branch, console: true });
         } catch (e) {
           return sendJson(res, 200, { ok: false, error: (e && e.code) || 'checkout-failed', message: String((e && e.message) || '') });
         }

@@ -112,6 +112,7 @@ import { VERSION } from './version.js';
 import { createNotice } from './notice.js';
 import { createUpgradeChecker } from './upgrade.js';
 import { createSelfUpgrader } from './self-upgrade.js';
+import { readUpgradeConfig, writeUpgradeConfig, checkLocalDir, upgradeConfigFile } from './upgrade-local.js';
 import { createPostmanHistory } from './postman-history.js';
 import { createNavicatCrypto } from './navicat-crypto.js';
 import { createNavicatStore } from './navicat-store.js';
@@ -148,11 +149,15 @@ const UPGRADE_BUNDLED_OPENCODE = (() => {
       || fs.existsSync(path.join(APP_DIR, 'opencode', 'opencode'));
   } catch { return false; }
 })();
+const upgradeConfigPath = upgradeConfigFile();
+const upgradeCheckStateFile = path.join(portPaths(resolvePort()).dir, 'upgrade-last-check.json');
 const upgradeChecker = createUpgradeChecker({
   currentVersion: VERSION,
   platform: process.platform,
   arch: process.arch,
   bundledOpencode: UPGRADE_BUNDLED_OPENCODE,
+  getLocalDir: () => readUpgradeConfig(upgradeConfigPath).dir,
+  stateFile: upgradeCheckStateFile,
 });
 let configFile = resolveActiveConfigFile(APP_DIR, resolvePort());
 // 包内自带的默认工作流目录（种子）：只读展示 / 恢复默认的来源，避免多处内联路径漂移
@@ -171,7 +176,7 @@ const selfUpgrader = createSelfUpgrader({
   appDir: APP_DIR,
   version: VERSION,
   getPort: () => actualPort || PORT,
-  check: () => upgradeChecker.check(true),
+  check: () => upgradeChecker.check(true, { manual: true }),
   env: process.env,
   platform: process.platform,
   launchNext: ({ targetDir }) => {
@@ -881,7 +886,7 @@ function buildWorkspace({ paths, port }) {
   };
   const runCodegen = createCodegenExecutor({
     appDir: path.join(__dirname, '..'),
-    workflowsDir: paths.workflowsTimerDir,
+    workflowsDir: paths.workflowsDir,
     stateFor: wpStateFor,
     resolveBranchUser,
     resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
@@ -1794,11 +1799,11 @@ function buildWorkspace({ paths, port }) {
     broadcastSched(SchedulerS2C.SCHED_TASKS_CHANGED, payload);
   });
   const pipelineMount = createWorkflowPipelineMount({
-    dir: workflowPipelineDir,
+    dir: path.join(paths.dir, 'pipeline'),
     registry: pipelineRegistry,
     scheduler,
     stateFor: wpStateFor,
-    workflowsDir: paths.workflowsTimerDir,
+    workflowsDir: paths.workflowsDir,
     resolveBranchUser,
     logger: log,
     runCodegen,
@@ -1806,6 +1811,7 @@ function buildWorkspace({ paths, port }) {
     resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
     verifyDirFor: pipelineVerifyDir,
+    appDir: APP_DIR,
   });
 
   const postmanHistory = createPostmanHistory({ dir: paths.postmanDir });
@@ -1897,6 +1903,7 @@ function buildWorkspace({ paths, port }) {
   aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
+    apiBase: `http://127.0.0.1:${PORT}`,
     defaultPort: DEFAULT_PORTS.site,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
     dataPluginRoot: path.join(paths.dir, 'demo_plugins'),
@@ -2570,10 +2577,40 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/upgrade' && req.method === 'GET') {
-    const r = await upgradeChecker.check(url.searchParams.get('refresh') === '1');
+    const manual = url.searchParams.get('manual') === '1';
+    const r = await upgradeChecker.check(url.searchParams.get('refresh') === '1', { manual });
     const g = selfUpgrader.guard();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ...r, canUpgrade: g.ok, upgradeReason: g.code || '', upgradeMessage: g.message || '' }));
+    return;
+  }
+  if (url.pathname === '/api/upgrade/config' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(readUpgradeConfig(upgradeConfigPath)));
+    return;
+  }
+  if (url.pathname === '/api/upgrade/config' && req.method === 'POST') {
+    if (!isLocalReq(req)) { denyRemote(res); return; }
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      const checked = checkLocalDir(body.dir);
+      if (!checked.ok) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'invalid-dir', message: t('upgrade.err_bad_dir') }));
+        return;
+      }
+      try {
+        const saved = writeUpgradeConfig(upgradeConfigPath, { dir: checked.dir });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, dir: saved.dir }));
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'config-save-failed', message: String((e && e.message) || e) }));
+      }
+    });
     return;
   }
   if (url.pathname === '/api/upgrade/status' && req.method === 'GET') {
