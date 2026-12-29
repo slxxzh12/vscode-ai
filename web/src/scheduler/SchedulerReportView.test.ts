@@ -188,5 +188,6 @@ describe('SchedulerReportView', () => {
     expect(w.find('.prompt-hash').text()).toContain('h2');
     expect(w.find('.prompt-meta').text()).toContain('E2');
     expect(w.findAll('.prompt-ver option').length).toBe(2);
+    expect(w.find('.prompt-edit').exists()).toBe(false);
   });
 });

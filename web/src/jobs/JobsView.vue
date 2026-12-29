@@ -620,6 +620,9 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.time')" width="150">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
+        <el-table-column :label="$t('jobs.col.clean_time')" width="150">
+          <template #default="{ row }">{{ formatTime(row.cleanTime) }}</template>
+        </el-table-column>
         <el-table-column :label="$t('jobs.col.job')" min-width="110" show-overflow-tooltip>
           <template #default="{ row }"><span class="jid">{{ row.jobId }}</span></template>
         </el-table-column>
@@ -694,6 +697,9 @@ onMounted(() => { void loadPipelineAutoDev(); });
         <el-table-column :label="$t('jobs.col.time')" width="150">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
+        <el-table-column :label="$t('jobs.col.clean_time')" width="150">
+          <template #default="{ row }">{{ formatTime(row.cleanTime) }}</template>
+        </el-table-column>
         <el-table-column :label="$t('jobs.col.runtime')" width="84" align="right">
           <template #default="{ row }">{{ row.runtime != null ? `${row.runtime} ms` : '—' }}</template>
         </el-table-column>
@@ -736,6 +742,8 @@ onMounted(() => { void loadPipelineAutoDev(); });
             <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.weight') }}</span><span class="jm-value">{{ detail.weight ?? 0 }}</span></div>
             <div class="jm-row"><span class="jm-label">status</span><span class="jm-value">{{ jobStatusLabel(detail.status) }} <JobQueueIcon :status="detail.status" class="st-icon" /></span></div>
             <div class="jm-row"><span class="jm-label">runtime</span><span class="jm-value">{{ detail.runtime ?? '—' }} ms</span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.time') }}</span><span class="jm-value">{{ formatTime(detail.createTime) }}</span></div>
+            <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.clean_time') }}</span><span class="jm-value">{{ formatTime(detail.cleanTime) }}</span></div>
             <div v-if="detailNgaSession" class="jm-row jm-span"><span class="jm-label">nga session</span><span class="jm-value">{{ detailNgaSession }}</span></div>
             <div v-if="detailReportId" class="jm-row"><span class="jm-label">{{ $t('sched.report.id') }}</span><span class="jm-value">{{ detailReportId }}</span></div>
             <div v-if="detailReportArchive" class="jm-row jm-span"><span class="jm-label">{{ $t('sched.report.archive') }}</span><span class="jm-value" :title="detailReportArchive">{{ detailReportArchive }}</span></div>

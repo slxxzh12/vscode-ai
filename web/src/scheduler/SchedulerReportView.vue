@@ -18,7 +18,6 @@ const props = defineProps<{
   loadPrompts?: (taskId: string, hash?: string) => Promise<{ prompts: TaskPrompt[]; activeId: number | null }>;
   onBack: () => void;
   onOpenSession?: (sessionId: string, agent?: string) => void;
-  onEditPrompt?: (promptId: number | null) => void;
   inModal?: boolean;
 }>();
 
@@ -304,7 +303,6 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
               <option v-for="p in prompts" :key="p.id" :value="p.id">{{ formatTime(p.createdAt) }}</option>
             </select>
             <span v-if="promptMeta" class="prompt-meta">{{ promptMeta }}</span>
-            <button v-if="onEditPrompt && task.type === 'ai'" class="prompt-edit" @click="onEditPrompt(activePrompt?.id ?? null)">{{ $t('sched.prompt.edit') }}</button>
           </div>
           <pre class="prompt-text">{{ promptText }}</pre>
           <div v-if="activePrompt?.hash" class="prompt-hash" :title="activePrompt.hash">#{{ activePrompt.id }} · sha256: {{ activePrompt.hash }}</div>
@@ -396,7 +394,6 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .prompt-title { color: var(--tx5); font-size: 11px; }
 .prompt-ver { font-size: 11px; max-width: 180px; }
 .prompt-meta { color: var(--tx5); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-edit { margin-left: auto; flex: none; background: var(--bg5, var(--bg4)); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
 .prompt-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--tx2); font-family: inherit; }
 .prompt-hash { margin-top: 4px; color: var(--tx5); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-body { flex: 1; overflow: auto; padding: 12px 16px; color: var(--tx); }

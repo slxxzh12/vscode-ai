@@ -33,6 +33,32 @@ describe('JobsView', () => {
     expect(w.find('.sum-queued .num').text()).toBe('1');
   });
 
+  it('列表与详情展示清理时间 cleanTime，无 cleanTime 显示占位', async () => {
+    const cleanTs = new Date('2026-12-29T12:00:00').getTime();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [
+          { jobId: 'j_clean', status: 1, partitionId: 0, createTime: 100, lastUpdateTime: 100, cleanTime: cleanTs, paramStr: '{"task":{"name":"done"}}' },
+          { jobId: 'j_noclean', status: 0, partitionId: 0, createTime: 50, lastUpdateTime: 50, paramStr: '{"task":{"name":"queued"}}' },
+        ], summary: { queued: 1, running: 0, pending: 0, success: 1, failed: 0, total: 2 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.el-table__header').text()).toContain('Clean Time');
+    const formatted = new Date(cleanTs).toLocaleString();
+    const rows = w.findAll('.el-table__row');
+    expect(rows[0].text()).toContain(formatted);
+    expect(rows[1].text()).toContain('—');
+    await rows[0].find('[data-action="job-detail"]').trigger('click');
+    await flushPromises();
+    const modal = w.find('[data-section="job-detail-modal"]');
+    expect(modal.exists()).toBe(true);
+    expect(modal.text()).toContain(formatted);
+  });
+
   it('运行中显示动态下载图标；会话可点击在界面新页签打开', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {

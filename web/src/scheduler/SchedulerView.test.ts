@@ -102,6 +102,29 @@ describe('SchedulerView', () => {
     w.unmount();
   });
 
+  it('总开关关闭时下面任务列表显示灰色，开启后恢复', async () => {
+    let enabled = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      const method = init.method || 'GET';
+      if (url === '/api/scheduler/master-switch' && method === 'GET') return ok({ enabled });
+      if (url === '/api/scheduler/master-switch' && method === 'POST') { enabled = !!JSON.parse(init.body).enabled; return ok({ ok: true, enabled }); }
+      if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [{ id: 't1', name: 'scan', enabled: true, type: 'shell', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } }] });
+      if (url === '/api/scheduler/summary') return ok({ total: 0, success: 0, failed: 0, running: 0, queued: 0, pending: 0 });
+      if (String(url).startsWith('/api/scheduler/jobs?')) return ok({ jobs: [] });
+      return ok({});
+    }));
+    const w = await mountTasks();
+    expect(w.find('.list').classes()).toContain('master-off');
+    const sw = w.findComponent({ name: 'ElSwitch' });
+    await sw.vm.$emit('change', true);
+    await flushPromises();
+    expect(w.find('.list').classes()).not.toContain('master-off');
+    await sw.vm.$emit('change', false);
+    await flushPromises();
+    expect(w.find('.list').classes()).toContain('master-off');
+    w.unmount();
+  });
+
   it('没有任务时显示空白提示，可直接选择目录新建（不弹聊天界面）', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (/^\/api\/scheduler\/tasks(\?|$)/.test(url)) return ok({ tasks: [] });

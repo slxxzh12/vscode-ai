@@ -542,8 +542,8 @@ defineExpose({ openAddClient });
 .mvbtn { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; }
 .mvbtn:hover { border-color: var(--ac2); color: var(--ac2); }
 .mvbtn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
-.add-client-big { background: #e53935; border: 1px solid #c62828; color: #fff; font-weight: 700; font-size: 16px; padding: 11px 26px; border-radius: 8px; box-shadow: 0 3px 12px rgba(229, 57, 53, .38); }
-.add-client-big:hover { color: #fff; background: #d32f2f; border-color: #b71c1c; filter: none; }
+.mvbtn.primary.add-client-big { background: #e53935; border: 1px solid #c62828; color: #fff; font-weight: 700; font-size: 16px; padding: 11px 26px; border-radius: 8px; box-shadow: 0 3px 12px rgba(229, 57, 53, .38); }
+.mvbtn.primary.add-client-big:hover { color: #fff; background: #d32f2f; border-color: #b71c1c; filter: none; }
 .kv { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); flex-wrap: wrap; }
 .srvname { display: inline-flex; align-items: center; gap: 6px; }
 .online-breath { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); }

@@ -9,6 +9,8 @@ export interface Job {
   maxRunMilliSecond?: number;
   startTime?: number | null;
   category?: 'peak' | 'offPeak' | null;
+  cleanTime?: number | null;
+  retentionMs?: number | null;
 }
 export interface PartitionStat { id: number; queued: number; running: number; pending: number; }
 export interface JobSummary { queued: number; running: number; pending: number; success: number; failed: number; total: number; }

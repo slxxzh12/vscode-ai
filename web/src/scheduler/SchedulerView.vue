@@ -564,16 +564,6 @@ async function toggle(task: TaskView) {
   await sched.updateTask(task.id, { enabled, ...(enabled && task.once ? { once: false, deleteAfter: null } : {}) });
 }
 function openDetail(task: TaskView) { detailTask.value = task; }
-async function editPromptFromDetail(promptId: number | null) {
-  const task = detailTask.value;
-  if (!task) return;
-  await openEdit(task);
-  if (promptId != null) {
-    editPromptId.value = String(promptId);
-    editPromptHash.value = '';
-    applyPromptRef();
-  }
-}
 const WEEKDAYS = computed(() => [1, 2, 3, 4, 5, 6, 7].map((v) => ({ v, t: t('sched.wdshort.' + v) })));
 function toggleWeekday(v: number) {
   const arr: number[] = form.value.schedule.daily.weekdays;
@@ -704,24 +694,6 @@ function resetChat() {
 function openChatCreate() {
   resetChat();
   chatOpen.value = true;
-}
-async function reloadTasks() {
-  state.error = '';
-  try {
-    let dir = '';
-    const picked = await sched.pickFolder().catch(() => null);
-    if (picked && picked.error) {
-      if (picked.error !== 'unsupported') { state.error = pickErrorText(picked); return; }
-      // 不支持选择目录（如非 Windows）：回退为默认 workflows_timer 目录重扫。
-    } else if (picked && picked.cancelled) {
-      return;
-    } else if (picked && picked.path) {
-      dir = String(picked.path);
-    }
-    const q = dir ? `?dir=${encodeURIComponent(dir)}` : '';
-    await fetch(`/api/scheduler/tasks/reload${q}`, { method: 'POST' });
-    await sched.refresh();
-  } catch (e: any) { state.error = String(e?.message || e); }
 }
 async function pickChatFile() {
   state.error = '';
@@ -887,7 +859,6 @@ onBeforeUnmount(() => {
       <span v-if="state.error" class="err">{{ state.error }}</span>
       <div class="spacer" />
       <button @click="sched.refresh()">{{ $t('sched.refresh') }}</button>
-      <button @click="reloadTasks">{{ $t('sched.reload') }}</button>
       <button class="add-task-dir" @click="addTaskDirFromHeader">{{ $t('sched.dir_task.add_list_dir') }}</button>
       <button class="primary create-ai" @click="startDirTask">{{ $t('sched.create_ai') }}</button>
       <button @click="cleanupOpen = true">{{ $t('sched.cleanup.open') }}</button>
@@ -1030,7 +1001,7 @@ onBeforeUnmount(() => {
         <div class="sum-card sum-pending"><span class="num">{{ sched.state.summary.pending }}</span><span>{{ $t('jobs.summary.pending') }}</span></div>
         <div class="sum-card sum-total"><span class="num">{{ sched.state.summary.total }}</span><span>{{ $t('sched.summary.total') }}</span></div>
       </div>
-      <div class="list">
+      <div class="list" :class="{ 'master-off': !state.masterEnabled }">
         <div v-if="filteredTasks.length" class="listhead">
           <span class="lh-main">{{ $t('sched.col.name') }}</span>
           <span class="lh-status">{{ $t('sched.col.status') }}</span>
@@ -1142,7 +1113,6 @@ onBeforeUnmount(() => {
           :load-jobs="sched.loadJobs"
           :load-job-log="sched.loadJobLog"
           :load-prompts="sched.loadTaskPrompts"
-          :on-edit-prompt="editPromptFromDetail"
           :on-back="() => (detailTask = null)"
           :on-open-session="props.onOpenSession"
           :in-modal="true"
@@ -1460,6 +1430,7 @@ onBeforeUnmount(() => {
 .dim { color: var(--tx5); font-size: 12px; }
 .task-group-head { padding: 8px 10px 4px; font-size: 12px; font-weight: 700; color: var(--tx2); border-top: 1px solid var(--bd2); background: var(--bg2); }
 .listhead { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px; color: var(--tx5); font-size: 11px; }
+.list.master-off .row, .list.master-off .task-group-head, .list.master-off .listhead { filter: grayscale(1); opacity: .5; }
 .listhead .lh-main { flex: 1; }
 .listhead .lh-status { width: 72px; min-width: 72px; max-width: 72px; text-align: center; white-space: nowrap; }
 .listhead .lh-hist { width: 148px; min-width: 148px; max-width: 148px; text-align: left; white-space: nowrap; }
