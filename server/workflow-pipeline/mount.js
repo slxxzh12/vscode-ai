@@ -5,7 +5,7 @@ import { createPipelineRegistry } from '../pipeline/pipeline-store.js';
 import { detectDocDefaults } from '../pipeline/doc-defaults.js';
 import { fetchCodeRepo, validateRemoteUrl, normalizeRemote, normalizeBranch } from '../pipeline/code-repo-fetch.js';
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
-import { writeOffset, commitOffset } from './detect.js';
+import { writeOffset, commitOffset, selectScanTargets } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
 import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
@@ -18,7 +18,7 @@ import { createTaskFromInput } from '../scheduler/task-create.js';
 import { docAuthorOf } from './detect.js';
 import { putPlanZip, putPlanFiles, normalizeUsDirName } from '../pipeline/plan-upload.js';
 import { fetchMrDocs } from '../pipeline/mr-docs.js';
-import { scanReviewMonitor } from '../pipeline/review-monitor.js';
+import { scanReviewMonitor, startManualReviewFix } from '../pipeline/review-monitor.js';
 import { t } from '../i18n.js';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
@@ -202,6 +202,10 @@ export function createWorkflowPipelineMount({
   const config = {
     read: () => registry.configStore(activeId()).read(),
     write: (c) => registry.configStore(activeId()).write(c),
+  };
+  // 入队后立即唤醒本机消费者领取该分区，减少等待轮询的时间。
+  const wakeConsumer = (partitionId) => {
+    try { scheduler?.consumer?.wake?.(partitionId); } catch { /* ignore */ }
   };
 
   // 复制出来的开发工作流放到任务工作目录（代码仓）下，避免 Agent 读取工作目录外文件时触发权限问题；
@@ -413,9 +417,11 @@ export function createWorkflowPipelineMount({
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
     if (enq && enq.error === 'unique-conflict') {
       const active = await findActiveInitJob(task.id);
+      wakeConsumer(partitionId);
       return { ok: true, deduped: true, jobId: active ? active.jobId : null, taskId: task.id };
     }
     if (enq && enq.error) return { error: enq.error };
+    wakeConsumer(partitionId);
     return { ok: true, deduped: false, jobId: enq?.job?.jobId || null, taskId: task.id };
   }
 
@@ -461,9 +467,11 @@ export function createWorkflowPipelineMount({
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
     if (enq && enq.error === 'unique-conflict') {
       const active = await findActiveDocScanJob(task.id);
+      wakeConsumer(partitionId);
       return { ok: true, deduped: true, jobId: active ? active.jobId : null, taskId: task.id };
     }
     if (enq && enq.error) return { error: enq.error };
+    wakeConsumer(partitionId);
     return { ok: true, deduped: false, jobId: enq?.job?.jobId || null, taskId: task.id };
   }
 
@@ -631,6 +639,7 @@ export function createWorkflowPipelineMount({
     });
     const deduped = !!(enq && enq.error === 'unique-conflict');
     if (enq && enq.error && !deduped) return { error: enq.error };
+    if (!delayed) wakeConsumer(partitionId);
     // 入队成功（含 uniqueKey 去重命中已有排队作业）后把状态置为 pending，避免 15s 扫描反复重复入队。
     try {
       const st = stateFor(id);
@@ -939,6 +948,34 @@ export function createWorkflowPipelineMount({
         const r = await enqueueRun({ id, us: String(body?.us || ''), head: String(body?.head || ''), baseline: body?.baseline === true });
         return sendJson(res, r.error ? 400 : 200, r);
       }
+      if (p === '/api/pipeline/scan' && req.method === 'POST') {
+        const body = await readBody(req);
+        const rawId = String(body?.id || '').trim();
+        const id = rawId && registry.get(rawId) ? rawId : activeId();
+        const entry = registry.get(id) || {};
+        const cfg = registry.configStore(id).read();
+        const solutionDir = String(entry.solutionDir || '').trim();
+        if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
+        const startRaw = String(cfg.detectStartDate || '').trim() || today();
+        const st = stateFor(id);
+        const s = st.read();
+        const targets = selectScanTargets({ solutionDir, startDate: startRaw, stateItems: s.items || {} });
+        const enqueued = [];
+        for (const us of targets) {
+          const r = await enqueueRun({ id, us, head: s.lastScanHead || '' });
+          if (r && (r.ok || r.deduped)) {
+            enqueued.push({ us, jobId: (r.job && r.job.jobId) || r.jobId || '', deduped: !!r.deduped });
+          } else {
+            enqueued.push({ us, error: (r && r.error) || 'enqueue-failed' });
+          }
+        }
+        try {
+          const cur = st.read();
+          cur.lastScanAt = Date.now();
+          st.write(cur);
+        } catch { /* ignore */ }
+        return sendJson(res, 200, { ok: true, id, solutionDir, targets, enqueued });
+      }
       if (p === '/api/pipeline/state' && req.method === 'GET') {
         const qid = String(url.searchParams.get('id') || '').trim();
         if (qid && !registry.get(qid)) return sendJson(res, 404, { error: 'not-found' });
@@ -1061,6 +1098,21 @@ export function createWorkflowPipelineMount({
           return sendJson(res, r.ok ? 200 : 400, r);
         } catch (e) {
           logger?.warn?.('review scan failed', (e && e.message) || e);
+          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+        }
+      }
+      if (p === '/api/pipeline/review-fix' && req.method === 'POST') {
+        const body = await readBody(req);
+        const rawId = String(body?.id || '').trim();
+        const id = rawId && registry.get(rawId) ? rawId : activeId();
+        try {
+          const r = await startManualReviewFix({
+            id, registry, stateFor, scheduler, createTaskFromInput,
+            appDir, logger, us: body?.us, comments: body?.comments,
+          });
+          return sendJson(res, r.ok ? 200 : 400, r);
+        } catch (e) {
+          logger?.warn?.('review fix failed', (e && e.message) || e);
           return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
         }
       }

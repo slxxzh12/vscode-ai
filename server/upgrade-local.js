@@ -55,7 +55,7 @@ function platformName(platform) {
 }
 
 export function versionFromName(name) {
-  const m = /-v?(\d{8}(?:_\d{6})?)(?:-opencode)?\.zip$/i.exec(String(name || ''));
+  const m = /-v?(\d{8}(?:_\d{6})?|\d{14})(?:-opencode)?\.zip$/i.exec(String(name || ''));
   return m ? 'v' + m[1] : '';
 }
 

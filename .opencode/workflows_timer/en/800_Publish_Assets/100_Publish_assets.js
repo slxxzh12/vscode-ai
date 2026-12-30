@@ -17,7 +17,7 @@ function parseArgs() {
 }
 const opt = parseArgs();
 if (opt.help) {
-  console.log('Usage: node 100_Publish_static_assets.js (--dir <folder> | --zip <file.zip>) [--path <root path>] [--site <site>] [--token <JWT>] [--url <baseUrl>]');
+  console.log('Usage: node 100_Publish_assets.js (--dir <folder> | --zip <file.zip>) [--path <root path>] [--site <site>] [--token <JWT>] [--url <baseUrl>]');
   process.exit(0);
 }
 

@@ -1,3 +1,5 @@
+# Disk cleanup
+
 Please analyze the disk space that can be cleaned on this Windows machine, give cleanup recommendations, and perform cleanup after I confirm.
 
 Confirm context first (run commands, do not guess):

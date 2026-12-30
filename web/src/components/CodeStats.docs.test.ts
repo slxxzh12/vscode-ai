@@ -100,7 +100,7 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('文档仓根目录选中 docs 结尾自动提升到上一级，初始化选自己指定后再次点击按默认目录初始化', async () => {
+  it('文档仓根目录选中 docs 结尾自动提升到上一级，点初始化自动用默认路径补齐并初始化', async () => {
     const fn = vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
@@ -163,26 +163,12 @@ describe('CodeStats 代码生成流水线', () => {
     expect(document.body.querySelector('.base-choice')).toBeFalsy();
     const findInitPost = () => fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init') && !String(c[0]).includes('status') && c[1]?.method === 'POST');
     const findInitBtn = () => w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
-    let initBtn = findInitBtn();
+    const initBtn = findInitBtn();
     expect(initBtn).toBeTruthy();
     await initBtn!.trigger('click');
-    await flushPromises();
-    const choice = document.body.querySelector('.base-choice');
-    expect(choice).toBeTruthy();
-    const manualBtn = choice!.querySelector('.init-choice-manual') as HTMLButtonElement;
-    expect(manualBtn).toBeTruthy();
-    manualBtn.click();
-    await flushPromises();
-    await flushPromises();
-    expect(findInitPost()).toBeFalsy();
-    initBtn = findInitBtn();
-    expect(initBtn).toBeTruthy();
-    await initBtn!.trigger('click');
-    await flushPromises();
-    await flushPromises();
-    expect(confirm).toHaveBeenCalledTimes(1);
-    await flushPromises();
-    await flushPromises();
+    for (let i = 0; i < 8; i++) await flushPromises();
+    expect(document.body.querySelector('.init-choice-ai')).toBeFalsy();
+    expect(confirm).not.toHaveBeenCalled();
     const call = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/defaults'));
     expect(String(call?.[0])).toContain('root=D%3A%2Frepo');
     expect(String(call?.[0])).toContain('create=1');
@@ -210,7 +196,7 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('已初始化目录（存在 void.done）再次点击初始化时提示做文档更新，确认后直接执行初始化', async () => {
+  it('已初始化目录（存在 void.done）再次点击初始化直接自动执行更新流程', async () => {
     const fn = vi.fn(async (url: string, init?: any) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
@@ -245,9 +231,8 @@ describe('CodeStats 代码生成流水线', () => {
     await initBtn!.trigger('click');
     await flushPromises();
     expect(document.body.querySelector('.init-choice-ai')).toBeFalsy();
-    expect(confirm).toHaveBeenCalledTimes(1);
-    await flushPromises();
-    await flushPromises();
+    expect(confirm).not.toHaveBeenCalled();
+    for (let i = 0; i < 8; i++) await flushPromises();
     const initPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/init' && c[1]?.method === 'POST');
     expect(initPost).toBeTruthy();
     expect(JSON.parse(String(initPost?.[1]?.body))).toMatchObject({ base: 'D:/repo' });
@@ -449,9 +434,11 @@ describe('CodeStats 代码生成流水线', () => {
     await flushPromises();
     expect(w.find('.scheduler-pane').exists()).toBe(false);
     const nav = w.findAll('.topnav .topbtn');
-    expect(nav[0].text()).toMatch(/定时任务|Scheduler/);
-    expect(nav[1].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
-    await nav[0].trigger('click');
+    expect(nav[0].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
+    expect(nav[1].text()).toMatch(/Review意见和代码冲突修复|Review Feedback & Conflict Fix/);
+    expect(nav[2].text()).toMatch(/自动Review|Auto Review/);
+    expect(nav[3].text()).toMatch(/定时任务|Scheduler/);
+    await nav[3].trigger('click');
     expect(w.emitted('update:tab')?.some((e) => e[0] === 'scheduler')).toBe(true);
     w.unmount();
 
@@ -490,14 +477,17 @@ describe('CodeStats 代码生成流水线', () => {
     w.unmount();
   });
 
-  it('手机编程页签紧邻代码生成流水线，切换后渲染 ChannelsView', async () => {
+  it('手机编程页签排在代码生成流水线、定时任务之后，切换后渲染 ChannelsView', async () => {
     mockFetch();
     const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const nav = w.findAll('.topnav .topbtn');
-    expect(nav[1].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
-    expect(nav[2].text()).toMatch(/手机编程|Mobile Coding/);
-    await nav[2].trigger('click');
+    expect(nav[0].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
+    expect(nav[1].text()).toMatch(/Review意见和代码冲突修复|Review Feedback & Conflict Fix/);
+    expect(nav[2].text()).toMatch(/自动Review|Auto Review/);
+    expect(nav[3].text()).toMatch(/定时任务|Scheduler/);
+    expect(nav[4].text()).toMatch(/手机编程|Mobile Coding/);
+    await nav[4].trigger('click');
     expect(w.emitted('update:tab')?.some((e) => e[0] === 'channels')).toBe(true);
     w.unmount();
 
@@ -542,7 +532,7 @@ describe('CodeStats AI 识别目录', () => {
     w.unmount();
   });
 
-  it('初始化选 AI 识别→弹窗确认→只覆盖勾选槽位→apply→接着初始化→自动开启方案监控并梳理文档', async () => {
+  it('初始化直接调用 AI 识别→自动应用目录并下载代码→初始化→自动梳理并更新文档', async () => {
     const docPosts: any[] = [];
     const applyPosts: any[] = [];
     const watchPosts: any[] = [];
@@ -601,11 +591,14 @@ describe('CodeStats AI 识别目录', () => {
         }
         return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 1, result: {
           ok: true, base: 'D:/repo', codePath: 'D:/repo/code',
-          slots: { code: 'D:/repo/code', knowledge: 'D:/repo/docs/knowledge', solution: '', workflow: '', experience: '', skills: '', rules: '' },
-          sources: { code: 'default', knowledge: 'ai' },
+          slots: { code: 'D:/repo/code', knowledge: 'D:/repo/docs/knowledge', solution: 'D:/repo/docs/version', workflow: '', experience: '', skills: '', rules: '' },
+          sources: { code: 'default', knowledge: 'ai', solution: 'default' },
           repos: [{ url: 'https://example.com/a/repo.git', branch: 'main', name: 'repo', targetDir: 'D:/repo/code/repo', localPath: null, exists: false }],
           errors: [],
         } });
+      }
+      if (u === '/api/pipeline/scan' && init?.method === 'POST') {
+        return ok({ ok: true, targets: ['US000001-20261217-方案'], enqueued: [] });
       }
       if (u.startsWith('/api/pipeline/doc-analyze/audit/apply') && init?.method === 'POST') {
         return ok({ ok: true, jobId: 'j_audit_write', taskId: 'ds_auditw', deduped: false });
@@ -627,30 +620,17 @@ describe('CodeStats AI 识别目录', () => {
     const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
     expect(initBtn).toBeTruthy();
     await initBtn!.trigger('click');
-    await flushPromises();
-    const choice = document.body.querySelector('.base-choice');
-    expect(choice).toBeTruthy();
-    (choice!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
-    await flushPromises();
-    await flushPromises();
+    for (let i = 0; i < 16; i++) await flushPromises();
 
+    expect(document.body.querySelector('.init-choice-ai')).toBeFalsy();
     expect(detectCalls.some((u) => u.includes('jobId=j_ai'))).toBe(true);
-    expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
-    const dlg = document.body.querySelector('.ai-slot-row')?.closest('.el-dialog');
-    expect(dlg).toBeTruthy();
-    const dlgBtns = Array.from(dlg!.querySelectorAll('button'));
-    const confirmBtn = dlgBtns[dlgBtns.length - 1];
-    expect(confirmBtn).toBeTruthy();
-    confirmBtn!.click();
-    await flushPromises();
-    await flushPromises();
-    await flushPromises();
+    expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
 
     expect(docPosts.length).toBeGreaterThan(0);
     const lastDoc = docPosts[docPosts.length - 1];
     expect(lastDoc.knowledge).toMatchObject({ path: 'D:/repo/docs/knowledge', selected: true });
     expect(lastDoc.code).toMatchObject({ path: 'D:/repo/code', selected: true });
-    expect(lastDoc.solution.path).toBe('');
+    expect(lastDoc.solution).toMatchObject({ path: 'D:/repo/docs/version', selected: true });
     expect(applyPosts[0].repos).toHaveLength(1);
     expect(applyPosts[0].repos[0].branch).toBe('main');
     expect(watchPosts[0]).toEqual({ enabled: true });
@@ -667,28 +647,23 @@ describe('CodeStats AI 识别目录', () => {
     expect(applyIdx).toBeGreaterThan(-1);
     expect(initIdx).toBeGreaterThan(applyIdx);
 
-    // apply 完成后自动发起文档梳理，报告弹窗后再确认写入
-    await flushPromises();
-    await flushPromises();
+    // apply 完成后自动发起文档梳理并直接写入（不弹确认框）
+    for (let i = 0; i < 8; i++) await flushPromises();
     const auditPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/doc-analyze/audit' && c[1]?.method === 'POST');
     expect(auditPost).toBeTruthy();
-    const auditDlg = document.body.querySelector('.audit-dlg');
-    expect(auditDlg).toBeTruthy();
-    expect(auditDlg!.textContent).toContain('src/utils');
-    expect(auditDlg!.textContent).toContain('prefer utils');
-    (document.body.querySelector('.audit-confirm-write') as HTMLButtonElement).click();
-    await flushPromises();
-    await flushPromises();
-    await flushPromises();
+    expect(document.body.querySelector('.audit-dlg')).toBeFalsy();
     const writePost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/doc-analyze/audit/apply' && c[1]?.method === 'POST');
     expect(writePost).toBeTruthy();
     expect(JSON.parse(String(writePost?.[1]?.body)).report.summary).toBe('docs check');
     expect(w.find('.audit-hint').text()).toContain('1');
     expect(w.find('.doc-applied').text()).toContain('代码工具与复用规范.md');
+    const scanPost = fn.mock.calls.find((c) => String(c[0]) === '/api/pipeline/scan' && c[1]?.method === 'POST');
+    expect(scanPost).toBeTruthy();
+    expect(w.text()).toMatch(/code generation and self-verification|代码生成与自验证/i);
     w.unmount();
   });
 
-  it('选择文档仓后弹窗选 AI 识别：显示转圈和可点击会话，识别结果路径可编辑', async () => {
+  it('点初始化直接 AI 识别：显示转圈和可点击会话，结果自动填入路径', async () => {
     vi.useFakeTimers();
     try {
       let statusCalls = 0;
@@ -738,10 +713,6 @@ describe('CodeStats AI 识别目录', () => {
       expect(initBtn).toBeTruthy();
       await initBtn!.trigger('click');
       await flushPromises();
-      const dlg = document.body.querySelector('.base-choice');
-      expect(dlg).toBeTruthy();
-      (dlg!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
-      await flushPromises();
       await flushPromises();
       await flushPromises();
 
@@ -755,13 +726,11 @@ describe('CodeStats AI 识别目录', () => {
       await link.trigger('click');
       expect(onOpenSession).toHaveBeenCalledWith('ses_live', 'opencode');
 
-      await vi.advanceTimersByTimeAsync(1600);
-      await flushPromises();
-      await flushPromises();
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1600);
+      for (let i = 0; i < 12; i++) await flushPromises();
       expect(w.find('.ai-spinner').exists()).toBe(false);
-      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
-      const slotInputs = Array.from(document.body.querySelectorAll('.ai-slot-row input')) as HTMLInputElement[];
-      const values = slotInputs.map((i) => i.value);
+      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
+      const values = w.findAll('.docinput').map((i) => (i.element as HTMLInputElement).value);
       expect(values).toContain('D:/repo/docs/knowledge');
       expect(values).toContain('D:/repo/code');
       w.unmount();
@@ -821,16 +790,12 @@ describe('CodeStats AI 识别目录', () => {
       expect(initBtn).toBeTruthy();
       await initBtn!.trigger('click');
       await flushPromises();
-      const dlg = document.body.querySelector('.base-choice');
-      expect(dlg).toBeTruthy();
-      (dlg!.querySelector('.init-choice-ai') as HTMLButtonElement).click();
-      await flushPromises();
       await flushPromises();
       await flushPromises();
 
       const prog = document.body.querySelector('.ai-progress-dlg');
       expect(prog).toBeTruthy();
-      expect(prog!.querySelector('.ai-spinner')).toBeTruthy();
+      expect(w.find('.ai-spinner').exists()).toBe(true);
       const taskLink = prog!.querySelector('.ai-task-link') as HTMLButtonElement;
       expect(taskLink).toBeTruthy();
       expect(taskLink.textContent).toMatch(/查看任务|View task/);
@@ -841,11 +806,10 @@ describe('CodeStats AI 识别目录', () => {
       expect(onOpenSession).not.toHaveBeenCalled();
       clearSchedulerOpen();
 
-      await vi.advanceTimersByTimeAsync(1600);
-      await flushPromises();
-      await flushPromises();
-      await flushPromises();
-      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(8);
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1600);
+      for (let i = 0; i < 12; i++) await flushPromises();
+      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
+      expect(w.find('.ai-spinner').exists()).toBe(false);
       w.unmount();
     } finally {
       vi.useRealTimers();

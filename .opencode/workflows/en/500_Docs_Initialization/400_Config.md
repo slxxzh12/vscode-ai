@@ -1,6 +1,6 @@
-# Step: Complete agents, rules, skills, workflows and AGENTS.md on top of existing docs
+# Config
 
-Based on the earlier inventory of existing docs and the real analysis of the code repositories, create or complete the project's agent configuration and documentation. **Do not generate demo / example / placeholder content.**
+Based on the earlier inventory of existing docs and the real analysis of the code repositories, complete the project's agent configuration and documentation on top of existing docs. **Do not generate demo / example / placeholder content.**
 
 ## Locations to create or complete
 

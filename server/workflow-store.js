@@ -229,11 +229,7 @@ function markOfficialFromSeed(seedDir, localRoot) {
 // 工作流文件夹名（含数字前缀）就是 id，显示名称去掉前缀；同一层按数字前缀升序。
 // 只读扫描，不做 seed / 迁移 / 写盘；同时兼容尚未迁移的旧多级目录。
 // 用于当前项目目录下的 `.opencode/workflows/` 等外部只读来源。
-export function readWorkflowsDir(dir, logger = null, options = {}) {
-  const out = [];
-  const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
-  const baseDir = resolveLangRoot(dir, requestedLang);
-  function readOne(wfName, wfDir) {
+function readWorkflowEntry(wfName, wfDir, requestedLang, logger = null) {
     const meta = readWorkflowMeta(wfDir);
     const normAdvance = (v) => {
       const s = String(v || '').trim().toLowerCase();
@@ -348,7 +344,23 @@ export function readWorkflowsDir(dir, logger = null, options = {}) {
       ...(configuredLang ? { language: configuredLang } : {}),
       stages,
     };
-  }
+}
+
+// 读取单个工作流目录（目录本身直接包含提示词或语言子目录）。
+export function readWorkflowFolder(wfDir, logger = null, options = {}) {
+  const raw = String(wfDir || '').trim();
+  if (!raw) return null;
+  const abs = path.resolve(raw);
+  try { if (!fs.statSync(abs).isDirectory()) return null; } catch { return null; }
+  const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
+  return readWorkflowEntry(path.basename(abs), abs, requestedLang, logger);
+}
+
+export function readWorkflowsDir(dir, logger = null, options = {}) {
+  const out = [];
+  const requestedLang = normLang(options.language) || normLang(getLocale()) || 'zh-CN';
+  const baseDir = resolveLangRoot(dir, requestedLang);
+  const readOne = (wfName, wfDir) => readWorkflowEntry(wfName, wfDir, requestedLang, logger);
   const langNames = listDirs(baseDir);
   for (const wfName of langNames) out.push(readOne(wfName, path.join(baseDir, wfName)));
   // 顶层语言目录存在时，也补充同级（根目录）直接放置的工作流；同名以语言目录为准。

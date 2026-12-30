@@ -176,9 +176,10 @@ cpDir(
   path.join(APP, "config"),
   (e) => e.name !== "runtime-port.txt",
 );
-// demo_ppt/ 里是可直接打开的 Markdown/图片样例，随包提供方便对照查看
+// demo_ppt/ 里是可直接打开的 Markdown/图片样例，随包提供方便对照查看；
+// soft/ 是本地发布静态资源目录（运行时数据，可能含发布包，已被 .gitignore 忽略），不随包。
 if (fs.existsSync(path.join(ROOT, "demo_ppt"))) {
-  cpDir(path.join(ROOT, "demo_ppt"), path.join(APP, "demo_ppt"));
+  cpDir(path.join(ROOT, "demo_ppt"), path.join(APP, "demo_ppt"), (e) => e.name !== "soft");
 }
 // demo_plugins/ 是「AI 小工具」的默认插件目录，随包提供示例
 if (fs.existsSync(path.join(ROOT, "demo_plugins"))) {

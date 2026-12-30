@@ -70,6 +70,7 @@ const accessUrl = computed(() => {
 function toForm(r: NginxRule): NginxRule {
   const f = { ...emptyRule(), ...r } as NginxRule;
   if (r.spaFallback === undefined) f.spaFallback = true;
+  if ((r.showTree === undefined || r.showTree === null) && (r.staticDir || r.defaultStatic)) f.showTree = true;
   return JSON.parse(JSON.stringify(f)) as NginxRule;
 }
 

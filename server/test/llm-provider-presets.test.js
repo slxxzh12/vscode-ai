@@ -101,7 +101,12 @@ test('mergeConfiguredProviders：modelVision 可覆盖已知模型的 attachment
   });
   assert.equal(provider.deepseek.models['deepseek-v4-flash-vision-exp'].attachment, false);
   assert.equal(provider.deepseek.models['deepseek-v4-flash'].attachment, true);
+  assert.deepEqual(provider.deepseek.models['deepseek-v4-flash'].modalities, {
+    input: ['text', 'image'],
+    output: ['text'],
+  });
   assert.equal('attachment' in provider.deepseek.models['my-custom-model'], false);
+  assert.equal('modalities' in provider.deepseek.models['my-custom-model'], false);
 });
 
 test('validateSelections 校验 modelVision 为布尔映射', () => {
@@ -137,24 +142,36 @@ test('mergeConfiguredProviders：跨供应商模型名重复报错', () => {
   }), (e) => e.code === 'bad-config' && /duplicate/.test(e.message));
 });
 
-test('mergeConfiguredProviders：JS 代理与普通供应商共存且模型名重复仍报错', () => {
-  assert.throws(() => mergeConfiguredProviders({
-    current: {},
-    selections: [
-      { id: 'myjs', jsProxy: true, apiKey: '', models: ['shared-model'] },
-      { id: 'deepseek', apiKey: 'K', models: ['shared-model'] },
-    ],
-  }), (e) => e.code === 'bad-config' && /duplicate/.test(e.message));
+test('mergeConfiguredProviders：JS 代理与普通供应商共存且模型名可重复', () => {
   const r = mergeConfiguredProviders({
     current: {},
     selections: [
-      { id: 'myjs', jsProxy: true, apiKey: '', models: ['js-model'] },
+      { id: 'js-proxy', jsProxy: true, apiKey: '', models: ['deepseek-v4-flash'] },
       { id: 'deepseek', apiKey: 'K', models: ['deepseek-v4-flash'] },
     ],
   });
-  assert.equal(r.provider.myjs.options.jsProxy, true);
-  assert.ok(r.provider.deepseek);
+  assert.equal(r.provider['js-proxy'].options.jsProxy, true);
+  assert.deepEqual(Object.keys(r.provider['js-proxy'].models), ['deepseek-v4-flash']);
   assert.equal(r.provider.deepseek.options.apiKey, 'K');
+  assert.deepEqual(Object.keys(r.provider.deepseek.models), ['deepseek-v4-flash']);
+});
+
+test('mergeConfiguredProviders：JS 代理模型支持图像勾选写入 attachment 与 modalities', () => {
+  const { provider } = mergeConfiguredProviders({
+    current: {},
+    selections: [{
+      id: 'js-proxy', jsProxy: true, apiKey: '',
+      models: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+      modelVision: { 'deepseek-v4-flash': true, 'deepseek-v4-pro': false },
+    }],
+  });
+  assert.equal(provider['js-proxy'].models['deepseek-v4-flash'].attachment, true);
+  assert.deepEqual(provider['js-proxy'].models['deepseek-v4-flash'].modalities, {
+    input: ['text', 'image'],
+    output: ['text'],
+  });
+  assert.equal('attachment' in provider['js-proxy'].models['deepseek-v4-pro'], false);
+  assert.equal('modalities' in provider['js-proxy'].models['deepseek-v4-pro'], false);
 });
 
 test('validateSelections / mergeConfiguredProviders：只允许一个 JS 代理供应商', () => {

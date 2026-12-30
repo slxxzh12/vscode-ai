@@ -214,6 +214,76 @@ async function enqueueFix({
   return { ok: true, taskId: created.task.id, jobId };
 }
 
+// 手动发起修复：有 Review 意见文本按 review 修复，留空则检测与目标分支冲突并按冲突修复。
+export async function startManualReviewFix({
+  id, registry, stateFor, scheduler, createTaskFromInput, appDir = process.cwd(),
+  us, comments = '', now = () => Date.now(), runGit = runGit, logger = console,
+} = {}) {
+  const pid = String(id || '').trim();
+  const key = String(us || '').trim();
+  if (!pid || !key) return { ok: false, error: 'bad-args' };
+  let entry = {};
+  let cfg = {};
+  try {
+    entry = (registry && registry.get ? registry.get(pid) : null) || {};
+    cfg = registry && registry.configStore ? registry.configStore(pid).read() : {};
+  } catch { return { ok: false, error: 'bad-pipeline' }; }
+  const state = stateFor(pid);
+  const st = state.read();
+  const item = st.items && st.items[key];
+  if (!item) return { ok: false, error: 'not-found' };
+  const codeDir = String(entry.codeDir || '').trim();
+  const base = String(cfg.baseBranch || 'master').trim() || 'master';
+  const branch = String(item.branch || '').trim();
+  if (!codeDir) return { ok: false, error: 'bad-code-dir' };
+  if (!branch) return { ok: false, error: 'bad-branch' };
+
+  const at = now();
+  const text = String(comments == null ? '' : comments).trim();
+  let kind = 'conflict';
+  let commentList = [];
+  let conflictInfo = null;
+  if (text) {
+    kind = 'review';
+    commentList = [{ id: `manual-${fixHash(text)}`, comment: text, file: '', line: null, author: '' }];
+  } else {
+    try {
+      conflictInfo = await detectBranchConflict({ codeDir, base, branch, run: runGit });
+    } catch (e) {
+      conflictInfo = { error: 'conflict-check-failed', message: String((e && e.message) || e) };
+    }
+    if (!conflictInfo || conflictInfo.error) {
+      return { ok: false, error: (conflictInfo && conflictInfo.error) || 'conflict-check-failed', message: conflictInfo && conflictInfo.message };
+    }
+    if (!conflictInfo.conflict) return { ok: false, error: 'no-conflict' };
+  }
+
+  const r = await enqueueFix({
+    id: pid, us: key, kind, codeDir, base, branch,
+    mergeUrl: item.prUrl || '', conflict: conflictInfo, comments: commentList,
+    appDir, scheduler, createTaskFromInput, logger,
+  });
+  if (!r.ok) {
+    item.reviewError = r.error || 'fix-failed';
+    state.write(st);
+    return { ok: false, error: item.reviewError };
+  }
+  item.reviewFixJobId = r.jobId || null;
+  item.reviewFixKind = kind;
+  item.reviewFixAt = at;
+  item.reviewError = null;
+  if (kind === 'conflict') {
+    item.reviewConflict = true;
+    item.conflictHandledSha = String(conflictInfo.branchSha || '') || null;
+  } else {
+    const handled = new Set(Array.isArray(item.reviewHandledIds) ? item.reviewHandledIds : []);
+    for (const c of commentList) handled.add(c.id);
+    item.reviewHandledIds = Array.from(handled);
+  }
+  state.write(st);
+  return { ok: true, kind, taskId: r.taskId, jobId: r.jobId || '' };
+}
+
 // 定期扫描已生成代码且尚未合并的方案：检测与目标分支冲突、拉取已接受的 review 意见，自动改代码。
 export async function scanReviewMonitor({
   id, registry, stateFor, scheduler, createTaskFromInput,

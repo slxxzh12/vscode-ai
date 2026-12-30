@@ -1,4 +1,4 @@
-# Weekly async task stats (Friday 17:00)
+# Count weekly
 
 Count the async tasks processed this week (since Monday 00:00) and output a one-sentence summary.
 

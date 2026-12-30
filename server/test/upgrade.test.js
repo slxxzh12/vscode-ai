@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildZip } from '../collaboration/zip.js';
-import { compareVersion, createUpgradeChecker, pickUpgradeAsset, UPGRADE_PAGE_URL } from '../upgrade.js';
+import { compareVersion, createUpgradeChecker, masterSoftDirUrl, pickSoftPackageFromListing, pickUpgradeAsset, UPGRADE_PAGE_URL } from '../upgrade.js';
 
 function makeLocalZip(version) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgdir-'));
@@ -284,6 +284,27 @@ test('createUpgradeChecker：同端口当天自动检查只请求一次，手动
   assert.equal(n, 3, '次日自动检查恢复');
 });
 
+test('createUpgradeChecker：当天复用缓存结果时按当前版本重新判定 hasUpdate（同版本/更低不提示）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgstate-'));
+  const stateFile = path.join(dir, 'upgrade-last-check.json');
+  const t = new Date(2026, 11, 29, 10, 0, 0).getTime();
+  let n = 0;
+  const fetchImpl = async () => { n += 1; return okRes('v20261229_120000'); };
+  const old = createUpgradeChecker({ currentVersion: 'v20261229_110000', stateFile, now: () => t, fetchImpl });
+  assert.equal((await old.check()).hasUpdate, true);
+
+  const same = createUpgradeChecker({ currentVersion: 'v20261229_120000', stateFile, now: () => t, fetchImpl });
+  const rSame = await same.check();
+  assert.equal(n, 1, '当天不重复请求远端');
+  assert.equal(rSame.latest, 'v20261229_120000');
+  assert.equal(rSame.current, 'v20261229_120000');
+  assert.equal(rSame.hasUpdate, false, '与当前版本相同不提示升级');
+
+  const newer = createUpgradeChecker({ currentVersion: 'v20261230_090000', stateFile, now: () => t, fetchImpl });
+  const rNewer = await newer.check();
+  assert.equal(rNewer.hasUpdate, false, '本地版本更高不提示升级');
+});
+
 test('createUpgradeChecker：自动检查失败也记为当天已检查，避免反复打接口', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-upgstate-'));
   const stateFile = path.join(dir, 'upgrade-last-check.json');
@@ -301,6 +322,117 @@ test('createUpgradeChecker：自动检查失败也记为当天已检查，避免
   assert.equal(n, 1);
   await checker.check(true, { manual: true });
   assert.equal(n, 2);
+});
+
+test('masterSoftDirUrl：加入 Server 后指向静态站点端口（主端口+3）的 /void/soft/ 目录', () => {
+  assert.equal(masterSoftDirUrl('http://10.0.0.5:22222/'), 'http://10.0.0.5:22225/void/soft/');
+  assert.equal(masterSoftDirUrl('http://h:33333'), 'http://h:33336/void/soft/');
+  assert.equal(masterSoftDirUrl(''), '');
+  assert.equal(masterSoftDirUrl('not-a-url'), '');
+});
+
+test('pickSoftPackageFromListing：按平台/架构/内置 opencode 取最高版本，忽略目录外链接', () => {
+  const html = `<ul>
+    <li><a href="void-ai-windows-x64-v20261229_120000.zip">old</a></li>
+    <li><a href="void-ai-windows-x64-v20261230_090000.zip">win</a></li>
+    <li><a href="void-ai-windows-x64-v20261230_100000-opencode.zip">oc</a></li>
+    <li><a href="void-ai-macos-arm64-v20261231_000000.zip">mac</a></li>
+    <li><a href="../void-ai-windows-x64-v20270101_000000.zip">escape</a></li>
+  </ul>`;
+  const base = 'http://10.0.0.5:22225/void/soft/';
+  const plain = pickSoftPackageFromListing(html, base, { platform: 'win32', arch: 'x64', bundledOpencode: false });
+  assert.equal(plain.version, 'v20261230_090000');
+  assert.equal(plain.fileName, 'void-ai-windows-x64-v20261230_090000.zip');
+  assert.equal(plain.url, 'http://10.0.0.5:22225/void/soft/void-ai-windows-x64-v20261230_090000.zip');
+  const bundled = pickSoftPackageFromListing(html, base, { platform: 'win32', arch: 'x64', bundledOpencode: true });
+  assert.equal(bundled.version, 'v20261230_100000');
+  assert.equal(bundled.fileName, 'void-ai-windows-x64-v20261230_100000-opencode.zip');
+  const mac = pickSoftPackageFromListing(html, base, { platform: 'darwin', arch: 'arm64', bundledOpencode: false });
+  assert.equal(mac.version, 'v20261231_000000');
+  assert.equal(pickSoftPackageFromListing(html, base, { platform: 'win32', arch: 'arm64' }), null);
+});
+
+test('createUpgradeChecker：加入 Server 后检查静态 soft 目录，远端不可用也能升级', async () => {
+  const softUrl = 'http://10.0.0.5:22225/void/soft/';
+  const html = `<ul>
+    <li><a href="void-ai-windows-x64-v20261229_120000.zip">old</a></li>
+    <li><a href="void-ai-windows-x64-v20261230_090000.zip">new</a></li>
+  </ul>`;
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101_000000',
+    platform: 'win32',
+    arch: 'x64',
+    bundledOpencode: false,
+    getMasterUrls: () => ['http://10.0.0.5:22222'],
+    fetchImpl: async (u) => {
+      if (u === softUrl) return { ok: true, text: async () => html };
+      throw new Error('offline');
+    },
+  });
+  const r = await checker.check(true, { manual: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.hasUpdate, true);
+  assert.equal(r.latest, 'v20261230_090000');
+  assert.equal(r.source, 'server');
+  assert.equal(r.sourceUrl, softUrl);
+  assert.equal(r.assetName, 'void-ai-windows-x64-v20261230_090000.zip');
+  assert.equal(r.assetUrl, `${softUrl}void-ai-windows-x64-v20261230_090000.zip`);
+  assert.equal(r.downloadUrl, r.assetUrl);
+});
+
+test('createUpgradeChecker：本地/Server/远端三个来源取最高版本，任一有高版本即可升级', async () => {
+  const localVersion = 'v20261229_120000';
+  const { dir } = makeLocalZip(localVersion);
+  const softUrl = 'http://10.0.0.5:22225/void/soft/';
+  const html = '<ul><li><a href="void-ai-windows-x64-v20261230_090000.zip">s</a></li></ul>';
+  const fetchImpl = async (u) => {
+    if (u === softUrl) return { ok: true, text: async () => html };
+    return {
+      ok: true,
+      json: async () => ([{
+        tag_name: 'v20261231_000000',
+        assets: [{ name: 'void-ai-windows-x64-v20261231_000000.zip', browser_download_url: 'http://x/remote.zip' }],
+      }]),
+    };
+  };
+  const opts = {
+    currentVersion: 'v20260101_000000',
+    platform: 'win32', arch: 'x64',
+    getLocalDir: () => dir,
+    getMasterUrls: () => ['http://10.0.0.5:22222'],
+    fetchImpl,
+  };
+  const manual = await createUpgradeChecker(opts).check(true, { manual: true });
+  assert.equal(manual.latest, 'v20261231_000000');
+  assert.equal(manual.source, 'remote');
+  assert.equal(manual.hasUpdate, true);
+
+  const noRemote = await createUpgradeChecker({ ...opts, fetchImpl: async (u) => {
+    if (u === softUrl) return { ok: true, text: async () => html };
+    throw new Error('offline');
+  } }).check(true, { manual: true });
+  assert.equal(noRemote.latest, 'v20261230_090000');
+  assert.equal(noRemote.source, 'server');
+  assert.equal(noRemote.hasUpdate, true);
+});
+
+test('createUpgradeChecker：自动检查 Server 已找到更新时不再请求远端', async () => {
+  const softUrl = 'http://10.0.0.5:22225/void/soft/';
+  let remoteCalls = 0;
+  const checker = createUpgradeChecker({
+    currentVersion: 'v20260101',
+    platform: 'win32', arch: 'x64',
+    getMasterUrls: () => ['http://10.0.0.5:22222'],
+    fetchImpl: async (u) => {
+      if (u === softUrl) return { ok: true, text: async () => '<a href="void-ai-windows-x64-v20261230.zip">x</a>' };
+      remoteCalls += 1;
+      return okRes('v20261231');
+    },
+  });
+  const r = await checker.check();
+  assert.equal(r.source, 'server');
+  assert.equal(r.latest, 'v20261230');
+  assert.equal(remoteCalls, 0);
 });
 
 test('createUpgradeChecker：自动检查本地已找到更新时不再请求远端，手动检查仍合并远端', async () => {

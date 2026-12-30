@@ -1,4 +1,4 @@
-# Requirement breakdown
+# Requirements
 
 > Precondition: the user has not provided a concrete requirement yet. This stage only clarifies requirements and designs the solution; **do not modify any code (application source, config, scripts)**; implementation comes later.
 

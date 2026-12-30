@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sortWorkflows } from '@devflow/shared/workflow-xml';
-import { readWorkflowsDir } from './workflow-store.js';
+import { readWorkflowsDir, readWorkflowFolder } from './workflow-store.js';
 import { mergeWorkflowList, preferLocalFirst } from './collaboration/workflow-merge.js';
 
 export function opencodeConfigDir() {
@@ -32,6 +32,12 @@ export function globalWorkflowDirs() {
   return [root];
 }
 
+function hasDirectMd(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).some((e) => e.isFile() && e.name.toLowerCase().endsWith('.md'));
+  } catch { return false; }
+}
+
 export function readLocalWorkflows(dirs = [], logger = null, options = {}) {
   const out = [];
   const seen = new Set();
@@ -40,7 +46,14 @@ export function readLocalWorkflows(dirs = [], logger = null, options = {}) {
     let st = null;
     try { st = fs.statSync(dir); } catch { continue; }
     if (!st.isDirectory()) continue;
-    for (const w of readWorkflowsDir(dir, logger, options)) {
+    let list = [];
+    if (hasDirectMd(dir)) {
+      const single = readWorkflowFolder(dir, logger, options);
+      list = single ? [single] : [];
+    } else {
+      list = readWorkflowsDir(dir, logger, options);
+    }
+    for (const w of list) {
       const key = String(w.label || w.id).trim();
       if (seen.has(key)) continue;
       seen.add(key);

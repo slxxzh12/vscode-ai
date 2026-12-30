@@ -539,8 +539,8 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
       if (e.code === 'bad-passphrase') return sendJson(res, 400, { error: 'bad-passphrase' });
       if (e.code === 'exists') return sendJson(res, 409, { error: 'exists' });
       if (e.code === 'not-init') return sendJson(res, 400, { error: 'not-init' });
-      if (e.code === 'bad-config') return sendJson(res, 400, { error: 'bad-config' });
-      if (e.code === 'bad-existing') return sendJson(res, 400, { error: 'bad-existing' });
+      if (e.code === 'bad-config') return sendJson(res, 400, { error: 'bad-config', message: String((e && e.message) || 'bad-config') });
+      if (e.code === 'bad-existing') return sendJson(res, 400, { error: 'bad-existing', message: String((e && e.message) || 'bad-existing') });
       logger?.warn?.('llm mount error', e && e.message);
       return sendJson(res, 500, { error: 'internal', message: String((e && e.message) || e) });
     }

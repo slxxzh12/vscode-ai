@@ -1,4 +1,4 @@
-# Task: Docs Repository Initialization/Completion (generate real content from the code repos or supplement existing docs)
+# Task
 
 You are initializing or completing a docs repository. First inventory the existing docs and analyze their content and gaps, then **supplement/correct on top of what already exists**; do not rewrite from scratch when existing documentation is not empty. **Do not generate any demo / example / placeholder content**; rely on the real content of the code repositories to supplement real knowledge, agent configuration, rules, skills and workflows corresponding to those repositories.
 

@@ -63,7 +63,7 @@ export function parseStartTimestampMs(raw) {
 
 function newestMtimeMs(dir) {
   let max = 0;
-  const skip = new Set(['.git', 'node_modules']);
+  const skip = new Set(['.git', 'node_modules', 'void.done']);
   const stack = [dir];
   let count = 0;
   while (stack.length && count < 20000) {
@@ -105,6 +105,28 @@ export function hasDoneSuccess(usDir) {
     const txt = fs.readFileSync(path.join(usDir, 'void.done'), 'utf8');
     return txt.split(/\r?\n/).some((line) => /^[ \t]*status[ \t]*=[ \t]*success[ \t]*$/i.test(line));
   } catch { return false; }
+}
+
+// void.done 记录的完成时间：优先 updatedAt 字段，缺失时回退标记文件 mtime。
+export function doneUpdatedAtMs(usDir) {
+  try {
+    const txt = fs.readFileSync(path.join(usDir, 'void.done'), 'utf8');
+    const m = txt.match(/^[ \t]*updatedAt[ \t]*=[ \t]*(.+)$/im);
+    if (m) {
+      const t = Date.parse(m[1].trim());
+      if (Number.isFinite(t) && t > 0) return t;
+    }
+  } catch { /* fall through */ }
+  try { return fs.statSync(path.join(usDir, 'void.done')).mtimeMs; } catch { return 0; }
+}
+
+// 方案是否在成功完成（void.done status=success）之后又有更新；有更新则应重新触发代码生成与自验证。
+export function planUpdatedAfterDone(solutionDir, us) {
+  const usDir = path.join(solutionDir, us);
+  if (!hasDoneSuccess(usDir)) return true;
+  const doneAt = doneUpdatedAtMs(usDir);
+  const planAt = planUpdatedAtMs(solutionDir, us);
+  return !!(planAt && doneAt && planAt > doneAt);
 }
 
 export function listSolutionDirs(solutionDir) {
@@ -157,7 +179,7 @@ export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now
       const date = parseUsDate(us);
       if (!date || date < start) continue;
     }
-    if (hasDoneSuccess(path.join(solutionDir, us))) continue;
+    if (hasDoneSuccess(path.join(solutionDir, us)) && !planUpdatedAfterDone(solutionDir, us)) continue;
     const item = stateItems?.[us];
     const status = item?.status;
     if (status === 'pending' || status === 'running') continue;

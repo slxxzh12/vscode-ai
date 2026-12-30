@@ -1,4 +1,4 @@
-Publish Zip Package to Gitee Release
+# Publish zip
 
 Read the latest `version.txt` under `dist-portable/` as the version, then publish the standard package `void-ai-windows-x64-<version>.zip` to Gitee Release:
 

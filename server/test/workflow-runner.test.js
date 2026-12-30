@@ -495,6 +495,9 @@ async function makeAgentRunner(opts = {}) {
     sessionManager: sm,
     getWorkflows: () => AGENT_WFS,
     doneMarker: (token) => `DONE>${token}`,
+    agentReadyCheckMs: 10,
+    agentReadySettleMs: 15,
+    agentReadyIdleMs: 0,
     ...opts,
   });
   return { sm, instances, session, runner };
@@ -509,7 +512,8 @@ test('新建 Agent 启动慢：首个提示词等输入框出现后再写入', a
   assert.equal(instances[0].pty.writes.length, 0);
   assert.equal(res.run.snapshot().steps[0].status, 'waiting');
   instances[0].pty.__emitData('\x1b[2mAsk anything\x1b[0m\n');
-  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(instances[0].pty.writes.length, 0, '就绪后需静置等待再写入');
+  await new Promise((r) => setTimeout(r, 50));
   assert.equal(instances[0].pty.writes.length, 1);
   assert.ok(instances[0].pty.writes[0].includes('p-a'));
   assert.equal(res.run.snapshot().steps[0].status, 'running');
@@ -535,6 +539,16 @@ test('等待 Agent 就绪超时后兜底写入首个提示词', async () => {
   runner.stopAll();
 });
 
+test('等待过程中长时间无输出（idle 超时）直接写入首个提示词', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ agentReadyIdleMs: 30, agentReadyTimeoutMs: 5000 });
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  assert.equal(instances[0].pty.writes.length, 0);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(instances[0].pty.writes.length, 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-a'));
+  runner.stopAll();
+});
+
 test('等待 Agent 就绪期间 abort 不再写入提示词', async () => {
   const { session, runner, instances } = await makeAgentRunner({ agentReadyTimeoutMs: 1000 });
   const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
@@ -552,7 +566,7 @@ test('非 opencode Agent 首次输出后静默即视为就绪（quiet 判定）'
   runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
   instances[0].pty.__emitData('Claude Code ready\n');
   assert.equal(instances[0].pty.writes.length, 0);
-  await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 100));
   assert.equal(instances[0].pty.writes.length, 1);
   runner.stopAll();
 });

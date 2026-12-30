@@ -1,4 +1,4 @@
-# Basic environment check
+# Env check
 
 Perform a basic environment check and initialization for the current directory; keep it idempotent and do not overwrite existing files:
 

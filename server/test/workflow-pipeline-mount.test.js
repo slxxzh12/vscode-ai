@@ -515,6 +515,47 @@ test('POST run 命中同 uniqueKey 活跃作业：返回 deduped 且不报错', 
   assert.equal(res.body.deduped, true);
 });
 
+test('POST /api/pipeline/scan：方案仓有更新时立即入队 codegen（含自验证工作流）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-scan-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  fs.writeFileSync(path.join(srcWf, '200_编码实现.md'), '# code\n');
+  const us = 'US000001-20261217-方案';
+  fs.mkdirSync(path.join(dir, us), { recursive: true });
+  fs.writeFileSync(path.join(dir, us, '01-需求分析.md'), '# plan\n');
+  const state = createStateStore({ file: path.join(dir, 'state-repo_a.json') });
+  state.write({ solutionDir: dir, baseline: [], revs: {}, items: {} });
+  const enqueued = [];
+  const scheduler = {
+    store: {
+      getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
+      logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+      runDirFor: () => dir, reportPath: () => path.join(dir, 'r.md'), reportFileFor: () => 'r.md',
+    },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task) => { enqueued.push(task); return { job: { jobId: 'j_' + enqueued.length } }; }, listJobs: async () => [] },
+    engine: { refreshAll() {}, manualRun: async () => {} },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: dir }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: dir }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: dir }),
+    configStore: () => ({ read: () => ({ autoDev: false, watch: false, baseBranch: 'master', detectStartDate: '2026-12-17' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: () => state, workflowsDir, resolveBranchUser: () => 'u' });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/scan', { id: 'repo_a' }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.deepEqual(res.body.targets, [us]);
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0].type, 'codegen');
+  assert.equal(enqueued[0].codegen.us, us);
+  assert.ok(enqueued[0].codegen.subtaskDir, '应包含代码生成与自验证子工作流目录');
+});
+
 test('POST /api/pipeline/doc-analyze enqueues docscan detect; bad base returns 400', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-'));
   const base = path.join(dir, 'docs-base');

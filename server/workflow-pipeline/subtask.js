@@ -18,7 +18,7 @@ export function safeUs(us) {
 export const CODEGEN_WF_NAME = '300_代码生成工作流';
 export const CODEGEN_WF_NAMES = [
   CODEGEN_WF_NAME,
-  '300_Code_Generation_Workflow',
+  '300_Code_Generation',
   '200_开发工作流',
   '200_Development_Workflow',
 ];

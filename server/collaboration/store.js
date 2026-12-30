@@ -152,6 +152,10 @@ export class CollabStore {
     }
     return best ? { ...best } : null;
   }
+  listJoinIdentities() {
+    const map = this.data.joinIdentities && typeof this.data.joinIdentities === 'object' ? this.data.joinIdentities : {};
+    return Object.values(map).filter((v) => v && typeof v === 'object').map((v) => ({ ...v }));
+  }
   removeGroupMembers(groupId, machineIds) {
     const g = this.findGroup(groupId);
     if (!g) return null;

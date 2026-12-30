@@ -784,6 +784,15 @@ export function createConsumer({
     }
   }
 
+  // 新作业入队后立即触发对应分区领取，避免默认轮询间隔带来的调度延迟。
+  function wake(partitionId) {
+    if (stopped) return false;
+    const loop = loops.get(partitionId);
+    if (!loop || loop.busy) return false;
+    void runOnce(partitionId);
+    return true;
+  }
+
   function setPartitions(ids) {
     for (const [pid, loop] of loops) {
       if (!ids.includes(pid)) { clearInterval(loop.timer); loops.delete(pid); }
@@ -831,5 +840,5 @@ export function createConsumer({
     try { return !!(runner && typeof runner.isRunning === 'function' && runner.isRunning(id)); } catch { return false; }
   }
 
-  return { execute, runOnce, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, nudgeJob, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
+  return { execute, runOnce, wake, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, nudgeJob, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
 }

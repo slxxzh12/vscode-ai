@@ -128,7 +128,7 @@ export function normalizeRule(input, opts = {}) {
     defaultStatic,
     sitePrefix: staticPrefix,
     spaFallback: input?.spaFallback === undefined ? isStatic : !!input.spaFallback,
-    showTree: !!input?.showTree,
+    showTree: input?.showTree === undefined ? isStatic : !!input?.showTree,
     target: {
       protocol,
       host,

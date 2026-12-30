@@ -59,6 +59,30 @@ function existingKeys(options) {
   return out;
 }
 
+function applyVisionConfig(entry, vision, inferred) {
+  if (vision) {
+    entry.attachment = true;
+    const mod = entry.modalities && typeof entry.modalities === 'object' && !Array.isArray(entry.modalities) ? { ...entry.modalities } : {};
+    const input = Array.isArray(mod.input) ? mod.input.map(String) : [];
+    if (!input.includes('text')) input.unshift('text');
+    if (!input.includes('image')) input.push('image');
+    mod.input = input;
+    if (!Array.isArray(mod.output) || !mod.output.length) mod.output = ['text'];
+    entry.modalities = mod;
+    return;
+  }
+  if (vision !== inferred) entry.attachment = false;
+  else delete entry.attachment;
+  if (entry.modalities && typeof entry.modalities === 'object' && !Array.isArray(entry.modalities)) {
+    const mod = { ...entry.modalities };
+    if (Array.isArray(mod.input)) {
+      const input = mod.input.map(String).filter((x) => x !== 'image');
+      if (input.length) mod.input = input; else delete mod.input;
+    }
+    if (Object.keys(mod).length) entry.modalities = mod; else delete entry.modalities;
+  }
+}
+
 export function mergeConfiguredProviders({ current = {}, selections = [], remove = [], presets = LLM_PROVIDER_PRESETS } = {}) {
   const out = { ...current };
   for (const id of remove) if (typeof id === 'string' && id) delete out[id];
@@ -101,9 +125,7 @@ export function mergeConfiguredProviders({ current = {}, selections = [], remove
       const entry = { ...base };
       const inferred = isVisionModel(sel.id, id);
       const vision = sel.modelVision && typeof sel.modelVision[id] === 'boolean' ? sel.modelVision[id] : inferred;
-      if (vision) entry.attachment = true;
-      else if (vision !== inferred) entry.attachment = false;
-      else delete entry.attachment;
+      applyVisionConfig(entry, vision, inferred);
       models[id] = entry;
     }
 
@@ -117,6 +139,7 @@ export function mergeConfiguredProviders({ current = {}, selections = [], remove
   const owners = new Map();
   for (const [id, p] of entries) {
     if (id.startsWith('devflow-')) continue;
+    if (p && p.options && p.options.jsProxy === true) continue;
     for (const modelId of Object.keys((p && p.models) || {})) {
       if (!owners.has(modelId)) owners.set(modelId, []);
       owners.get(modelId).push(id);

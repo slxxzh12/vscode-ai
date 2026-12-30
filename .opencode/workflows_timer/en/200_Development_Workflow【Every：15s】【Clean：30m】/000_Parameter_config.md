@@ -1,6 +1,6 @@
-# 000 · Development Workflow Parameter Configuration
+# Parameters
 
-> This file is read by the 15-second check script `100_Check_and_enqueue_tasks.js` in the same folder.
+> This file is read by the 15-second check script `100_Check_tasks.js` in the same folder.
 > Only `key: value` lines are recognized (`#` lines are comments; other markdown content is ignored).
 > Changes take effect on the next scan (within 15 seconds) without restart; delete or leave empty to use all defaults.
 

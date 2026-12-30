@@ -1,3 +1,5 @@
+# Run verification
+
 Run tests and type checks; summarize passes/failures and suspicious points.
 
 Reproduce failing cases and give a root-cause hypothesis with minimal reproduction steps.

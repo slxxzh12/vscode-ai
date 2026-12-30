@@ -24,8 +24,8 @@ async function chooseAdd(w: any, value: string) {
   await flushPromises();
 }
 
-function cfg(provider: Record<string, unknown>) {
-  return { path: 'x', exists: true, format: 'json', raw: '', config: { provider } };
+function cfg(provider: Record<string, unknown>, model?: string) {
+  return { path: 'x', exists: true, format: 'json', raw: '', config: model ? { provider, model } : { provider } };
 }
 
 beforeEach(() => { locale.value = 'zh-CN'; });
@@ -140,6 +140,40 @@ describe('ModelSetupCard', () => {
     await w.find('[data-test="add-confirm"]').trigger('click');
     await flushPromises();
     expect(w.findAll('.prov')).toHaveLength(1);
+  });
+
+  it('JS代理模型展示图像支持勾选并随保存提交', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };
+      return {
+        ok: true,
+        json: async () => ({
+          ...cfg({ 'js-proxy': { name: 'JS代理', options: { jsProxy: true }, models: { m1: {}, m2: { attachment: true } } } }),
+          jsProxyName: 'JS代理',
+          jsProxyModels: { chat: ['m1', 'm2'] },
+          jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1', 'm2'] }],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const rows = w.findAll('.prov .modelrow');
+    expect(rows).toHaveLength(2);
+    const m1 = rows.find((r) => r.text().includes('m1'))!;
+    const m2 = rows.find((r) => r.text().includes('m2'))!;
+    const m1Box = m1.find('input[type="checkbox"]');
+    const m2Box = m2.find('input[type="checkbox"]');
+    expect((m1Box.element as HTMLInputElement).checked).toBe(false);
+    expect((m2Box.element as HTMLInputElement).checked).toBe(true);
+    await m1Box.setValue(true);
+    await m2Box.setValue(false);
+    const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
+    await saveBtn.trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.providers[0].modelVision).toMatchObject({ m1: true, m2: false });
   });
 
   it('添加 JS代理供应商：不显示名称/Base URL/API key 输入，id 默认 js-proxy，名称来自 JS', async () => {
@@ -308,31 +342,48 @@ describe('ModelSetupCard', () => {
     expect(optionOf(w, 'glm')!.props('disabled')).toBe(false);
   });
 
-  it('JS代理模型不作为默认模型选项；devflow-* 客户端条目可选且不报模型重复', async () => {
+  it('JS代理模型可选为默认模型并显示代理展示名；devflow-* 客户端条目可选且不报模型重复', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
-      json: async () => ({
-        ...cfg({
-          myjs: { name: 'JS代理', options: { jsProxy: true }, models: { m1: {} } },
-          'devflow-myjs': {
-            name: 'void-ai',
-            options: { baseURL: 'http://127.0.0.1:22222/api/llm/myjs/v1', apiKey: 'JWT' },
-            models: { m1: {} },
-          },
-        }),
-        jsProxyName: 'JS代理',
-        jsProxyModels: { chat: ['m1'] },
-        model: 'myjs/m1',
-      }),
+      json: async () => {
+        return {
+          ...cfg({
+            myjs: { name: 'JS代理', options: { jsProxy: true }, models: { m1: {} } },
+            'devflow-myjs': {
+              name: 'void-ai',
+              options: { baseURL: 'http://127.0.0.1:22222/api/llm/myjs/v1', apiKey: 'JWT' },
+              models: { m1: {} },
+            },
+          }, 'myjs/m1'),
+          jsProxyName: 'JS代理',
+          jsProxyModels: { chat: ['m1'] },
+        };
+      },
     })));
     const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
     const values = w.findAll('option').map((o) => o.attributes('value') || '');
-    expect(values).not.toContain('myjs/m1');
+    expect(values).toContain('myjs/m1');
     expect(values).toContain('devflow-myjs/m1');
+    const jsOption = w.findAll('option').find((o) => o.attributes('value') === 'myjs/m1')!;
+    expect(jsOption.text()).toBe('JS代理/m1');
     expect(w.text()).not.toContain('模型名称不能重复');
-    const modelSelect = w.findAll('select').find((s) => s.findAll('option').some((o) => o.attributes('value') === 'devflow-myjs/m1'))!;
-    expect((modelSelect.element as HTMLSelectElement).value).toBe('');
+    const modelSelect = w.findAll('select').find((s) => s.findAll('option').some((o) => o.attributes('value') === 'myjs/m1'))!;
+    expect((modelSelect.element as HTMLSelectElement).value).toBe('myjs/m1');
+  });
+
+  it('JS代理卡片的标签显示「服务商」而不是「JS代理」', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        ...cfg({ myjs: { name: 'My JS', options: { jsProxy: true }, models: {} } }),
+        jsProxyName: 'My JS',
+        jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1'] }],
+      }),
+    })));
+    const w = mount({ global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.prov .step-tag').text()).toBe('服务商');
   });
 
   it('移除已配置 provider 并在保存时提交 remove', async () => {

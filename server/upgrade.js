@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkLocalDir, listLocalPackages, normalizeUpgradeDir } from './upgrade-local.js';
+import { DEFAULT_STATIC_SITE_PREFIX, PORT_OFFSETS } from '@devflow/shared';
+import { checkLocalDir, listLocalPackages, normalizeUpgradeDir, versionFromName } from './upgrade-local.js';
 
 export const UPGRADE_API_URL = 'https://gitee.com/api/v5/repos/slxxzh12/vscode-ai/releases?per_page=30';
 export const UPGRADE_PAGE_URL = 'https://gitee.com/slxxzh12/vscode-ai/releases';
@@ -86,6 +87,64 @@ export function pickDownloadUrl(assets, fallback, opts = {}) {
   return hit ? hit.url : fallback;
 }
 
+// 加入 Server 邀请码后：升级检查追加 Server 静态资源的 /void/soft/ 目录
+// （静态网站与 AI 工具网站共用站点端口 = 主端口 + PORT_OFFSETS.site）
+export function masterSoftDirUrl(masterUrl) {
+  let u;
+  try { u = new URL(String(masterUrl || '').trim()); } catch { return ''; }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname) return '';
+  const mainPort = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
+  const sitePort = mainPort + PORT_OFFSETS.site;
+  if (!Number.isInteger(sitePort) || sitePort < 1 || sitePort > 65535) return '';
+  u.port = String(sitePort);
+  u.pathname = `${DEFAULT_STATIC_SITE_PREFIX}/soft/`;
+  u.search = '';
+  u.hash = '';
+  return u.href;
+}
+
+// 解析静态目录列表页（HTML 链接），挑选当前平台/架构匹配的最新产品包
+export function pickSoftPackageFromListing(html, dirUrl, { platform = process.platform, arch = process.arch, bundledOpencode = false } = {}) {
+  let base;
+  try { base = new URL(String(dirUrl || '')); } catch { return null; }
+  const basePath = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
+  const names = new Set();
+  const re = /href\s*=\s*["']([^"']+)["']/gi;
+  let m;
+  const text = String(html || '');
+  while ((m = re.exec(text))) {
+    const href = m[1].trim();
+    if (!href || href.startsWith('#')) continue;
+    let url;
+    try { url = new URL(href, base); } catch { continue; }
+    if (url.origin !== base.origin) continue;
+    if (!url.pathname.startsWith(basePath)) continue;
+    let rest = '';
+    try { rest = decodeURIComponent(url.pathname.slice(basePath.length)); } catch { continue; }
+    if (!rest || rest.includes('/')) continue;
+    if (!/^void-ai-.*\.zip$/i.test(rest)) continue;
+    names.add(rest);
+  }
+  const os = platformName(platform);
+  const exactRe = new RegExp(`^void-ai-${os}-${arch}-.*\\.zip$`, 'i');
+  const files = [...names].filter((name) => exactRe.test(name));
+  if (!files.length) return null;
+  const wantBundled = !!bundledOpencode;
+  const preferred = files.filter((name) => /-opencode\.zip$/i.test(name) === wantBundled);
+  const pool = preferred.length ? preferred : files;
+  let best = null;
+  for (const fileName of pool) {
+    const version = versionFromName(fileName);
+    if (!version) continue;
+    if (!best || compareVersion(version, best.version) > 0) {
+      let url = '';
+      try { url = new URL(encodeURIComponent(fileName), base).href; } catch { url = base.href + encodeURIComponent(fileName); }
+      best = { version, fileName, url, dirUrl: base.href };
+    }
+  }
+  return best;
+}
+
 function normalizeReleases(data) {
   const arr = Array.isArray(data) ? data : (data && typeof data === 'object' ? [data] : []);
   return arr
@@ -109,12 +168,41 @@ export function createUpgradeChecker({
   arch = process.arch,
   bundledOpencode = false,
   getLocalDir = () => '',
+  getMasterUrls = () => [],
   scanLocal = listLocalPackages,
   stateFile = '',
   dayOf = formatLocalDay,
 } = {}) {
   let cache = null; // { result, expiresAt }
   let lastResult = null;
+
+  // 加入 Server 邀请码后：扫描 Server 静态站点 /void/soft/ 目录里的升级包（多 Server 并发，避免串行超时叠加）
+  async function scanServerSoft() {
+    let raw = [];
+    try { raw = typeof getMasterUrls === 'function' ? getMasterUrls() : getMasterUrls; } catch { raw = []; }
+    const dirs = [...new Set((Array.isArray(raw) ? raw : []).map(masterSoftDirUrl).filter(Boolean))];
+    const results = await Promise.all(dirs.map(async (dirUrl) => {
+      let res;
+      try {
+        res = await fetchImpl(dirUrl, {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { 'User-Agent': 'devflow' },
+        });
+      } catch { return null; }
+      if (!res || !res.ok) return null;
+      let html = '';
+      try { html = typeof res.text === 'function' ? await res.text() : ''; } catch { return null; }
+      return { pick: pickSoftPackageFromListing(html, dirUrl, { platform, arch, bundledOpencode }) };
+    }));
+    let available = false;
+    let best = null;
+    for (const r of results) {
+      if (!r) continue;
+      available = true;
+      if (r.pick && (!best || compareVersion(r.pick.version, best.version) > 0)) best = r.pick;
+    }
+    return { dirs, available, best };
+  }
 
   async function fetchRemote(force, t, manual = false) {
     if (!force && cache && cache.expiresAt > t) return cache.result;
@@ -124,7 +212,12 @@ export function createUpgradeChecker({
     if (!manual && stateFile) {
       const saved = readAutoState(stateFile);
       if (saved && saved.day === day) {
-        const result = saved.result;
+        const latest = norm(saved.result.latest);
+        const result = {
+          ...saved.result,
+          current,
+          hasUpdate: !!latest && !!current && compareVersion(latest, current) > 0,
+        };
         cache = { result, expiresAt: t + shortCacheMs };
         return result;
       }
@@ -197,40 +290,87 @@ export function createUpgradeChecker({
         } catch { /* 目录不可读时忽略本地检测 */ }
       }
     }
-    // 自动检查时本地目录已经检查到更新就直接采用，不再请求远端（省远端配额）
+    // 自动检查时本地目录已经检查到更新就直接采用，不再检查 Server/远端（省请求/配额）
+    const skipServer = !!(local && !manual);
+    let serverScan;
     let remote = null;
-    if (!(local && !manual)) remote = await fetchRemote(force, t, manual);
+    if (manual) {
+      // 手动检查并发请求 Server 静态目录与远端发布，避免两个 5s 超时串行叠加
+      const remoteP = fetchRemote(force, t, manual);
+      const [ss, rm] = await Promise.all([
+        skipServer ? Promise.resolve({ dirs: [], available: false, best: null }) : scanServerSoft(),
+        remoteP,
+      ]);
+      serverScan = ss;
+      remote = rm;
+    } else {
+      serverScan = skipServer ? { dirs: [], available: false, best: null } : await scanServerSoft();
+      const serverHas = !!(serverScan.best && compareVersion(serverScan.best.version, current) > 0);
+      if (!skipServer && !serverHas) remote = await fetchRemote(force, t, manual);
+    }
+    const serverBest = serverScan.best && compareVersion(serverScan.best.version, current) > 0
+      ? serverScan.best
+      : null;
+    // 三个来源（本地目录 / Server 静态 soft 目录 / 远端发布）任一有更高版本即可升级，取版本最高者；
+    // 同版本时按 本地 > Server > 远端 优先。
+    const candidates = [];
+    if (local) candidates.push({ source: 'local', version: local.version });
+    if (serverBest) candidates.push({ source: 'server', version: serverBest.version });
+    if (remote && remote.ok && remote.latest) candidates.push({ source: 'remote', version: remote.latest });
+    let chosen = null;
+    for (const c of candidates) {
+      if (!chosen || compareVersion(c.version, chosen.version) > 0) chosen = c;
+    }
     let result;
-    if (local) {
-      const remoteHas = !!(remote && remote.ok && remote.hasUpdate);
-      const remoteVersion = remote && remote.latest ? remote.latest : '';
-      if (!remoteHas || !remoteVersion || compareVersion(local.version, remoteVersion) >= 0) {
-        result = {
-          ...(remote || {}),
-          ok: true,
-          current,
-          latest: local.version,
-          hasUpdate: true,
-          source: 'local',
-          localZipPath: local.path,
-          assetName: local.fileName,
-          assetUrl: local.path,
-          downloadUrl: pageUrl,
-          url: pageUrl,
-          checkedAt: t,
-        };
-        delete result.error;
-        delete result.stale;
-      } else {
-        result = { ...remote, source: 'remote' };
-      }
+    if (chosen && chosen.source === 'local') {
+      result = {
+        ...(remote || {}),
+        ok: true,
+        current,
+        latest: local.version,
+        hasUpdate: true,
+        source: 'local',
+        sourceUrl: dir,
+        localZipPath: local.path,
+        assetName: local.fileName,
+        assetUrl: local.path,
+        downloadUrl: pageUrl,
+        url: pageUrl,
+        checkedAt: t,
+      };
+      delete result.error;
+      delete result.stale;
+    } else if (chosen && chosen.source === 'server') {
+      result = {
+        ...(remote || {}),
+        ok: true,
+        current,
+        latest: serverBest.version,
+        hasUpdate: true,
+        source: 'server',
+        sourceUrl: serverBest.dirUrl,
+        assetName: serverBest.fileName,
+        assetUrl: serverBest.url,
+        downloadUrl: serverBest.url,
+        url: pageUrl,
+        checkedAt: t,
+      };
+      delete result.error;
+      delete result.stale;
+      delete result.localZipPath;
+    } else if (chosen && chosen.source === 'remote') {
+      result = { ...remote, source: 'remote', sourceUrl: remote.assetUrl || '' };
     } else if (remote && remote.ok && !remote.error) {
-      result = { ...remote };
-    } else if (localAvailable) {
-      // 远端接口不可用（如 http-403）但本地检测目录可用：视为检测成功，不报失败
+      result = { ...remote, source: remote.source || 'remote' };
+    } else if (localAvailable || serverScan.available) {
+      // 远端接口不可用（如 http-403）但本地目录/Server 静态目录可用：视为检测成功，不报失败
+      const useLocal = localAvailable;
       result = {
         ok: true, current, latest: current, hasUpdate: false, url: pageUrl, downloadUrl: pageUrl,
-        assetName: '', assetUrl: '', source: 'local', checkedAt: t,
+        assetName: '', assetUrl: '',
+        source: useLocal ? 'local' : 'server',
+        sourceUrl: useLocal ? dir : (serverScan.dirs[0] || ''),
+        checkedAt: t,
       };
     } else {
       result = remote

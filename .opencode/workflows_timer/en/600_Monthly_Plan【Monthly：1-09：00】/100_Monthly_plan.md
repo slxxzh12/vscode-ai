@@ -1,4 +1,4 @@
-# Monthly plan (1st of each month at 09:00)
+# Monthly plan
 
 **Run only when today is the 1st of the month; otherwise stop immediately and do nothing.**
 

@@ -6,7 +6,7 @@ export interface UpgradeInfo {
   url: string; downloadUrl: string; checkedAt: number; stale?: boolean; error?: string;
   canUpgrade?: boolean; upgradeReason?: string; upgradeMessage?: string;
   assetName?: string; assetUrl?: string;
-  source?: string; localZipPath?: string;
+  source?: string; sourceUrl?: string; localZipPath?: string;
 }
 
 const upgrade = ref<UpgradeInfo | null>(null);

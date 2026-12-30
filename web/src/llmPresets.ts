@@ -16,6 +16,15 @@ export interface ConfiguredProvider {
   modelVision?: Record<string, boolean>;
 }
 
+function entryVision(entry: Record<string, any> | undefined, providerId: string, modelId: string): boolean {
+  if (entry && typeof entry.attachment === 'boolean') return entry.attachment;
+  const input = entry && entry.modalities && Array.isArray(entry.modalities.input)
+    ? entry.modalities.input.map(String)
+    : [];
+  if (input.length) return input.includes('image');
+  return isVisionModel(providerId, modelId);
+}
+
 export function providersFromConfig(
   config: OpencodeConfigJson | null,
   presets: LlmProviderPreset[] = LLM_PROVIDER_PRESETS,
@@ -33,10 +42,7 @@ export function providersFromConfig(
     const keyText = apiKeysOf(options).join(', ');
     const modelVision: Record<string, boolean> = {};
     for (const mid of ids) {
-      const entry = p?.models?.[mid];
-      modelVision[mid] = entry && typeof entry.attachment === 'boolean'
-        ? entry.attachment
-        : isVisionModel(id, mid);
+      modelVision[mid] = entryVision(p?.models?.[mid], id, mid);
     }
     return {
       id,
@@ -49,7 +55,7 @@ export function providersFromConfig(
       keyOriginal: jsProxy ? '' : keyText,
       models: jsProxy ? [] : selected,
       extraModels: jsProxy ? '' : extra.join(', '),
-      modelVision: jsProxy ? {} : modelVision,
+      modelVision,
     };
   });
 }
@@ -88,7 +94,7 @@ export function buildProviders(list: ConfiguredProvider[]): ProviderSelection[] 
       baseURL: jsProxy ? '' : s.baseURL.trim(),
       apiKey: jsProxy || unchanged ? '' : s.apiKey.trim(),
       models,
-      modelVision: jsProxy ? {} : modelVision,
+      modelVision,
       ...(jsProxy ? { jsProxy: true } : {}),
     });
   }

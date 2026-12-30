@@ -1,4 +1,4 @@
-# Locate root cause with systematic-debugging
+# Locate root cause
 
 Be sure to load and follow the `systematic-debugging` skill (`.opencode/skills/superpowers/systematic-debugging/SKILL.md`) process: Investigate → Analyze → Hypothesize → Implement. Iron rule: **no fix without a root cause**.
 

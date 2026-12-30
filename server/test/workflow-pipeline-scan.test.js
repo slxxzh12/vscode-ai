@@ -105,6 +105,25 @@ test('selectScanTargets：带时分秒的开始时间按方案实际更新时间
   assert.deepEqual(hit2, ['US000001-20261228-早方案', 'US000002-20261201-晚更新方案']);
 });
 
+test('selectScanTargets：已完成方案在方案仓更新后再次成为生成目标', () => {
+  const root = tmp('wp-scan-updated-');
+  const us = 'US000001-20261217-方案';
+  const usDir = path.join(root, us);
+  fs.mkdirSync(usDir, { recursive: true });
+  const planFile = path.join(usDir, '01-需求分析.md');
+  const doneFile = path.join(usDir, 'void.done');
+  const t1 = new Date('2026-12-17T10:00:00Z').getTime();
+  const t2 = new Date('2026-12-17T12:00:00Z').getTime();
+  fs.writeFileSync(planFile, 'v1', 'utf8');
+  fs.writeFileSync(doneFile, `status=success\nupdatedAt=${new Date(t2).toISOString()}\n`, 'utf8');
+  fs.utimesSync(planFile, t1 / 1000, t1 / 1000);
+  fs.utimesSync(usDir, t1 / 1000, t1 / 1000);
+  fs.utimesSync(doneFile, t2 / 1000, t2 / 1000);
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-17', stateItems: {} }), []);
+  fs.utimesSync(planFile, (t2 + 10000) / 1000, (t2 + 10000) / 1000);
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-17', stateItems: {} }), [us]);
+});
+
 test('失败自动重试：尝试上限、冷却期、门禁阻塞不自动重试', () => {
   const failed = { status: 'failed', attempts: 1, error: 'ai-failed', finishedAt: 1000 };
   assert.equal(isAutoRetryableFailure(failed, 1000 + AUTO_RETRY_COOLDOWN_MS + 1), true);

@@ -81,6 +81,24 @@ describe('llmPresets helpers', () => {
     expect(list.find((s) => s.id === 'custom')!.modelVision).toEqual({ 'my-vl': true });
   });
 
+  it('JS 代理 provider 回显并提交 modelVision', () => {
+    const list = providersFromConfig({
+      provider: {
+        'js-proxy': {
+          options: { jsProxy: true },
+          models: {
+            m1: { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } },
+            m2: {},
+          },
+        },
+      },
+    });
+    const p = list.find((s) => s.id === 'js-proxy')!;
+    expect(p.jsProxy).toBe(true);
+    expect(p.modelVision).toEqual({ m1: true, m2: false });
+    expect(buildProviders([{ ...p, extraModels: 'm1, m2' }])[0].modelVision).toEqual({ m1: true, m2: false });
+  });
+
   it('buildProviders 携带用户勾选的图像支持（含对已知模型的覆盖）', () => {
     const list: ConfiguredProvider[] = [
       {

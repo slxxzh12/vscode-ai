@@ -14,12 +14,16 @@ const props = withDefaults(defineProps<{
   statusText?: string;
   upgradeError?: string;
   upgradeTip?: string;
+  upgradeSource?: string;
+  upgradeSourceUrl?: string;
 }>(), {
   canUpgrade: true,
   upgrading: false,
   statusText: '',
   upgradeError: '',
   upgradeTip: '',
+  upgradeSource: '',
+  upgradeSourceUrl: '',
 });
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -51,6 +55,15 @@ const statusClass = computed(() => ({
         <div class="uc-body">
           <div class="urow"><span class="uk">{{ $t('upgrade.current') }}</span><span class="uv">{{ current || '-' }}</span></div>
           <div class="urow"><span class="uk">{{ $t('upgrade.latest') }}</span><span class="uv">{{ latest || '-' }}</span></div>
+          <div v-if="upgradeSource" class="urow">
+            <span class="uk">{{ $t('upgrade.source') }}</span>
+            <span class="uv">
+              <template v-if="upgradeSource === 'local'">{{ $t('upgrade.source_local') }}</template>
+              <template v-else-if="upgradeSource === 'server'">{{ $t('upgrade.source_server') }}</template>
+              <template v-else>{{ $t('upgrade.source_remote') }}</template>
+              <span v-if="upgradeSourceUrl" class="usrc">{{ upgradeSourceUrl }}</span>
+            </span>
+          </div>
           <div class="urow"><span class="uk">{{ $t('upgrade.releases_page') }}</span><a class="uv ulink" :href="url" target="_blank" rel="noopener">{{ url }}</a></div>
           <div class="ustatus" :class="statusClass">
             <template v-if="checking">{{ $t('upgrade.checking') }}</template>
@@ -89,6 +102,7 @@ const statusClass = computed(() => ({
 .urow { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
 .uk { color: var(--tx3); width: 92px; flex: none; }
 .uv { color: var(--tx1); font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.usrc { display: block; margin-top: 2px; color: var(--tx3); font-size: 12px; }
 .ulink { color: var(--ac2); text-decoration: none; }
 .ulink:hover { text-decoration: underline; }
 .ustatus { margin-top: 4px; padding: 7px 10px; border-radius: 6px; font-size: 12px; border: 1px solid var(--bd); background: var(--bg2); color: var(--tx2); }

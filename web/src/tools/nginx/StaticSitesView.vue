@@ -177,7 +177,7 @@ function nextPrefix(): string {
 function newSite() {
   draft.value = {
     key: `static-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: nextPrefix(), spaFallback: true },
+    rule: { ...emptyRule(), name: t('static_site.default_name'), mode: 'path', listenPort: 0, sitePrefix: nextPrefix(), spaFallback: true, showTree: true },
   };
 }
 function onSaved(rule: NginxRule) {

@@ -2565,8 +2565,9 @@ onBeforeUnmount(() => {
               </div>
               <div class="cfghint">{{ $t('upgrade.local_dir_hint') }}</div>
               <div v-if="upgradeDirErr" class="cfghint warn">{{ upgradeDirErr }}</div>
-              <div class="aboutrow"><span class="aboutk"></span>
-                <button class="upgbtn" @click="openUpdateCheck">{{ $t('upgrade.check_now') }}</button>
+              <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.check_new_version') }}</span><a class="aboutv link" :href="RELEASES_URL" target="_blank" rel="noopener">{{ RELEASES_URL }}</a></div>
+              <div class="aboutrow upgcheckrow">
+                <button class="upgcheckbtn" @click="openUpdateCheck">{{ $t('upgrade.check_now') }}</button>
               </div>
             </div>
             <div class="setsec">
@@ -2982,6 +2983,10 @@ onBeforeUnmount(() => {
 .aboutv { color: var(--tx1); font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
 .aboutv.link { color: var(--ac2); text-decoration: none; cursor: pointer; }
 .aboutv.link:hover { text-decoration: underline; }
+.upgcheckrow { margin-top: 12px; }
+.upgcheckbtn { display: inline-flex; align-items: center; gap: 6px; background: var(--ac); color: var(--onac); border: none; border-radius: 6px; padding: 10px 26px; cursor: pointer; font-size: 14px; font-weight: 700; letter-spacing: .5px; box-shadow: 0 4px 14px rgba(47, 111, 235, .35); transition: filter .15s, box-shadow .15s, transform .15s; }
+.upgcheckbtn:hover { filter: brightness(1.08); box-shadow: 0 6px 18px rgba(47, 111, 235, .45); transform: translateY(-1px); }
+.upgcheckbtn:active { transform: translateY(0); filter: brightness(.96); }
 .upgbtn { background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 4px; padding: 4px 12px; cursor: pointer; font-size: 12px; }
 .upgbtn:hover { border-color: var(--ac); color: var(--ac); }
 .upgbtn:disabled { opacity: .55; cursor: default; }

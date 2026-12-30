@@ -81,7 +81,7 @@ let release = list.json.find((r) => r && r.tag_name === tag) || null;
 if (release) {
   const upd = await req('PATCH', `/releases/${release.id}`, {
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, body, prerelease: false }),
+    body: JSON.stringify({ tag_name: tag, name, body, prerelease: false }),
   });
   if (!upd.ok) fail('update release', upd);
 } else {

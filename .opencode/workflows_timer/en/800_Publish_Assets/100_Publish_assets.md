@@ -1,4 +1,4 @@
-Publish Static Assets
+# Publish assets
 
 Publish local static assets (a zip file or a folder) to a target path under the static website root and record the upload history:
 

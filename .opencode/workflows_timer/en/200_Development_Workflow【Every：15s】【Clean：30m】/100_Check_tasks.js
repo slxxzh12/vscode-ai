@@ -1,5 +1,5 @@
 // Scan plan directories from the configured detection start date and enqueue codegen jobs per US via /api/pipeline/run. Pure script, no AI.
-// Usage: node 100_Check_and_enqueue_tasks.js [--port=33333]
+// Usage: node 100_Check_tasks.js [--port=33333]
 (function () {
   var { execFileSync } = require('node:child_process');
   var fs = require('node:fs');
@@ -109,7 +109,7 @@
   }
   function newestMtimeMs(dir) {
     var max = 0;
-    var skip = { '.git': 1, node_modules: 1 };
+    var skip = { '.git': 1, node_modules: 1, 'void.done': 1 };
     var stack = [dir];
     var count = 0;
     while (stack.length && count < 20000) {
@@ -165,6 +165,24 @@
       });
     } catch (e) { return false; }
   }
+  function doneUpdatedAtMs(dir) {
+    try {
+      var txt = fs.readFileSync(path.join(dir, 'void.done'), 'utf8');
+      var m = txt.match(/^[ \t]*updatedAt[ \t]*=[ \t]*(.+)$/im);
+      if (m) {
+        var t = Date.parse(m[1].trim());
+        if (isFinite(t) && t > 0) return t;
+      }
+    } catch (e) { /* fall through */ }
+    try { return fs.statSync(path.join(dir, 'void.done')).mtimeMs; } catch (e2) { return 0; }
+  }
+  function planUpdatedAfterDone(docsDir, us) {
+    var usDir = path.join(docsDir, us);
+    if (!hasDoneSuccess(usDir)) return true;
+    var doneAt = doneUpdatedAtMs(usDir);
+    var planAt = planUpdatedAtMs(docsDir, us);
+    return !!(planAt && doneAt && planAt > doneAt);
+  }
   var RETRY_COOLDOWN_MS = 60 * 1000;
   function isCoolingDown(it, now) {
     if (!it || it.status !== 'failed') return false;
@@ -185,7 +203,7 @@
         var date = parseUsDate(us);
         if (!date || date < start) return;
       }
-      if (hasDoneSuccess(path.join(docsDir, us))) return;
+      if (hasDoneSuccess(path.join(docsDir, us)) && !planUpdatedAfterDone(docsDir, us)) return;
       var it = items && items[us] ? items[us] : null;
       var st = it ? it.status : '';
       if (st === 'pending' || st === 'running') return;
@@ -209,6 +227,11 @@
     console.log(JSON.stringify({ dryRun: true, action: action }));
     return Promise.resolve({ dryRun: true });
   }
+
+  // Auto Review (repo + branch): the server dedupes by each rule's poll interval and cursor.
+  var reviewMergeScan = doEnqueue
+    ? post('/api/review-merge/scan', {}).catch(function () { return null; })
+    : Promise.resolve(null);
 
   fetch(base + '/api/pipeline/pipelines').then(function (r) { return r.json(); }).then(function (d) {
     var list = (d && d.pipelines) || [];
@@ -241,6 +264,6 @@
       }));
       return Promise.all(jobs);
     }));
-  }).then(function () { console.log(JSON.stringify({ ok: true })); })
+  }).then(function () { return reviewMergeScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });
 })();

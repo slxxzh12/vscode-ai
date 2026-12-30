@@ -53,6 +53,18 @@ test('readLocalWorkflows 按目录顺序读取并按 label 去重', () => {
   assert.deepEqual(out.find((w) => w.label === 'A').stages[0].prompts, ['from-a'], '先出现的目录优先');
 });
 
+test('readLocalWorkflows 支持直接传入单个工作流目录（源路径不拷贝）', () => {
+  const wfDir = path.join(tmp(), 'zh-CN', '100_系统清理');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_磁盘清理分析.md'), '清理提示词\n', 'utf8');
+  fs.writeFileSync(path.join(wfDir, '.workflow.json'), JSON.stringify({ diskClean: true }), 'utf8');
+  const out = readLocalWorkflows([wfDir], null, { language: 'zh-CN' });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, '100_系统清理');
+  assert.equal(out[0].dir, wfDir);
+  assert.deepEqual(out[0].stages[0].prompts, ['清理提示词']);
+});
+
 test('mergeLocalWorkflows 旧名默认工作流与本地新名视为同一个', () => {
   const baseDir = tmp();
   const baseRoot = path.join(baseDir, 'zh-CN', '500_文档仓初始化工作流');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectBranchConflict, scanReviewMonitor } from '../pipeline/review-monitor.js';
+import { detectBranchConflict, scanReviewMonitor, startManualReviewFix } from '../pipeline/review-monitor.js';
 import { normalizeState } from '../workflow-pipeline/state.js';
 
 function fakeGit({ baseSha = 'base-sha', branchSha = 'feat-sha', mergeBase = 'mb-sha', mergeTree = '' } = {}) {
@@ -139,6 +139,61 @@ test('scanReviewMonitor：存在合并冲突时排队冲突修复任务（按源
   assert.equal(st.items.US1.reviewConflict, true);
   assert.equal(st.items.US1.reviewFixKind, 'conflict');
   assert.equal(st.reviewMonitor.pending, 1);
+});
+
+test('startManualReviewFix：有 Review 意见时创建 review 修复任务并更新状态', async () => {
+  const g = fakeGit({ mergeTree: 'clean' });
+  const h = makeHarness({
+    item: { status: 'success', branch: 'feature/x', prUrl: 'https://gitee.com/o/r/pulls/1', mergeStatus: 'opened' },
+    runGit: g.run,
+  });
+  const r = await startManualReviewFix({
+    id: 'p1', registry: h.registry, stateFor: h.stateFor, scheduler: h.scheduler,
+    createTaskFromInput: h.createTaskFromInput, appDir: h.root,
+    us: 'US1', comments: '请调整按钮样式', now: () => 5000, runGit: g.run,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.kind, 'review');
+  assert.equal(r.jobId, 'j_t_1');
+  assert.equal(h.taskInputs.length, 1);
+  assert.match(h.taskInputs[0].uniqueKey, /^reviewfix:p1:US1:review:/);
+  assert.match(h.taskInputs[0].ai.prompt, /请调整按钮样式/);
+  const st = h.getState();
+  assert.equal(st.items.US1.reviewFixKind, 'review');
+  assert.equal(st.items.US1.reviewFixJobId, 'j_t_1');
+  assert.equal(st.items.US1.reviewFixAt, 5000);
+  assert.equal(st.items.US1.reviewError, null);
+  assert.equal(st.items.US1.reviewHandledIds.length, 1);
+});
+
+test('startManualReviewFix：留空时检测冲突并创建冲突修复任务，无冲突返回 no-conflict', async () => {
+  const conflictGit = fakeGit({ mergeTree: '<<<<<<< .our\nx\n=======\ny\n>>>>>>> .their\n' });
+  const h = makeHarness({ item: { status: 'success', branch: 'feature/x' }, runGit: conflictGit.run });
+  const r = await startManualReviewFix({
+    id: 'p1', registry: h.registry, stateFor: h.stateFor, scheduler: h.scheduler,
+    createTaskFromInput: h.createTaskFromInput, appDir: h.root,
+    us: 'US1', comments: '', now: () => 6000, runGit: conflictGit.run,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.kind, 'conflict');
+  assert.equal(h.taskInputs.length, 1);
+  assert.match(h.taskInputs[0].uniqueKey, /^reviewfix:p1:US1:conflict:/);
+  assert.match(h.taskInputs[0].ai.prompt, /合并冲突/);
+  const st = h.getState();
+  assert.equal(st.items.US1.reviewConflict, true);
+  assert.equal(st.items.US1.conflictHandledSha, 'feat-sha');
+  assert.equal(st.items.US1.reviewFixKind, 'conflict');
+
+  const cleanGit = fakeGit({ mergeTree: 'clean' });
+  const h2 = makeHarness({ item: { status: 'success', branch: 'feature/x' }, runGit: cleanGit.run });
+  const r2 = await startManualReviewFix({
+    id: 'p1', registry: h2.registry, stateFor: h2.stateFor, scheduler: h2.scheduler,
+    createTaskFromInput: h2.createTaskFromInput, appDir: h2.root,
+    us: 'US1', comments: '   ', runGit: cleanGit.run,
+  });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.error, 'no-conflict');
+  assert.equal(h2.taskInputs.length, 0);
 });
 
 test('scanReviewMonitor：关闭时跳过、冷却期内跳过', async () => {

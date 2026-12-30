@@ -46,17 +46,21 @@ function endpointModels(e: JsProxyEndpoint): string[] {
 function jsProxyDisplayName(s: ConfiguredProvider): string {
   return jsProxyName.value || s.name || s.id || t('llm.setup.js_proxy');
 }
-const options = computed(() => {
-  const out: string[] = [];
+function jsProxyModelList(s: ConfiguredProvider): string[] {
+  return [...new Set([...jsProxyModels.value, ...modelListOf(s)])];
+}
+const defaultOptions = computed(() => {
+  const out: { value: string; label: string }[] = [];
   for (const s of providers.value) {
-    if (s.jsProxy) continue;
     const id = s.id.trim();
     if (!id) continue;
-    for (const m of modelListOf(s)) out.push(`${id}/${m}`);
+    const models = s.jsProxy ? jsProxyModelList(s) : modelListOf(s);
+    const prefix = s.jsProxy ? jsProxyDisplayName(s) : id;
+    for (const m of models) out.push({ value: `${id}/${m}`, label: `${prefix}/${m}` });
   }
   return out;
 });
-const defaultOptions = computed(() => options.value);
+const options = computed(() => defaultOptions.value.map((o) => o.value));
 const duplicateProviderIds = computed(() => {
   const seen = new Map<string, number>();
   for (const s of providers.value) {
@@ -218,7 +222,7 @@ async function save() {
   try {
     const prepared = providers.value.map((p) => (
       p.jsProxy
-        ? { ...p, name: jsProxyDisplayName(p), models: [], extraModels: jsProxyModels.value.join(', '), modelVision: {} }
+        ? { ...p, name: jsProxyDisplayName(p), models: [], extraModels: jsProxyModels.value.join(', ') }
         : p
     ));
     const r = await api.saveOpencodeConfig({ providers: buildProviders(prepared), remove: removed.value, model: model.value.trim() });
@@ -273,7 +277,7 @@ async function save() {
 
     <div v-for="(s, i) in providers" :key="i" class="prov">
       <div class="phead">
-        <span class="step-tag">{{ s.jsProxy ? $t('llm.setup.js_proxy') : $t('llm.setup.provider') }}</span>
+        <span class="step-tag">{{ $t('llm.setup.provider') }}</span>
         <input v-if="s.custom && !s.jsProxy" v-model="s.name" :placeholder="$t('llm.setup.name')" />
         <b v-else>{{ s.jsProxy ? jsProxyDisplayName(s) : s.name }}</b>
         <span class="muted">{{ s.jsProxy ? s.id : s.id + ' · ' + s.baseURL }}</span>
@@ -305,6 +309,17 @@ async function save() {
             <template #default="{ row }">{{ endpointModels(row).join(', ') || '-' }}</template>
           </el-table-column>
         </el-table>
+        <div v-else class="muted">{{ $t('llm.setup.js_proxy_empty') }}</div>
+        <div class="step-title sub">{{ $t('llm.setup.step_models') }}</div>
+        <div v-if="jsProxyModelList(s).length" class="models">
+          <div v-for="mid in jsProxyModelList(s)" :key="mid" class="modelrow">
+            <span class="mname">{{ mid }}</span>
+            <label class="vchk">
+              <input type="checkbox" :checked="visionOf(s, mid)" @change="setVision(s, mid, $event)" />
+              {{ $t('llm.setup.vision_support') }}
+            </label>
+          </div>
+        </div>
         <div v-else class="muted">{{ $t('llm.setup.js_proxy_empty') }}</div>
       </template>
       <template v-else>
@@ -351,7 +366,7 @@ async function save() {
         <span class="muted">{{ $t('llm.setup.default_model') }}</span>
         <select v-model="model">
           <option value="">{{ $t('llm.setup.model_none') }}</option>
-          <option v-for="m in defaultOptions" :key="m" :value="m">{{ m }}</option>
+          <option v-for="o in defaultOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
       </div>
     </div>

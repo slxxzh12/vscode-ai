@@ -4,7 +4,7 @@ import { appendBuffer, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './work
 import { expandGroupSteps, expandAllSteps } from '@devflow/shared/workflow-group';
 import { GroupRun } from './workflow-group-run.js';
 import { t } from './i18n.js';
-import { waitForAgentReady, DEFAULT_AGENT_READY_TIMEOUT_MS, DEFAULT_AGENT_READY_QUIET_MS } from './agent-ready.js';
+import { waitForAgentReady, DEFAULT_AGENT_READY_TIMEOUT_MS, DEFAULT_AGENT_READY_QUIET_MS, DEFAULT_AGENT_READY_CHECK_MS, DEFAULT_AGENT_READY_SETTLE_MS, DEFAULT_AGENT_READY_IDLE_MS } from './agent-ready.js';
 
 export const DEFAULT_HEARTBEAT_MS = 2 * 60 * 1000;
 
@@ -127,10 +127,13 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS }) {
     this.sm = sessionManager;
     this.agentReadyTimeoutMs = agentReadyTimeoutMs;
     this.agentReadyQuietMs = agentReadyQuietMs;
+    this.agentReadyCheckMs = agentReadyCheckMs;
+    this.agentReadySettleMs = agentReadySettleMs;
+    this.agentReadyIdleMs = agentReadyIdleMs;
     this.workflows = workflows;
     this.getWorkflows = getWorkflows;
     this.stepTimeoutMs = stepTimeoutMs;
@@ -202,6 +205,9 @@ export class WorkflowRunner {
     const w = waitForAgentReady(this.sm, session.id, {
       timeoutMs: this.agentReadyTimeoutMs,
       quietMs: this.agentReadyQuietMs,
+      checkMs: this.agentReadyCheckMs,
+      settleMs: this.agentReadySettleMs,
+      idleMs: this.agentReadyIdleMs,
       logger: this.log,
     });
     if (!w.promise) { startFn(); return; }

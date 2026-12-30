@@ -73,7 +73,7 @@ async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
 export function emptyRule(port: number = NGINX_DEFAULT_PORT): NginxRule {
   return {
     name: '', mode: 'port', enabled: true, listenHost: '0.0.0.0', listenPort: port,
-    pathPrefix: '', stripPrefix: true, staticDir: '', sitePrefix: '', spaFallback: false, showTree: false, target: { protocol: 'http', host: '127.0.0.1', port: 5173 },
+    pathPrefix: '', stripPrefix: true, staticDir: '', sitePrefix: '', spaFallback: false, showTree: true, target: { protocol: 'http', host: '127.0.0.1', port: 5173 },
     tlsInsecure: true, preserveHost: true, headers: [], responseHeaders: [], rewrites: [], responseReplace: [], directResponse: false, directStatus: 200, directContentType: 'application/json; charset=utf-8', directBody: '', locationReplace: [], corsPreflight: false, logRequests: false, capture: false,
   };
 }

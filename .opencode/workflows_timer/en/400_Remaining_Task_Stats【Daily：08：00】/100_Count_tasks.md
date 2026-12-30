@@ -1,4 +1,4 @@
-# Remaining tasks stats (daily at 08:00)
+# Count tasks
 
 Call the local devflow scheduler summary API to get the current number of remaining tasks and output a one-sentence summary.
 

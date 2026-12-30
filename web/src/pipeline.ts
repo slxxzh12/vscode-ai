@@ -118,6 +118,23 @@ export function triggerReviewScan(id?: string, force = true): Promise<{ ok?: boo
   return api('POST', '/api/pipeline/review-scan', { ...(id ? { id } : {}), force });
 }
 
+export interface ReviewFixResult {
+  ok?: boolean;
+  kind?: 'review' | 'conflict' | string;
+  taskId?: string;
+  jobId?: string;
+  error?: string;
+  message?: string;
+}
+
+export function startReviewFix(input: { id?: string; us: string; comments?: string }): Promise<ReviewFixResult> {
+  return api('POST', '/api/pipeline/review-fix', {
+    ...(input.id ? { id: input.id } : {}),
+    us: input.us,
+    comments: input.comments || '',
+  });
+}
+
 export interface PlanZipUploadResult {
   ok?: boolean; id?: string; solutionDir?: string; codeDir?: string; us?: string; dir?: string; dts?: string; error?: string; message?: string;
 }
@@ -147,6 +164,14 @@ export interface PipelineUsItem {
   status: string; attempts: number; lastJobId: string | null; branch: string | null; commit: string | null;
   error: string | null; lastRunAt: number | null; prUrl: string | null; mergeStatus: string | null;
   docAuthor?: string | null;
+  reviewHandledIds?: string[];
+  conflictHandledSha?: string | null;
+  reviewConflict?: boolean;
+  reviewFixJobId?: string | null;
+  reviewFixKind?: string | null;
+  reviewFixAt?: number | null;
+  reviewError?: string | null;
+  reviewCheckedAt?: number | null;
 }
 export interface PipelineState {
   solutionDir: string;
@@ -367,6 +392,19 @@ export function applyDocAudit(base: string, report: DocAuditReport, codePath?: s
 
 export function startDocAnalyze(base: string): Promise<InitStartResult> {
   return api('POST', '/api/pipeline/doc-analyze', { base });
+}
+
+export interface PipelineScanResult {
+  ok?: boolean;
+  id?: string;
+  solutionDir?: string;
+  targets?: string[];
+  enqueued?: Array<{ us: string; jobId?: string; deduped?: boolean; error?: string }>;
+  error?: string;
+}
+
+export function scanPipelineSolutions(id?: string): Promise<PipelineScanResult> {
+  return api('POST', '/api/pipeline/scan', id ? { id } : {});
 }
 
 export function applyDocAnalyze(base: string, repos: Array<{ url: string; branch?: string | null; name?: string | null; targetDir?: string | null; enabled?: boolean }>, slots?: Record<string, string>): Promise<InitStartResult> {

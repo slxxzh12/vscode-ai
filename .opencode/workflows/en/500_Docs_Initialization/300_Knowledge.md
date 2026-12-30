@@ -1,6 +1,6 @@
-# Step: Supplement the knowledge base on top of existing docs
+# Knowledge
 
-Based on the previous two steps ("inventory existing docs" and "analyze code repositories"), supplement real knowledge documents corresponding to the repositories under `{{docsPath}}`. **Do not generate demo / example / placeholder content.**
+Based on the previous two steps ("inventory existing docs" and "analyze code repositories"), Supplement real knowledge documents corresponding to the repositories under `{{docsPath}}`. **Do not generate demo / example / placeholder content.**
 
 ## Write scope
 

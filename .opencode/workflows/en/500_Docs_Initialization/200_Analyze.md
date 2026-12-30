@@ -1,4 +1,4 @@
-# Step: Inventory existing docs and analyze the code repositories
+# Analyze
 
 First inventory the existing documentation repository, then read the code repositories to find real content that needs to be supplemented or corrected.
 
