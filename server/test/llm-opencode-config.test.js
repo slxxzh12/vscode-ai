@@ -149,6 +149,31 @@ test('mergeClientProviders：顶层 model 指向 JS代理 时改指 devflow-<id>
   assert.equal(saved.model, 'devflow-test/deepseek-v4-pro');
 });
 
+test('mergeClientProviders：顶层 model 为 pro 且有 flash 时回退到 flash', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({
+    model: 'devflow-test/deepseek-v4-pro',
+    provider: {
+      'devflow-test': {
+        options: { baseURL: 'http://127.0.0.1:22222/api/llm/test/v1' },
+        models: { 'deepseek-v4-pro': {}, 'deepseek-flash': {} },
+      },
+    },
+  }));
+  mergeClientProviders({
+    dir,
+    providers: {
+      'devflow-test': {
+        options: { baseURL: 'http://127.0.0.1:22222/api/llm/test/v1' },
+        models: { 'deepseek-v4-pro': {}, 'deepseek-flash': {} },
+      },
+    },
+    model: 'devflow-test/deepseek-flash',
+  });
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'opencode.json'), 'utf8'));
+  assert.equal(saved.model, 'devflow-test/deepseek-flash');
+});
+
 test('mergeClientProviders：model 为空时写入默认模型，指向已移除 provider 时回退', () => {
   const dir = tmpDir();
   fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ provider: { keep: {} } }));

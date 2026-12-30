@@ -37,7 +37,7 @@ function readBuffer(req, limit = 20 * 1024 * 1024) {
   });
 }
 
-export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dataPluginRoot, runner, siteDir = '', jsRuns: injectedRuns = null, apiBase = '' }) {
+export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dataPluginRoot, runner, siteDir = '', jsRuns: injectedRuns = null, apiBase = '', lanHost = '' }) {
   const siteRoot = siteDir ? path.resolve(siteDir) : '';
   const jsRuns = injectedRuns || createJsRunStore({ dir: path.join(siteRoot || path.join(os.tmpdir(), 'df-ai-site'), 'js-runs') });
   return async function mount(req, res, url) {
@@ -58,22 +58,22 @@ export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dat
         return sendJson(res, 410, { error: 'gone' });
       }
       if (head === 'config' && !seg[1]) {
-        if (method === 'GET') return sendJson(res, 200, { config: configStore.get(), status: status() });
+        if (method === 'GET') return sendJson(res, 200, { config: configStore.get(), status: status(), lanHost });
         if (method === 'POST') {
           const saved = configStore.save(body);
           await apply(saved);
-          return sendJson(res, 200, { ok: true, config: saved, status: status() });
+          return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
         }
       }
       if (head === 'start' && method === 'POST') {
         const saved = configStore.save({ enabled: true });
         await apply(saved);
-        return sendJson(res, 200, { ok: true, config: saved, status: status() });
+        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
       }
       if (head === 'stop' && method === 'POST') {
         const saved = configStore.save({ enabled: false });
         await apply(saved);
-        return sendJson(res, 200, { ok: true, config: saved, status: status() });
+        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
       }
       if (head === 'plugins' && method === 'GET') {
         return sendJson(res, 200, { items: listPlugins(pluginsRoot()) });

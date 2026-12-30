@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { presetById, isVisionModel } from '@devflow/shared/llm-presets';
+import { presetById, isVisionModel, pickDefaultModel } from '@devflow/shared/llm-presets';
 import { validateSelections, mergeConfiguredProviders } from '../llm-provider-presets.js';
 
 test('presetById 命中四个内置 provider', () => {
@@ -17,10 +17,18 @@ test('presetById 命中四个内置 provider', () => {
 test('isVisionModel：预设标记与模型名兜底', () => {
   assert.equal(isVisionModel('deepseek', 'deepseek-v4-flash-vision-exp'), true);
   assert.equal(isVisionModel('deepseek', 'deepseek-v4-flash'), false);
+  assert.equal(isVisionModel('deepseek', 'deepseek-flash'), true);
   assert.equal(isVisionModel('qwen', 'qwen-vl-max'), true);
   assert.equal(isVisionModel('glm', 'glm-4v-plus'), true);
   assert.equal(isVisionModel('custom', 'my-vl-model'), true);
   assert.equal(isVisionModel('custom', 'plain-text'), false);
+});
+
+test('pickDefaultModel：默认选 flash，当前为 pro 时也回退 flash', () => {
+  assert.equal(pickDefaultModel(['deepseek-v4-pro', 'deepseek-flash']), 'deepseek-flash');
+  assert.equal(pickDefaultModel(['deepseek-v4-pro', 'deepseek-flash'], 'deepseek-v4-pro'), 'deepseek-flash');
+  assert.equal(pickDefaultModel(['glm-4.6', 'glm-4.5-air'], 'glm-4.6'), 'glm-4.6');
+  assert.equal(pickDefaultModel([]), '');
 });
 
 test('validateSelections 拒绝非法结构、放行自定义（需 baseURL）', () => {

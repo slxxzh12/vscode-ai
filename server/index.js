@@ -1861,7 +1861,7 @@ function buildWorkspace({ paths, port }) {
     onRulesChanged: () => aiSite?.apply?.(),
     getSiteInfo: () => {
       const c = aiSite?.configStore?.get?.();
-      return c ? { listenHost: c.listenHost, listenPort: c.listenPort, defaultStaticDir: defaultPptRoot } : null;
+      return c ? { listenHost: c.listenHost, listenPort: c.listenPort, defaultStaticDir: defaultPptRoot, lanHost: detectHost() } : null;
     },
   });
   const reportMount = createReportMount({ store: proxyStore, logger: log });
@@ -1903,6 +1903,7 @@ function buildWorkspace({ paths, port }) {
   aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
+    lanHost: detectHost(),
     apiBase: `http://127.0.0.1:${PORT}`,
     defaultPort: DEFAULT_PORTS.site,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),

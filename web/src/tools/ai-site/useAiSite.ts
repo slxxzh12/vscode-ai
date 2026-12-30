@@ -51,6 +51,7 @@ async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
 export interface AiSiteApi {
   config: Ref<AiSiteConfig | null>;
   status: Ref<AiSiteStatus | null>;
+  lanHost: Ref<string>;
   plugins: Ref<AiSitePlugin[]>;
   records: Ref<AiSiteRecord[]>;
   load: () => Promise<void>;
@@ -66,8 +67,15 @@ export interface AiSiteApi {
 export function useAiSite(): AiSiteApi {
   const config = ref<AiSiteConfig | null>(null);
   const status = ref<AiSiteStatus | null>(null);
+  const lanHost = ref('');
   const plugins = ref<AiSitePlugin[]>([]);
   const records = ref<AiSiteRecord[]>([]);
+
+  function applySite(j: any) {
+    config.value = j.config as AiSiteConfig;
+    status.value = j.status as AiSiteStatus;
+    if (typeof j?.lanHost === 'string') lanHost.value = j.lanHost;
+  }
 
   async function loadPlugins() {
     const j = await jfetch('/api/ai-site/plugins');
@@ -83,8 +91,7 @@ export function useAiSite(): AiSiteApi {
 
   async function load(): Promise<void> {
     const j = await jfetch('/api/ai-site/config');
-    config.value = j.config as AiSiteConfig;
-    status.value = j.status as AiSiteStatus;
+    applySite(j);
     await loadPlugins();
     await loadRecords();
   }
@@ -97,22 +104,19 @@ export function useAiSite(): AiSiteApi {
 
   async function save(patch: Partial<AiSiteConfig>): Promise<AiSiteConfig> {
     const j = await jfetch('/api/ai-site/config', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(patch) });
-    config.value = j.config as AiSiteConfig;
-    status.value = j.status as AiSiteStatus;
+    applySite(j);
     await loadPlugins();
-    return config.value;
+    return config.value as AiSiteConfig;
   }
 
   async function start(): Promise<void> {
     const j = await jfetch('/api/ai-site/start', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
-    config.value = j.config as AiSiteConfig;
-    status.value = j.status as AiSiteStatus;
+    applySite(j);
   }
 
   async function stop(): Promise<void> {
     const j = await jfetch('/api/ai-site/stop', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
-    config.value = j.config as AiSiteConfig;
-    status.value = j.status as AiSiteStatus;
+    applySite(j);
   }
 
   function pickFolder(): Promise<{ path?: string; cancelled?: boolean; error?: string; message?: string }> {
@@ -129,5 +133,5 @@ export function useAiSite(): AiSiteApi {
     return { plugin: String(j.plugin || ''), items: plugins.value };
   }
 
-  return { config, status, plugins, records, load, loadRecords, runPlugin, save, start, stop, pickFolder, uploadPlugin };
+  return { config, status, lanHost, plugins, records, load, loadRecords, runPlugin, save, start, stop, pickFolder, uploadPlugin };
 }

@@ -6,6 +6,7 @@ import { useChannels, type ChannelMessageItem } from './useChannels';
 import { pickFolderPath } from '../pickFolder';
 import { renderRemoteMarkdown } from '../markdown';
 import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
+import { copyText } from '../clipboard';
 
 const JS_SKILL_PATH = '.opencode/skills/void_js_channel/SKILL.md';
 const QUEUE_SKILL_PATH = '.opencode/skills/void_queue_task/SKILL.md';
@@ -834,12 +835,20 @@ onMounted(async () => {
   try { await Promise.all([api.load(), loadAgents(), loadProjects(), refreshMessages(), loadJsTasks()]); syncForm(); } catch (e: any) { msg.value = String(e?.message || e); }
   msgTimer = setInterval(() => { void refreshMessages(); void api.loadStatus(); }, 5000);
 });
-onUnmounted(() => { if (msgTimer) { clearInterval(msgTimer); msgTimer = null; } });
+onUnmounted(() => {
+  if (msgTimer) { clearInterval(msgTimer); msgTimer = null; }
+  stopLoginPoll();
+});
+let welinkAuthChecked = false;
 watch(activeChannelId, (id) => {
   if (!messageFilterAll.value) messageFilterChannel.value = id || '';
   else void refreshMessages();
   messagePage.value = 1;
   if (id) void scrollChatToBottom(id);
+  if (id === 'welink' && !welinkAuthChecked) {
+    welinkAuthChecked = true;
+    void checkWelinkLogin(true);
+  }
 });
 watch(messageFilterChannel, (v) => {
   messageFilterAll.value = !v;
@@ -998,9 +1007,77 @@ function statusTag(s: any) {
 function channelLoginState(id: string): any {
   const s = (status.value as any)?.channels?.[id];
   if (!s) return null;
-  if (!s.loginPending && !s.loginQr && !s.loginText && !s.loginUrl) return null;
+  if (s.auth === 'logged_in' && !s.loginPending && !s.loginQr && !s.loginUrl) return null;
+  if (!s.loginPending && !s.loginQr && !s.loginText && !s.loginUrl && s.auth !== 'need_login' && s.auth !== 'error') return null;
   return s;
 }
+
+const loginDialogOpen = ref(false);
+const loginChecking = ref(false);
+let loginPollTimer: any = null;
+const welinkChannel = computed(() => (form.value?.channels || []).find((c: any) => String(c?.id || '').toLowerCase() === 'welink') || null);
+const welinkLogin = computed<any>(() => (status.value as any)?.channels?.welink || null);
+const welinkCli = computed(() => String(
+  welinkLogin.value?.loginCli || welinkChannel.value?.config?.cliPath || welinkChannel.value?.config?.cli_path || 'welink-cli',
+).trim() || 'welink-cli');
+const welinkLoginKey = computed(() => {
+  const s = welinkLogin.value;
+  if (!s) return '';
+  return [s.auth || '', s.loginPending ? '1' : '0', s.loginQr ? 'qr' : '', s.loginUrl ? 'url' : ''].join('|');
+});
+function loginCmdFor(cli?: string): string {
+  const bin = String(cli || welinkCli.value || 'welink-cli').trim() || 'welink-cli';
+  return `${bin} auth login`;
+}
+async function copyLoginCmd(cli?: string) {
+  try {
+    await copyText(loginCmdFor(cli));
+    ElMessage.success(t('channels.login.copied'));
+  } catch { /* ignore */ }
+}
+async function refreshWelinkAuth(launch = false) {
+  const ch = welinkChannel.value;
+  if (!ch) return null;
+  try {
+    const r = await api.channelAuth({ channel: 'welink', config: channelTestConfig(ch), launch });
+    await api.loadStatus();
+    return r;
+  } catch { return null; }
+}
+async function checkWelinkLogin(launch = true) {
+  if (loginChecking.value) return;
+  if (!welinkChannel.value) return;
+  loginChecking.value = true;
+  try {
+    const r = await refreshWelinkAuth(launch);
+    if (r && r.status === 'need_login') loginDialogOpen.value = true;
+    else if (r && r.status === 'error' && r.error) msg.value = t('channels.login.check_failed', { msg: r.error });
+  } finally {
+    loginChecking.value = false;
+  }
+}
+function startLoginPoll() {
+  if (loginPollTimer) return;
+  loginPollTimer = setInterval(() => { void refreshWelinkAuth(false); }, 2500);
+}
+function stopLoginPoll() {
+  if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null; }
+}
+watch(welinkLoginKey, (key, old) => {
+  if (!key) return;
+  const s = welinkLogin.value;
+  if (!s) return;
+  if (s.auth === 'logged_in' && !s.loginPending && !s.loginQr && !s.loginUrl) {
+    loginDialogOpen.value = false;
+    return;
+  }
+  const need = s.auth === 'need_login' || !!s.loginPending || !!s.loginQr || !!s.loginUrl;
+  if (need && key !== old) loginDialogOpen.value = true;
+});
+watch(loginDialogOpen, (open) => {
+  if (open) startLoginPoll();
+  else stopLoginPoll();
+});
 
 function channelTabState(id: string): '' | 'running' | 'error' {
   const s = (status.value as any)?.channels?.[id];
@@ -1051,6 +1128,12 @@ async function runInterfaceTest(ch: any) {
   try {
     const r = await api.testInterface({ channel: id, config: channelTestConfig(ch) });
     ifaceResults.value = { ...ifaceResults.value, [id]: r };
+    const needLogin = (Array.isArray(r?.checks) && r.checks.some((c: any) => String(c?.error || '') === 'need_login'))
+      || String((r as any)?.error || '') === 'need_login';
+    if (needLogin) {
+      loginDialogOpen.value = true;
+      await api.loadStatus().catch(() => {});
+    }
   } catch (e: any) {
     ifaceResults.value = { ...ifaceResults.value, [id]: { ok: false, code: 'error', error: String(e?.message || e) } };
   } finally {
@@ -1150,8 +1233,13 @@ function ifaceCheckText(c: any): string {
               <div class="cv-hint">{{ $t('channels.login.hint', { cli: channelLoginState(ch.id).loginCli || 'welink-cli' }) }}</div>
               <pre v-if="channelLoginState(ch.id).loginQr" class="cv-login-qr">{{ channelLoginState(ch.id).loginQr }}</pre>
               <pre v-else-if="channelLoginState(ch.id).loginText" class="cv-login-text">{{ channelLoginState(ch.id).loginText }}</pre>
+              <div v-else class="cv-hint">{{ channelLoginState(ch.id).loginPending ? $t('channels.login.waiting_qr') : $t('channels.login.not_logged_in') }}</div>
               <div v-if="channelLoginState(ch.id).loginUrl" class="cv-login-url">
                 <a :href="channelLoginState(ch.id).loginUrl" target="_blank" rel="noopener">{{ $t('channels.login.open_url') }}</a>
+              </div>
+              <div class="cv-login-cmd">
+                <code>{{ loginCmdFor(channelLoginState(ch.id).loginCli) }}</code>
+                <el-button size="small" @click="copyLoginCmd(channelLoginState(ch.id).loginCli)">{{ $t('channels.login.copy_cmd') }}</el-button>
               </div>
               <div v-if="channelLoginState(ch.id).loginError" class="cv-hint">{{ channelLoginState(ch.id).loginError }}</div>
             </div>
@@ -1705,6 +1793,38 @@ function ifaceCheckText(c: any): string {
         </div>
       </section>
     </div>
+    <el-dialog
+      v-model="loginDialogOpen"
+      :title="$t('channels.login.title')"
+      width="580px"
+      append-to-body
+      class="cv-login-dialog"
+    >
+      <div class="cv-login-dialog-body">
+        <div class="cv-hint">{{ $t('channels.login.hint', { cli: welinkCli }) }}</div>
+        <div v-if="welinkLogin?.auth === 'need_login' || welinkLogin?.auth === 'error'" class="cv-hint cv-login-status">
+          {{ welinkLogin?.auth === 'error' && welinkLogin?.loginError ? $t('channels.login.check_failed', { msg: welinkLogin.loginError }) : $t('channels.login.not_logged_in') }}
+        </div>
+        <pre v-if="welinkLogin?.loginQr" class="cv-login-qr cv-login-qr-dialog">{{ welinkLogin.loginQr }}</pre>
+        <pre v-else-if="welinkLogin?.loginText" class="cv-login-text">{{ welinkLogin.loginText }}</pre>
+        <div v-else class="cv-hint">{{ welinkLogin?.loginPending ? $t('channels.login.waiting_qr') : $t('channels.login.not_logged_in') }}</div>
+        <div v-if="welinkLogin?.loginUrl" class="cv-login-url">
+          <a :href="welinkLogin.loginUrl" target="_blank" rel="noopener">{{ $t('channels.login.open_url') }}</a>
+        </div>
+        <div class="cv-login-manual">
+          <div class="cv-hint">{{ $t('channels.login.manual_hint', { cli: welinkCli }) }}</div>
+          <div class="cv-login-cmd">
+            <code>{{ loginCmdFor(welinkCli) }}</code>
+            <el-button size="small" @click="copyLoginCmd(welinkCli)">{{ $t('channels.login.copy_cmd') }}</el-button>
+          </div>
+        </div>
+        <div v-if="welinkLogin?.loginError" class="cv-hint">{{ welinkLogin.loginError }}</div>
+      </div>
+      <template #footer>
+        <el-button :loading="loginChecking" @click="checkWelinkLogin(true)">{{ $t('channels.login.recheck') }}</el-button>
+        <el-button type="primary" @click="loginDialogOpen = false">{{ $t('channels.login.close') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1763,6 +1883,11 @@ function ifaceCheckText(c: any): string {
 .cv-login-qr { margin: 0; padding: 10px; background: #fff; color: #000; font-family: ui-monospace, Consolas, monospace; font-size: 10px; line-height: 1; white-space: pre; overflow: auto; max-width: 100%; border-radius: 4px; }
 .cv-login-text { margin: 0; padding: 8px; background: var(--bg4, var(--bg5)); color: var(--tx2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-width: 100%; max-height: 220px; overflow: auto; border-radius: 4px; }
 .cv-login-url a { color: var(--ac2); word-break: break-all; }
+.cv-login-cmd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cv-login-cmd code { padding: 3px 8px; border-radius: 4px; background: var(--bg4, var(--bg5)); color: var(--tx2); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.cv-login-dialog-body { display: flex; flex-direction: column; gap: 8px; }
+.cv-login-qr-dialog { font-size: 12px; line-height: 1; }
+.cv-login-manual { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }
 .cv-iface-result { display: flex; flex-direction: column; gap: 4px; }
 .cv-iface-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .cv-conv-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bd); display: flex; flex-direction: column; gap: 6px; }

@@ -28,25 +28,45 @@
 //   LLM_PROXY_NAME=DeepSeek JS代理
 //   LLM_PROXY_BASE_URL=https://api.deepseek.com/v1
 //   LLM_PROXY_API_KEY=<your-upstream-key>
-//   LLM_PROXY_MODELS=deepseek-v4-pro,deepseek-flash
+//   LLM_PROXY_MODELS=deepseek-flash,deepseek-v4-pro
 //   LLM_PROXY_AUTH_MODE=bearer
 //   改完点「重新读取」生效。
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(HERE, '..', '..');
 
 // ---------- ① 读配置（照抄即可；换配置来源就改这里） ----------
-function readEnv() {
-  const file = [
+function envFileCandidates() {
+  const out = [
     process.env.DEVFLOW_LLM_PROXY_ENV,
     path.join(HERE, '.env'),
-    path.resolve(HERE, '..', '..', 'env', 'llm_proxy.env'),
-    path.resolve(HERE, '..', '..', 'env', '.env'),
+    path.join(APP_ROOT, 'env', 'llm_proxy.env'),
+    path.join(APP_ROOT, 'env', '.env'),
     path.join(process.cwd(), 'env', 'llm_proxy.env'),
-  ].find((f) => f && fs.existsSync(f)) || '';
+  ];
+  let port = String(process.env.DEVFLOW_PORT || '').trim();
+  if (!port) {
+    try { port = fs.readFileSync(path.join(APP_ROOT, 'data', 'port.txt'), 'utf8').trim(); } catch { /* ignore */ }
+  }
+  port = port || '22222';
+  const homes = [];
+  if (process.env.DEVFLOW_DATA_HOME) homes.push(path.resolve(process.env.DEVFLOW_DATA_HOME));
+  if (process.platform === 'win32') homes.push(path.join(process.env.USERPROFILE || os.homedir(), '.local', 'share', 'void'));
+  else homes.push(path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'void'));
+  for (const home of homes) {
+    out.push(path.join(home, 'ports', port, 'env', 'llm_proxy.env'));
+    out.push(path.join(home, 'ports', port, 'env', '.env'));
+  }
+  return out;
+}
+
+function readEnv() {
+  const file = [...new Set(envFileCandidates())].find((f) => f && fs.existsSync(f)) || '';
   const env = {};
   if (!file) return { file, env };
   let text = '';
@@ -77,7 +97,7 @@ export function providerName() {
   return CONFIG.name;
 }
 
-// 样例返回 { chat: ['deepseek-v4-pro', 'deepseek-flash'] }；有向量模型就加 embedding: ['e1']
+// 样例返回 { chat: ['deepseek-flash', 'deepseek-v4-pro'] }；有向量模型就加 embedding: ['e1']
 export function models() {
   return { chat: CONFIG.models };
 }
@@ -119,6 +139,12 @@ export default {
 
   // 样例：请求原样转发上游；要改写请求/响应、加额外接口，直接在这个 proxy(ctx) 里加逻辑
   async proxy(ctx) {
+    if (!CONFIG.baseURL) {
+      return ctx.send(500, { 'content-type': 'application/json; charset=utf-8' }, {
+        error: 'llm-proxy-not-configured',
+        message: 'LLM_PROXY_BASE_URL is missing; set it in env/llm_proxy.env',
+      });
+    }
     const reqPath = String(ctx.path || '/').split('?')[0];
     return ctx.forward(upstreamUrl(reqPath, ctx.query), {
       method: ctx.method,

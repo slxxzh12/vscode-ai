@@ -2398,6 +2398,62 @@ export function createChannels({
     return { status: 'ok', tasks };
   }
 
+  // 查询通道登录状态（如 WeLink CLI 的 auth status）：未登录时可选拉起登录命令，
+  // 并把登录状态（含终端输出的二维码文本）原样返回给页面展示。
+  async function checkChannelAuth(channel, override = {}, opts = {}) {
+    const slot = String(channel || '').trim();
+    if (!slot) return { ok: false, code: 'bad_channel' };
+    const mod = store.channelModule?.(slot);
+    if (!mod || typeof mod.checkAuth !== 'function') return { ok: false, code: 'unsupported' };
+    const eff = store.effectiveChannel(slot);
+    const merged = { ...(eff.config || {}) };
+    if (override && typeof override === 'object' && !Array.isArray(override)) {
+      for (const [k, v] of Object.entries(override)) {
+        if (v == null) continue;
+        if (typeof v === 'string' && !v.trim()) continue;
+        merged[k] = typeof v === 'string' ? v.trim() : v;
+      }
+    }
+    const cliPath = String(merged.cliPath || merged.cli_path || '').trim();
+    const launch = opts.launch !== false;
+    try {
+      let out;
+      if (typeof mod.probeLogin === 'function') {
+        out = await mod.probeLogin({ cliPath, launch });
+      } else {
+        const st = await mod.checkAuth(cliPath);
+        if (st.status === 'logged_in' && typeof mod.clearLoginState === 'function') mod.clearLoginState(cliPath);
+        if (st.status === 'need_login' && launch && typeof mod.launchLogin === 'function') mod.launchLogin(cliPath);
+        out = {
+          ok: st.status === 'logged_in',
+          status: st.status,
+          error: st.status === 'error' ? (st.detail || '') : '',
+          state: typeof mod.getState === 'function' ? (mod.getState() || {}) : {},
+        };
+      }
+      const ok = !!(out && out.ok);
+      const status = String((out && out.status) || 'unknown');
+      const state = out && out.state && typeof out.state === 'object'
+        ? out.state
+        : (typeof mod.getState === 'function' ? (mod.getState() || {}) : {});
+      addLog(slot, 'info', `auth check ${status}`);
+      return {
+        ok,
+        status,
+        error: String((out && out.error) || ''),
+        state,
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        code: 'error',
+        status: 'error',
+        error: errText(e),
+        state: typeof mod.getState === 'function' ? (mod.getState() || {}) : {},
+      };
+    }
+  }
+
   // 通道接口测试：由插件实现 testInterface(config)，用合并后的当前配置校验用户提供的接口
   async function testChannel(channel, override = {}) {
     const slot = String(channel || '').trim();
@@ -2538,6 +2594,7 @@ export function createChannels({
     simulateIncoming,
     sendMessage,
     recoverInterrupted,
+    checkChannelAuth,
     testChannel,
     jsRequest,
     jsTaskCreate,

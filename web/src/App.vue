@@ -6,10 +6,8 @@ import { useCenter } from './useCenter';
 import { useMessageHistory } from './useMessageHistory';
 import TerminalView from './components/TerminalView.vue';
 import HistoryList from './components/HistoryList.vue';
-import HistorySearchView from './history-search/HistorySearchView.vue';
 import ToolSidebar from './components/ToolSidebar.vue';
 import { MINI_TOOLS, type ToolId } from './tools/catalog';
-import CodeStats from './components/CodeStats.vue';
 import type { ProjectInfo } from '@devflow/shared';
 import { S2C } from '@devflow/shared';
 import { useTheme } from './theme';
@@ -18,7 +16,6 @@ import { elementLocale } from './element-locale';
 import { ElConfigProvider } from 'element-plus';
 import { useServerQuit } from './useServerQuit';
 import { parseAgentParam, parseOpenParam, parseSessionParam, parseVoidAgent, parseVoidProject } from './deeplink';
-import ProxyHubView from './components/ProxyHubView.vue';
 import { useLocalSources } from './local/useLocalSources';
 import { useLocalDrop, type LocalDropPayload } from './local/useLocalDrop';
 import { MAX_DROP_FILES } from './local/localHandles';
@@ -28,11 +25,8 @@ import { useVersion } from './useVersion';
 import { useUpgrade, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
 import { upgradeAsked } from './upgradePrefs';
 import { useSelfUpgrade, upgradeStatusText } from './useSelfUpgrade';
-import UpdateCheckDialog from './components/UpdateCheckDialog.vue';
 import { checkOpen, checkResult, checkErr, checking, openUpdateCheck, closeUpdateCheck, disableAutoCheck } from './useUpdateCheck';
 import VoidLogo from './components/VoidLogo.vue';
-import SkillsInstallDialog from './components/SkillsInstallDialog.vue';
-import OpencodeInstallDialog from './components/OpencodeInstallDialog.vue';
 import { useSkillsInstall } from './useSkillsInstall';
 import { useOpencodeInstall } from './useOpencodeInstall';
 import { useSessionProjects } from './sessionProjects';
@@ -46,8 +40,6 @@ import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, save
 import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, requestAgentDraft, requestAgentWorkflow, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
-import WorkflowAutoRunDialog from './collaboration/WorkflowAutoRunDialog.vue';
-import WorkflowPendingNotice from './collaboration/WorkflowPendingNotice.vue';
 interface AutoRunJob { workflowId?: string; schedulerTaskId?: string; jobId?: string }
 interface AutoRunNotice { taskId?: string; name?: string; workflows?: { id: string; label?: string }[]; jobs?: AutoRunJob[] }
 interface PendingWorkflowItem { id?: string; name?: string; content?: string; workflows?: { id: string; label?: string }[] }
@@ -55,6 +47,13 @@ interface PendingWorkflowNotice { tasks: PendingWorkflowItem[]; total?: number; 
 import { useNavicatWorkbench } from './tools/navicat/useNavicatWorkbench';
 import { shouldOpenInNavicat } from './tools/navicat/sqliteFile';
 import { startClientHeartbeat } from './remoteHeartbeat';
+import {
+  RAILS, MSGSEARCH_HASH, parseHashSegs, hashRailOf, isSideTab, hashHistoryTabOf, hashToolOf,
+  RailCodeStats as CodeStats, RailProxyHub as ProxyHubView, ViewHistorySearch as HistorySearchView,
+  DialogUpdateCheck as UpdateCheckDialog, DialogSkillsInstall as SkillsInstallDialog,
+  DialogOpencodeInstall as OpencodeInstallDialog, DialogWorkflowAutoRun as WorkflowAutoRunDialog,
+  NoticeWorkflowPending as WorkflowPendingNotice,
+} from './routes';
 
 const appRef = ref<HTMLDivElement | null>(null);
 const termViewRef = ref<InstanceType<typeof TerminalView> | null>(null);
@@ -322,33 +321,13 @@ const messageSearchTab = ref<'sessions' | 'messages'>('messages');
 type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
 const statTab = ref<StatTab>('scheduler');
 
-// —— URL hash 锚点：页签可刷新直达（#rail 或 #rail/sub）——
-const RAILS = ['explorer', 'stat', 'proxy'];
+// —— URL hash 锚点解析/路由组件在 ./routes（页签可刷新直达：#rail 或 #rail/sub）——
 const TOOL_IDS = MINI_TOOLS.map((m) => m.id);
-const SIDE_TABS = ['messages', 'files', 'tree'];
-const MSGSEARCH_HASH = '#msgsearch';
-function parseHashSegs(): string[] {
-  try { return decodeURIComponent(window.location.hash.replace(/^#/, '')).split('/').filter(Boolean); }
-  catch { return []; }
-}
-function hashRailOf(): string | null {
-  const r = (window.location.hash || '').replace(/^#\/?/, '').split('/')[0];
-  if (r === 'jobs' || r === 'scheduler') return 'stat';
-  return r && RAILS.includes(r) ? r : null;
-}
-function isSideTab(v: string | undefined): v is HistoryTab {
-  return !!v && (SIDE_TABS as string[]).includes(v);
-}
-function hashHistoryTabOf(): HistoryTab | null {
-  const [r, sub] = parseHashSegs();
-  return (r === 'explorer' || r === 'history') && isSideTab(sub) ? sub : null;
-}
-function hashToolOf(): ToolId | null {
-  const [r, sub] = parseHashSegs();
-  return r === 'tools' && sub && (TOOL_IDS as string[]).includes(sub) ? (sub as ToolId) : null;
+function toolOfHash(): ToolId | null {
+  return hashToolOf(window.location.hash, TOOL_IDS) as ToolId | null;
 }
 function applyHash() {
-  const [r, sub] = parseHashSegs();
+  const [r, sub] = parseHashSegs(window.location.hash);
   if (r === 'msgsearch') {
     messageSearchOpen.value = true;
     return;
@@ -356,7 +335,7 @@ function applyHash() {
   messageSearchOpen.value = false;
   const historyAlias = r === 'history';
   if (r === 'tools') {
-    const tool = hashToolOf();
+    const tool = toolOfHash();
     if (tool === 'nginx') { rail.value = 'proxy'; requestProxyTab('nginx'); return; }
     rail.value = 'explorer';
     if (tool) center.openTool(tool);
@@ -391,7 +370,7 @@ function applyHash() {
     statTab.value = 'scheduler';
     return;
   }
-  if (!r || (!RAILS.includes(r) && !historyAlias)) return;
+  if (!r || (!(RAILS as string[]).includes(r) && !historyAlias)) return;
   if (r === 'stat' && (sub === 'token' || sub === 'group' || sub === 'master')) {
     rail.value = 'proxy';
     requestProxyTab('master');
@@ -698,7 +677,7 @@ let bootSideResolved = false;
 function maybeResolveBootSideTab() {
   if (bootSideResolved || !bootSideStateRestored || !bootSideDataReady) return;
   bootSideResolved = true;
-  if (hashHistoryTabOf()) return;
+  if (hashHistoryTabOf(window.location.hash)) return;
   // 进入时：只有聊天记录为空才默认展示「目录」，其余情况展示「消息」
   historyTab.value = msgHistory.messages.value.length ? 'messages' : 'tree';
 }
@@ -730,12 +709,12 @@ async function restoreWindowState(projectsReady: Promise<void>) {
   const ws = await fetchWindowState();
   const plan = planRestore(ws, {
     projectIds: projects.value.map((p) => p.id),
-    hashRail: hashRailOf(),
-    hashHistoryTab: hashHistoryTabOf(),
+    hashRail: hashRailOf(window.location.hash),
+    hashHistoryTab: hashHistoryTabOf(window.location.hash),
     deepLinkOpened,
     newWindow: NEW_WINDOW,
   });
-  if (plan.rail && RAILS.includes(plan.rail)) rail.value = plan.rail;
+  if (plan.rail && (RAILS as string[]).includes(plan.rail)) rail.value = plan.rail;
   if (plan.historyTab) historyTab.value = plan.historyTab;
   if (typeof plan.msgFilter === 'boolean') msgFilter.value = plan.msgFilter;
   if (plan.msgAllStyle) msgAllStyle.value = plan.msgAllStyle;
@@ -763,7 +742,7 @@ async function restoreWindowState(projectsReady: Promise<void>) {
   maybeResolveBootSideTab();
   maybeApplyTabOrder();
   // 深链 #tools/<id> 优先于存档的激活页签
-  const tool = hashToolOf();
+  const tool = toolOfHash();
   if (tool === 'nginx') { rail.value = 'proxy'; requestProxyTab('nginx'); }
   else if (tool) { rail.value = 'explorer'; center.openTool(tool); }
 }

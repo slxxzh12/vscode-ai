@@ -173,6 +173,15 @@ function parseCliOutput(stdout) {
   return { parsed: true, list: null, raw };
 }
 
+// WeLink 群消息会拉到全部消息，只处理 @小微助手 的消息（按文本里的 @小微助手 判断）。
+const MENTION_RE = /@\s*小微助手/;
+function isMentionedText(text) {
+  return MENTION_RE.test(String(text || ''));
+}
+function stripMentionText(text) {
+  return String(text || '').replace(/^@\s*小微助手\s*[:：]?\s*/, '').trim();
+}
+
 function normalizeMessage(raw, groupId) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   let textRaw = fieldOf(raw, ['content', 'text', 'message', 'msg', 'msgContent', 'msg_content', 'messageContent', 'message_content', 'responseBody', 'response_body', 'msgBody', 'msg_body']);
@@ -254,8 +263,8 @@ function parseAuthStatus(stdout) {
     }
     if (fieldOf(nested, ['token', 'accessToken', 'access_token', 'user', 'username', 'userId', 'employeeId', 'account'])) return true;
   }
-  if (/(not\s*logged\s*in|not\s*authenticated|logged\s*out|unauth|login\s*required|please\s*login|no\s*token|token\s*(?:is\s*)?(?:missing|invalid|expired)|未登录|未授权|请登录|登录失效|未认证|无权限)/i.test(raw)) return false;
-  if (/(logged\s*in|authenticated|已登录|已认证|登录成功|token\s*(?:is\s*)?valid)/i.test(raw)) return true;
+  if (/(not\s*logged\s*in|not\s*authenticated|logged\s*out|unauth|login\s*required|please\s*login|no\s*token|token\s*(?:is\s*)?[:：]?\s*(?:missing|invalid|expired|none|false|not\s*valid)|未登录|未授权|请登录|登录失效|未认证|无权限)/i.test(raw)) return false;
+  if (/(logged\s*in|authenticated|已登录|已认证|登录成功|token\s*(?:is\s*)?[:：]?\s*(?:valid|ok|active|expires?\s+in))/i.test(raw)) return true;
   const flat = raw.toLowerCase();
   if (/^(true|yes|ok|1)$/.test(flat)) return true;
   if (/^(false|no|none|null|0)$/.test(flat)) return false;
@@ -345,8 +354,8 @@ class WelinkChannel extends MessageChannel {
     this.meta = {
       title: { 'zh-CN': 'WeLink 群消息（welink-cli）', en: 'WeLink group (welink-cli)' },
       hint: {
-        'zh-CN': '基于本机 welink-cli：启用后如未登录会自动执行 `welink-cli auth login` 让用户完成登录（二维码会显示在本页）；随后用 `im query-history-message --group-id "<群ID>" --query-count 5 --query-direction 0` 拉取群消息，用 `im send-to-group --group-id "<群ID>" --text "<文本>"` 回复。只需填写群 ID，CLI 路径与扫描频率可保持默认。',
-        en: 'Uses local welink-cli: when enabled it runs `welink-cli auth login` if login is needed (QR code appears on this page), then polls with `im query-history-message --group-id "<group_id>" --query-count 5 --query-direction 0` and replies with `im send-to-group --group-id "<group_id>" --text "<text>"`. Only the group ID is required; CLI path and poll interval can keep their defaults.',
+        'zh-CN': '基于本机 welink-cli：启用后如未登录会自动执行 `welink-cli auth login` 让用户完成登录（二维码会显示在本页）；随后用 `im query-history-message --group-id "<群ID>" --query-count 5 --query-direction 0` 拉取群消息（只处理文本中包含 @小微助手 的消息），用 `im send-to-group --group-id "<群ID>" --text "<文本>"` 回复。只需填写群 ID，CLI 路径与扫描频率可保持默认。',
+        en: 'Uses local welink-cli: when enabled it runs `welink-cli auth login` if login is needed (QR code appears on this page), then polls with `im query-history-message --group-id "<group_id>" --query-count 5 --query-direction 0` (only messages whose text mentions @小微助手 are handled) and replies with `im send-to-group --group-id "<group_id>" --text "<text>"`. Only the group ID is required; CLI path and poll interval can keep their defaults.',
       },
       fields: [
         {
@@ -382,6 +391,7 @@ class WelinkChannel extends MessageChannel {
     this.authOk = false;
     this.keepaliveTimer = null;
     this.loginProc = null;
+    this.loginWatch = null;
     this.loginRaw = '';
     this.hasCursor = false;
     this.sentEchoes = new Map();
@@ -469,14 +479,21 @@ class WelinkChannel extends MessageChannel {
   }
 
   ingestLoginOutput(chunk) {
-    this.loginRaw = (this.loginRaw + String(chunk || '')).slice(-65536);
-    const cleaned = terminalQrToText(this.loginRaw).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-    const qr = extractQrText(cleaned);
+    const raw = String(chunk || '');
+    this.loginRaw = (this.loginRaw + raw).slice(-65536);
+    const parse = (src) => {
+      const cleaned = terminalQrToText(src).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+      return { cleaned, qr: extractQrText(cleaned), url: extractUrl(cleaned) };
+    };
+    // 优先用本次增量解析（终端重绘多帧时只保留最新一帧二维码）；增量不完整时回落到累计缓冲
+    const fromChunk = parse(raw);
+    const fromAll = parse(this.loginRaw);
+    const pick = fromChunk.qr && fromChunk.qr.length >= 12 ? fromChunk : fromAll;
     this.state = {
       ...this.state,
-      loginQr: qr,
-      loginText: cleaned.trim().slice(-2000),
-      loginUrl: extractUrl(cleaned),
+      loginQr: pick.qr || this.state.loginQr || '',
+      loginText: (pick.cleaned.trim() || '').slice(-2000),
+      loginUrl: pick.url || this.state.loginUrl || '',
     };
   }
 
@@ -496,11 +513,60 @@ class WelinkChannel extends MessageChannel {
     }
   }
 
+  // 查询登录状态；未登录时可选拉起 `auth login` 并把状态（含二维码文本）写入 getState() 供网页展示。
+  async probeLogin({ cliPath = '', launch = true } = {}) {
+    const bin = clean(cliPath || (this.config && (this.config.cliPath || this.config.cli_path)) || DEFAULT_CLI_PATH, 500) || DEFAULT_CLI_PATH;
+    const st = await this.checkAuth(bin);
+    if (st.status === 'logged_in') {
+      this.authOk = true;
+      this.loginLaunched = false;
+      this.clearLoginState(bin);
+      return { ok: true, status: 'logged_in', state: this.getState(), cli: bin };
+    }
+    if (st.status === 'error') {
+      this.state = { ...this.state, auth: 'error', loginPending: false, loginCli: bin, loginError: st.detail || '' };
+      return { ok: false, status: 'error', error: st.detail || '', state: this.getState(), cli: bin };
+    }
+    this.state = { ...this.state, auth: 'need_login', loginCli: bin };
+    if (launch) this.launchLogin(bin);
+    return { ok: false, status: 'need_login', state: this.getState(), cli: bin };
+  }
+
   killLoginProc() {
     const child = this.loginProc;
     this.loginProc = null;
     if (!child) return;
     try { child.kill(); } catch { /* ignore */ }
+  }
+
+  stopLoginWatch() {
+    if (this.loginWatch) {
+      clearInterval(this.loginWatch);
+      this.loginWatch = null;
+    }
+  }
+
+  // 未通过轮询循环启动（如页面手动查询/接口测试）时，拉起登录后自行轮询 auth status：
+  // 扫码成功或用户在命令行手动登录完成后自动清掉登录提示。
+  startLoginWatch(cliPath) {
+    this.stopLoginWatch();
+    const bin = clean(cliPath || (this.config && this.config.cliPath) || DEFAULT_CLI_PATH, 500) || DEFAULT_CLI_PATH;
+    this.loginWatch = setInterval(() => { void (async () => {
+      if (!this.loginProc && !this.state.loginPending) {
+        this.stopLoginWatch();
+        return;
+      }
+      const st = await this.checkAuth(bin);
+      if (st.status === 'logged_in') {
+        this.authOk = true;
+        this.loginLaunched = false;
+        this.clearLoginState(bin);
+        this.killLoginProc();
+        this.stopLoginWatch();
+        if (this.running) this.startKeepalive();
+      }
+    })(); }, 2000);
+    this.loginWatch.unref?.();
   }
 
   launchLogin(cliPath = '') {
@@ -537,10 +603,13 @@ class WelinkChannel extends MessageChannel {
       child.on?.('close', (code) => {
         if (this.loginProc === child) this.loginProc = null;
         if (code && code !== 0) {
-          this.state = { ...this.state, loginError: `auth login exit ${code}` };
+          this.state = { ...this.state, loginPending: false, loginError: `auth login exit ${code}` };
           try { this.ctx?.logger?.warn?.(`welink auth login exited ${code}`); } catch { /* ignore */ }
+        } else if (this.state.loginPending) {
+          this.state = { ...this.state, loginPending: false };
         }
       });
+      if (!this.running) this.startLoginWatch(bin);
       try { this.ctx?.logger?.info?.(`welink auth login launched (hidden, QR shown in web UI): ${bin} auth login`); } catch { /* ignore */ }
       return true;
     } catch (e) {
@@ -656,6 +725,9 @@ class WelinkChannel extends MessageChannel {
       const ts = Number(msg.extra.timestamp) || 0;
       if (ts > maxTs) maxTs = ts;
       if (this.isOwnRawMessage(raw)) { if (id) this.rememberSeen(id); continue; }
+      if (!isMentionedText(msg.text)) { if (id) this.rememberSeen(id); continue; }
+      msg.text = stripMentionText(msg.text);
+      if (!msg.text) { if (id) this.rememberSeen(id); continue; }
       if (id && this.seen.has(id)) continue;
       const echoKey = msg.text.trim();
       const echoExp = this.sentEchoes.get(echoKey);
@@ -785,6 +857,7 @@ class WelinkChannel extends MessageChannel {
     this.loginLaunched = false;
     this.authOk = false;
     this.clearKeepalive();
+    this.stopLoginWatch();
     this.killLoginProc();
     this.state = {
       ...this.state,
@@ -811,6 +884,7 @@ class WelinkChannel extends MessageChannel {
     this.stopped = true;
     this.running = false;
     this.clearKeepalive();
+    this.stopLoginWatch();
     this.killLoginProc();
     this.state = { ...this.state, loginPending: false };
     if (this.timer) {

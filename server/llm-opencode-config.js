@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pickDefaultModel } from '@devflow/shared/llm-presets';
 import { opencodeConfigDir, stripJsonc } from './llm-config.js';
 
 const DEFAULT_SCHEMA = 'https://opencode.ai/config.json';
@@ -153,14 +154,20 @@ function splitModelRef(value) {
 function resolveClientModel(merged, currentModel, fallbackModel) {
   const ref = splitModelRef(currentModel);
   const has = (id) => Object.prototype.hasOwnProperty.call(merged, id);
-  if (ref && has(ref.providerId) && providerHasModel(merged[ref.providerId], ref.modelId)) return currentModel;
+  const pick = (providerId, modelId) => {
+    const p = merged[providerId];
+    const models = p && p.models && typeof p.models === 'object' && !Array.isArray(p.models) ? Object.keys(p.models) : [];
+    const chosen = models.length ? pickDefaultModel(models, modelId) : modelId;
+    return `${providerId}/${chosen}`;
+  };
+  if (ref && has(ref.providerId) && providerHasModel(merged[ref.providerId], ref.modelId)) return pick(ref.providerId, ref.modelId);
   if (ref && has(ref.providerId) && isJsProxyProvider(merged[ref.providerId])) {
     const clientId = `devflow-${ref.providerId}`;
-    if (has(clientId) && providerHasModel(merged[clientId], ref.modelId)) return `${clientId}/${ref.modelId}`;
+    if (has(clientId) && providerHasModel(merged[clientId], ref.modelId)) return pick(clientId, ref.modelId);
   }
   if (typeof fallbackModel === 'string' && fallbackModel) {
     const fb = splitModelRef(fallbackModel);
-    if (fb && has(fb.providerId) && providerHasModel(merged[fb.providerId], fb.modelId)) return fallbackModel;
+    if (fb && has(fb.providerId) && providerHasModel(merged[fb.providerId], fb.modelId)) return pick(fb.providerId, fb.modelId);
   }
   return '';
 }

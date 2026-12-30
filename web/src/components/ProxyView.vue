@@ -8,6 +8,7 @@ import AuthSettingsHint from '../auth/AuthSettingsHint.vue';
 import { t } from '../i18n';
 import { requestToolTab } from '../uiIntents';
 import { usePostmanWorkbench } from '../tools/postman/usePostmanWorkbench';
+import { pickDefaultModel } from '@devflow/shared/llm-presets';
 
 const api = useLlm();
 const authApi = useAuth();
@@ -156,7 +157,7 @@ async function applyConfig(tk: LlmToken) {
 const examples = ref<{ nonStream: string; stream: string } | null>(null);
 function primarySel() {
   const s = selectedProviders()[0];
-  return s ? { id: s.id, model: s.models[0] } : null;
+  return s ? { id: s.id, model: pickDefaultModel(s.models) } : null;
 }
 async function loadExamples(tk: LlmToken) {
   examples.value = null;

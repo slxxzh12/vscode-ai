@@ -202,6 +202,20 @@ test('buildOpencodeConfigMulti：models 参考当前 opencode.json 配置并写�
   assert.equal(filtered.model, 'devflow-corp/a');
 });
 
+test('buildOpencodeConfigMulti：默认模型优先选 flash 而不是 pro', () => {
+  const c = buildOpencodeConfigMulti({
+    host: '192.168.1.5', port: 22222, token: 'JWT',
+    providers: [{ id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['deepseek-v4-pro', 'deepseek-flash'] }],
+  });
+  assert.equal(c.model, 'devflow-deepseek/deepseek-flash');
+  const fromPro = buildOpencodeConfigMulti({
+    host: '192.168.1.5', port: 22222, token: 'JWT',
+    providers: [{ id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['deepseek-v4-pro', 'deepseek-flash'] }],
+    sourceConfig: { model: 'deepseek/deepseek-v4-pro' },
+  });
+  assert.equal(fromPro.model, 'devflow-deepseek/deepseek-flash');
+});
+
 test('resolveRelayModel：image → 默认 provider（model 空）', () => {
   const opts = {
     loadProviders: () => ({ defaultProvider: 'a', providers: [{ id: 'a' }, { id: 'b' }] }),

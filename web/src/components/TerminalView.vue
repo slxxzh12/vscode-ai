@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch, computed, nextTick } from 'vue';
+import { onMounted, onBeforeUnmount, ref, watch, computed, nextTick, defineAsyncComponent } from 'vue';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
@@ -9,23 +9,11 @@ import { promptStepId } from '@devflow/shared/workflow-group';
 import { stepStatusMapFromJobState, workflowPathParamMatches, type WorkflowJobRunState } from './workflowJobState';
 import type { useTerminal, SessionSummary } from '../useTerminal';
 import type { useCenter } from '../useCenter';
-import FilePreview from './FilePreview.vue';
-import DocViewer from './DocViewer.vue';
-import ActiveAgentsTable from './ActiveAgentsTable.vue';
 import { ElMessageBox } from 'element-plus';
 import { useServerQuit } from '../useServerQuit';
-import ToolDocPane from '../tools/doc/ToolDocPane.vue';
-import PostmanTool from '../tools/postman/PostmanTool.vue';
-import NavicatTool from '../tools/navicat/NavicatTool.vue';
-import NginxTool from '../tools/nginx/NginxTool.vue';
 import { useLocalSources } from '../local/useLocalSources';
 import { localRootDocSource, localFileDocSource } from '../local/localDocSource';
 import type { DocSource } from '../tools/doc/docSource';
-import TextToolBody from '../tools/text/TextToolBody.vue';
-import Base64Tool from '../tools/base64/Base64Tool.vue';
-import AgentCleanup from '../tools/disk-clean/AgentCleanup.vue';
-import DiskCleanTool from '../tools/disk-clean/DiskCleanTool.vue';
-import AiRunView from '../ai-run/AiRunView.vue';
 import { useTheme } from '../theme';
 import { nodeFp } from '../nodeKey';
 import { useMessageHistory } from '../useMessageHistory';
@@ -38,7 +26,6 @@ import { openUpdateCheck } from '../useUpdateCheck';
 import { canRestart, restartHintKey, planConfirm, type PortRuntimeState } from './portRestart';
 import { getFileAssoc, setFileAssoc } from '../fileAssoc';
 import { buildChips, appendText, type Chip } from '../phaseChips';
-import WorkflowEditor from './WorkflowEditor.vue';
 import { usePromptCollect } from '../prompts/usePromptCollect';
 import { pipelineScrollTarget } from './pipelineScroll';
 import { isAdvanceArrowClickable } from './pipelineArrow';
@@ -53,12 +40,26 @@ import { copyText } from '../clipboard';
 import { findPaneGutter, joinCopyRows, rowSpansForCopy, selectionRowSpans, type PaneGutter } from '../terminalPaneSelection';
 import { oscColorReply, termTheme } from '../terminalTheme';
 import { MAX_RESTORE_TABS, restoreTabs, setRestoreTabs } from '../restorePrefs';
-import TabRenameDialog from './TabRenameDialog.vue';
 import { setTabDescription } from './tabDescriptions';
-import WelcomeView from './WelcomeView.vue';
 import type { RecentSession } from '../recentSessions';
 import { pendingStartAgent, clearPendingStartAgent, pendingStartAgentName, clearPendingStartAgentName, requestToolTab, requestProxyTab, pendingRun, clearPendingRun, pendingAgentPrompt, clearPendingAgentPrompt, pendingAgentDraft, clearPendingAgentDraft, pendingAgentWorkflow, clearPendingAgentWorkflow, pendingWorkflowRun, clearPendingWorkflowRun, requestWorkflowRun } from '../uiIntents';
 import type { ToolId } from '../tools/catalog';
+
+const FilePreview = defineAsyncComponent(() => import('./FilePreview.vue'));
+const DocViewer = defineAsyncComponent(() => import('./DocViewer.vue'));
+const ActiveAgentsTable = defineAsyncComponent(() => import('./ActiveAgentsTable.vue'));
+const ToolDocPane = defineAsyncComponent(() => import('../tools/doc/ToolDocPane.vue'));
+const PostmanTool = defineAsyncComponent(() => import('../tools/postman/PostmanTool.vue'));
+const NavicatTool = defineAsyncComponent(() => import('../tools/navicat/NavicatTool.vue'));
+const NginxTool = defineAsyncComponent(() => import('../tools/nginx/NginxTool.vue'));
+const TextToolBody = defineAsyncComponent(() => import('../tools/text/TextToolBody.vue'));
+const Base64Tool = defineAsyncComponent(() => import('../tools/base64/Base64Tool.vue'));
+const AgentCleanup = defineAsyncComponent(() => import('../tools/disk-clean/AgentCleanup.vue'));
+const DiskCleanTool = defineAsyncComponent(() => import('../tools/disk-clean/DiskCleanTool.vue'));
+const AiRunView = defineAsyncComponent(() => import('../ai-run/AiRunView.vue'));
+const WorkflowEditor = defineAsyncComponent(() => import('./WorkflowEditor.vue'));
+const TabRenameDialog = defineAsyncComponent(() => import('./TabRenameDialog.vue'));
+const WelcomeView = defineAsyncComponent(() => import('./WelcomeView.vue'));
 
 const props = defineProps<{
   terminal: ReturnType<typeof useTerminal>;
@@ -2402,7 +2403,7 @@ onBeforeUnmount(() => {
     <div v-if="newOpen" class="setmask" @click.self="closeNew">
       <div class="newmodal" @keydown.up.prevent="moveNew(-1)" @keydown.down.prevent="moveNew(1)">
         <header class="seth"><span>{{ newAgentOnly ? $t('welcome.new_agent') : $t('term.new_session') }}</span><button class="setx" @click="closeNew">×</button></header>
-        <div class="newname">
+        <div v-if="!newAgentOnly" class="newname">
           <div class="newname-row">
             <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
           </div>
@@ -2421,6 +2422,13 @@ onBeforeUnmount(() => {
             <input v-model="newCwd" class="newdir-input" :title="newCwd" :placeholder="$t('term.cwd_label')" />
             <button type="button" class="newdir-pick" @click="pickNewCwd">{{ $t('top.choose') }}</button>
           </div>
+        </div>
+        <div v-if="newAgentOnly" class="newname">
+          <div class="newname-row">
+            <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
+          </div>
+          <div v-if="newNameError" class="newname-err">{{ newNameError }}</div>
+          <div v-else class="newname-hint">{{ $t('term.new_task_name_hint') }}</div>
         </div>
         <div class="newfoot">
           <button type="button" class="newok" @click="createNew(newSelected)">{{ $t('term.new_confirm') }}</button>

@@ -71,3 +71,22 @@ test('channels mount：/api/channels/send 仅本机可调并透传结果/错误'
   assert.equal(remote.status, 403);
   assert.equal(JSON.parse(remote.body).error, 'local-only');
 });
+
+test('channels mount：/api/channels/auth 透传登录检查与拉起登录参数', async () => {
+  const seen = [];
+  const channels = {
+    checkChannelAuth: async (channel, config, opts) => {
+      seen.push({ channel, config, opts });
+      return { ok: false, status: 'need_login', state: { auth: 'need_login', loginQr: 'QR', loginPending: true } };
+    },
+  };
+  const mount = createChannelsMount({ channels });
+  const res = await call(mount, 'POST', '/api/channels/auth', { channel: 'welink', config: { cliPath: 'my-cli' }, launch: true });
+  assert.equal(res.status, 200);
+  const body = JSON.parse(res.body);
+  assert.equal(body.status, 'need_login');
+  assert.equal(body.state.loginQr, 'QR');
+  assert.deepEqual(seen.at(-1), { channel: 'welink', config: { cliPath: 'my-cli' }, opts: { launch: true } });
+  const bad = await call(mount, 'POST', '/api/channels/auth', {});
+  assert.equal(bad.status, 400);
+});

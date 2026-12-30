@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { t } from '../../i18n';
 import { copyText } from '../../clipboard';
+import { siteHost } from '../../siteHost';
 import {
   emptyRule, type CaptureDetail, type CaptureSummary, type NginxApi,
   type NginxLogEntry, type NginxRule, type NginxStatus,
@@ -37,7 +38,8 @@ const isDeepseekSample = computed(() => form.value.name === 'deepseek-flash');
 const accessUrl = computed(() => {
   const r = props.rule;
   if (!r.id) return '';
-  if (r.mode === 'port') return `http://${r.listenHost === '0.0.0.0' ? location.hostname : r.listenHost}:${r.listenPort}/`;
+  const lanHost = props.api.site?.value?.lanHost || '';
+  if (r.mode === 'port') return `http://${siteHost(r.listenHost, lanHost, location.hostname)}:${r.listenPort}/`;
   return `${location.origin}${r.pathPrefix}/`;
 });
 const testBase = computed(() => {

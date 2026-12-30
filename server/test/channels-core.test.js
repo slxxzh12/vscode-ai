@@ -1312,3 +1312,38 @@ test('channels core：默认 Agent 命令不存在时回退到可用 Agent 并�
     else delete process.env.Path;
   }
 });
+
+test('channels core：checkChannelAuth 调用插件 probeLogin 并返回登录状态（含二维码）', async () => {
+  const require = (await import('node:module')).createRequire(import.meta.url);
+  const welink = require('../../demo_plugins/msg/welink.js');
+  const origProbe = welink.probeLogin;
+  const origGet = welink.getState;
+  const seen = [];
+  welink.probeLogin = async ({ cliPath, launch } = {}) => {
+    seen.push({ cliPath, launch });
+    return {
+      ok: false,
+      status: 'need_login',
+      state: { auth: 'need_login', loginQr: '██', loginPending: true, loginCli: cliPath },
+    };
+  };
+  welink.getState = () => ({ auth: 'need_login', loginQr: '██', loginPending: true });
+  try {
+    const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+    const core = createChannels({ dir: tmp(), root, logger: { info() {}, warn() {} } });
+    const r = await core.checkChannelAuth('welink', { cliPath: 'my-cli' }, { launch: true });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 'need_login');
+    assert.equal(r.state.loginQr, '██');
+    assert.deepEqual(seen.at(-1), { cliPath: 'my-cli', launch: true });
+    const noLog = await core.checkChannelAuth('welink', { cliPath: 'my-cli' }, { launch: false });
+    assert.equal(noLog.status, 'need_login');
+    assert.deepEqual(seen.at(-1), { cliPath: 'my-cli', launch: false });
+    const missing = await core.checkChannelAuth('', {});
+    assert.equal(missing.ok, false);
+    assert.equal(missing.code, 'bad_channel');
+  } finally {
+    welink.probeLogin = origProbe;
+    welink.getState = origGet;
+  }
+});

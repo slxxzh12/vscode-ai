@@ -14,6 +14,7 @@ import {
 import { resolveJsProxyEndpoints, resolveJsProxyModels, resolveJsProxyProviderName, modelsList, attachEndpointModels, endpointsModels, chatBasePath } from './js-proxy.js';
 import { revealInOs } from '../reveal.js';
 import { buildZip } from '../collaboration/zip.js';
+import { pickDefaultModel } from '@devflow/shared/llm-presets';
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -508,7 +509,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const p = getProvider(pid);
         if (!p || (!p.baseURL && !p.jsProxy)) return sendJson(res, 404, { error: 'provider not found' });
         const eps = p.jsProxy ? currentEndpoints(pid) : [];
-        const m = model || (p.jsProxy ? currentModelNames(pid)[0] : (p.models || [])[0]) || '';
+        const m = model || pickDefaultModel(p.jsProxy ? currentModelNames(pid) : (p.models || [])) || '';
         const basePath = p.jsProxy ? chatBasePath(eps) : '';
         return sendJson(res, 200, {
           nonStream: curlCommand({ host, port, pid, baseURL: p.baseURL, basePath, jwt: rec.jwt, model: m, stream: false }),
@@ -524,7 +525,7 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         if (!p || (!p.baseURL && !p.jsProxy)) return sendJson(res, 404, { error: 'provider not found' });
         const eps = p.jsProxy ? currentEndpoints(pid) : [];
         const stream = !!b.stream;
-        const model = String(b.model || '') || (p.jsProxy ? currentModelNames(pid)[0] : (p.models || [])[0]) || '';
+        const model = String(b.model || '') || pickDefaultModel(p.jsProxy ? currentModelNames(pid) : (p.models || [])) || '';
         const basePath = p.jsProxy ? chatBasePath(eps) : '';
         const bat = buildTestBat({ host, port, pid, baseURL: p.baseURL, basePath, jwt: rec.jwt, model, stream });
         const dir = relayTestsDir || (pluginsDir ? path.join(path.dirname(pluginsDir), 'relay-tests') : path.join(os.tmpdir(), 'devflow-relay-tests'));

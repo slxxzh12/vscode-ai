@@ -4,9 +4,8 @@ export const LLM_PROVIDER_PRESETS = Object.freeze([
     name: 'DeepSeek',
     baseURL: 'https://api.deepseek.com/v1',
     models: Object.freeze([
+      Object.freeze({ id: 'deepseek-flash', vision: true }),
       Object.freeze({ id: 'deepseek-v4-pro', vision: false }),
-      Object.freeze({ id: 'deepseek-v4-flash', vision: false }),
-      Object.freeze({ id: 'deepseek-v4-flash-vision-exp', vision: true }),
     ]),
   }),
   Object.freeze({
@@ -46,6 +45,24 @@ export function presetById(id) {
 }
 
 const VISION_RE = /vision|(^|[-_/])vl([-_/.]|$)|4v|omni/i;
+const PRO_RE = /(^|[-_/.])pro([-_/.]|$)/i;
+
+export function isFlashModel(modelId) {
+  return typeof modelId === 'string' && /flash/i.test(modelId);
+}
+
+export function isProModel(modelId) {
+  return typeof modelId === 'string' && PRO_RE.test(modelId);
+}
+
+// 默认模型偏好：flash 优先；当前模型是 pro 且同列表有 flash 时也回退到 flash。
+export function pickDefaultModel(models, current = '') {
+  const list = (Array.isArray(models) ? models : []).filter((m) => typeof m === 'string' && m);
+  const cur = typeof current === 'string' && list.includes(current) ? current : '';
+  const flash = list.find(isFlashModel);
+  if (cur && !(isProModel(cur) && flash)) return cur;
+  return flash || cur || list[0] || '';
+}
 
 export function isVisionModel(providerId, modelId) {
   const preset = presetById(providerId);

@@ -7,6 +7,7 @@ import { AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
+import { siteHost } from '../../siteHost';
 import {
   emptyRule, type NginxApi, type NginxRule, type NginxStatus,
 } from './useNginx';
@@ -61,7 +62,7 @@ const dirText = computed({
 });
 const accessUrl = computed(() => {
   const site = sharedSite.value;
-  const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
+  const host = siteHost(site?.listenHost, site?.lanHost, location.hostname);
   const port = Number(site?.listenPort) || AI_SITE_DEFAULT_PORT;
   return `http://${host}:${port}${sitePrefixOf.value}/`;
 });

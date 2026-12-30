@@ -70,6 +70,13 @@ export interface ChannelInterfaceTestResult {
   error?: string;
   checks?: ChannelInterfaceTestCheck[];
 }
+export interface ChannelAuthResult {
+  ok: boolean;
+  code?: string;
+  status?: string;
+  error?: string;
+  state?: Record<string, any>;
+}
 export interface ChannelsConfig {
   accessMode: 'whitelist' | 'all';
   whitelist: ChannelWhitelistItem[];
@@ -132,6 +139,7 @@ export interface ChannelsApi {
   sendMessage: (payload: { channel: string; conversationId: string; userId?: string; text: string }) => Promise<ChannelSendResult>;
   clearSession: (payload: { channel: string; conversationId: string; agentId?: string }) => Promise<{ ok: boolean }>;
   testInterface: (payload: { channel: string; config?: Record<string, any> }) => Promise<ChannelInterfaceTestResult>;
+  channelAuth: (payload: { channel: string; config?: Record<string, any>; launch?: boolean }) => Promise<ChannelAuthResult>;
   jsMessage: (payload: { text: string; userId?: string; conversationId?: string }) => Promise<ChannelJsResult>;
   jsTaskCreate: (payload: { prompt: string; workDir?: string; name?: string; once?: boolean; run?: boolean }) => Promise<ChannelJsTaskCreateResult>;
   jsTasks: () => Promise<ChannelJsTasksResult>;
@@ -203,6 +211,9 @@ export function useChannels(): ChannelsApi {
   async function testInterface(payload: { channel: string; config?: Record<string, any> }) {
     return jfetch('/api/channels/test', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelInterfaceTestResult>;
   }
+  async function channelAuth(payload: { channel: string; config?: Record<string, any>; launch?: boolean }) {
+    return jfetch('/api/channels/auth', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelAuthResult>;
+  }
   async function jsMessage(payload: { text: string; userId?: string; conversationId?: string }) {
     return jfetch('/api/channels/js/message', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }) as Promise<ChannelJsResult>;
   }
@@ -215,5 +226,5 @@ export function useChannels(): ChannelsApi {
   async function jsSkill() {
     return jfetch('/api/channels/js/skill') as Promise<{ path: string; content: string }>;
   }
-  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, clearSession, testInterface, jsMessage, jsTaskCreate, jsTasks, jsSkill };
+  return { config, projects, messages, load, loadStatus, loadMessages, save, start, stop, reload, loadProjects, simulate, sendMessage, clearSession, testInterface, channelAuth, jsMessage, jsTaskCreate, jsTasks, jsSkill };
 }

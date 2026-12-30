@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
 import { copyText } from '../../clipboard';
+import { siteHost } from '../../siteHost';
 import AiRunView from '../../ai-run/AiRunView.vue';
 import AuthSettingsHint from '../../auth/AuthSettingsHint.vue';
 import AiResultView from './AiResultView.vue';
@@ -57,7 +58,7 @@ const usingDefault = computed(() => {
 function baseHost(): string {
   const c = form.value;
   if (!c) return '';
-  const host = c.listenHost && c.listenHost !== '0.0.0.0' ? c.listenHost : location.hostname;
+  const host = siteHost(c.listenHost, api.lanHost.value, location.hostname);
   return `http://${host}:${c.listenPort}${c.pathPrefix}`;
 }
 function accessUrl(): string { return `${baseHost()}/`; }

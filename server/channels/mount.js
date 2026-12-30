@@ -116,6 +116,15 @@ export function createChannelsMount({ channels, projects = null, root = process.
         if (r && r.error) return sendJson(res, r.status || 400, { ok: false, error: r.error });
         return sendJson(res, 200, r || { ok: true });
       }
+      if (p === '/api/channels/auth' && req.method === 'POST') {
+        const body = await readBody(req);
+        const channel = String(body?.channel || '').trim();
+        if (!channel) return sendJson(res, 400, { ok: false, code: 'bad_channel' });
+        if (typeof channels.checkChannelAuth !== 'function') return sendJson(res, 501, { ok: false, code: 'unsupported' });
+        const config = body?.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : {};
+        const out = await channels.checkChannelAuth(channel, config, { launch: body?.launch !== false });
+        return sendJson(res, 200, out);
+      }
       if (p === '/api/channels/test' && req.method === 'POST') {
         const body = await readBody(req);
         const channel = String(body?.channel || '').trim();

@@ -126,9 +126,10 @@ test('demo_plugins/msg/welink：按扫描频率用 CLI 拉群消息、去重并�
         stdout: JSON.stringify({
           respData: {
             chatInfo: [
-              { msgId: 'm1', sender: 'u1', content: '你好', serverSendTime: 1000, contentType: 'TEXT_MSG', groupId: '11111111', at: true, atAccountList: ['p_welinkathena'] },
-              { msgId: 'm2', sender: 'u2', content: '群里好', serverSendTime: 2000, groupName: '研发群' },
+              { msgId: 'm1', sender: 'u1', content: '@小微助手:你好', serverSendTime: 1000, contentType: 'TEXT_MSG', groupId: '11111111', at: true, atAccountList: ['p_welinkathena'] },
+              { msgId: 'm2', sender: 'u2', content: '@小微助手：群里好', serverSendTime: 2000, groupName: '研发群' },
               { msgId: 'm3', sender: 'u3', content: '   ', serverSendTime: 3000 },
+              { msgId: 'm0', sender: 'u0', content: '没有 @ 的普通消息', serverSendTime: 1500 },
             ],
           },
         }),
@@ -139,9 +140,10 @@ test('demo_plugins/msg/welink：按扫描频率用 CLI 拉群消息、去重并�
       return {
         stdout: JSON.stringify({
           messages: [
-            { msgId: 'm1', senderId: 'u1', content: '你好', sendTime: 1000 },
-            { msgId: 'm2', sender: { id: 'u2' }, content: { text: '群里好' }, sendTime: 2000 },
-            { msgId: 'm4', senderId: 'u4', content: '新消息', sendTime: 4000 },
+            { msgId: 'm1', senderId: 'u1', content: '@小微助手:你好', sendTime: 1000 },
+            { msgId: 'm2', sender: { id: 'u2' }, content: { text: '@小微助手：群里好' }, sendTime: 2000 },
+            { msgId: 'm5', senderId: 'u5', content: '普通消息不回复', sendTime: 3000 },
+            { msgId: 'm4', senderId: 'u4', content: '@小微助手: 新消息', sendTime: 4000 },
           ],
         }),
         stderr: '',
@@ -160,7 +162,7 @@ test('demo_plugins/msg/welink：按扫描频率用 CLI 拉群消息、去重并�
       onMessage: (m) => got.push(m),
       logger: { info: (m) => logs.push(['info', m]), warn: (m) => logs.push(['warn', m]) },
     });
-    assert.ok(await waitFor(() => got.length === 2), '应轮询到两条有效消息');
+    assert.ok(await waitFor(() => got.length === 2), '应轮询到两条 @小微助手 的有效消息');
     assert.ok(await waitFor(() => got.length === 3), '应去重并继续收到新消息');
     assert.equal(got[0].userId, 'u1');
     assert.equal(got[0].conversationId, '11111111');
@@ -172,6 +174,9 @@ test('demo_plugins/msg/welink：按扫描频率用 CLI 拉群消息、去重并�
     assert.equal(got[1].text, '群里好');
     assert.equal(got[1].extra.chatName, '研发群');
     assert.equal(got[2].extra.requestId, 'm4');
+    assert.equal(got[2].text, '新消息');
+    await sleep(120);
+    assert.equal(got.length, 3, '未 @小微助手 的消息不应处理');
     const queryCall = calls.find((c) => c.args[0] === 'im' && c.args[1] === 'query-history-message');
     assert.deepEqual(queryCall.args, ['im', 'query-history-message', '--group-id', '11111111', '--query-count', '5', '--query-direction', '0']);
     assert.equal(queryCall.opts.cliPath, undefined);
@@ -206,14 +211,15 @@ test('demo_plugins/msg/welink：启用并配置群 ID 后默认立即处理查�
       return {
         stdout: JSON.stringify({
           messages: [
-            { msgId: 'm1', senderId: 'u1', content: '已有消息', sendTime: 1000 },
+            { msgId: 'm1', senderId: 'u1', content: '@小微助手:已有消息', sendTime: 1000 },
+            { msgId: 'm0', senderId: 'u0', content: '普通群消息', sendTime: 2000 },
             { msgId: 'self1', senderId: 'bot', content: '机器人回复', sendTime: 3000, isSelf: true },
           ],
         }),
         stderr: '',
       };
     }
-    return { stdout: JSON.stringify({ messages: [{ msgId: 'm1', senderId: 'u1', content: '已有消息', sendTime: 1000 }] }), stderr: '' };
+    return { stdout: JSON.stringify({ messages: [{ msgId: 'm1', senderId: 'u1', content: '@小微助手:已有消息', sendTime: 1000 }] }), stderr: '' };
   });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'welink-baseline-'));
   const got = [];
@@ -451,6 +457,82 @@ test('demo_plugins/msg/welink：发送失败抛出错误，轮询失败记录告
     shouldFail = false;
     assert.ok(await waitFor(() => queries >= 2 && logs.some((m) => String(m).includes('welink poll recovered'))));
     await assert.rejects(() => plugin.send({ conversationId: '11111111', userId: 'u1', text: 'x' }), /welink send failed/);
+  } finally {
+    await plugin.stop();
+    h.restore();
+  }
+});
+
+test('demo_plugins/msg/welink：probeLogin 查询登录状态、拉起登录并暴露二维码，登录后清空', async () => {
+  const h = withRunCli();
+  let loggedIn = false;
+  h.set(async (args) => {
+    if (args[0] === 'auth' && args[1] === 'status') return { stdout: JSON.stringify({ loggedIn }), stderr: '' };
+    return { stdout: '', stderr: '' };
+  });
+  h.setLaunch(() => {
+    plugin.state = { ...plugin.state, auth: 'need_login', loginPending: true };
+    plugin.ingestLoginOutput('██  ██\n  ████\n██  ██\n');
+    return true;
+  });
+  try {
+    const r1 = await plugin.probeLogin({ cliPath: 'welink-cli', launch: true });
+    assert.equal(r1.ok, false);
+    assert.equal(r1.status, 'need_login');
+    assert.ok(String(r1.state.loginQr).includes('█'), '应暴露终端二维码文本');
+    assert.equal(r1.state.loginPending, true);
+    assert.equal(r1.state.loginCli, 'welink-cli');
+
+    loggedIn = true;
+    const r2 = await plugin.probeLogin({ cliPath: 'welink-cli', launch: false });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.status, 'logged_in');
+    assert.equal(r2.state.loginQr, '');
+    assert.equal(r2.state.loginPending, false);
+  } finally {
+    await plugin.stop();
+    h.restore();
+  }
+});
+
+test('demo_plugins/msg/welink：auth status 文本输出（带冒号）能识别已登录与失效', async () => {
+  const h = withRunCli();
+  let statusOut = 'User Token: valid(expires in 9m44s)';
+  h.set(async (args) => {
+    if (args[0] === 'auth' && args[1] === 'status') return { stdout: statusOut, stderr: '' };
+    return { stdout: '', stderr: '' };
+  });
+  try {
+    const ok = await plugin.checkAuth('welink-cli');
+    assert.equal(ok.status, 'logged_in');
+    statusOut = 'User Token：valid(expires in 9m44s)';
+    const full = await plugin.checkAuth('welink-cli');
+    assert.equal(full.status, 'logged_in');
+    statusOut = 'User Token: expired';
+    const expired = await plugin.checkAuth('welink-cli');
+    assert.equal(expired.status, 'need_login');
+    statusOut = 'User Token: invalid';
+    const invalid = await plugin.checkAuth('welink-cli');
+    assert.equal(invalid.status, 'need_login');
+  } finally {
+    await plugin.stop();
+    h.restore();
+  }
+});
+
+test('demo_plugins/msg/welink：probeLogin 在 CLI 不可用时返回 error 状态', async () => {
+  const h = withRunCli();
+  h.set(async () => {
+    const err = new Error('spawn welink-cli ENOENT');
+    err.code = 'ENOENT';
+    throw err;
+  });
+  try {
+    const r = await plugin.probeLogin({ cliPath: 'no-such-cli', launch: false });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 'error');
+    assert.equal(r.state.auth, 'error');
+    assert.ok(String(r.state.loginError).length > 0);
   } finally {
     await plugin.stop();
     h.restore();

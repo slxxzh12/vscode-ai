@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { isVisionModel } from '@devflow/shared/llm-presets';
+import { isVisionModel, pickDefaultModel } from '@devflow/shared/llm-presets';
 
 export function opencodeConfigDir() {
   return process.env.DEVFLOW_OPENCODE_CONFIG || path.join(os.homedir(), '.config', 'opencode');
@@ -215,11 +215,11 @@ export function buildOpencodeConfigMulti({ host, port, token, providers = [], so
     const mid = rawModel.slice(i + 1);
     const bare = pid.startsWith('devflow-') ? pid.slice('devflow-'.length) : pid;
     const hit = exported.find((e) => e.id === bare && e.models.includes(mid));
-    if (hit) defaultModel = `devflow-${hit.id}/${mid}`;
+    if (hit) defaultModel = `devflow-${hit.id}/${pickDefaultModel(hit.models, mid)}`;
   }
   if (!defaultModel) {
     const hit = exported.find((e) => e.models.length);
-    if (hit) defaultModel = `devflow-${hit.id}/${hit.models[0]}`;
+    if (hit) defaultModel = `devflow-${hit.id}/${pickDefaultModel(hit.models)}`;
   }
   if (defaultModel) out.model = defaultModel;
   out.provider = provider;

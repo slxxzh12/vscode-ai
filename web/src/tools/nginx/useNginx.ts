@@ -91,7 +91,7 @@ export function deepseekFlashRule(port: number = NGINX_DEFAULT_PORT): NginxRule 
   };
 }
 
-export interface NginxSiteInfo { listenHost?: string; listenPort?: number; defaultStaticDir?: string }
+export interface NginxSiteInfo { listenHost?: string; listenPort?: number; defaultStaticDir?: string; lanHost?: string }
 export interface NginxDefaults { main: number; llmRelay: number; proxy: number; site: number; gateway: number; nextRulePort: number }
 export interface NginxApi {
   rules: Ref<NginxRule[]>;

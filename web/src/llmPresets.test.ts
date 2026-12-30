@@ -5,7 +5,7 @@ describe('llmPresets helpers', () => {
   it('providersFromConfig 回显预设与自定义 provider', () => {
     const list = providersFromConfig({
       provider: {
-        deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {}, 'my-extra': {} } },
+        deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-flash': {}, 'my-extra': {} } },
         corp: { name: 'Corp', options: { baseURL: 'https://gw/v1', apiKey: 'C' }, models: { a: {}, b: {} } },
       },
     });
@@ -16,9 +16,9 @@ describe('llmPresets helpers', () => {
     expect(ds.hasKey).toBe(true);
     expect(ds.apiKey).toBe('K');
     expect(ds.keyOriginal).toBe('K');
-    expect(ds.models).toEqual(['deepseek-v4-flash']);
+    expect(ds.models).toEqual(['deepseek-flash']);
     expect(ds.extraModels).toBe('my-extra');
-    expect(ds.modelVision).toEqual({ 'deepseek-v4-flash': false, 'my-extra': false });
+    expect(ds.modelVision).toEqual({ 'deepseek-flash': true, 'my-extra': false });
 
     const corp = list.find((s) => s.id === 'corp')!;
     expect(corp.custom).toBe(true);

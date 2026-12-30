@@ -246,3 +246,61 @@ describe('ChannelsView 密钥展示', () => {
     w.unmount();
   });
 });
+
+describe('ChannelsView WeLink 登录', () => {
+  it('查询到未登录时弹出登录框，展示二维码文本与手动登录命令', async () => {
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{
+        id: 'welink',
+        title: 'WeLink',
+        hint: '',
+        fields: [{ key: 'groupId', label: 'Group ID', dataField: 'wl-group-id' }],
+        configJson: false,
+        enabled: true,
+        pluginPath: '',
+        config: { groupId: '11111111', cliPath: 'welink-cli' },
+        secretsSet: {},
+        meta: {},
+      }],
+      status: { started: false, channels: {} },
+      logs: [],
+    };
+    const loginState = {
+      auth: 'need_login',
+      loginPending: true,
+      loginQr: '██  ██\n  ████\n██  ██',
+      loginText: '',
+      loginUrl: '',
+      loginCli: 'welink-cli',
+    };
+    const authCalls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/auth')) {
+        authCalls.push(JSON.parse(String(init?.body || '{}')));
+        return ok({ ok: false, status: 'need_login', state: loginState });
+      }
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: false, channels: { welink: loginState } }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages: [] });
+      if (u.startsWith('/api/channels/projects')) return ok({ projects: [] });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    expect(authCalls.length).toBeGreaterThan(0);
+    expect(authCalls[0]).toMatchObject({ channel: 'welink', launch: true });
+    const dialog = document.body.querySelector('.cv-login-dialog');
+    expect(dialog).toBeTruthy();
+    const text = dialog?.textContent || '';
+    expect(text).toContain('welink-cli auth login');
+    expect(text).toContain('██');
+    w.unmount();
+    document.body.innerHTML = '';
+  });
+});

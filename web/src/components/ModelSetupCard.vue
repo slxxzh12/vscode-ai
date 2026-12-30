@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { t } from '../i18n';
 import { useLlm } from '../useLlm';
-import { LLM_PROVIDER_PRESETS, isVisionModel } from '@devflow/shared/llm-presets';
+import { LLM_PROVIDER_PRESETS, isVisionModel, pickDefaultModel } from '@devflow/shared/llm-presets';
 import type { OpencodeConfigFile, JsProxyEndpoint } from '../opencodeConfig';
 import { providersFromConfig, presetOptions, buildProviders, type ConfiguredProvider } from '../llmPresets';
 
@@ -23,6 +23,8 @@ const jsProxyName = ref('');
 const uploadingPlugin = ref(false);
 const pluginUploadMsg = ref('');
 const pluginUploadErr = ref('');
+const addDialogOpen = ref(false);
+const addChoice = ref('');
 
 const presets = LLM_PROVIDER_PRESETS;
 function flattenModels(groups: Record<string, string[]> | undefined, eps: JsProxyEndpoint[] | undefined): string[] {
@@ -97,7 +99,8 @@ function applyFile(f: OpencodeConfigFile) {
   applyJsProxyInfo(f);
   originalIds.value = new Set(providers.value.map((p) => p.id));
   removed.value = [];
-  model.value = f.config && typeof f.config.model === 'string' ? f.config.model : '';
+  const raw = f.config && typeof f.config.model === 'string' ? f.config.model : '';
+  model.value = raw && options.value.includes(raw) ? pickDefaultModel(options.value, raw) : raw;
 }
 async function load(opts: { keepDraft?: boolean } = {}) {
   err.value = '';
@@ -130,21 +133,29 @@ async function refreshJsProxyInfo() {
     err.value = e?.message || String(e);
   }
 }
-async function onAdd(e: Event) {
-  const el = e.target as HTMLSelectElement;
-  const v = el.value;
-  el.value = '';
+function openAddDialog() {
+  addChoice.value = '';
+  addDialogOpen.value = true;
+}
+async function addProvider(v: string) {
   if (!v) return;
   if (v === '__jsproxy__' && hasJsProxy.value) return;
   const preset = presets.find((p) => p.id === v);
   if (preset) {
-    providers.value.unshift({ id: preset.id, name: preset.name, baseURL: preset.baseURL, custom: false, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
+    const defaultModels = preset.models.map((m) => m.id).filter((id) => /flash/i.test(id));
+    providers.value.unshift({ id: preset.id, name: preset.name, baseURL: preset.baseURL, custom: false, hasKey: false, apiKey: '', keyOriginal: '', models: defaultModels, extraModels: '', modelVision: {} });
   } else if (v === '__jsproxy__') {
     await refreshJsProxyInfo();
     providers.value.unshift({ id: '', name: jsProxyName.value || '', baseURL: '', custom: true, jsProxy: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   } else {
     providers.value.unshift({ id: '', name: '', baseURL: '', custom: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   }
+}
+async function confirmAdd() {
+  const v = addChoice.value;
+  if (!v) return;
+  addDialogOpen.value = false;
+  await addProvider(v);
 }
 function removeProvider(i: number) {
   const p = providers.value[i];
@@ -242,17 +253,23 @@ async function save() {
 
     <div class="section">
       <div class="step-title">{{ $t('llm.setup.step_provider') }}</div>
-      <div class="row">
-        <span class="muted">{{ $t('llm.setup.choose_provider') }}</span>
-        <select data-test="add" @change="onAdd">
-          <option value="">—</option>
-          <option v-for="p in addable" :key="p.id" :value="p.id" :disabled="p.added">{{ p.name }}{{ p.added ? $t('llm.setup.added') : '' }}</option>
-          <option value="__jsproxy__" :disabled="hasJsProxy">{{ $t('llm.setup.js_proxy') }}</option>
-          <option value="__custom__">{{ $t('llm.setup.custom') }}</option>
-        </select>
-      </div>
+      <el-button type="primary" size="large" class="add-provider-btn" data-test="add-provider" @click="openAddDialog">{{ $t('llm.setup.add') }}</el-button>
       <div v-if="!providers.length" class="muted">{{ $t('llm.setup.none') }}</div>
     </div>
+    <el-dialog v-model="addDialogOpen" :title="$t('llm.setup.add')" width="min(460px, 92vw)">
+      <div class="add-dialog">
+        <div class="muted">{{ $t('llm.setup.choose_provider') }}</div>
+        <el-select v-model="addChoice" :placeholder="$t('llm.setup.choose_provider')" class="add-select" data-test="add-select" :teleported="false">
+          <el-option v-for="p in addable" :key="p.id" :label="p.name + (p.added ? $t('llm.setup.added') : '')" :value="p.id" :disabled="p.added" />
+          <el-option :label="$t('llm.setup.js_proxy')" value="__jsproxy__" :disabled="hasJsProxy" />
+          <el-option :label="$t('llm.setup.custom')" value="__custom__" />
+        </el-select>
+      </div>
+      <template #footer>
+        <el-button @click="addDialogOpen = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="!addChoice" data-test="add-confirm" @click="confirmAdd">{{ $t('common.ok') }}</el-button>
+      </template>
+    </el-dialog>
 
     <div v-for="(s, i) in providers" :key="i" class="prov">
       <div class="phead">
@@ -356,7 +373,10 @@ button:disabled { opacity: .5; cursor: default; }
 .err { color: var(--err); font-size: 12px; }
 .fileinfo summary { cursor: pointer; color: var(--tx3); font-size: 12px; }
 .fileinfo .muted { margin-top: 4px; word-break: break-all; }
-.section { display: flex; flex-direction: column; gap: 6px; }
+.section { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.add-provider-btn { min-width: 220px; font-weight: 600; }
+.add-dialog { display: flex; flex-direction: column; gap: 8px; }
+.add-select { width: 100%; }
 .step-title { font-weight: 600; font-size: 13px; color: var(--tx1); }
 .step-title.sub { margin-top: 2px; }
 .step-tag { font-size: 11px; color: var(--ac2); border: 1px solid var(--ac2); border-radius: 10px; padding: 1px 7px; flex: none; }

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import type { UploadFile } from 'element-plus';
 import { DEFAULT_STATIC_SITE_PREFIX, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { t } from '../../i18n';
+import { siteHost } from '../../siteHost';
 import { useNginx, emptyRule, type NginxRule } from './useNginx';
 import StaticSiteCard from './StaticSiteCard.vue';
 
@@ -54,7 +55,7 @@ function recordUser(r: StaticUploadRecord) {
 }
 function siteOrigin(): string {
   const site = api.site.value;
-  const host = site?.listenHost && site.listenHost !== '0.0.0.0' ? site.listenHost : location.hostname;
+  const host = siteHost(site?.listenHost, site?.lanHost, location.hostname);
   const port = Number(site?.listenPort) || AI_SITE_DEFAULT_PORT;
   return `http://${host}:${port}`;
 }

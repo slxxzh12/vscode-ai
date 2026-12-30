@@ -71,3 +71,8 @@ fs-stats/workflow/
 
 - 「WeLink邮件」是「消息接入 → 邮件接入」中与 QQ/163/126/JS邮件 平级的页签；选中后邮件渠道自动启用并切换到 WeLink 发送（`sendVia: 'welink'`），页签内配置 `welinkCliPath`（留空使用 WeLink 渠道配置/`DEVFLOW_WELINK_CLI_PATH`/ini 的 `cli_path`，默认 `welink-cli`）。
 - 发送实现位于 `demo_plugins/email/welink_email.js`：`welink-cli mail send --to "<收件人>" --subject "<标题>" --body "<内容>" [--attachment "<附件路径>" ...]`；无需 SMTP 授权码，仍可同时配置邮箱授权码用于 IMAP 收信。
+
+## WeLink 群消息（welink-cli）登录
+
+- 打开「消息接入 → WeLink 群消息」或点击「接口测试」时会调用 `welink-cli auth status`；未登录会拉起 `welink-cli auth login` 并弹出登录框，展示命令输出中的二维码（文本块）、登录链接与「请手动在命令行执行 `welink-cli auth login` 后扫码」的兜底提示（支持一键复制命令）。
+- 二维码无法在网页解析/显示时，登录框会引导用户在命令行手动执行 `welink-cli auth login` 并用 WeLink 扫码；页面会轮询登录状态，扫码成功后自动关闭登录框并开始拉取群消息。

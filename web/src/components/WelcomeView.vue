@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { DEFAULT_STATIC_SITE_PREFIX, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
+import { siteHost } from '../siteHost';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
 import type { RecentSession } from '../recentSessions';
 import { DESKTOP_URL, ISSUES_URL } from '../marketApps';
@@ -74,7 +75,7 @@ onMounted(async () => {
     const sites = (Array.isArray(j?.items) ? j.items : []).filter((x: any) => x && (x.staticDir || x.defaultStatic) && x.enabled !== false && status[x.id]?.status !== 'error');
     const rule = sites.find((x: any) => x.name === 'demo_ppt') || sites[0];
     const site = j?.site || {};
-    const host = site.listenHost && site.listenHost !== '0.0.0.0' ? String(site.listenHost) : location.hostname;
+    const host = siteHost(site.listenHost, site.lanHost, location.hostname);
     const port = Number(site.listenPort) || DEFAULT_SITE_PORT;
     staticSiteUrl.value = rule
       ? `http://${host}:${port}${prefixOf(rule)}/`

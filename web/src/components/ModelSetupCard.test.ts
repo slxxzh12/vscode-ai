@@ -8,6 +8,22 @@ import ModelSetupCard from './ModelSetupCard.vue';
 
 function mount(opts: any = {}) { return mountC(ModelSetupCard, opts); }
 
+async function openAdd(w: any) {
+  await w.find('[data-test="add-provider"]').trigger('click');
+  await flushPromises();
+}
+function optionOf(w: any, value: string) {
+  return w.findAllComponents({ name: 'ElOption' }).find((o: any) => o.props('value') === value);
+}
+async function chooseAdd(w: any, value: string) {
+  await openAdd(w);
+  const sel = w.findComponent({ name: 'ElSelect' });
+  sel.vm.$emit('update:modelValue', value);
+  await flushPromises();
+  await w.find('[data-test="add-confirm"]').trigger('click');
+  await flushPromises();
+}
+
 function cfg(provider: Record<string, unknown>) {
   return { path: 'x', exists: true, format: 'json', raw: '', config: { provider } };
 }
@@ -62,22 +78,21 @@ describe('ModelSetupCard', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({
       deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
     }) })));
-    const w = mount();
+    const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
-    const opts = w.find('[data-test="add"]').findAll('option');
-    const ds = opts.find((o) => o.attributes('value') === 'deepseek')!;
-    expect(ds.attributes('disabled')).toBeDefined();
-    expect(ds.text()).toContain('已添加');
-    const glm = opts.find((o) => o.attributes('value') === 'glm')!;
-    expect(glm.attributes('disabled')).toBeUndefined();
+    await openAdd(w);
+    const ds = optionOf(w, 'deepseek')!;
+    expect(ds.props('disabled')).toBe(true);
+    expect(String(ds.props('label'))).toContain('已添加');
+    const glm = optionOf(w, 'glm')!;
+    expect(glm.props('disabled')).toBe(false);
   });
 
   it('下拉添加自定义 provider 出现编辑框', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => cfg({}) })));
-    const w = mount();
+    const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await w.find('[data-test="add"]').setValue('__custom__');
-    await flushPromises();
+    await chooseAdd(w, '__custom__');
     expect(w.findAll('.prov')).toHaveLength(1);
     expect(w.find('.prov input[placeholder="Provider ID"]').exists()).toBe(true);
     expect(w.find('.prov input[placeholder="Base URL"]').exists()).toBe(true);
@@ -116,9 +131,13 @@ describe('ModelSetupCard', () => {
     expect(body.providers[0]).toMatchObject({ id: 'myjs', name: 'JS代理', jsProxy: true, baseURL: '', apiKey: '' });
     expect(body.providers[0].models).toEqual(['m1', 'm2', 'img1']);
 
-    const jsOpt = w.find('[data-test="add"] option[value="__jsproxy__"]');
-    expect(jsOpt.attributes('disabled')).toBeDefined();
-    await w.find('[data-test="add"]').setValue('__jsproxy__');
+    await openAdd(w);
+    const jsOpt = optionOf(w, '__jsproxy__')!;
+    expect(jsOpt.props('disabled')).toBe(true);
+    const sel = w.findComponent({ name: 'ElSelect' });
+    sel.vm.$emit('update:modelValue', '__jsproxy__');
+    await flushPromises();
+    await w.find('[data-test="add-confirm"]').trigger('click');
     await flushPromises();
     expect(w.findAll('.prov')).toHaveLength(1);
   });
@@ -134,8 +153,7 @@ describe('ModelSetupCard', () => {
     })));
     const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await w.find('[data-test="add"]').setValue('__jsproxy__');
-    await flushPromises();
+    await chooseAdd(w, '__jsproxy__');
     expect(w.findAll('.prov')).toHaveLength(1);
     const added = w.findAll('.prov')[0];
     expect(added.text()).toContain('JS代理');
@@ -163,8 +181,7 @@ describe('ModelSetupCard', () => {
     }));
     const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await w.find('[data-test="add"]').setValue('__jsproxy__');
-    await flushPromises();
+    await chooseAdd(w, '__jsproxy__');
     expect(reads).toBe(2);
     expect(w.text()).toContain('新JS代理');
     expect(w.text()).toContain('/v1/images/generations');
@@ -191,8 +208,7 @@ describe('ModelSetupCard', () => {
     vi.stubGlobal('fetch', fetchMock);
     const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
-    await w.find('[data-test="add"]').setValue('__jsproxy__');
-    await flushPromises();
+    await chooseAdd(w, '__jsproxy__');
     expect(w.findAll('.prov')).toHaveLength(1);
     const reloadBtn = w.findAll('button').find((b) => b.text() === '重新读取')!;
     await reloadBtn.trigger('click');
@@ -226,7 +242,7 @@ describe('ModelSetupCard', () => {
       return {
         ok: true,
         json: async () => cfg({
-          deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash-vision-exp': {} } },
+          deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-flash': {} } },
         }),
       };
     });
@@ -234,21 +250,21 @@ describe('ModelSetupCard', () => {
     const w = mount();
     await flushPromises();
     const rows = w.findAll('.modelrow');
-    const visionRow = rows.find((r) => r.text().includes('deepseek-v4-flash-vision-exp'))!;
-    const plainRow = rows.find((r) => r.text().includes('deepseek-v4-flash') && !r.text().includes('vision'))!;
-    const visionBoxes = visionRow.findAll('input[type="checkbox"]');
-    const plainBoxes = plainRow.findAll('input[type="checkbox"]');
-    expect((visionBoxes[0].element as HTMLInputElement).checked).toBe(true);
-    expect((plainBoxes[0].element as HTMLInputElement).checked).toBe(false);
-    expect((visionBoxes[1].element as HTMLInputElement).checked).toBe(true);
-    expect((plainBoxes[1].element as HTMLInputElement).checked).toBe(false);
-    await visionBoxes[1].setValue(false);
+    const flashRow = rows.find((r) => r.text().includes('deepseek-flash') && !r.text().includes('vision-exp'))!;
+    const proRow = rows.find((r) => r.text().includes('deepseek-v4-pro'))!;
+    const flashBoxes = flashRow.findAll('input[type="checkbox"]');
+    const proBoxes = proRow.findAll('input[type="checkbox"]');
+    expect((flashBoxes[0].element as HTMLInputElement).checked).toBe(true);
+    expect((proBoxes[0].element as HTMLInputElement).checked).toBe(false);
+    expect((flashBoxes[1].element as HTMLInputElement).checked).toBe(true);
+    expect((proBoxes[1].element as HTMLInputElement).checked).toBe(false);
+    await flashBoxes[1].setValue(false);
     const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
     await saveBtn.trigger('click');
     await flushPromises();
     const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
     const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body.providers[0].modelVision).toEqual({ 'deepseek-v4-flash-vision-exp': false });
+    expect(body.providers[0].modelVision).toEqual({ 'deepseek-flash': false });
   });
 
   it('多个供应商模型名重复时告警并禁用保存', async () => {
@@ -268,15 +284,16 @@ describe('ModelSetupCard', () => {
       myjs: { name: 'My JS', options: { jsProxy: true }, models: { m1: {} } },
       deepseek: { options: { apiKey: 'K' }, models: { 'deepseek-v4-flash': {} } },
     }) })));
-    const w = mount();
+    const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.findAll('.prov.disabled')).toHaveLength(0);
     const deepseek = w.findAll('.prov').find((p) => p.text().includes('deepseek'))!;
     expect(deepseek.find('input').attributes('disabled')).toBeUndefined();
     expect(w.findAll('option').map((o) => o.attributes('value') || '')).toContain('deepseek/deepseek-v4-flash');
     expect(w.findAll('option').map((o) => o.attributes('value') || '')).not.toContain('myjs/m1');
-    expect(w.find('[data-test="add"] option[value="__jsproxy__"]').attributes('disabled')).toBeDefined();
-    expect(w.find('[data-test="add"] option[value="glm"]').attributes('disabled')).toBeUndefined();
+    await openAdd(w);
+    expect(optionOf(w, '__jsproxy__')!.props('disabled')).toBe(true);
+    expect(optionOf(w, 'glm')!.props('disabled')).toBe(false);
   });
 
   it('JS代理模型不作为默认模型选项；devflow-* 客户端条目可选且不报模型重复', async () => {
