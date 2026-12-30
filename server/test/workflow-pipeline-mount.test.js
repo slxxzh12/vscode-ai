@@ -154,7 +154,7 @@ test('recoverInterrupted：自动把 interrupted 项重新入队；running 但�
   assert.equal(st.items.US_RUN.status, 'running');
 });
 
-test('POST run：未完成方案已有上次 sessionId 时直接续接会话并发送未完成步骤，不新入队', async () => {
+test('POST run：未完成方案已有上次 sessionId 时入队续接作业（临时工作流目录 + 真实 jobId）', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cont-'));
   const workflowsDir = path.join(dir, 'workflows_timer');
   const srcWf = path.join(workflowsDir, '300_代码生成工作流');
@@ -174,8 +174,10 @@ test('POST run：未完成方案已有上次 sessionId 时直接续接会话并�
   fs.mkdirSync(path.join(dir, 'tasks', taskId, 'j_prev'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'tasks', taskId, 'j_prev', 'workflow-state.json'), JSON.stringify({ total: 3, failedIndex: 1, completedThrough: 0, sessionId: 'ses_keep', status: 'failed' }), 'utf8');
   let enqueued = 0;
+  let enqueuedTask = null;
   let captured = null;
   let resolved = false;
+  const lastEnqueuedTask = () => enqueuedTask;
   const scheduler = {
     store: {
       getTask: () => null, ensureTask: () => ({}), updateTask: () => ({}),
@@ -186,7 +188,7 @@ test('POST run：未完成方案已有上次 sessionId 时直接续接会话并�
     },
     queue: {
       topic: 'scheduler.jobs', partitionCount: async () => 16,
-      enqueueTask: async () => { enqueued += 1; return { job: { jobId: 'j_new' } }; },
+      enqueueTask: async (task) => { enqueued += 1; enqueuedTask = task; return { job: { jobId: 'j_new' } }; },
       listJobs: async () => [],
       getJob: async (id) => (id === 'j_prev' ? {
         jobId: 'j_prev', status: 2, result: JSON.stringify({ agentSessionId: 'ses_keep' }),
@@ -214,12 +216,18 @@ test('POST run：未完成方案已有上次 sessionId 时直接续接会话并�
   assert.equal(res.body.continued, true);
   assert.equal(res.body.start, 1, '应从上次失败步骤继续');
   assert.equal(res.body.sessionId, 'ses_keep');
-  assert.equal(resolved, true);
-  assert.equal(enqueued, 0, '续接会话不应再往任务队列新增作业');
-  assert.equal(captured.task.codegen.us, us);
-  assert.equal(captured.task.codegen.workflowStart, 1, '应带上未完成步骤起始索引');
-  assert.ok(captured.logPath.startsWith(logsDir), '日志与 session 文件仍落调度日志目录');
-  assert.ok(captured.stateFile.endsWith('workflow-state.json'));
+  assert.equal(res.body.jobId, 'j_new', '续接应返回真实队列作业 id');
+  assert.equal(resolved, false, '不应直接执行 runCodegen，必须进队列等待系统调度');
+  assert.equal(enqueued, 1, '续接应新增一个队列作业');
+  assert.equal(captured, null);
+  const contTask = lastEnqueuedTask();
+  assert.equal(contTask.codegen.us, us);
+  assert.equal(contTask.codegen.workflowStart, 1, '应带上未完成步骤起始索引');
+  assert.ok(contTask.codegen.subtaskDir, '应在临时工作流目录中新建/复用工作流');
+  assert.ok(fs.existsSync(contTask.codegen.subtaskDir), '工作流目录应存在');
+  const st = state.read();
+  assert.equal(st.items[us].status, 'pending');
+  assert.equal(st.items[us].lastJobId, 'j_new');
 });
 
 function initScheduler(dir, opts = {}) {
@@ -579,6 +587,23 @@ test('POST /api/pipeline/doc-analyze enqueues docscan detect; bad base returns 4
   await mount(req('POST', '/api/pipeline/doc-analyze', {}), bad);
   assert.equal(bad.code, 400);
   assert.equal(bad.body.error, 'bad-base');
+});
+
+test('POST /api/pipeline/doc-analyze 已有运行中的扫描任务时直接复用，不再新增队列作业', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-docscan-active-'));
+  const base = path.join(dir, 'docs-base');
+  fs.mkdirSync(base, { recursive: true });
+  const { scheduler, state } = initScheduler(dir, {
+    listJobs: async () => [{ jobId: 'j_active', taskId: 'ds_active', status: 3, createTime: 10 }],
+  });
+  const mount = createWorkflowPipelineMount({ dir, registry: EMPTY_REGISTRY, scheduler, stateFor: () => createStateStore({ file: path.join(dir, 's.json') }) });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/doc-analyze', { base }), res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.deduped, true);
+  assert.equal(res.body.jobId, 'j_active');
+  assert.equal(state.enqueued.length, 0, '运行中不应再新增作业');
 });
 
 test('POST /api/pipeline/doc-analyze/apply validates repos and enqueues apply with sanitized slots', async () => {

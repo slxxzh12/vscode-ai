@@ -308,9 +308,70 @@ export function applyDocAnalyze(base: string, repos: Array<{ url: string; branch
   return api('POST', '/api/pipeline/doc-analyze/apply', { base, repos, slots: slots || {} });
 }
 
-export function getDocAnalyzeStatus(opts: { jobId?: string; base?: string }): Promise<DocAnalyzeStatusResult> {
+export interface PlanUploadResult {
+  ok?: boolean;
+  id?: string;
+  us?: string;
+  dir?: string;
+  solutionDir?: string;
+  codeDir?: string;
+  verifyDir?: string;
+  dts?: string;
+  error?: string;
+  message?: string;
+}
+
+export async function uploadPlanZip(id: string, us: string, file: Blob): Promise<PlanUploadResult> {
+  const q = new URLSearchParams();
+  if (id) q.set('id', id);
+  if (us) q.set('us', us);
+  const res = await fetch(`/api/pipeline/upload-plan?${q.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  return res.json().catch(() => ({}));
+}
+
+export interface CommitPlanResult {
+  ok?: boolean;
+  branch?: string;
+  commit?: string;
+  mergeUrl?: string;
+  merge?: { ok?: boolean; url?: string; error?: string; message?: string } | null;
+  error?: string;
+  message?: string;
+}
+
+export function commitPlan(input: { id?: string; us: string; branchUser?: string; base?: string }): Promise<CommitPlanResult> {
+  return api('POST', '/api/pipeline/commit-plan', input);
+}
+
+export interface StartPlanTaskResult {
+  ok?: boolean;
+  id?: string;
+  us?: string;
+  taskId?: string;
+  jobId?: string;
+  workflowDir?: string;
+  scheduled?: boolean;
+  timerAt?: number;
+  error?: string;
+  message?: string;
+}
+
+export function startPlanTask(input: {
+  id?: string; us: string; dts?: string; branchUser?: string; scheduledAt?: string;
+}): Promise<StartPlanTaskResult> {
+  return api('POST', '/api/pipeline/start-plan-task', input);
+}
+
+export function getDocAnalyzeStatus(opts: { jobId?: string; base?: string; mode?: 'detect' | 'apply' | 'audit' | 'audit-write' }): Promise<DocAnalyzeStatusResult> {
   const q = new URLSearchParams();
   if (opts.jobId) q.set('jobId', opts.jobId);
-  else if (opts.base) q.set('base', opts.base);
+  else if (opts.base) {
+    q.set('base', opts.base);
+    if (opts.mode) q.set('mode', opts.mode);
+  }
   return api('GET', `/api/pipeline/doc-analyze/status?${q.toString()}`);
 }

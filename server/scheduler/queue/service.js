@@ -426,6 +426,11 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   async function recoverRunning(hostport) { return failRunningByWorker(hostport, 'interrupted'); }
 
+  // 启动恢复：把遗留的运行中作业全部退回待运行（不是失败），由在线 worker 重新领取。
+  async function requeueRunning() {
+    return repo.requeueRunning({ topic, now: now() });
+  }
+
   async function setPartitionCount(next) {
     const cur = await partitionCount();
     const n = Number(next);
@@ -443,7 +448,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   return {
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, claimUrgent, complete,
-    retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning,
+    retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning, requeueRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,

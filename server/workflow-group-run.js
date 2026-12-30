@@ -28,9 +28,10 @@ export class GroupRun {
     this._lastDataAt = 0;
     this.finalStatus = finalStatus;
     this._cancelReady = null;
-    this.deliverCheckMs = Math.max(20, Number(runner.deliverCheckMs) || 4000);
+    this.deliverCheckMs = Math.max(20, Number(runner.deliverCheckMs) || 5000);
     const mr = Number(runner.deliverMaxRetries);
-    this.deliverMaxRetries = Number.isFinite(mr) ? Math.max(0, mr) : 2;
+    // 0/未配置表示不限制重试次数：每 deliverCheckMs 重发一次，直到提示词被确认或步骤超时/中止
+    this.deliverMaxRetries = Number.isFinite(mr) && mr > 0 ? Math.floor(mr) : Infinity;
     this._deliverTimer = null;
     this._deliver = null;
   }
@@ -48,8 +49,14 @@ export class GroupRun {
     const clean = stripAnsi(String(out || ''));
     if (/Pasted text/i.test(clean)) return true;
     if (/DF_DONE/.test(clean)) return true;
+    const flat = clean.replace(/\s+/g, '');
     const fps = this._deliver?.fps || [];
-    for (const fp of fps) if (fp && clean.includes(fp)) return true;
+    for (const fp of fps) {
+      if (!fp) continue;
+      if (clean.includes(fp)) return true;
+      const fpFlat = String(fp).replace(/\s+/g, '');
+      if (fpFlat && flat.includes(fpFlat)) return true;   // TUI 换行/缩进后仍能匹配
+    }
     return false;
   }
   _clearDeliver() {
@@ -155,6 +162,8 @@ export class GroupRun {
       line = manualPrompt
         ? text
         : `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
+      // Agent TUI 粘贴可能被吞：末尾带唯一投递标记（输入框光标在末尾，标记必然可见），回显即确认已真正输入（换行折叠也能匹配）
+      if (!manualPrompt && session.kind === 'agent') line = `${line}\n<!-- DF_PROMPT:${this.runId}:${i} -->`;
     }
     const ok = step.type === 'cmd'
       ? this.runner.sm.write(this.sessionId, line + '\r')

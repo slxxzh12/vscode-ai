@@ -127,7 +127,7 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS, enterDelayMs = 60, deliverCheckMs = 4000, deliverMaxRetries = 2 }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS, enterDelayMs = 60, deliverCheckMs = 5000, deliverMaxRetries = 0 }) {
     this.sm = sessionManager;
     this.agentReadyTimeoutMs = agentReadyTimeoutMs;
     this.agentReadyQuietMs = agentReadyQuietMs;

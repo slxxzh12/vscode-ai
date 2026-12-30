@@ -181,6 +181,37 @@ export function createAgentTaskMonitor({
         logPath,
       };
       if (isRunning) {
+        // 超过最长执行时间：停止当前运行并自动判失败（保留已采集的会话等结果字段）。
+        const maxRun = Number(job.maxRunMilliSecond) || 0;
+        const runStartedAt = startTime || createTime;
+        if (maxRun > 0 && runStartedAt && now - runStartedAt > maxRun) {
+          const prev = parseJson(job.result);
+          if (localRunning) {
+            try { await scheduler.consumer.stopJob(job.jobId); } catch { /* ignore */ }
+          }
+          try {
+            await queue.repo.updateJob(job.jobId, {
+              status: 2,
+              activeKey: null,
+              lastUpdateTime: Date.now(),
+              result: JSON.stringify({
+                ...prev,
+                error: prev.error || 'timeout',
+                reason: 'timeout',
+                interruptedReason: 'timeout',
+                exitCode: prev.exitCode ?? null,
+                durationMs: prev.durationMs ?? Math.max(0, Date.now() - runStartedAt),
+              }),
+            });
+          } catch (e) {
+            log('warn', `mark job ${job.jobId} timeout error: ${String((e && e.message) || e)}`);
+          }
+          item.state = 'timeout';
+          addAction('scheduler', job.jobId, 'timeout', `maxRun=${Math.round(maxRun / 1000)}s task=${job.taskId}`);
+          await notifyEnd({ jobId: job.jobId, taskId: job.taskId, status: 2 });
+          out.push(item);
+          continue;
+        }
         if (localRunning) {
           seenNudge.add(job.jobId);
           const quietMs = lastActivityAt ? now - lastActivityAt : now - (startTime || createTime);
@@ -246,8 +277,11 @@ export function createAgentTaskMonitor({
             item.nudgeCount = ns.count;
           }
         } else {
-          const ownerOnline = !!(job.workIP && String(job.workIP) !== String(hostport) && onlineWorkers.has(String(job.workIP)));
-          if (!ownerOnline) {
+          // 本机 worker 的作业刚被 claim、尚未进入 running 表时 localRunning 会短暂为 false，
+          // 不能按 worker 离线判失败（否则启动/重启瞬间会把刚领取的作业误杀）。
+          const ownerIsLocal = !!(job.workIP && String(job.workIP) === String(hostport));
+          const ownerOnline = !!(job.workIP && !ownerIsLocal && onlineWorkers.has(String(job.workIP)));
+          if (!ownerIsLocal && !ownerOnline) {
             item.state = 'orphaned';
             const newJob = await failJobAndMaybeRetry(job, task, 'worker-offline');
             if (newJob) item.retryJobId = newJob;

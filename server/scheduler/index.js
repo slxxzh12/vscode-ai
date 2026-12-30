@@ -231,7 +231,10 @@ export function createScheduler({
     store.removedTaskIds = [];
     if (startWorkers) {
       await queue.rehash();
-      await queue.recoverRunning(hostport);
+      try {
+        const requeued = await queue.requeueRunning();
+        if (requeued) logger?.info?.(`scheduler startup: requeued ${requeued} running job(s)`);
+      } catch (e) { logger?.warn?.('scheduler requeue running failed', (e && e.message) || e); }
       registry = createWorkerRegistry({ repo: queue.repo, topic: queue.topic, count: await queue.partitionCount(), logger });
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),

@@ -22,8 +22,10 @@ export function createWorkerRegistry({
     const workers = await repo.listWorkers(topic);
     const online = workers.filter((w) => w.status === 1).map((w) => w.id);
     const map = assignPartitions(online, nextCount);
+    // 只更新分区分配，不刷新 lastUpdateTime：心跳只能由 worker 自己的 upsertWorker 刷新，
+    // 否则旧进程（机器 IP/端口变化后换了 worker id）会一直被续命，永远不过期并把分区占走。
     for (const id of online) {
-      await repo.setWorkerPartitions(id, JSON.stringify(map.get(id) || []), at);
+      await repo.setWorkerPartitions(id, JSON.stringify(map.get(id) || []));
     }
     const mine = map.get(self.id) || [];
     onPartitions(mine);

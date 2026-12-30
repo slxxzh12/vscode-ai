@@ -9,7 +9,6 @@ import { writeOffset, commitOffset, selectScanTargets } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
 import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow, mrSubtaskPrompt } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
-import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { getSolutionLatest } from '../pipeline/solution-meta.js';
@@ -18,7 +17,7 @@ import { createTaskFromInput } from '../scheduler/task-create.js';
 import { docAuthorOf } from './detect.js';
 import { putPlanZip, putPlanFiles, normalizeUsDirName } from '../pipeline/plan-upload.js';
 import { commitPlanBranch, parseScheduleAt } from '../pipeline/plan-submit.js';
-import { sanitizeBranchUser } from '../pipeline/us-git.js';
+import { sanitizeBranchUser, getGitUserName } from '../pipeline/us-git.js';
 import { fetchMrDocs, classifyMergeRepo, fetchMrChanges, writeMrDiffFiles } from '../pipeline/mr-docs.js';
 import { scanMergeMonitors } from '../pipeline/merge-monitor.js';
 import { t } from '../i18n.js';
@@ -184,14 +183,6 @@ export function createWorkflowPipelineMount({
       });
     } catch { return ''; }
   };
-  const runtimeAiBin = (agentId = '') => {
-    try {
-      const r = typeof resolveAgent === 'function' ? resolveAgent(agentId) : null;
-      const bin = String((r && (r.bin || r.cmd)) || '').trim();
-      if (bin) return bin;
-    } catch { /* fallback below */ }
-    return aiBin;
-  };
   const activeId = () => registry.read().activeId;
   function pipelineNameOf(id) {
     try {
@@ -229,13 +220,6 @@ export function createWorkflowPipelineMount({
         fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n.devflow/workflows/\n`.replace(/^\n/, ''), 'utf8');
       }
     } catch { /* ignore */ }
-  };
-  const continuing = new Map();
-  const contKey = (id, us) => `${id}#${us}`;
-  const isContinuingJob = (jobId) => {
-    if (!jobId) return false;
-    for (const v of continuing.values()) if (v && v.jobId === jobId) return true;
-    return false;
   };
   const readJsonSafe = (file, fallback = null) => {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -306,15 +290,11 @@ export function createWorkflowPipelineMount({
     return { start: 0, from: 'none' };
   }
   async function startContinue({ id, us }) {
-    if (typeof runCodegen !== 'function') return null;
-    const key = contKey(id, us);
-    if (continuing.has(key)) return { ok: true, continued: true, deduped: true, jobId: continuing.get(key).jobId };
     const entry = registry.get(id) || {};
     const docsDir = String(entry.solutionDir || '').trim();
     const codeDir = String(entry.codeDir || '').trim();
     const cfg = registry.configStore(id).read();
     if (!us || !docsDir || !codeDir) return null;
-    const store = scheduler.store;
     const taskId = checkTaskId(id);
     const s = stateFor(id).read();
     const item = (s.items || {})[us] || null;
@@ -352,29 +332,21 @@ export function createWorkflowPipelineMount({
       uniqueKey, partitionId, subtaskDir, verifyDir,
       ...(start > 0 ? { workflowStart: start } : {}),
     });
-    const jobId = 'j_' + crypto.randomBytes(8).toString('hex');
-    const logPath = store.logPath(store.logFileFor(taskId, jobId));
-    const stateFile = path.join(store.runDirFor(taskId, jobId), 'workflow-state.json');
-    const maxRun = Number(task.maxRunMilliSecond) > 0 ? Number(task.maxRunMilliSecond) : 60 * 60 * 1000;
-    continuing.set(key, { jobId, prevJobId: prev.jobId, sessionId: prev.sessionId, startedAt: Date.now() });
-    let p;
-    try {
-      p = runCodegen({
-        task, job: { jobId }, runner: createRunner(), logPath, remaining: () => maxRun,
-        aiBin: runtimeAiBin(task.agentId || ''), opencodeDataDir, stateFile,
-      });
-    } catch (e) {
-      p = Promise.reject(e);
-    }
-    Promise.resolve(p).catch((e) => {
+    // 续接也是普通队列任务：入队后由系统调度领取，带真实 jobId/taskId，按临时工作流目录里的工作流执行。
+    const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'continue' });
+    const deduped = !!(enq && enq.error === 'unique-conflict');
+    if (enq && enq.error && !deduped) return { ok: false, error: enq.error };
+    const jobId = (enq && enq.job && enq.job.jobId) || '';
+    if (jobId) {
       try {
-        const cur = stateFor(id).read();
-        cur.items[us] = { ...(cur.items[us] || {}), status: 'failed', error: String((e && e.message) || e || 'continue-failed'), finishedAt: Date.now() };
-        stateFor(id).write(cur);
-      } catch { /* ignore */ }
-      logger?.warn?.('pipeline continue failed', (e && e.message) || e);
-    }).finally(() => { continuing.delete(key); });
-    return { ok: true, continued: true, deduped: false, jobId, sessionId: prev.sessionId, start };
+        const st = stateFor(id);
+        const cur = st.read();
+        cur.items[us] = { ...(cur.items[us] || {}), status: 'pending', error: null, lastJobId: jobId };
+        st.write(cur);
+      } catch { /* best-effort */ }
+      if (!deduped) wakeConsumer(partitionId);
+    }
+    return { ok: true, continued: true, deduped, jobId, sessionId: prev.sessionId, start };
   }
 
   function ensureInitTask(base, repos = []) {
@@ -466,14 +438,16 @@ export function createWorkflowPipelineMount({
     let isDirBase = false;
     try { isDirBase = fs.statSync(resolved).isDirectory(); } catch { isDirBase = false; }
     if (!isDirBase) return { error: 'bad-base' };
+    // 同一 base/mode 已有排队、待审或运行中的扫描作业时直接复用展示，不再新增；上一个结束后才允许新建。
+    const active = await findActiveDocScanJob(docScanTaskId(resolved, mode));
+    if (active) return { ok: true, deduped: true, jobId: active.jobId, taskId: active.taskId || docScanTaskId(resolved, mode) };
     const task = ensureDocScanTask(resolved, mode, extra);
     const partitionCount = await scheduler.queue.partitionCount();
     const partitionId = hashPartition(scheduler.queue.topic, `docscan:${mode}:${normBasePath(resolved)}`, partitionCount);
     const enq = await scheduler.queue.enqueueTask({ ...task, partitionId }, { trigger: 'manual' });
     if (enq && enq.error === 'unique-conflict') {
-      const active = await findActiveDocScanJob(task.id);
-      wakeConsumer(partitionId);
-      return { ok: true, deduped: true, jobId: active ? active.jobId : null, taskId: task.id };
+      const existing = await findActiveDocScanJob(task.id);
+      return { ok: true, deduped: true, jobId: existing ? existing.jobId : null, taskId: task.id };
     }
     if (enq && enq.error) return { error: enq.error };
     wakeConsumer(partitionId);
@@ -542,7 +516,6 @@ export function createWorkflowPipelineMount({
       const targets = [];
       for (const [us, it] of Object.entries(s.items || {})) {
         if (!it) continue;
-        if (continuing.has(contKey(p.id, us)) || isContinuingJob(it.lastJobId)) continue;
         if (it.status === 'running') {
           let job = null;
           try { job = it.lastJobId && scheduler.queue.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
@@ -606,10 +579,7 @@ export function createWorkflowPipelineMount({
       const st = job ? Number(job.status) : -1;
       if (st === 0 || st === 3 || st === 4) return { ok: true, deduped: true, job: curItem.lastJobId };
     }
-    if (continuing.has(contKey(id, us))) {
-      return { ok: true, continued: true, deduped: true, jobId: continuing.get(contKey(id, us)).jobId };
-    }
-    // 未完成方案若有上次 agent 会话：不再新建队列作业，直接续接原会话发送未完成步骤提示词。
+    // 未完成方案若有上次 agent 会话：新建队列作业续接原会话，从上次失败步骤继续执行。
     if (!delayedEarly && docsDir) {
       const cont = await startContinue({ id, us });
       if (cont) return cont;
@@ -773,7 +743,9 @@ export function createWorkflowPipelineMount({
           try { job = scheduler.queue.getJob ? await scheduler.queue.getJob(jobId) : null; } catch { job = null; }
         } else {
           const resolved = path.resolve(base);
-          const ids = ['detect', 'apply', 'audit', 'audit-write'].map((m) => docScanTaskId(resolved, m));
+          const modeRaw = String(url.searchParams.get('mode') || '').trim();
+          const modes = ['detect', 'apply', 'audit', 'audit-write'];
+          const ids = (modes.includes(modeRaw) ? [modeRaw] : modes).map((m) => docScanTaskId(resolved, m));
           try {
             const rows = scheduler.queue.listJobs ? await scheduler.queue.listJobs({ taskIds: ids, limit: 20 }) : [];
             job = (rows || []).slice().sort((a, b) => (Number(b.createTime) || 0) - (Number(a.createTime) || 0))[0] || null;
@@ -838,7 +810,9 @@ export function createWorkflowPipelineMount({
         if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
         if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
         try {
-          const r = await putPlanZip({ solutionDir, us: url.searchParams.get('us') || '', zipBuffer: buf });
+          const rawUs = String(url.searchParams.get('us') || '').trim();
+          const r = await putPlanZip({ solutionDir, us: rawUs, zipBuffer: buf });
+          // 上传成功后返回归档位置与识别到的方案目录（含特性目录时形如 F0002-xxx/US...）。
           return sendJson(res, 200, {
             ok: true, id: entry.id, solutionDir: r.solutionDir, codeDir, verifyDir,
             us: r.us, dir: r.dir, dts: String(url.searchParams.get('dts') || '').trim(),
@@ -901,7 +875,8 @@ export function createWorkflowPipelineMount({
         if (!entry) return sendJson(res, 404, { error: 'not-found' });
         const docsDir = String(entry.solutionDir || '').trim();
         if (!docsDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
-        const branchUser = sanitizeBranchUser(body?.branchUser || body?.employeeId || '');
+        let branchUser = sanitizeBranchUser(body?.branchUser || body?.employeeId || '');
+        if (!branchUser) branchUser = sanitizeBranchUser(await getGitUserName(docsDir).catch(() => ''));
         if (!branchUser) return sendJson(res, 400, { error: 'bad-branch-user' });
         let us = '';
         try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
@@ -997,6 +972,7 @@ export function createWorkflowPipelineMount({
             branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
           } catch { branchUser = ''; }
         }
+        if (!branchUser) branchUser = sanitizeBranchUser(await getGitUserName(docsDir).catch(() => ''));
         const scheduleAt = parseScheduleAt(body?.scheduledAt ?? body?.timerAt);
         const scheduled = !!(scheduleAt && scheduleAt > Date.now());
         const env = {
@@ -1104,7 +1080,6 @@ export function createWorkflowPipelineMount({
         const sid = qid || activeId();
         for (const [us, it] of Object.entries(s.items || {})) {
           if (!it || it.status !== 'running') continue;
-          if (continuing.has(contKey(sid, us)) || isContinuingJob(it.lastJobId)) continue;
           let job = null;
           try { job = it.lastJobId && scheduler.queue?.getJob ? await scheduler.queue.getJob(it.lastJobId) : null; } catch { job = null; }
           const st = job ? Number(job.status) : -1;

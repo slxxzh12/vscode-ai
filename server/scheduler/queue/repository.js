@@ -249,12 +249,22 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return driver.query('SELECT * FROM t_work_status WHERE topic=? ORDER BY id', [topic]);
   }
 
-  async function setWorkerPartitions(id, partitionIds, now) {
-    await driver.run('UPDATE t_work_status SET partitionIds=?, lastUpdateTime=? WHERE id=?', [partitionIds, now, id]);
+  // 仅更新分区分配；心跳时间由该 worker 自己的 upsertWorker 刷新，避免替已死 worker 续命。
+  async function setWorkerPartitions(id, partitionIds) {
+    await driver.run('UPDATE t_work_status SET partitionIds=? WHERE id=?', [partitionIds, id]);
   }
 
   async function markStaleWorkers(topic, cutoff) {
     await driver.run('UPDATE t_work_status SET status=0 WHERE topic=? AND status=1 AND lastUpdateTime<?', [topic, cutoff]);
+  }
+
+  // 启动时把上次进程遗留的「运行中」作业全部退回「待运行」，重新入队由 worker 领取执行。
+  async function requeueRunning({ topic, now = Date.now() } = {}) {
+    const r = await driver.run(
+      'UPDATE t_sched_job SET status=0, activeKey=uniqueKey, workIP=NULL, startTime=NULL, lastUpdateTime=? WHERE topic=? AND status=3',
+      [Number(now), topic],
+    );
+    return r.changes;
   }
 
   async function getConfig(k) {
@@ -418,7 +428,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
-    markStaleWorkers, getConfig, setConfig,
+    markStaleWorkers, requeueRunning, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,
   };
 }

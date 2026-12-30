@@ -96,3 +96,82 @@ test('agent-task-monitor：记录最近进行中任务，忽略未来任务，�
   assert.ok(updated.some((u) => u.id === 'j_run' && u.patch.status === 2));
   assert.ok(retried.includes('j_run'));
 });
+
+test('agent-task-monitor：本机 worker 刚领取尚未进入 running 表的作业不按 worker-offline 误杀', async () => {
+  const now = Date.now();
+  const updated = [];
+  const queue = {
+    topic: 'scheduler.jobs',
+    listJobs: async () => ([{
+      jobId: 'j_local_claim', taskId: 't_claim', status: 3, workIP: '127.0.0.1:33333', methodName: 'docscan',
+      createTime: now - 1000, startTime: now - 1000, lastUpdateTime: now - 1000,
+      maxRunMilliSecond: 1800000, parentJobId: null, result: '{}',
+      paramStr: JSON.stringify({ task: { type: 'docscan', name: '文档目录识别' } }),
+    }]),
+    repo: {
+      updateJob: async (id, patch) => { updated.push({ id, patch }); },
+      listWorkers: async () => [],
+    },
+    retry: async () => ({ job: { jobId: 'retry' } }),
+  };
+  const scheduler = {
+    queue,
+    store: { logFileFor: () => ({}), logPath: () => '' },
+    consumer: { isJobRunning: () => false },
+    registry: { list: async () => [] },
+  };
+  const mon = createAgentTaskMonitor({ scheduler, channels: null, hostport: '127.0.0.1:33333', stateFile: '', intervalMs: 100000 });
+  const st = await mon.scan();
+  const job = st.schedulerJobs.find((j) => j.jobId === 'j_local_claim');
+  assert.ok(job);
+  assert.notEqual(job.state, 'orphaned');
+  assert.ok(!updated.some((u) => u.id === 'j_local_claim' && u.patch.status === 2));
+});
+
+test('agent-task-monitor：运行超过 maxRunMilliSecond 自动停止并判失败（保留会话等信息）', async () => {
+  const now = Date.now();
+  const updated = [];
+  const ended = [];
+  const startedAt = now - 40 * 60 * 1000;
+  const queue = {
+    topic: 'scheduler.jobs',
+    listJobs: async () => ([{
+      jobId: 'j_over', taskId: 't_over', status: 3, workIP: '127.0.0.1:33333', methodName: 'init',
+      createTime: startedAt, startTime: startedAt, lastUpdateTime: now - 1000,
+      maxRunMilliSecond: 30 * 60 * 1000, parentJobId: null, result: '{"sessionId":"ses_x"}',
+      paramStr: JSON.stringify({ task: { type: 'init', name: '初始化任务' } }),
+    }]),
+    repo: {
+      updateJob: async (id, patch) => { updated.push({ id, patch }); },
+      listWorkers: async () => [],
+    },
+    retry: async () => ({ job: { jobId: 'should_not_retry' } }),
+  };
+  let stopped = false;
+  const scheduler = {
+    queue,
+    store: { logFileFor: () => ({}), logPath: () => '' },
+    consumer: {
+      isJobRunning: () => true,
+      nudgeJob: async () => true,
+      stopJob: async () => { stopped = true; return true; },
+    },
+    registry: { list: async () => [] },
+  };
+  const mon = createAgentTaskMonitor({
+    scheduler, channels: null, hostport: '127.0.0.1:33333', stateFile: '', intervalMs: 100000,
+    onJobEnd: (p) => ended.push(p),
+  });
+  const st = await mon.scan();
+  const job = st.schedulerJobs.find((j) => j.jobId === 'j_over');
+  assert.ok(job);
+  assert.equal(job.state, 'timeout');
+  assert.equal(stopped, true);
+  const hit = updated.find((u) => u.id === 'j_over' && u.patch.status === 2);
+  assert.ok(hit);
+  const res = JSON.parse(hit.patch.result);
+  assert.equal(res.reason, 'timeout');
+  assert.equal(res.error, 'timeout');
+  assert.equal(res.sessionId, 'ses_x');
+  assert.equal(ended[0].status, 2);
+});

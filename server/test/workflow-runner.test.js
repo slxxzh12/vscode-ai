@@ -539,13 +539,29 @@ test('等待 Agent 就绪超时后兜底写入首个提示词', async () => {
   runner.stopAll();
 });
 
-test('等待过程中长时间无输出（idle 超时）直接写入首个提示词', async () => {
+test('等待过程中长时间无输出（idle 超时）直接写入首个提示词（非 opencode 系）', async () => {
   const { session, runner, instances } = await makeAgentRunner({ agentReadyIdleMs: 30, agentReadyTimeoutMs: 5000 });
+  session.agentId = 'claudecode';
+  session.agentCmd = 'claudecode';
   runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
   assert.equal(instances[0].pty.writes.length, 0);
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(instances[0].pty.writes.length, 1);
   assert.ok(instances[0].pty.writes[0].includes('p-a'));
+  runner.stopAll();
+});
+
+test('opencode 系 TUI 初始化长时间无输出时不按 idle 超时提前写入', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ agentReadyIdleMs: 30, agentReadyTimeoutMs: 5000, agentReadyCheckMs: 10 });
+  session.agentId = 'nga';
+  session.agentCmd = 'nga';
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  instances[0].pty.__emitData('\x1b[>0q\x1b]1337;Capabilities\x1b\\');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(instances[0].pty.writes.length, 0, '未出现输入框标记前不应写入');
+  instances[0].pty.__emitData('\x1b[2mAsk anything\x1b[0m');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(instances[0].pty.writes.length, 1);
   runner.stopAll();
 });
 
@@ -556,6 +572,32 @@ test('等待 Agent 就绪期间 abort 不再写入提示词', async () => {
   instances[0].pty.__emitData('Ask anything');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(instances[0].pty.writes.length, 0);
+  runner.stopAll();
+});
+
+test('nga（opencode 系）启动输出不被误判就绪：等到输入框标记出现后才写入提示词', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'AG', kind: 'agent', agentId: 'nga', agentCmd: 'nga' });
+  const runner = new WorkflowRunner({
+    sessionManager: sm,
+    getWorkflows: () => AGENT_WFS,
+    doneMarker: (token) => `DONE>${token}`,
+    agentReadyQuietMs: 20,
+    agentReadyCheckMs: 10,
+    agentReadySettleMs: 15,
+    agentReadyIdleMs: 0,
+    agentReadyTimeoutMs: 5000,
+  });
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  instances[0].pty.__emitData('Windows PowerShell\r\nPS D:\\proj> nga\r\n');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(instances[0].pty.writes.length, 0, '仅 shell 回显不应判定 TUI 已就绪');
+  assert.equal(res.run.snapshot().steps[0].status, 'waiting');
+  instances[0].pty.__emitData('\x1b[2mAsk anything\x1b[0m\n');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(instances[0].pty.writes.length, 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-a'));
   runner.stopAll();
 });
 
@@ -585,6 +627,26 @@ test('Agent 提示词写入后未确认：按周期重发，输出出现提示�
   assert.equal(res.run.snapshot().steps[0].deliveryStatus, 'confirmed');
   const after = sendsOfPrompt();
   await new Promise((r) => setTimeout(r, 80));
+  assert.equal(sendsOfPrompt(), after, '确认后不再重发');
+  runner.stopAll();
+});
+
+test('Agent 提示词未确认时默认持续每 5 秒重发，不因前几次失败终止；换行折叠的回显也能确认', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ deliverCheckMs: 15, enterDelayMs: 1000, agentReadySettleMs: 15 });
+  session.ring.push('Ask anything');
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  const runId = res.run.runId;
+  const pty = instances[0].pty;
+  const sendsOfPrompt = () => pty.writes.filter((w) => w.includes('p-a')).length;
+  assert.ok(pty.writes.find((w) => w.includes('p-a')).includes(`<!-- DF_PROMPT:${runId}:0 -->`), 'Agent 提示词应带投递标记');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(sendsOfPrompt() >= 3, '未确认时应持续重发，不受旧的两三次上限限制');
+  assert.equal(res.run.snapshot().status, 'running');
+  // 模拟 TUI 把投递标记换行折叠后回显
+  pty.__emitData(`\x1b[2mDF_PROMPT:${runId.slice(0, 8)}\n  ${runId.slice(8)}:0\x1b[0m`);
+  assert.equal(res.run.snapshot().steps[0].deliveryStatus, 'confirmed');
+  const after = sendsOfPrompt();
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(sendsOfPrompt(), after, '确认后不再重发');
   runner.stopAll();
 });

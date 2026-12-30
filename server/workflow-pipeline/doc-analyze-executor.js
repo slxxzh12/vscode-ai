@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { exec } from 'node:child_process';
 import { detectDocsDir } from '../pipeline/doc-defaults.js';
 import { applyCodeRepos } from '../pipeline/code-repo-fetch.js';
 import {
@@ -10,7 +11,8 @@ import {
   DOC_AUDIT_WF_NAME, DOC_AUDIT_WRITE_WF_NAME, parseAuditReport, parseAuditWriteResult,
 } from '../pipeline/doc-audit-agent.js';
 import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
-import { AGENT_ENV } from '../agent-env.js';
+import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
+import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate } from '../agent-run-args.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 
@@ -143,6 +145,7 @@ function sanitizeErr(text) {
 
 export function createDocAnalyzeExecutor({
   logger = console, resolveAgent = () => null, workflowsDir = '', applyRepos = applyCodeRepos, git = null,
+  agentRegistry = null, discover = discoverAgentSessionId,
 } = {}) {
   return async function runDocAnalyze({
     task, job, runner, ctx = null, aiBin = 'opencode', agentId = '', opencodeDataDir = null, logPath = '', remaining = () => 0,
@@ -159,6 +162,57 @@ export function createDocAnalyzeExecutor({
         const v = Number(remaining());
         return Number.isFinite(v) && v > 0 ? v : 0;
       } catch { return 0; }
+    };
+    // Agent 会话发现：运行期间把发现到的会话 ID 落到 <jobId>.session，供任务队列展示并打开会话。
+    const startSessionDiscovery = ({ agentCfg, sessionFile, cwd, launchAt, name, source }) => {
+      let sid = '';
+      let busy = false;
+      const agentEnv = opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {};
+      const runDiscovery = async () => {
+        if (!agentRegistry || !agentCfg) return sid;
+        if (busy) return sid;
+        busy = true;
+        try {
+          const found = await discover({
+            agent: agentCfg, cwd, since: launchAt, exclude: null,
+            run: (command, { cwd: rcwd, timeoutMs = 20000 } = {}) => new Promise((resolve) => {
+              try {
+                exec(command, {
+                  cwd: rcwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+                  env: withAgentEnv({ ...process.env, ...agentEnv }),
+                }, (err, stdout) => resolve(err && !stdout ? null : String(stdout || '')));
+              } catch { resolve(null); }
+            }),
+          });
+          if (!found) return sid;
+          sid = found;
+          try {
+            if (sessionFile) {
+              fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+              fs.writeFileSync(sessionFile, sid, 'utf8');
+            }
+          } catch { /* ignore */ }
+          agentRegistry.attachSession?.(job?.jobId || '', sid, {
+            source, agentId: agentCfg.id || '', agentCmd: agentCfg.cmd || '', cwd, env: agentEnv, name,
+          });
+          return sid;
+        } catch { return sid; } finally { busy = false; }
+      };
+      try {
+        agentRegistry?.recordLaunch?.({
+          source, jobId: job?.jobId || '', agentId: agentCfg?.id || '', agentCmd: agentCfg?.cmd || '',
+          cwd, env: agentEnv, name, startedAt: launchAt,
+        });
+      } catch { /* ignore */ }
+      const timers = [];
+      if (agentRegistry && agentCfg) {
+        for (const ms of [2000, 5000, 10000, 20000, 60000, 300000]) {
+          const t = setTimeout(() => { void runDiscovery(); }, ms);
+          t.unref?.();
+          timers.push(t);
+        }
+      }
+      return { runDiscovery, clear: () => { for (const t of timers) clearTimeout(t); } };
     };
 
     if (mode === 'apply') {
@@ -271,15 +325,20 @@ export function createDocAnalyzeExecutor({
           ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
         },
       };
+      const launchAt = Date.now();
+      const discovery = startSessionDiscovery({ agentCfg, sessionFile, cwd: base, launchAt, name: base, source: 'docscan' });
       let res;
       try {
         res = await runner.run({ runId: job?.jobId || wfName, spec, logPath, timeoutMs: timeoutFor() });
       } catch (e) {
+        discovery.clear();
         try { fs.rmSync(reportFile, { force: true }); } catch { /* ignore */ }
         const err = sanitizeErr(e && e.message ? e.message : e);
         return { ok: false, error: err, result: { ok: false, base, error: err } };
       }
-      const sid = readSessionId({ stateFile, sessionFile, stdout: res?.stdout });
+      discovery.clear();
+      await discovery.runDiscovery();
+      let sid = readSessionId({ stateFile, sessionFile, stdout: res?.stdout });
       const sessionInfo = sid ? { agentSessionId: sid, ...(agentCfg?.id ? { agentId: String(agentCfg.id) } : {}) } : {};
       let rawText = '';
       try {
@@ -362,13 +421,18 @@ export function createDocAnalyzeExecutor({
         ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
       },
     };
+    const launchAt = Date.now();
+    const discovery = startSessionDiscovery({ agentCfg, sessionFile, cwd: base, launchAt, name: base, source: 'docscan' });
     let res;
     try {
       res = await runner.run({ runId: job?.jobId || 'docscan', spec, logPath, timeoutMs: timeoutFor() });
     } catch (e) {
+      discovery.clear();
       const err = sanitizeErr(e && e.message ? e.message : e);
       return { ok: false, error: err, result: { ok: false, base, error: err } };
     }
+    discovery.clear();
+    await discovery.runDiscovery();
     const sid = readSessionId({ stateFile, sessionFile, stdout: res?.stdout });
     const sessionInfo = sid ? { agentSessionId: sid, ...(agentCfg?.id ? { agentId: String(agentCfg.id) } : {}) } : {};
     let raw = null;

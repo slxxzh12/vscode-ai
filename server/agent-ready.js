@@ -16,9 +16,12 @@ export function agentOutputReady(text) {
   return AGENT_READY_RE.test(clean);
 }
 
+// opencode 系 TUI（含 nga 等分支/改名 CLI）的输入框就绪标记一致，只能按标记判定；
+// 其余 Agent 才走「首次输出后静默即就绪」的兜底，避免 nga 这类分支被误当成普通 CLI 提前写入提示词。
+const OPENCODE_FAMILY_RE = /\b(?:opencode|nga)\b/i;
 export function isOpencodeSession(session) {
   const text = `${session?.agentId || ''} ${session?.agentCmd || ''} ${session?.launchCommand || ''}`;
-  return /opencode/i.test(text);
+  return OPENCODE_FAMILY_RE.test(text);
 }
 
 // 等待 Agent 就绪（出现输入框/可输入状态）。
@@ -78,7 +81,9 @@ export function waitForAgentReady(sessionManager, sessionId, {
       if (done || settled) return;
       const now = Date.now();
       if (agentOutputReady(acc)) { armSettle(); return; }
-      if (Number(idleMs) > 0 && now - lastDataAt >= Number(idleMs)) {
+      // opencode 系 TUI 初始化时可能长时间无输出（加载插件/MCP），不能按空闲超时提前写提示词，
+      // 只认输入框就绪标记（或最终 timeoutMs 兜底）；普通 CLI 才用空闲超时兜底。
+      if (!isOpencode && Number(idleMs) > 0 && now - lastDataAt >= Number(idleMs)) {
         logger?.warn?.(`[agent-ready] idle timeout session=${sessionId}`);
         finish(true);
       }

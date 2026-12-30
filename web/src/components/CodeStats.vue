@@ -17,6 +17,7 @@ import SecretScan from './SecretScan.vue';
 import GroupManager from './GroupManager.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
+import PlanUploadCard from './PlanUploadCard.vue';
 import PipelineTabs from './PipelineTabs.vue';
 import AiPluginTool from '../tools/ai-site/AiPluginTool.vue';
 import { useAiSite } from '../tools/ai-site/useAiSite';
@@ -652,7 +653,7 @@ async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, 
     if (r.taskId) aiAnalyzeTaskId.value = String(r.taskId);
     let jobId = String(r.jobId || '');
     if (!jobId && r.deduped) {
-      const st = await getDocAnalyzeStatus({ base: root });
+      const st = await getDocAnalyzeStatus({ base: root, mode: 'apply' });
       jobId = String(st.jobId || '');
       if (st.taskId) aiAnalyzeTaskId.value = String(st.taskId);
     }
@@ -686,6 +687,34 @@ async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, 
   }
   return codePath;
 }
+async function pollAndApplyDocAnalyze(jobId: string, root: string, gen: number): Promise<{ ok: boolean; aborted: boolean }> {
+  aiAnalyzeJobId.value = jobId;
+  const result = await pollDocAnalyze(jobId, gen);
+  if (!result || gen !== aiGen) return { ok: false, aborted: true };
+  if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
+  if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
+  const wp = String((result as any).workflowPath || '').trim();
+  if (wp) aiAnalyzeWorkflowPath.value = wp;
+  aiProgressOpen.value = false;
+  if (!result.ok) {
+    await applyDefaultBlanks(root);
+    await persistDocState();
+    return { ok: false, aborted: false };
+  }
+  await applyDetectedGitProvider(result.gitProvider);
+  await applyAnalyzeResult(root, result, gen);
+  return { ok: true, aborted: false };
+}
+async function continueDocAnalyzeChain(root: string, gen: number, ok: boolean) {
+  if (gen !== aiGen) return;
+  if (ok) await enableWatchAfterAnalyze();
+  await persistDocState();
+  await runSmartInit(root);
+  if (gen !== aiGen) return;
+  await runDocAudit(root, docState.value.code.path || '');
+  if (gen !== aiGen) return;
+  await triggerSolutionScan();
+}
 async function runDocAnalyze() {
   const root = normalizeDocRoot(docState.value.base.path.trim());
   if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
@@ -710,27 +739,14 @@ async function runDocAnalyze() {
     if (r.taskId) aiAnalyzeTaskId.value = String(r.taskId);
     let jobId = String(r.jobId || '');
     if (!jobId && r.deduped) {
-      const st = await getDocAnalyzeStatus({ base: root });
+      const st = await getDocAnalyzeStatus({ base: root, mode: 'detect' });
       jobId = String(st.jobId || '');
       if (st.taskId) aiAnalyzeTaskId.value = String(st.taskId);
     }
     if (!jobId) throw new Error('no-job');
-    aiAnalyzeJobId.value = jobId;
-    const result = await pollDocAnalyze(jobId, gen);
-    if (!result || gen !== aiGen) return;
-    if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
-    if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
-    const wp = String((result as any).workflowPath || '').trim();
-    if (wp) aiAnalyzeWorkflowPath.value = wp;
-    aiProgressOpen.value = false;
-    if (!result.ok) {
-      await applyDefaultBlanks(root);
-      await persistDocState();
-    } else {
-      ok = true;
-      await applyDetectedGitProvider(result.gitProvider);
-      await applyAnalyzeResult(root, result, gen);
-    }
+    const res = await pollAndApplyDocAnalyze(jobId, root, gen);
+    if (res.aborted) return;
+    ok = res.ok;
   } catch (e: any) {
     if (gen !== aiGen) return;
     aiProgressOpen.value = false;
@@ -739,14 +755,41 @@ async function runDocAnalyze() {
   } finally {
     if (gen === aiGen) aiAnalyzeRunning.value = false;
   }
-  if (gen !== aiGen) return;
-  if (ok) await enableWatchAfterAnalyze();
-  await persistDocState();
-  await runSmartInit(root);
-  if (gen !== aiGen) return;
-  await runDocAudit(root, docState.value.code.path || '');
-  if (gen !== aiGen) return;
-  await triggerSolutionScan();
+  await continueDocAnalyzeChain(root, gen, ok);
+}
+// 页面刷新/再次进入时：若有正在运行的目录识别扫描任务，直接恢复展示并继续轮询（不再新增任务）；
+// 上一个任务结束后才允许再次点击新建。
+async function restoreDocAnalyze(baseInput?: string) {
+  const root = normalizeDocRoot(String(baseInput ?? docState.value.base.path ?? '').trim());
+  if (!root || aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value) return;
+  let s;
+  try { s = await getDocAnalyzeStatus({ base: root, mode: 'detect' }); } catch { return; }
+  const jobId = String(s?.jobId || '');
+  if (!jobId) return;
+  const st = Number(s.status);
+  if (st !== 0 && st !== 3 && st !== 4) return;
+  aiGen += 1;
+  const gen = aiGen;
+  aiAnalyzeRunning.value = true;
+  aiProgressOpen.value = true;
+  aiAnalyzeBase.value = root;
+  aiAnalyzeJobId.value = jobId;
+  aiAnalyzeTaskId.value = String(s.taskId || '');
+  aiAnalyzeSessionId.value = String((s.result as any)?.agentSessionId || '');
+  aiAnalyzeAgentId.value = String((s.result as any)?.agentId || '');
+  aiAnalyzeWorkflowPath.value = String((s.result as any)?.workflowPath || '');
+  let ok = false;
+  try {
+    const res = await pollAndApplyDocAnalyze(jobId, root, gen);
+    if (res.aborted) return;
+    ok = res.ok;
+  } catch {
+    if (gen !== aiGen) return;
+    aiProgressOpen.value = false;
+  } finally {
+    if (gen === aiGen) aiAnalyzeRunning.value = false;
+  }
+  await continueDocAnalyzeChain(root, gen, ok);
 }
 
 // —— 文档梳理（audit 报告 + 确认后 audit-write 写入）——
@@ -840,7 +883,7 @@ async function runDocAudit(baseInput?: string, codePathInput?: string) {
     if (r.taskId) auditTaskId.value = String(r.taskId);
     let jobId = String(r.jobId || '');
     if (!jobId && r.deduped) {
-      const st = await getDocAnalyzeStatus({ base: root });
+      const st = await getDocAnalyzeStatus({ base: root, mode: 'audit' });
       jobId = String(st.jobId || '');
       if (st.taskId) auditTaskId.value = String(st.taskId);
     }
@@ -884,7 +927,7 @@ async function confirmAuditWrite() {
     if (r.taskId) auditTaskId.value = String(r.taskId);
     let jobId = String(r.jobId || '');
     if (!jobId && r.deduped) {
-      const st = await getDocAnalyzeStatus({ base: root });
+      const st = await getDocAnalyzeStatus({ base: root, mode: 'audit-write' });
       jobId = String(st.jobId || '');
       if (st.taskId) auditTaskId.value = String(st.taskId);
     }
@@ -1260,6 +1303,7 @@ onMounted(async () => {
   if (restoreBase) {
     if (await fillDefaultVerifyPath(restoreBase)) await persistDocState();
     void restoreInit(restoreBase);
+    void restoreDocAnalyze(restoreBase);
   }
   void loadSolutionLatest();
   try {
@@ -1654,6 +1698,7 @@ function remember(p: string) {
       </div>
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
+        <PlanUploadCard :pipeline-id="activePipelineId" />
         <div class="submit-task" :aria-label="codeWriterTitle">
           <div class="submit-task-title">{{ codeWriterTitle }}</div>
           <template v-if="codeWriterPlugin && !codeWriterPlugin.error">

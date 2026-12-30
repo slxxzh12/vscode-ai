@@ -211,11 +211,11 @@ test('同一 traceId 的 AI 任务入队时续接上次 session', async () => {
   await driver.close();
 });
 
-test('任务最长执行 1 小时：默认 1 小时，超过截断', async () => {
+test('任务最长执行 30 分钟：默认 30 分钟，超过截断', async () => {
   const { svc, driver } = await setup();
-  assert.equal((await svc.enqueueTask(task)).job.maxRunMilliSecond, 3600000);
+  assert.equal((await svc.enqueueTask(task)).job.maxRunMilliSecond, 1800000);
   const long = (await svc.enqueueTask({ ...task, maxRunMilliSecond: 99999999 })).job;
-  assert.equal(long.maxRunMilliSecond, 3600000);
+  assert.equal(long.maxRunMilliSecond, 1800000);
   await driver.close();
 });
 
@@ -285,5 +285,25 @@ test('claimUrgent: crosses partitions and only claims weight>=800', async () => 
   assert.equal(await svc.claimUrgent({ worker }), null);
   const claimedLow = await svc.claim({ partitionId: low.partitionId, worker });
   assert.equal(claimedLow.jobId, low.jobId);
+  await driver.close();
+});
+
+test('启动恢复：遗留运行中作业全部退回待运行（不是失败），可重新被领取', async () => {
+  const { svc, driver, tick } = await setup();
+  const t2 = { ...task, id: 't_requeue', uniqueKey: 'k_requeue' };
+  const { job } = await svc.enqueueTask(t2, { trigger: 'schedule' });
+  const worker = { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' };
+  const claimed = await svc.claim({ partitionId: job.partitionId, worker });
+  assert.equal(claimed.status, 3);
+  tick(5);
+  const n = await svc.requeueRunning();
+  assert.equal(n, 1);
+  const after = await svc.get(job.jobId);
+  assert.equal(after.status, 0);
+  assert.equal(after.workIP, null);
+  assert.equal(after.startTime, null);
+  assert.equal(after.activeKey, 'k_requeue');
+  const again = await svc.claim({ partitionId: job.partitionId, worker });
+  assert.equal(again.jobId, job.jobId);
   await driver.close();
 });

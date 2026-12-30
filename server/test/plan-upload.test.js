@@ -14,11 +14,13 @@ function zipOf(entries) {
   return buildZip(entries.map(([name, text]) => ({ name, data: Buffer.from(text) })));
 }
 
-test('normalizeUsDirName：只接受单层 US 目录名', () => {
+test('normalizeUsDirName：支持单层 US 与 特性目录/US 两级方案目录', () => {
   assert.equal(normalizeUsDirName(US), US);
+  assert.equal(normalizeUsDirName('F0001-a/US000123-20261230-x'), 'F0001-a/US000123-20261230-x');
   assert.throws(() => normalizeUsDirName('US000123'), (e) => e.code === 'bad-us');
-  assert.throws(() => normalizeUsDirName('F0001-a/US000123-20261230-x'), (e) => e.code === 'bad-us');
   assert.throws(() => normalizeUsDirName('../US000123-20261230-x'), (e) => e.code === 'bad-us');
+  assert.throws(() => normalizeUsDirName('F0001-a/US123-b'), (e) => e.code === 'bad-us');
+  assert.throws(() => normalizeUsDirName('X0001-a/US000123-20261230-x'), (e) => e.code === 'bad-us');
 });
 
 test('putPlanZip：解压到 solutionDir/<us>，zip 自带同名 US 顶层目录时自动去重一层', async () => {
@@ -36,6 +38,21 @@ test('putPlanZip：解压到 solutionDir/<us>，zip 自带同名 US 顶层目录
   await putPlanZip({ solutionDir, us: 'US000124-20261230-直接', zipBuffer: z2 });
   assert.equal(fs.readFileSync(path.join(solutionDir, 'US000124-20261230-直接', '方案设计.md'), 'utf8'), '# 直接内容');
   await assert.rejects(() => putPlanZip({ solutionDir, us: 'bad', zipBuffer: z2 }), (e) => e.code === 'bad-us');
+});
+
+test('putPlanZip：zip 带特性目录时保留特性目录并支持自动识别 US 目录', async () => {
+  const solutionDir = tmp('df-plan-feat-');
+  const us2 = 'US000002-20261230-通讯录数据扩展至8年';
+  const feat = 'F0002-通讯录8年数据';
+  const z = zipOf([
+    `${feat}/${us2}/方案设计.md`,
+    `${feat}/${us2}/验收清单.md`,
+  ].map((n, i) => [n, i ? '- [ ] A' : '# 方案']));
+  const r = await putPlanZip({ solutionDir, zipBuffer: z });
+  assert.equal(r.us, `${feat}/${us2}`);
+  assert.equal(fs.readFileSync(path.join(solutionDir, feat, us2, '方案设计.md'), 'utf8'), '# 方案');
+  assert.ok(!fs.existsSync(path.join(solutionDir, feat, us2, feat)));
+  assert.ok(!fs.existsSync(path.join(solutionDir, us2)));
 });
 
 test('putPlanFiles：写入文件并拒绝越界路径', () => {

@@ -93,6 +93,46 @@ test('detect: runs workflow via runner, validates JSON output and falls back mis
   assert.equal(fs.existsSync(outFile), false, 'temp output file should be removed after reading');
 });
 
+test('detect: 通过 agentRegistry 发现会话并写入 <jobId>.session 与结果 agentSessionId', async () => {
+  const dir = tmp();
+  makeWorkflow(dir);
+  const base = path.join(dir, 'base');
+  fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
+  const outputDir = path.join(dir, 'out');
+  const outFile = path.join(base, '.devflow-doc-analyze-j_disc.json');
+  const logPath = path.join(dir, 'logs', 'j_disc.log');
+  const runner = {
+    run: async () => {
+      fs.writeFileSync(outFile, JSON.stringify({
+        slots: { knowledge: 'docs/knowledge' },
+        repos: [],
+      }), 'utf8');
+      return { exitCode: 0, stdout: '', timedOut: false };
+    },
+  };
+  const attached = [];
+  const agentRegistry = {
+    recordLaunch() {},
+    attachSession: (jobId, sid) => attached.push({ jobId, sid }),
+  };
+  const exec = createDocAnalyzeExecutor({
+    logger: null,
+    workflowsDir: path.join(dir, 'workflows_timer'),
+    resolveAgent: () => ({ id: 'nga', cmd: 'nga' }),
+    agentRegistry,
+    discover: async () => 'ses_doc_1',
+  });
+  const r = await exec({
+    task: { docscan: { base, mode: 'detect' } },
+    job: { jobId: 'j_disc' }, runner, ctx: { outputDir }, logPath,
+    remaining: () => 1000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.agentSessionId, 'ses_doc_1');
+  assert.equal(fs.readFileSync(path.join(dir, 'logs', 'j_disc.session'), 'utf8'), 'ses_doc_1');
+  assert.deepEqual(attached[0], { jobId: 'j_disc', sid: 'ses_doc_1' });
+});
+
 test('detect: missing JSON output fails with bad-json and creates no default dirs', async () => {
   const dir = tmp();
   makeWorkflow(dir);
