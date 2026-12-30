@@ -28,7 +28,7 @@
 //   LLM_PROXY_NAME=DeepSeek JS代理
 //   LLM_PROXY_BASE_URL=https://api.deepseek.com/v1
 //   LLM_PROXY_API_KEY=<your-upstream-key>
-//   LLM_PROXY_MODELS=deepseek-flash,deepseek-v4-pro
+//   LLM_PROXY_MODELS=deepseek-v4-flash,deepseek-v4-pro
 //   LLM_PROXY_AUTH_MODE=bearer
 //   改完点「重新读取」生效。
 
@@ -87,7 +87,7 @@ const CONFIG = {
   name: ENV.LLM_PROXY_NAME || 'JS Proxy',
   baseURL: (ENV.LLM_PROXY_BASE_URL || '').replace(/\/+$/, ''),
   apiKey: ENV.LLM_PROXY_API_KEY || '',
-  models: String(ENV.LLM_PROXY_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean),
+  models: String(ENV.LLM_PROXY_MODELS || 'deepseek-v4-flash').split(',').map((m) => m.trim()).filter(Boolean),
   authMode: ENV.LLM_PROXY_AUTH_MODE || 'bearer',
 };
 

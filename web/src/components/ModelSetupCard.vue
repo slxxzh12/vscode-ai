@@ -146,7 +146,7 @@ async function addProvider(v: string) {
     providers.value.unshift({ id: preset.id, name: preset.name, baseURL: preset.baseURL, custom: false, hasKey: false, apiKey: '', keyOriginal: '', models: defaultModels, extraModels: '', modelVision: {} });
   } else if (v === '__jsproxy__') {
     await refreshJsProxyInfo();
-    providers.value.unshift({ id: '', name: jsProxyName.value || '', baseURL: '', custom: true, jsProxy: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
+    providers.value.unshift({ id: 'js-proxy', name: jsProxyName.value || '', baseURL: '', custom: true, jsProxy: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   } else {
     providers.value.unshift({ id: '', name: '', baseURL: '', custom: true, hasKey: false, apiKey: '', keyOriginal: '', models: [], extraModels: '', modelVision: {} });
   }
@@ -279,13 +279,11 @@ async function save() {
         <span class="muted">{{ s.jsProxy ? s.id : s.id + ' · ' + s.baseURL }}</span>
         <button class="ghost rm" @click="removeProvider(i)">{{ $t('llm.setup.remove') }}</button>
       </div>
-      <div v-if="s.custom" class="field">
+      <div v-if="s.custom && !s.jsProxy" class="field">
         <span class="flabel">{{ $t('llm.setup.provider_id') }}</span>
         <input v-model="s.id" :placeholder="$t('llm.setup.provider_id')" />
-        <template v-if="!s.jsProxy">
-          <span class="flabel">{{ $t('llm.setup.baseurl') }}</span>
-          <input v-model="s.baseURL" :placeholder="$t('llm.setup.baseurl')" />
-        </template>
+        <span class="flabel">{{ $t('llm.setup.baseurl') }}</span>
+        <input v-model="s.baseURL" :placeholder="$t('llm.setup.baseurl')" />
       </div>
       <template v-if="s.jsProxy">
         <div class="muted">{{ $t('llm.setup.js_proxy_hint') }}</div>

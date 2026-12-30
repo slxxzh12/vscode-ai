@@ -142,24 +142,36 @@ describe('ModelSetupCard', () => {
     expect(w.findAll('.prov')).toHaveLength(1);
   });
 
-  it('添加 JS代理供应商：不显示名称/Base URL/API key 输入，名称来自 JS', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        ...cfg({}),
-        jsProxyName: 'JS代理',
-        jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1'] }],
-      }),
-    })));
+  it('添加 JS代理供应商：不显示名称/Base URL/API key 输入，id 默认 js-proxy，名称来自 JS', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: true, json: async () => ({ ok: true, skipped: [] }) };
+      return {
+        ok: true,
+        json: async () => ({
+          ...cfg({}),
+          jsProxyName: 'JS代理',
+          jsProxyEndpoints: [{ type: 'chat', method: 'POST', path: '/v1/chat/completions', models: ['m1'] }],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
     const w = mount({ global: { plugins: [ElementPlus] } });
     await flushPromises();
     await chooseAdd(w, '__jsproxy__');
     expect(w.findAll('.prov')).toHaveLength(1);
     const added = w.findAll('.prov')[0];
     expect(added.text()).toContain('JS代理');
+    expect(added.text()).toContain('js-proxy');
+    expect(added.find('input[placeholder="Provider ID"]').exists()).toBe(false);
     expect(added.find('input[placeholder="Base URL"]').exists()).toBe(false);
     expect(added.find('input[placeholder="API key"]').exists()).toBe(false);
     expect(added.find('input[placeholder="名称（可选）"]').exists()).toBe(false);
+    const saveBtn = w.findAll('button').find((b) => b.text() === '保存')!;
+    await saveBtn.trigger('click');
+    await flushPromises();
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST')!;
+    const body = JSON.parse(String((post[1] as RequestInit).body));
+    expect(body.providers[0]).toMatchObject({ id: 'js-proxy', name: 'JS代理', jsProxy: true });
   });
 
   it('选择 JS代理时自动直接读取最新 JS 接口与名称（无需手动重新读取）', async () => {
