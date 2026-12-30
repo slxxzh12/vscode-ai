@@ -6,9 +6,9 @@ const TUI_NOISE_RE = /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2800-\u28FF\u2B1
 export const AGENT_READY_RE = /ctrl\+p commands|tab agents|Ask anything/i;
 export const DEFAULT_AGENT_READY_TIMEOUT_MS = 2 * 60 * 1000;
 export const DEFAULT_AGENT_READY_QUIET_MS = 600;
-export const DEFAULT_AGENT_READY_CHECK_MS = 5000;
-export const DEFAULT_AGENT_READY_SETTLE_MS = 10000;
-export const DEFAULT_AGENT_READY_IDLE_MS = 30000;
+export const DEFAULT_AGENT_READY_CHECK_MS = 2000;
+export const DEFAULT_AGENT_READY_SETTLE_MS = 1500;
+export const DEFAULT_AGENT_READY_IDLE_MS = 15000;
 const READY_BUF_MAX = 65536;
 
 export function agentOutputReady(text) {

@@ -196,8 +196,16 @@ function isAiJob(job: Job): boolean {
   const type = String(task.type || job.methodName || '');
   return type === 'ai' || type === 'codegen' || type === 'init' || type === 'docscan';
 }
+// 可打开/恢复会话：已有会话 ID，或任务已结束（可回退到 resume）。
+// 排队/运行中且尚无会话的 AI 任务不可点击，避免在会话尚未建立时 resume 失败。
+function canOpenJob(job: Job): boolean {
+  if (sessionIdOf(job)) return true;
+  if (!isAiJob(job)) return false;
+  const st = Number(job.status);
+  return st === 1 || st === 2;
+}
 function openRow(row: Job) {
-  if (isAiJob(row) || sessionIdOf(row)) { void openExecution(row); return; }
+  if (canOpenJob(row)) { void openExecution(row); return; }
   openDetail(row);
 }
 async function applyPriority() {
@@ -586,7 +594,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
-            <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
+            <button v-if="canOpenJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
             <span v-else>{{ taskNameOf(row) }}</span>
           </template>
         </el-table-column>
@@ -657,7 +665,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
         </el-table-column>
         <el-table-column :label="$t('sched.col.name')" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">
-            <button v-if="sessionIdOf(row) || isAiJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
+            <button v-if="canOpenJob(row)" class="task-title-link" :title="taskNameOf(row)" @click.stop="openExecution(row)">{{ taskNameOf(row) }}</button>
             <span v-else>{{ taskNameOf(row) }}</span>
           </template>
         </el-table-column>

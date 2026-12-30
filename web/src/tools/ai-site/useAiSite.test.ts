@@ -8,7 +8,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.restoreAllMocks();
   fetchMock = vi.fn((u: string) => {
-    if (String(u) === '/api/ai-site/config') return okJson({ config: { pluginRoot: 'C:/p', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: true, requireAuth: true, listenHost: '0.0.0.0' }, status: { status: 'running' } });
+    if (String(u) === '/api/ai-site/config') return okJson({ config: { pluginRoot: 'C:/p', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: true, requireAuth: true, listenHost: '0.0.0.0' }, status: { status: 'running' }, lanHost: '10.0.0.8' });
     if (String(u) === '/api/ai-site/plugins') return okJson({ items: [{ name: 'p1', title: 'P1' }] });
     return okJson({});
   });
@@ -23,6 +23,12 @@ describe('useAiSite', () => {
     expect(api.status.value?.status).toBe('running');
     expect(api.plugins.value[0].name).toBe('p1');
     expect(fetchMock.mock.calls.some((c) => String(c[0]) === '/api/ai-site/users')).toBe(false);
+  });
+
+  it('loadConfig 刷新配置与动态 lanHost', async () => {
+    const api = useAiSite();
+    await api.loadConfig();
+    expect(api.lanHost.value).toBe('10.0.0.8');
   });
 
   it('save/start/stop 走 POST', async () => {

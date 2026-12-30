@@ -46,6 +46,44 @@ test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
   assert.ok(fs.existsSync(path.join(docs, us, 'void.done')));
 });
 
+test('executor autoMerge=false 发起合并请求：写 void.doing 记录 prUrl、不写 void.done', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-doing-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-doing-'));
+  const us = 'US000012-20260112-m';
+  const usDir = path.join(docs, us);
+  fs.mkdirSync(usDir, { recursive: true });
+  fs.writeFileSync(path.join(usDir, 'void.done'), 'status=success\n', 'utf8');
+  const file = path.join(docs, 'state.json');
+  const state = createStateStore({ file });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  const exec = createCodegenExecutor({
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+    resolveBranchUser: () => 'zhangsan', now: () => 1000,
+    docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
+    validatePregate: async () => ({ ok: true }),
+    git: {
+      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      commitAll: async () => ({ commit: 'abc123' }),
+      pushToUserBranch: async () => ({ ok: true, target: 'feature/zhangsan' }),
+    },
+    merge: async () => ({ ok: true, url: 'https://gitee.com/o/r/pulls/9', provider: 'gitee', merged: false }),
+  });
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: false, gateCheck: false } },
+    job: { jobId: 'j_m' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.mergeStatus, 'opened');
+  assert.equal(fs.existsSync(path.join(usDir, 'void.done')), false, '监控期间不应留下 void.done');
+  const doing = fs.readFileSync(path.join(usDir, 'void.doing'), 'utf8');
+  assert.match(doing, /prUrl=https:\/\/gitee\.com\/o\/r\/pulls\/9/);
+  assert.match(doing, /branch=feature\/zhangsan/);
+  assert.match(doing, /base=master/);
+  assert.equal(state.read().items[us].mergeStatus, 'opened');
+});
+
 test('executor 在上次 interrupted 重试时允许保留脏工作区继续执行', async () => {
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-resume-'));
   const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-resume-'));

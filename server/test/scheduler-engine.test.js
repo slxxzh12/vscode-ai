@@ -95,7 +95,7 @@ test('到点不直接执行：生成一次性任务（带文件指针）并入�
     deleteTask: (id) => { const i = tasks.findIndex((x) => x.id === id); if (i >= 0) tasks.splice(i, 1); return { ok: true }; },
   };
   tasks.push({
-    id: 't1', name: '定时', enabled: true, type: 'ai',
+    id: 't1', name: '定时', enabled: true, type: 'ai', weight: 800,
     ai: { source: 'prompt', prompt: 'p' }, workflowDir: 'D:/wf/400_x', entryFile: '', entryArgs: null,
     lastSessionId: 'ses_prev',
     schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
@@ -114,6 +114,7 @@ test('到点不直接执行：生成一次性任务（带文件指针）并入�
   assert.equal(enq[0].workflowDir, 'D:/wf/400_x');
   assert.equal(enq[0].uniqueKey, 'timer:t1');
   assert.equal(enq[0].timerTaskId, 't1', '一次性任务应记录派生它的定时任务');
+  assert.equal(enq[0].weight, 800, '派生的一次性任务应继承源任务权重');
   assert.equal(enq[0].ai.sessionId, 'ses_prev', '应复用定时任务最近一次 session');
   assert.ok(store.getTask('t1').lastOneOffTaskId, '周期任务应记录最近一次性任务 id');
   e.stopAll();

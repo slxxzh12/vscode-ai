@@ -28,7 +28,7 @@ import { createDocAnalyzeExecutor } from './workflow-pipeline/doc-analyze-execut
 import { createWorkflowPipelineMount } from './workflow-pipeline/mount.js';
 import { resolveVerifyDir } from './pipeline/self-verify.js';
 import { ensureAgentDocsConstraint } from './agent-docs.js';
-import { buildDocsAgentsSection } from './docs-agents.js';
+import { buildDocsAgentsSection, docsRepoRootOf } from './docs-agents.js';
 import { createComposerPrefs } from './composer-prefs.js';
 import { createSessionProjects } from './session-projects.js';
 import { createWindowState } from './window-state.js';
@@ -102,7 +102,6 @@ import { createLlmRelayServer } from './llm-relay-server.js';
 import { detectEmployeeId, resolveRelayModel, opencodeConfigDir } from './llm-config.js';
 import { listAgentProfiles, agentProfileDirs } from './agent-profiles.js';
 import { createWorkflowExtraDirs } from './workflow-extra-dirs.js';
-import { createReviewMergeMount } from './review-merge/mount.js';
 import { portPaths, ensurePortDirs } from './port-paths.js';
 import { restartGuard, spawnRestart } from './port-restart.js';
 import { quitAfterKill, killAllAgents } from './quit.js';
@@ -1697,7 +1696,12 @@ function buildWorkspace({ paths, port }) {
     const agentObj = (explicitAgentId ? agents.find((a) => a.id === explicitAgentId) : null)
       || (regHit && regHit.agentCmd ? agents.find((a) => a.cmd === regHit.agentCmd) : null)
       || defaultAgent();
-    const explicitCwd = String((regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.runCwd || snap.task?.cwd || projectRoot || '').trim();
+    const taskType = String(snap.task?.type || '');
+    const taskBaseCwd = taskType === 'init' ? snap.task?.init?.base
+      : taskType === 'docscan' ? snap.task?.docscan?.base
+        : taskType === 'codegen' ? snap.task?.codegen?.codeDir
+          : '';
+    const explicitCwd = String(taskBaseCwd || (regHit && regHit.cwd) || result.cwd || snap.runDir || snap.task?.runCwd || snap.task?.cwd || projectRoot || '').trim();
     let cwd = explicitCwd;
     let info = null;
     if (hadSession && (!cwd || !fs.existsSync(cwd) || !agentObj || !agentObj.id) && agentObj) {
@@ -1865,17 +1869,6 @@ function buildWorkspace({ paths, port }) {
     resolveAgent: (agentId = '') => resolveConfiguredAgent(agentId),
     opencodeDataDir: path.join(paths.dir, 'opencode-data'),
     verifyDirFor: pipelineVerifyDir,
-    appDir: APP_DIR,
-  });
-
-  const reviewMergeMount = createReviewMergeMount({
-    dir: path.join(paths.dir, 'review-merge'),
-    scheduler,
-    appDir: APP_DIR,
-    workflowsDir: paths.workflowsDir,
-    aiWorkflowRoot: path.join(paths.dir, 'workflows_ai_subtask'),
-    reviewerRoot: APP_DIR,
-    logger: log,
   });
 
   const postmanHistory = createPostmanHistory({ dir: paths.postmanDir });
@@ -1967,8 +1960,25 @@ function buildWorkspace({ paths, port }) {
   aiSite = createAiSite({
     dir: paths.aiSiteDir,
     auth,
-    lanHost: detectHost(),
+    lanHost: () => detectHost(),
+    localEmployeeId: () => detectEmployeeId(),
     apiBase: `http://127.0.0.1:${PORT}`,
+    getPipelineInfo: () => {
+      try {
+        const act = pipelineRegistry.active() || {};
+        const ds = (() => { try { return docUpdateStore.read() || {}; } catch { return {}; } })();
+        const solutionDir = String(act.solutionDir || '').trim();
+        const docsDir = String(ds.base?.path || '').trim() || docsRepoRootOf(solutionDir);
+        return {
+          id: String(act.id || ''),
+          name: String(act.name || ''),
+          docsDir,
+          solutionDir,
+          codeDir: String(act.codeDir || '').trim(),
+          verifyDir: String(act.verifyDir || '').trim() || String(ds.verify?.path || '').trim(),
+        };
+      } catch { return null; }
+    },
     defaultPort: DEFAULT_PORTS.site,
     defaultPluginRoot: path.join(APP_DIR, 'demo_plugins'),
     dataPluginRoot: path.join(paths.dir, 'demo_plugins'),
@@ -2062,7 +2072,7 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, reviewMergeMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
 }
 
 // ---- 工作区（端口档案）----
@@ -3271,7 +3281,6 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/translate')) { await ws.translateMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/collab')) { await ws.collabMount(req, res); return; }
   if (url.pathname.startsWith('/api/usage/')) { await ws.usageMount(req, res, url); return; }
-  if (url.pathname.startsWith('/api/review-merge/')) { await ws.reviewMergeMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/pipeline/')) { await ws.pipelineMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler/jobs') && /\/resume$/.test(url.pathname) && req.method === 'POST') {
     const id = decodeURIComponent(url.pathname.split('/')[4] || '');

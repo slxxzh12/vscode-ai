@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManifest, isDir } from './manifest.js';
+import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManifest, isDir, MANIFEST_NAME } from './manifest.js';
 import { traceIdFromTitle, parseTitleMarkers } from './trace-id.js';
 import { MAX_RUN_MS } from './limits.js';
 import { parseRetention, normalizeRetentionMs } from './retention.js';
+import { normalizeTaskWeight, isScanTaskType, SCHED_DEFAULT_WEIGHT, SCHED_SCAN_TASK_WEIGHT } from '@devflow/shared/scheduler';
 
 const TYPES = new Set(['shell', 'ai', 'docs', 'codegen', 'init', 'docscan']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
@@ -102,6 +103,14 @@ export class SchedulerStore {
     this.tasks = Array.isArray(tasks) ? tasks : [];
     this.removedTaskIds = [];
     this._purgeUnsupportedTasks();
+    const weightMarker = path.join(dir, 'weights-migrated.v1');
+    if (!fs.existsSync(weightMarker)) {
+      this._backfillWeights();
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(weightMarker, '1', 'utf8');
+      } catch (e) { this.log?.warn?.('scheduler weight migration marker write failed', e); }
+    }
   }
   _purgeUnsupportedTasks() {
     const kept = [];
@@ -114,10 +123,38 @@ export class SchedulerStore {
         try { fs.rmSync(path.join(this.tasksDir, task.id), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
-    if (this.removedTaskIds.length) {
+    if (kept.length !== this.tasks.length) {
       this.tasks = kept;
       this.saveTasks();
-      this.log?.warn?.('scheduler removed unsupported tasks', this.removedTaskIds);
+      if (this.removedTaskIds.length) this.log?.warn?.('scheduler removed unsupported tasks', this.removedTaskIds);
+    }
+  }
+  _backfillWeights() {
+    let changed = false;
+    const touched = [];
+    for (const task of this.tasks) {
+      if (!task || typeof task !== 'object') continue;
+      const w = Number(task.weight);
+      const hasValue = task.weight !== null && task.weight !== undefined && task.weight !== '' && Number.isFinite(w);
+      if (hasValue && w !== 0) continue;
+      const next = isScanTaskType(task.type) ? SCHED_SCAN_TASK_WEIGHT : SCHED_DEFAULT_WEIGHT;
+      if (task.weight !== next) {
+        task.weight = next;
+        changed = true;
+        touched.push(task);
+      }
+    }
+    if (!changed) return;
+    this.saveTasks();
+    for (const task of touched) {
+      try {
+        if (this._cwdMissing(task)) continue;
+        const dir = this._dirOf(task);
+        const file = path.join(dir, MANIFEST_NAME);
+        if (!fs.existsSync(file)) continue;
+        const existing = JSON.parse(fs.readFileSync(file, 'utf8'));
+        writeManifest(dir, task, existing && existing.runtime ? existing.runtime : null);
+      } catch (e) { this.log?.error?.('scheduler manifest write failed', e); }
     }
   }
   setRuntimeProvider(fn) { this.runtimeProvider = fn; }
@@ -164,7 +201,7 @@ export class SchedulerStore {
       approvalRequired: !!input.approvalRequired,
       onlyLocal: !!input.onlyLocal,
       uniqueKey: input.uniqueKey ? String(input.uniqueKey).slice(0, 191) : null,
-      weight: Number(input.weight) || 0,
+      weight: normalizeTaskWeight(input.weight, input.type),
       partitionId: normPartitionId(input.partitionId),
       traceId: input.traceId ? String(input.traceId).slice(0, 64) : (markers.traceId || null),
       timerAt: Number(input.timerAt) > 0 ? Number(input.timerAt) : (markers.timerAt || null),

@@ -104,4 +104,18 @@ test('上传方案 zip 与启动 AI 开发工作流任务', async () => {
   const exclude = fs.readFileSync(path.join(codeDir, '.git', 'info', 'exclude'), 'utf8');
   assert.match(exclude, /\.devflow\/workflows\//);
   assert.equal(enqueuedTask, null, 'start-plan-task 使用 manualRun 而不是直接 enqueueTask');
+
+  store.deleteTask(startRes.body.taskId);
+  const start2 = fakeRes();
+  await mount(req('POST', '/api/pipeline/start-plan-task', {
+    id: 'repo_a', us: US, dts: 'DTS002', branchUser: 'E00123', scheduledAt: '2099-01-01 10:00',
+  }), start2);
+  assert.equal(start2.code, 200);
+  assert.equal(start2.body.ok, true);
+  assert.equal(start2.body.scheduled, true);
+  assert.equal(start2.body.jobId, '');
+  assert.equal(manualTaskId, startRes.body.taskId, '定时任务不应立即 manualRun');
+  const task2 = store.getTask(start2.body.taskId);
+  assert.equal(task2.ai.env.DEVFLOW_PIPELINE_BRANCH_USER, 'E00123');
+  assert.equal(task2.timerAt, new Date(2099, 0, 1, 10, 0, 0, 0).getTime());
 });

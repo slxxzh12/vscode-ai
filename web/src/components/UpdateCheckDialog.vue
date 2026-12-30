@@ -115,6 +115,9 @@ const statusClass = computed(() => ({
 .uc-btn:disabled { opacity: .55; cursor: not-allowed; }
 .uc-btn.primary { background: var(--ac); border-color: var(--ac); color: var(--onac); }
 .uc-btn.primary:hover { filter: brightness(1.08); color: var(--onac); }
+.uc-btn.uc-upgrade { padding: 10px 26px; font-size: 14px; font-weight: 700; letter-spacing: .5px; border-radius: 6px; background: #2f6feb; border-color: #2f6feb; color: #fff; box-shadow: 0 4px 14px rgba(47, 111, 235, .35); transition: filter .15s, box-shadow .15s, transform .15s; }
+.uc-btn.uc-upgrade:hover:not(:disabled) { filter: brightness(1.08); color: #fff; border-color: #2f6feb; box-shadow: 0 6px 18px rgba(47, 111, 235, .45); transform: translateY(-1px); }
+.uc-btn.uc-upgrade:active:not(:disabled) { transform: translateY(0); filter: brightness(.96); }
 .uc-btn.uc-disable { margin-right: auto; border-color: transparent; background: transparent; color: var(--tx3); font-size: 11px; padding: 2px 4px; }
 .uc-btn.uc-disable:hover { color: var(--tx2); border-color: transparent; text-decoration: underline; }
 .fade-enter-active, .fade-leave-active { transition: opacity .18s ease; }

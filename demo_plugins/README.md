@@ -45,14 +45,6 @@ fs-stats/workflow/
 - 输入：方案 zip（可选）或 Gitee/GitHub/GitLab 合并请求链接（可选，两者至少一个）+ 完整 US 目录名（如 `US000123-20261230-名称`）+ DTS 单号。
 - 流程：通过 `GET /api/pipeline/pipelines` 获取活动流水线的 `solutionDir` / `codeDir` / `verifyDir`；把方案写入 `solutionDir/<US>/`（zip 解压或从 MR 拉取变更文档）；再调用 `POST /api/pipeline/start-plan-task` 复制 `workflows` 里的开发工作流到任务工作目录（`<codeDir>/.devflow/workflows/`，已加入 `.git/info/exclude`）并在最前面追加 `001_任务提示词.md`，通过任务队列添加 AI 类任务执行（编码、编译、自验证、提交/推送/合并），最后等待并汇总结果。
 
-## Review 评审意见插件（`reviewer`：Review 意见与冲突监控的数据来源）
-
-- 目录：`demo_plugins/reviewer/`（按 `.mjs`/`.js`/`.cjs` 自动加载，`_` 开头忽略；按 `priority` 升序，支持可选 `match(ctx)`；第一个返回数组的插件生效）。
-- 插件导出对象：`{ name?, priority?, match?(ctx), async list(ctx) }`，`list(ctx)` 返回评审意见数组，每项至少含：`mergeUrl`（合并请求链接）、`comment`（意见内容）、`file`（文件）、`line`（代码行），可附带 `id`/`author`/`createdAt`/`resolved`。
-- `ctx` 由流水线注入：`mergeUrl / provider / host / protocol / owner / repo / repoPath / number / token / base / branch / fetch`；令牌只从 `env/` 或环境变量读取，禁止写死或回显。
-- 默认实现 `demo_plugins/reviewer/default.mjs` 支持 Gitee / GitHub / GitLab 的 PR/MR 评审意见；换评审系统时复制本文件改写 `list(ctx)` 即可，核心代码无需改动。
-- 流水线的「Review 意见与冲突监控」会调用该模块获取意见，并自动触发 AI 代码修复任务（改代码、自验证、提交并 push 回原源分支）。
-
 ## LLM 中转站代理转换（代理 → LLM 中转站）
 
 - `demo_plugins/llm_proxy/default.mjs`：默认插件（最简模板），同时承载普通供应商转换钩子（`onRequest`/`onUpstream` 等）与 **JS代理供应商**（导出 `models(providerId)` 按类型分组的模型列表 + `endpoints` 模型接口列表 + `proxy(ctx)` 转发实现；只支持一个 JS 代理供应商，`ctx.providerId` 为该供应商 id，用 `ctx.forward(url, opts)` 流式转发上游）。用户可直接修改本文件后点击「重载插件」生效。

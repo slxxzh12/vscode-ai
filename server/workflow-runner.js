@@ -127,13 +127,16 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS, enterDelayMs = 60, deliverCheckMs = 4000, deliverMaxRetries = 2 }) {
     this.sm = sessionManager;
     this.agentReadyTimeoutMs = agentReadyTimeoutMs;
     this.agentReadyQuietMs = agentReadyQuietMs;
     this.agentReadyCheckMs = agentReadyCheckMs;
     this.agentReadySettleMs = agentReadySettleMs;
     this.agentReadyIdleMs = agentReadyIdleMs;
+    this.enterDelayMs = enterDelayMs;
+    this.deliverCheckMs = deliverCheckMs;
+    this.deliverMaxRetries = deliverMaxRetries;
     this.workflows = workflows;
     this.getWorkflows = getWorkflows;
     this.stepTimeoutMs = stepTimeoutMs;
@@ -179,23 +182,21 @@ export class WorkflowRunner {
     this.sm.on('exit', this._onExit);
     this.sm.on('removed', this._onRemoved);
   }
-  // 向终端写入提示词并提交：Claude Code TUI 把多行文本+回车同一次写入当作粘贴（不提交），
-  // 需要先写正文、稍后单独发一次回车，否则工作流会停在第一步。
+  // 向终端写入提示词并提交：Agent TUI（Claude Code / opencode 等）会把「多行文本+回车」
+  // 同一次写入当作粘贴而不提交，需要先写正文、稍后单独发一次回车；非 Agent 会话保持整行+回车。
   writePrompt(sessionId, line) {
     const session = this.sm.get(sessionId);
     if (!session) return false;
-    const id = String(session.agentId || '').toLowerCase();
-    const cmd = String(session.agentCmd || '').toLowerCase();
-    const isClaude = id.includes('claude') || cmd.includes('claude');
-    if (!isClaude) return this.sm.write(sessionId, line + '\r');
+    if (session.kind !== 'agent') return this.sm.write(sessionId, line + '\r');
     const ok = this.sm.write(sessionId, line);
     if (!ok) return false;
+    const delay = Math.max(0, Number(this.enterDelayMs) || 0);
     const timer = setTimeout(() => {
       try {
         const cur = this.sm.get(sessionId);
         if (cur && cur.alive !== false) this.sm.write(sessionId, '\r');
       } catch { /* ignore */ }
-    }, 60);
+    }, delay);
     timer.unref?.();
     return true;
   }

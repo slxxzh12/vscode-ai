@@ -11,39 +11,7 @@ async function api(method: string, path: string, body?: unknown) {
   return data;
 }
 
-export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; watch?: boolean; reviewMonitor?: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
-
-// 手动提交一个编码提示词：创建一次性 AI 任务并立即加入任务队列执行；cwd 冲突时回退无 cwd 重试。
-export async function submitCodingPrompt(input: { prompt: string; name?: string; cwd?: string | null }): Promise<{ task?: any; job?: any; jobId?: string; error?: string }> {
-  const prompt = String(input.prompt || '').trim();
-  if (!prompt) throw new Error('prompt-required');
-  const short = prompt.replace(/\s+/g, ' ').trim();
-  const rawName = String(input.name || '').trim();
-  const name = rawName || (short.length > 24 ? `${short.slice(0, 24)}…` : short);
-  const base = {
-    name,
-    type: 'ai',
-    ai: { source: 'prompt', prompt },
-    enabled: false,
-    once: true,
-    schedule: { mode: 'interval', interval: { every: 1, unit: 'day' } },
-  };
-  let created;
-  try {
-    created = await api('POST', '/api/scheduler/tasks', { ...base, cwd: input.cwd || null });
-  } catch (e: any) {
-    if (!String(e?.message || e).includes('dir-taken')) throw e;
-    created = await api('POST', '/api/scheduler/tasks', { ...base, cwd: null });
-  }
-  const task = created?.task;
-  if (!task?.id) return { task };
-  try {
-    const r = await api('POST', `/api/scheduler/tasks/${encodeURIComponent(task.id)}/run`);
-    return { task, job: r?.job || null, jobId: r?.job?.jobId || '' };
-  } catch (e: any) {
-    return { task, error: String(e?.message || e) };
-  }
-}
+export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; watch?: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }
 
 export interface SelfVerifyRunResult {
   ok?: boolean;
@@ -97,81 +65,10 @@ export function retryPipelineUs(us: string): Promise<{ ok: boolean }> {
   return api('POST', '/api/pipeline/retry', { us });
 }
 
-export interface ReviewMonitorStatus {
-  running: boolean;
-  pending: number;
-  lastScanAt: number;
-  error?: string;
-  config?: PipelineConfig;
-}
-
-export function loadReviewMonitor(id?: string): Promise<ReviewMonitorStatus> {
-  const qs = id ? `?id=${encodeURIComponent(id)}` : '';
-  return api('GET', `/api/pipeline/review-monitor${qs}`);
-}
-
-export function saveReviewMonitor(enabled: boolean, id?: string): Promise<ReviewMonitorStatus> {
-  return api('POST', '/api/pipeline/review-monitor', { enabled, ...(id ? { id } : {}) });
-}
-
-export function triggerReviewScan(id?: string, force = true): Promise<{ ok?: boolean; scheduled?: number; pending?: number; skipped?: boolean; reason?: string; error?: string }> {
-  return api('POST', '/api/pipeline/review-scan', { ...(id ? { id } : {}), force });
-}
-
-export interface ReviewFixResult {
-  ok?: boolean;
-  kind?: 'review' | 'conflict' | string;
-  taskId?: string;
-  jobId?: string;
-  error?: string;
-  message?: string;
-}
-
-export function startReviewFix(input: { id?: string; us: string; comments?: string }): Promise<ReviewFixResult> {
-  return api('POST', '/api/pipeline/review-fix', {
-    ...(input.id ? { id: input.id } : {}),
-    us: input.us,
-    comments: input.comments || '',
-  });
-}
-
-export interface PlanZipUploadResult {
-  ok?: boolean; id?: string; solutionDir?: string; codeDir?: string; us?: string; dir?: string; dts?: string; error?: string; message?: string;
-}
-
-export async function uploadPlanZip(input: { file: File; id?: string; us: string; dts?: string }): Promise<PlanZipUploadResult> {
-  const q = new URLSearchParams();
-  if (input.id) q.set('id', input.id);
-  if (input.us) q.set('us', input.us);
-  if (input.dts) q.set('dts', input.dts);
-  const res = await fetch(`/api/pipeline/upload-plan?${q.toString()}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/zip' },
-    body: input.file,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(String(data.error || data.message || `HTTP ${res.status}`));
-  return data;
-}
-
-export interface PlanTaskStartResult { ok?: boolean; id?: string; us?: string; taskId?: string; jobId?: string; error?: string; message?: string }
-
-export function startPlanTask(input: { id?: string; us: string; dts?: string }): Promise<PlanTaskStartResult> {
-  return api('POST', '/api/pipeline/start-plan-task', { ...input });
-}
-
 export interface PipelineUsItem {
   status: string; attempts: number; lastJobId: string | null; branch: string | null; commit: string | null;
   error: string | null; lastRunAt: number | null; prUrl: string | null; mergeStatus: string | null;
   docAuthor?: string | null;
-  reviewHandledIds?: string[];
-  conflictHandledSha?: string | null;
-  reviewConflict?: boolean;
-  reviewFixJobId?: string | null;
-  reviewFixKind?: string | null;
-  reviewFixAt?: number | null;
-  reviewError?: string | null;
-  reviewCheckedAt?: number | null;
 }
 export interface PipelineState {
   solutionDir: string;

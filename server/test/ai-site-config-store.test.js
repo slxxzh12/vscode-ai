@@ -39,6 +39,18 @@ test('config：共享站点端口与路径校验', () => {
   assert.equal(c.enabled, true);
 });
 
+test('config：不保存页面展示的局域网 IP（仅保留通用监听地址）', () => {
+  const file = tmpFile();
+  const s = createAiSiteConfigStore({ file });
+  const c = s.save({ listenHost: '192.168.170.142', lanHost: '192.168.170.142' });
+  assert.equal(c.listenHost, '0.0.0.0');
+  assert.equal(c.lanHost, undefined);
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(raw.listenHost, '0.0.0.0');
+  assert.equal(raw.lanHost, undefined);
+  assert.equal(s.save({ listenHost: '127.0.0.1' }).listenHost, '127.0.0.1');
+});
+
 test('config：插件根目录必须存在，前缀冲突拒绝', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-aisite-root-'));
   const s = createAiSiteConfigStore({ file: tmpFile(), isPrefixTaken: (p) => p === '/taken' });

@@ -104,9 +104,34 @@ export function subtaskPrompt({ us, docsDir, codeDir, base, verifyDir = '', veri
   return lines.join('\n');
 }
 
+// 代码仓 MR 差异驱动模式的任务提示词：以 workflowDir/mr-diff/ 下的变更文件全文为准，忽略读取方案文档的步骤。
+export function mrSubtaskPrompt({ mergeUrl, provider = '', mrNumber = '', us = '', diffRel = 'mr-diff', codeDir, base, verifyDir = '', verifyDocs = [], setup = null, dts = '' }) {
+  const slash = (p) => String(p || '').replace(/\\/g, '/');
+  const mrLabel = `${provider || ''}${mrNumber ? ` #${mrNumber}` : ''}`.trim();
+  const lines = [
+    '# 本次任务（代码仓 MR 差异驱动）',
+    '',
+    '本次只处理下面这一个合并请求的代码改动，禁止修改无关代码。',
+    '',
+    `- 合并请求：${mergeUrl}`,
+    ...(mrLabel ? [`- 来源平台：${mrLabel}`] : []),
+    `- 差异文件目录：${diffRel}/（本任务工作流目录下，含 MANIFEST.md 与变更文件完整新版本全文）`,
+    `- 代码仓：${slash(codeDir)}`,
+    `- 基准分支：${base || 'master'}`,
+    ...(dts ? [`- DTS 单号：${dts}`] : []),
+    '',
+    `请以差异文件目录下的 MANIFEST.md 与变更文件全文为准，在代码仓中实现与这些差异文件等价的改动；` +
+      '本任务没有方案文档，工作流中关于读取 docs/version 方案文档（方案设计.md、验收清单.md）的步骤请忽略。',
+    '',
+  ];
+  const hint = buildVerifyDocsHint({ verifyDir, docs: verifyDocs, setup, shotsDir: verifyShotsDir(codeDir, us) });
+  if (hint) lines.push('', hint, '');
+  return lines.join('\n');
+}
+
 // 复制 sourceWorkflowDir 全部文件到 <subtaskRoot>/<repoId>/<safeUs>/<stamp>_<hash>/，
-// 删除复制来的 100_*.md，在最前面写入生成的 001_任务提示词.md。
-export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, dts = '', now = Date.now } = {}) {
+// 删除复制来的 100_*.md，在最前面写入生成的 001_任务提示词.md（可传 prompt 覆盖）。
+export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, us, docsDir, codeDir, base, verifyDir = '', verifyDocs = [], setup = null, dts = '', prompt = '', now = Date.now } = {}) {
   if (!subtaskRoot || !sourceWorkflowDir || !us) return { error: 'bad-args' };
   if (!fs.existsSync(sourceWorkflowDir)) return { error: 'no-source' };
   const at = typeof now === 'function' ? now() : now;
@@ -121,9 +146,11 @@ export function createSubtaskWorkflow({ subtaskRoot, sourceWorkflowDir, repoId, 
         if (/^100_.*\.md$/i.test(name)) fs.rmSync(path.join(d, name), { force: true });
       }
     }
-    const prompt = subtaskPrompt({ us, docsDir, codeDir, base, verifyDir, verifyDocs, setup, dts });
+    const text = String(prompt || '').trim()
+      ? String(prompt)
+      : subtaskPrompt({ us, docsDir, codeDir, base, verifyDir, verifyDocs, setup, dts });
     for (const d of promptTargets) {
-      fs.writeFileSync(path.join(d, '001_任务提示词.md'), prompt, 'utf8');
+      fs.writeFileSync(path.join(d, '001_任务提示词.md'), text, 'utf8');
       writeWorkflowHintIntoDir(d, dir, codeDir);
     }
     return { dir, workflowId };

@@ -570,3 +570,46 @@ test('非 opencode Agent 首次输出后静默即视为就绪（quiet 判定）'
   assert.equal(instances[0].pty.writes.length, 1);
   runner.stopAll();
 });
+
+test('Agent 提示词写入后未确认：按周期重发，输出出现提示词痕迹后确认并停止重发', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ deliverCheckMs: 30, deliverMaxRetries: 2, enterDelayMs: 1000 });
+  session.ring.push('Ask anything');
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  const pty = instances[0].pty;
+  const sendsOfPrompt = () => pty.writes.filter((w) => w.includes('p-a')).length;
+  assert.equal(sendsOfPrompt(), 1);
+  assert.equal(res.run.snapshot().steps[0].deliveryStatus, 'sent');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(sendsOfPrompt() >= 2, '未确认时应定时重发提示词');
+  pty.__emitData('\x1b[2mPasted text #1 +3 lines\x1b[0m');
+  assert.equal(res.run.snapshot().steps[0].deliveryStatus, 'confirmed');
+  const after = sendsOfPrompt();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(sendsOfPrompt(), after, '确认后不再重发');
+  runner.stopAll();
+});
+
+test('Agent 提示词多次重发仍未确认：标记本步失败并给出错误', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ deliverCheckMs: 20, deliverMaxRetries: 1, enterDelayMs: 1000 });
+  session.ring.push('Ask anything');
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  await new Promise((r) => setTimeout(r, 100));
+  const snap = res.run.snapshot();
+  assert.equal(snap.status, 'failed');
+  assert.equal(snap.steps[0].status, 'error');
+  assert.equal(snap.errorMessage, 'prompt not delivered');
+  assert.ok(instances[0].pty.writes.filter((w) => w.includes('p-a')).length >= 2, '应至少重发过一次');
+  runner.stopAll();
+});
+
+test('Agent 会话写提示词分两次发送：正文与回车分离', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ enterDelayMs: 10 });
+  session.ring.push('Ask anything');
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  const pty = instances[0].pty;
+  assert.ok(!pty.writes[0].endsWith('\r'), '正文不应与回车同一次写入');
+  assert.ok(pty.writes[0].includes('p-a'));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(pty.writes.some((w) => w === '\r'), '应单独补发回车');
+  runner.stopAll();
+});

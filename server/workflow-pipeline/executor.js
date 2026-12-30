@@ -12,6 +12,7 @@ import { readWorkflowMeta } from '../workflow-store.js';
 import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
 import { findCodegenWorkflow, safeUs } from './subtask.js';
 import { applySelfVerifySetup, listVerifyDocs, resolveVerifyDir, buildVerifyDocsHint, listVerifyImages, verifyShotsDir } from '../pipeline/self-verify.js';
+import { writeDoingMarker, DOING_FILE } from '../pipeline/merge-monitor.js';
 
 function commitMessageFor(us) {
   const scope = String(us).split(/[-/]/)[0] || 'codegen';
@@ -34,6 +35,7 @@ function writeDoneMarker(docsDir, us, item) {
     const dir = path.join(docsDir, us);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'void.done'), lines.join('\n') + '\n', 'utf8');
+    try { fs.rmSync(path.join(dir, DOING_FILE), { force: true }); } catch { /* best-effort */ }
   } catch { /* best-effort */ }
 }
 
@@ -402,7 +404,21 @@ export function createCodegenExecutor({
     };
     fin.items[us] = done;
     state.write(fin);
-    writeDoneMarker(docsDir, us, done);
+    const monitorMerge = statusOk && !m.merged && autoMerge === false && !!done.prUrl;
+    if (monitorMerge) {
+      writeDoingMarker(path.join(docsDir, us), {
+        us,
+        status: 'monitoring',
+        prUrl: done.prUrl,
+        provider: done.mergeProvider || '',
+        branch: done.branch || '',
+        base,
+        commit: done.commit || '',
+        updatedAt: new Date(now()).toISOString(),
+      });
+    } else {
+      writeDoneMarker(docsDir, us, done);
+    }
     return statusOk
       ? {
         ok: true,

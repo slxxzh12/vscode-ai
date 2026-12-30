@@ -28,6 +28,82 @@ export class GroupRun {
     this._lastDataAt = 0;
     this.finalStatus = finalStatus;
     this._cancelReady = null;
+    this.deliverCheckMs = Math.max(20, Number(runner.deliverCheckMs) || 4000);
+    const mr = Number(runner.deliverMaxRetries);
+    this.deliverMaxRetries = Number.isFinite(mr) ? Math.max(0, mr) : 2;
+    this._deliverTimer = null;
+    this._deliver = null;
+  }
+  _fpOf(line) {
+    const set = new Set();
+    const s = String(line || '');
+    if (/DF_DONE/.test(s)) set.add('DF_DONE');
+    for (const tok of (s.match(/[A-Za-z0-9_$:\\/.-]{12,}/g) || [])) {
+      if (set.size >= 6) break;
+      set.add(tok);
+    }
+    return [...set];
+  }
+  _looksDelivered(out) {
+    const clean = stripAnsi(String(out || ''));
+    if (/Pasted text/i.test(clean)) return true;
+    if (/DF_DONE/.test(clean)) return true;
+    const fps = this._deliver?.fps || [];
+    for (const fp of fps) if (fp && clean.includes(fp)) return true;
+    return false;
+  }
+  _clearDeliver() {
+    if (this._deliverTimer) { clearTimeout(this._deliverTimer); this._deliverTimer = null; }
+    this._deliver = null;
+  }
+  _armDeliver(index, line) {
+    this._clearDeliver();
+    const step = this.steps[index];
+    if (!step) return;
+    step.deliveryStatus = 'sent';
+    this._deliver = { index, line, fps: this._fpOf(line), retries: 0, buf: '' };
+    this._scheduleDeliver();
+  }
+  _scheduleDeliver() {
+    if (!this._deliver) return;
+    this._deliverTimer = setTimeout(() => this._checkDeliver(), this.deliverCheckMs);
+    this._deliverTimer.unref?.();
+  }
+  _noteDeliverData(chunk) {
+    const d = this._deliver;
+    if (!d || this.currentIndex !== d.index) return;
+    const step = this.steps[d.index];
+    if (!step || step.status !== 'running') return;
+    d.buf = (d.buf + String(chunk || '')).slice(-32768);
+    if (!this._looksDelivered(d.buf)) return;
+    const was = step.deliveryStatus;
+    step.deliveryStatus = 'confirmed';
+    this._clearDeliver();
+    if (was !== 'confirmed') this._emit();
+  }
+  _checkDeliver() {
+    this._deliverTimer = null;
+    const d = this._deliver;
+    if (!d) return;
+    const step = this.steps[d.index];
+    if (this.status !== 'running' || this.currentIndex !== d.index || !step || step.status !== 'running') {
+      this._clearDeliver();
+      return;
+    }
+    if (d.retries >= this.deliverMaxRetries) {
+      this._clearDeliver();
+      this._fail('prompt not delivered');
+      return;
+    }
+    d.retries += 1;
+    d.buf = '';
+    step.deliveryStatus = 'retrying';
+    step.deliveryAttempts = d.retries + 1;
+    this.runner.log?.warn?.(`[wf] prompt not confirmed, resend #${d.retries} run=${this.runId} step=${d.index}`);
+    const ok = this.runner.writePrompt(this.sessionId, d.line);
+    if (!ok) { this._clearDeliver(); this._fail('write failed'); return; }
+    this._emit();
+    this._scheduleDeliver();
   }
   _cancelReadyWait() {
     if (!this._cancelReady) return;
@@ -61,6 +137,7 @@ export class GroupRun {
     step.startedAt = Date.now();
     this.status = 'running';
     this._resetBuf();
+    this._clearDeliver();
     const session = this.runner.sm.get(this.sessionId);
     if (!session || !session.alive) { this._fail('session exited'); return; }
     const manualPrompt = step.type !== 'cmd' && step.advance === 'manual';
@@ -86,6 +163,7 @@ export class GroupRun {
     if (!manualPrompt) {
       this._armTimeout();
       this._armHeartbeat(i);
+      if (step.type !== 'cmd') this._armDeliver(i, line);
     } else {
       this._clearTimeout();
     }
@@ -127,6 +205,7 @@ export class GroupRun {
   _clearTimeout() {
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
     this._clearHeartbeat();
+    this._clearDeliver();
   }
   _succeedStep(i, { honorManualPause = true } = {}) {
     const step = this.steps[i];
@@ -162,6 +241,7 @@ export class GroupRun {
     if (!step) return;
     this._lastDataAt = Date.now();
     this._buf = appendBuffer(this._buf, chunk);
+    this._noteDeliverData(chunk);
     const manualPrompt = step.type !== 'cmd' && step.advance === 'manual';
     if (manualPrompt) return;
     const matched = step.type === 'cmd'
@@ -178,6 +258,8 @@ export class GroupRun {
       this.steps[i].status = 'waiting';
       this.steps[i].startedAt = null;
       this.steps[i].finishedAt = null;
+      delete this.steps[i].deliveryStatus;
+      delete this.steps[i].deliveryAttempts;
     }
     this.errorMessage = null;
     this.currentIndex = idx;

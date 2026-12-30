@@ -1,0 +1,148 @@
+openapi: 3.0.3
+info:
+  title: DevFlow 代码生成流水线 — MR 差异驱动
+  version: 1.0.0
+  description: 扩展 `upload-plan-url` 与 `start-plan-task` 以支持代码仓 MR 的差异驱动代码生成（US000037）。
+paths:
+  /api/pipeline/upload-plan-url:
+    post:
+      summary: 解析 MR/PR 链接并按仓库类型分流（文档仓取方案文档 / 代码仓取变更清单）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                id:
+                  type: string
+                  description: 流水线 id；缺省用活动流水线
+                us:
+                  type: string
+                  description: US 目录名；文档仓 MR 必填，代码仓 MR 可空
+                dts:
+                  type: string
+                  description: DTS 单号（可空）
+                url:
+                  type: string
+                  description: Gitee/GitHub/GitLab 合并请求（MR/PR）链接
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    description: 文档仓 MR（现有流程）
+                    properties:
+                      ok: { type: boolean }
+                      kind: { type: string, enum: [docs] }
+                      id: { type: string }
+                      solutionDir: { type: string }
+                      codeDir: { type: string }
+                      verifyDir: { type: string }
+                      us: { type: string }
+                      dir: { type: string }
+                      files: { type: number }
+                      dts: { type: string }
+                      provider: { type: string }
+                      mr: { type: string }
+                  - type: object
+                    description: 代码仓 MR（不写方案目录）
+                    properties:
+                      ok: { type: boolean }
+                      kind: { type: string, enum: [code] }
+                      id: { type: string }
+                      provider: { type: string }
+                      mr: { type: string }
+                      changedFiles:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            path: { type: string }
+                            status: { type: string }
+                            additions: { type: integer }
+                            deletions: { type: integer }
+        '400':
+          description: 参数或抓取错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, description: 'bad-merge-url / unsupported-merge-url / bad-us / mr-auth-failed / mr-fetch-failed / no-files-in-mr 等' }
+                  message: { type: string }
+        '404':
+          description: 流水线不存在
+  /api/pipeline/start-plan-task:
+    post:
+      summary: 创建代码生成任务并入队（支持方案目录模式与代码仓 MR 差异模式，均支持 scheduledAt 定时）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: 流水线 id；缺省用活动流水线
+                us:
+                  type: string
+                  description: US 目录名；文档仓/zip 模式必填，代码仓 MR 可选（缺省用 MR 信息生成标识）
+                dts:
+                  type: string
+                  description: DTS 单号（可空）
+                branchUser:
+                  type: string
+                  description: 提交人工号（可空，缺省从方案作者推断）
+                scheduledAt:
+                  type: string
+                  description: '定时执行时间（本地时间 YYYY-MM-DD HH:mm[:ss]，或 YYYYMMDDHHmmss / 毫秒时间戳）；未来时间以 timerAt 延迟入队，否则立即执行'
+                mergeUrl:
+                  type: string
+                  description: 代码仓 MR/PR 链接；提供且判定为代码仓 MR 时走差异驱动模式
+                kind:
+                  type: string
+                  enum: [code]
+                  description: 可选显式强制代码仓 MR 模式（通常由服务端判定）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  kind: { type: string, description: 'code（代码仓 MR）或省略（现有模式）' }
+                  id: { type: string }
+                  us: { type: string, description: '代码仓 MR 模式下为任务标识' }
+                  dts: { type: string }
+                  solutionDir: { type: string }
+                  codeDir: { type: string }
+                  verifyDir: { type: string }
+                  workflowDir: { type: string }
+                  taskId: { type: string }
+                  jobId: { type: string }
+                  job: { type: object, nullable: true }
+                  scheduled: { type: boolean }
+                  timerAt: { type: number }
+        '400':
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, description: 'bad-pipeline-dirs / bad-us / us-dir-missing / no-files-in-mr / bad-merge-url 等' }
+                  message: { type: string }
+        '404':
+          description: 流水线不存在
+        '409':
+          description: 立即运行失败
+        '500':
+          description: 缺少代码生成工作流或子任务创建失败

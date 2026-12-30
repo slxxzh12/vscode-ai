@@ -316,3 +316,54 @@ test('validateTask docscan validation and persistence', () => {
   assert.equal(reloaded.docscan.mode, 'apply');
   assert.equal(reloaded.docscan.repos[0].branch, 'main');
 });
+
+test('weight defaults: shell 300, explicit 0 kept, legacy 0 backfilled (docscan/init 800)', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify([
+    { id: 't_old_shell', name: 'old', enabled: true, type: 'shell', command: 'echo', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } }, weight: 0, createdAt: 1, updatedAt: 1 },
+    { id: 't_old_scan', name: 'scan', enabled: true, once: true, type: 'docscan', docscan: { base: dir, mode: 'detect' }, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } }, weight: 0, createdAt: 1, updatedAt: 1 },
+    { id: 't_old_init', name: 'init', enabled: true, once: true, type: 'init', init: { base: dir }, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } }, weight: 0, createdAt: 1, updatedAt: 1 },
+    { id: 't_old_custom', name: 'c', enabled: true, type: 'shell', command: 'echo', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } }, weight: 900, createdAt: 1, updatedAt: 1 },
+  ]), 'utf8');
+  const store = new SchedulerStore({ dir });
+  assert.equal(store.getTask('t_old_shell').weight, 300);
+  assert.equal(store.getTask('t_old_scan').weight, 800);
+  assert.equal(store.getTask('t_old_init').weight, 800);
+  assert.equal(store.getTask('t_old_custom').weight, 900);
+  const again = new SchedulerStore({ dir });
+  assert.equal(again.getTask('t_old_scan').weight, 800);
+  assert.equal(again.getTask('t_old_shell').weight, 300);
+  const created = again.createTask(shellTask()).task;
+  assert.equal(created.weight, 300);
+  const explicitZero = again.createTask(shellTask({ name: 'z', weight: 0 })).task;
+  assert.equal(explicitZero.weight, 0);
+  const reloadedZero = new SchedulerStore({ dir });
+  assert.equal(reloadedZero.getTask(explicitZero.id).weight, 0);
+  const scan = again.createTask({
+    name: 'scan2', type: 'docscan', docscan: { base: dir, mode: 'audit' }, once: true,
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  assert.equal(scan.weight, 800);
+});
+
+test('weight backfill tolerates malformed entries and preserves manifest runtime', () => {
+  const dir = tmpDir();
+  const taskDir = path.join(dir, 'manifests', 't_legacy');
+  fs.mkdirSync(taskDir, { recursive: true });
+  fs.writeFileSync(path.join(taskDir, 'void_manifest.json'), JSON.stringify({
+    format: 'void_manifest', version: 1, name: 'legacy', type: 'shell',
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+    runtime: { nextRunAt: 999, lastRun: { startedAt: 1, status: 'success', exitCode: 0, durationMs: 2 } },
+  }), 'utf8');
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify([
+    null,
+    'not-an-object',
+    { id: 't_legacy', name: 'legacy', enabled: true, type: 'shell', command: 'echo', schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } }, weight: 0, createdAt: 1, updatedAt: 1 },
+  ]), 'utf8');
+  const store = new SchedulerStore({ dir });
+  assert.equal(store.getTask('t_legacy').weight, 300);
+  const m = JSON.parse(fs.readFileSync(path.join(taskDir, 'void_manifest.json'), 'utf8'));
+  assert.equal(m.weight, 300);
+  assert.equal(m.runtime.nextRunAt, 999);
+  assert.equal(m.runtime.lastRun.status, 'success');
+});

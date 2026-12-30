@@ -263,6 +263,7 @@ test('POST /api/pipeline/init 入队 init 任务；非法 base 返回 400', asyn
   assert.equal(res.body.ok, true);
   assert.equal(res.body.jobId, 'j_init1');
   assert.equal(res.body.taskId, state.enqueued[0].task.id);
+  assert.equal(state.enqueued[0].task.weight, 800);
   assert.equal(res.body.deduped, false);
   assert.equal(state.enqueued.length, 1);
   const task = state.enqueued[0].task;
@@ -573,6 +574,7 @@ test('POST /api/pipeline/doc-analyze enqueues docscan detect; bad base returns 4
   assert.equal(task.docscan.mode, 'detect');
   assert.equal(task.docscan.base, path.resolve(base));
   assert.ok(task.uniqueKey.startsWith('docscan:detect:'));
+  assert.equal(task.weight, 800);
   const bad = fakeRes();
   await mount(req('POST', '/api/pipeline/doc-analyze', {}), bad);
   assert.equal(bad.code, 400);

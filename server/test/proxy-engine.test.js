@@ -865,7 +865,9 @@ test('未配置 demo_ppt 时默认在 /void 直出当前包 demo_ppt 目录', as
   try {
     const home = await fetch(`http://127.0.0.1:${port}/void/`);
     assert.equal(home.status, 200);
-    assert.match(await home.text(), /<h1>default ppt<\/h1>/);
+    const homeHtml = await home.text();
+    assert.match(homeHtml, /<h1>default ppt<\/h1>/);
+    assert.match(homeHtml, /id="df-tree"/, '默认静态网站默认显示左侧文件树');
     const file = await fetch(`http://127.0.0.1:${port}/void/a.txt`);
     assert.equal(file.status, 200);
     assert.equal(await file.text(), 'hello');

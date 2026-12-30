@@ -73,13 +73,13 @@ test('mergeLocalWorkflows 旧名默认工作流与本地新名视为同一个', 
   const base = createWorkflowStore({ dir: baseDir }).readAll({ language: 'zh-CN' });
 
   const local = path.join(tmp(), '.opencode', 'workflows');
-  const localRoot = path.join(local, 'zh-CN', '500_文档初始化');
+  const localRoot = path.join(local, 'zh-CN', '500_cmo-文档初始化');
   fs.mkdirSync(localRoot, { recursive: true });
   fs.writeFileSync(path.join(localRoot, '100_任务.md'), 'new-local\n', 'utf8');
 
   const out = mergeLocalWorkflows(base, [local], null, { language: 'zh-CN' });
-  assert.equal(out.filter((w) => w.label === '文档初始化').length, 1);
-  assert.equal(out.find((w) => w.label === '文档初始化').stages[0].prompts[0], 'new-local');
+  assert.equal(out.filter((w) => w.label === 'cmo-文档初始化').length, 1);
+  assert.equal(out.find((w) => w.label === 'cmo-文档初始化').stages[0].prompts[0], 'new-local');
 });
 
 test('mergeLocalWorkflows 本地排最前，同名覆盖，默认仍保留', () => {

@@ -43,9 +43,27 @@
   // 1) fetch 最新；2) 有改动先 stash（保留，不阻塞）；3) 本地未推送提交建 backup 分支；4) 强制对齐 FETCH_HEAD。
   function safeRef(s) { return String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-'); }
   function pullLatest(dir, branch) {
+    var doing = {};
+    try {
+      listUsDirs(dir).forEach(function (us) {
+        var f = path.join(dir, us, 'void.doing');
+        try { doing[f] = fs.readFileSync(f, 'utf8'); } catch (e) { /* 无标记 */ }
+      });
+    } catch (e) { /* ignore */ }
+    function restoreDoing() {
+      Object.keys(doing).forEach(function (f) {
+        try {
+          if (!fs.existsSync(f)) {
+            fs.mkdirSync(path.dirname(f), { recursive: true });
+            fs.writeFileSync(f, doing[f], 'utf8');
+          }
+        } catch (e) { /* ignore */ }
+      });
+    }
     try {
       git(dir, ['fetch', 'origin', branch]);
     } catch (e) {
+      restoreDoing();
       return false;
     }
     try {
@@ -64,10 +82,12 @@
       }
       git(dir, ['checkout', '-f', '-B', branch, fetched]);
       git(dir, ['reset', '--hard', fetched]);
+      restoreDoing();
       return true;
     } catch (e) {
       try { git(dir, ['rebase', '--abort']); } catch (e2) { /* ignore */ }
       try { git(dir, ['merge', '--abort']); } catch (e2) { /* ignore */ }
+      restoreDoing();
       return false;
     }
   }
@@ -110,7 +130,7 @@
   }
   function newestMtimeMs(dir) {
     var max = 0;
-    var skip = { '.git': 1, node_modules: 1, 'void.done': 1 };
+    var skip = { '.git': 1, node_modules: 1, 'void.done': 1, 'void.doing': 1 };
     var stack = [dir];
     var count = 0;
     while (stack.length && count < 20000) {
@@ -166,6 +186,9 @@
       });
     } catch (e) { return false; }
   }
+  function hasDoing(dir) {
+    try { return fs.existsSync(path.join(dir, 'void.doing')); } catch (e) { return false; }
+  }
   function doneUpdatedAtMs(dir) {
     try {
       var txt = fs.readFileSync(path.join(dir, 'void.done'), 'utf8');
@@ -204,6 +227,7 @@
         var date = parseUsDate(us);
         if (!date || date < start) return;
       }
+      if (hasDoing(path.join(docsDir, us))) return;
       if (hasDoneSuccess(path.join(docsDir, us)) && !planUpdatedAfterDone(docsDir, us)) return;
       var it = items && items[us] ? items[us] : null;
       var st = it ? it.status : '';
@@ -229,9 +253,9 @@
     return Promise.resolve({ dryRun: true });
   }
 
-  // 自动 Review（代码仓 + 分支）：服务端按每条规则的轮询间隔与游标去重。
-  var reviewMergeScan = doEnqueue
-    ? post('/api/review-merge/scan', {}).catch(function () { return null; })
+  // 合并监控：检查 void.doing 中记录的合并请求是否冲突/已合并（服务端自带冷却）。
+  var mergeMonitorScan = doEnqueue
+    ? post('/api/pipeline/merge-monitor/scan', {}).catch(function () { return null; })
     : Promise.resolve(null);
 
   fetch(base + '/api/pipeline/pipelines').then(function (r) { return r.json(); }).then(function (d) {
@@ -239,11 +263,6 @@
     return Promise.all(list.map(function (p) {
       var cfg = p.config || {};
       var jobs = [];
-      // Review 意见与冲突监控：服务端带冷却时间去重，重复调用不会频繁请求远端。
-      if (cfg.reviewMonitor) {
-        if (doEnqueue) jobs.push(post('/api/pipeline/review-scan', { id: p.id }).catch(function () { return null; }));
-        else console.log(JSON.stringify({ dryRun: true, action: { reviewScan: p.id } }));
-      }
       if (!cfg.watch || !cfg.autoDev) return Promise.all(jobs);
       var docsDir = String(p.solutionDir || '').trim();
       if (!docsDir) return Promise.all(jobs);
@@ -265,6 +284,6 @@
       }));
       return Promise.all(jobs);
     }));
-  }).then(function () { return reviewMergeScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
+  }).then(function () { return mergeMonitorScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });
 })();

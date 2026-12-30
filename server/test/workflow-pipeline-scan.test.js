@@ -48,6 +48,8 @@ test('listSolutionDirs / selectScanTargets：日期过滤、完成标记与 stat
   mk('US000006-20261217-已失败');
   mk('US000007-20261217-运行中');
   mk('US000008-20261217-已成功无标记');
+  mk('US000010-20261217-合并监控中');
+  fs.writeFileSync(path.join(root, 'US000010-20261217-合并监控中', 'void.doing'), 'prUrl=https://gitee.com/o/r/pulls/1\n', 'utf8');
   mk('US000009-2026-旧年份');
 
   assert.deepEqual(listSolutionDirs(root), [
@@ -60,6 +62,7 @@ test('listSolutionDirs / selectScanTargets：日期过滤、完成标记与 stat
     'US000007-20261217-运行中',
     'US000008-20261217-已成功无标记',
     'US000009-2026-旧年份',
+    'US000010-20261217-合并监控中',
   ]);
 
   const stateItems = {

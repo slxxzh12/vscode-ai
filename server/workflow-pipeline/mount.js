@@ -7,7 +7,7 @@ import { fetchCodeRepo, validateRemoteUrl, normalizeRemote, normalizeBranch } fr
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
 import { writeOffset, commitOffset, selectScanTargets } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
-import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow } from './subtask.js';
+import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow, mrSubtaskPrompt } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
 import { createRunner } from '../scheduler/runner.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
@@ -17,9 +17,12 @@ import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt, resolveVer
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { docAuthorOf } from './detect.js';
 import { putPlanZip, putPlanFiles, normalizeUsDirName } from '../pipeline/plan-upload.js';
-import { fetchMrDocs } from '../pipeline/mr-docs.js';
-import { scanReviewMonitor, startManualReviewFix } from '../pipeline/review-monitor.js';
+import { commitPlanBranch, parseScheduleAt } from '../pipeline/plan-submit.js';
+import { sanitizeBranchUser } from '../pipeline/us-git.js';
+import { fetchMrDocs, classifyMergeRepo, fetchMrChanges, writeMrDiffFiles } from '../pipeline/mr-docs.js';
+import { scanMergeMonitors } from '../pipeline/merge-monitor.js';
 import { t } from '../i18n.js';
+import { SCHED_SCAN_TASK_WEIGHT } from '@devflow/shared/scheduler';
 
 const LOG_FILES = new Set(['ai.log', 'test.log', 'build.log', 'package.log']);
 
@@ -168,7 +171,7 @@ export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
   resolveBranchUser = () => '', logger = console, today = () => localYmd(),
   runCodegen = null, aiBin = 'opencode', resolveAgent = null, opencodeDataDir = null,
-  verifyDirFor = null, appDir = process.cwd(), reviewerRoot = '',
+  verifyDirFor = null,
 }) {
   const resolveVerify = (id, entry = null) => {
     try {
@@ -384,6 +387,7 @@ export function createWorkflowPipelineMount({
       init: { base: resolved, repos: Array.isArray(repos) ? repos : [] },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
       uniqueKey: 'init:' + normBasePath(resolved),
+      weight: SCHED_SCAN_TASK_WEIGHT,
       maxRunMilliSecond: 60 * 60 * 1000,
     };
     if (store.getTask(tid)) store.updateTask(tid, input);
@@ -439,6 +443,7 @@ export function createWorkflowPipelineMount({
       docscan: { base: resolved, mode, ...extra },
       schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
       uniqueKey: `docscan:${mode}:${normBasePath(resolved)}`,
+      weight: SCHED_SCAN_TASK_WEIGHT,
       maxRunMilliSecond: 60 * 60 * 1000,
     };
     if (store.getTask(tid)) store.updateTask(tid, input);
@@ -850,22 +855,67 @@ export function createWorkflowPipelineMount({
         const solutionDir = String(entry.solutionDir || '').trim();
         const codeDir = String(entry.codeDir || '').trim();
         const verifyDir = String(entry.verifyDir || '').trim();
-        if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
-        if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
-        let us = '';
-        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
         const mergeUrl = String(body?.url || body?.mergeUrl || '').trim();
         if (!mergeUrl) return sendJson(res, 400, { error: 'bad-merge-url' });
+        if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
+        const dts = String(body?.dts || '').trim();
+        let cls = null;
+        try {
+          cls = await classifyMergeRepo({ url: mergeUrl, solutionDir, codeDir });
+        } catch (e) {
+          return sendJson(res, 400, { error: (e && e.code) || 'bad-merge-url', message: String((e && e.message) || e) });
+        }
+        if (cls.kind === 'code') {
+          try {
+            const changes = await fetchMrChanges({ url: mergeUrl, metaOnly: true });
+            const changedFiles = changes.files.map((f) => ({
+              path: f.path, status: f.status, additions: f.additions, deletions: f.deletions,
+            }));
+            return sendJson(res, 200, {
+              ok: true, id: entry.id, kind: 'code', codeDir, verifyDir,
+              provider: changes.provider, mr: changes.number, changedFiles, dts,
+            });
+          } catch (e) {
+            return sendJson(res, 400, { error: (e && e.code) || 'merge-fetch-failed', message: String((e && e.message) || e) });
+          }
+        }
+        if (!solutionDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
+        let us = '';
+        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
         try {
           const fetched = await fetchMrDocs({ url: mergeUrl, us });
           const r = putPlanFiles({ solutionDir, us, files: fetched.files });
           return sendJson(res, 200, {
-            ok: true, id: entry.id, solutionDir: r.solutionDir, codeDir, verifyDir,
-            us: r.us, dir: r.dir, files: r.files, dts: String(body?.dts || '').trim(),
+            ok: true, id: entry.id, kind: 'docs', solutionDir: r.solutionDir, codeDir, verifyDir,
+            us: r.us, dir: r.dir, files: r.files, dts,
             provider: fetched.provider, mr: fetched.number,
           });
         } catch (e) {
           return sendJson(res, 400, { error: (e && e.code) || 'merge-fetch-failed', message: String((e && e.message) || e) });
+        }
+      }
+      if (p === '/api/pipeline/commit-plan' && req.method === 'POST') {
+        const body = await readBody(req);
+        const id = String(body?.id || '').trim() || activeId();
+        const entry = registry.get(id) || registry.active();
+        if (!entry) return sendJson(res, 404, { error: 'not-found' });
+        const docsDir = String(entry.solutionDir || '').trim();
+        if (!docsDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
+        const branchUser = sanitizeBranchUser(body?.branchUser || body?.employeeId || '');
+        if (!branchUser) return sendJson(res, 400, { error: 'bad-branch-user' });
+        let us = '';
+        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
+        const cfg = registry.configStore(id).read();
+        const base = String(body?.base || cfg.baseBranch || 'master').trim() || 'master';
+        try {
+          const r = await commitPlanBranch({
+            solutionDir: docsDir, us, branchUser, base,
+            provider: cfg.gitProvider || 'auto',
+            logger,
+          });
+          return sendJson(res, r.ok ? 200 : 400, { ...r, id, us, solutionDir: docsDir, codeDir: String(entry.codeDir || '').trim() });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: (e && e.code) || 'commit-failed', message: String((e && e.message) || e) });
         }
       }
       if (p === '/api/pipeline/start-plan-task' && req.method === 'POST') {
@@ -875,14 +925,37 @@ export function createWorkflowPipelineMount({
         if (!entry) return sendJson(res, 404, { error: 'not-found' });
         const docsDir = String(entry.solutionDir || '').trim();
         const codeDir = String(entry.codeDir || '').trim();
-        let us = '';
-        try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
         const dts = String(body?.dts || '').trim().slice(0, 120);
-        if (!docsDir || !codeDir) return sendJson(res, 400, { error: 'bad-pipeline-dirs' });
-        const usDir = path.join(docsDir, us);
-        let usStat = null;
-        try { usStat = fs.statSync(usDir); } catch { usStat = null; }
-        if (!usStat || !usStat.isDirectory()) return sendJson(res, 400, { error: 'us-dir-missing' });
+        const mergeUrl = String(body?.mergeUrl || '').trim();
+        let mode = 'plan';
+        let mr = null;
+        if (body?.kind === 'code') {
+          if (!mergeUrl) return sendJson(res, 400, { error: 'bad-merge-url' });
+          try {
+            mr = await classifyMergeRepo({ url: mergeUrl, solutionDir: docsDir, codeDir });
+          } catch (e) {
+            return sendJson(res, 400, { error: (e && e.code) || 'bad-merge-url', message: String((e && e.message) || e) });
+          }
+          mode = 'code';
+        } else if (mergeUrl) {
+          try {
+            const cls = await classifyMergeRepo({ url: mergeUrl, solutionDir: docsDir, codeDir });
+            if (cls.kind === 'code') { mode = 'code'; mr = cls; }
+          } catch { /* 非法链接交给 plan 模式按原逻辑报错 */ }
+        }
+        let us = '';
+        if (mode === 'code') {
+          us = String(body?.us || '').trim();
+          if (!us) us = `MR-${mr.provider}-${mr.number || ''}`.replace(/^-+|-+$/g, '');
+          if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
+        } else {
+          try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
+          if (!docsDir || !codeDir) return sendJson(res, 400, { error: 'bad-pipeline-dirs' });
+          const usDir = path.join(docsDir, us);
+          let usStat = null;
+          try { usStat = fs.statSync(usDir); } catch { usStat = null; }
+          if (!usStat || !usStat.isDirectory()) return sendJson(res, 400, { error: 'us-dir-missing' });
+        }
         const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
         if (!sourceWorkflowDir) return sendJson(res, 500, { error: 'no-workflow' });
         const cfg = registry.configStore(id).read();
@@ -890,15 +963,42 @@ export function createWorkflowPipelineMount({
         const verifyDir = resolveVerify(id, entry);
         const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
         ensureWorkflowExclude(codeDir);
+        let mrChanges = null;
+        if (mode === 'code') {
+          try {
+            mrChanges = await fetchMrChanges({ url: mergeUrl });
+          } catch (e) {
+            return sendJson(res, 400, { error: (e && e.code) || 'merge-fetch-failed', message: String((e && e.message) || e) });
+          }
+        }
+        const prompt = mode === 'code'
+          ? mrSubtaskPrompt({
+            mergeUrl, provider: mr.provider, mrNumber: mr.number, us,
+            diffRel: 'mr-diff', codeDir, base, verifyDir, verifyDocs, dts,
+          })
+          : '';
         const sub = createSubtaskWorkflow({
           subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base, verifyDir, verifyDocs, dts,
+          prompt,
         });
         if (sub.error) return sendJson(res, 500, { error: sub.error, message: sub.message || '' });
-        let branchUser = '';
-        try {
-          const author = await docAuthorOf(docsDir, us);
-          branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
-        } catch { branchUser = ''; }
+        if (mode === 'code') {
+          try {
+            writeMrDiffFiles({ workflowDir: sub.dir, files: mrChanges.files });
+          } catch (e) {
+            try { fs.rmSync(sub.dir, { recursive: true, force: true }); } catch { /* ignore */ }
+            return sendJson(res, 400, { error: (e && e.code) || 'write-diff-failed', message: String((e && e.message) || e) });
+          }
+        }
+        let branchUser = sanitizeBranchUser(body?.branchUser || body?.employeeId || '');
+        if (!branchUser && mode !== 'code') {
+          try {
+            const author = await docAuthorOf(docsDir, us);
+            branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
+          } catch { branchUser = ''; }
+        }
+        const scheduleAt = parseScheduleAt(body?.scheduledAt ?? body?.timerAt);
+        const scheduled = !!(scheduleAt && scheduleAt > Date.now());
         const env = {
           DEVFLOW_PIPELINE_US: us,
           DEVFLOW_PIPELINE_DOCS_DIR: docsDir,
@@ -911,14 +1011,21 @@ export function createWorkflowPipelineMount({
           ...(dts ? { DEVFLOW_DTS: dts } : {}),
         };
         const seg = us.split('/').pop() || us;
+        const taskName = mode === 'code'
+          ? t('pipeline.mr_diff_task_name', { mr: `${mr.provider}-${mr.number || ''}` })
+          : t('pipeline.plan_task_name', { us: seg, dts: dts || '-' });
+        const uniqueKey = mode === 'code'
+          ? `mrdiff:${id}:${mr.provider}-${mr.number || ''}`
+          : `planflow:${id}:${us}`;
         const taskInput = {
-          name: t('pipeline.plan_task_name', { us: seg, dts: dts || '-' }),
+          name: taskName,
           type: 'ai',
           once: true,
           enabled: true,
           cwd: codeDir,
           workflowDir: sub.dir,
-          uniqueKey: `planflow:${id}:${us}`,
+          uniqueKey,
+          ...(scheduled ? { timerAt: scheduleAt } : {}),
           ai: {
             source: 'prompt',
             prompt: '',
@@ -932,11 +1039,22 @@ export function createWorkflowPipelineMount({
           store: scheduler.store, engine: scheduler.engine, queue: scheduler.queue, input: taskInput, meta: {},
         });
         if (created.error) return sendJson(res, 400, { error: created.error });
+        const kindField = mode === 'code' ? { kind: 'code' } : {};
+        if (scheduled) {
+          return sendJson(res, 200, {
+            ok: true, ...kindField, id, us, dts, solutionDir: docsDir, codeDir, verifyDir, workflowDir: sub.dir,
+            taskId: created.task.id,
+            jobId: '',
+            job: null,
+            scheduled: true,
+            timerAt: scheduleAt,
+          });
+        }
         let run = null;
         try { run = await scheduler.engine.manualRun(created.task.id); } catch (e) { run = { error: String((e && e.message) || e) }; }
         if (run && run.error) return sendJson(res, 409, { error: run.error, taskId: created.task.id });
         return sendJson(res, 200, {
-          ok: true, id, us, dts, solutionDir: docsDir, codeDir, verifyDir, workflowDir: sub.dir,
+          ok: true, ...kindField, id, us, dts, solutionDir: docsDir, codeDir, verifyDir, workflowDir: sub.dir,
           taskId: created.task.id,
           jobId: run?.job?.jobId || '',
           job: run?.job || null,
@@ -1050,71 +1168,25 @@ export function createWorkflowPipelineMount({
           ...(run?.error ? { runError: run.error } : {}),
         });
       }
+      if (p === '/api/pipeline/merge-monitor/scan' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const r = await scanMergeMonitors({
+            id: String(body?.id || '').trim(),
+            registry, stateFor, scheduler, createTaskFromInput,
+            logger, force: body?.force === true,
+          });
+          return sendJson(res, r.ok ? 200 : 400, r);
+        } catch (e) {
+          logger?.warn?.('merge monitor scan failed', (e && e.message) || e);
+          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+        }
+      }
       if (p === '/api/pipeline/watch' && req.method === 'GET') {
         const cfg = config.read();
         const s = stateFor(activeId()).read();
         const pending = Object.values(s.items || {}).filter((x) => x.status === 'pending').length;
         return sendJson(res, 200, { running: !!(cfg.watch && cfg.autoDev), pending, lastScanAt: s.lastScanAt || 0, solutionDir: s.solutionDir || '', error: null });
-      }
-      if (p === '/api/pipeline/review-monitor' && req.method === 'GET') {
-        const qid = String(url.searchParams.get('id') || '').trim();
-        const id = qid && registry.get(qid) ? qid : activeId();
-        const cfg = registry.configStore(id).read();
-        const s = stateFor(id).read();
-        const rm = s.reviewMonitor || {};
-        return sendJson(res, 200, {
-          running: cfg.reviewMonitor === true,
-          pending: Number(rm.pending) || 0,
-          lastScanAt: Number(rm.lastScanAt) || 0,
-          error: rm.lastError || '',
-          config: cfg,
-        });
-      }
-      if (p === '/api/pipeline/review-monitor' && req.method === 'POST') {
-        const body = await readBody(req);
-        const rawId = String(body?.id || '').trim();
-        const id = rawId && registry.get(rawId) ? rawId : activeId();
-        const cfg = registry.configStore(id).read();
-        const on = body?.enabled !== false;
-        const next = registry.configStore(id).write({ ...cfg, reviewMonitor: on });
-        const s = stateFor(id).read();
-        const rm = s.reviewMonitor || {};
-        return sendJson(res, 200, {
-          running: next.reviewMonitor === true,
-          pending: Number(rm.pending) || 0,
-          lastScanAt: Number(rm.lastScanAt) || 0,
-          error: rm.lastError || '',
-          config: next,
-        });
-      }
-      if (p === '/api/pipeline/review-scan' && req.method === 'POST') {
-        const body = await readBody(req);
-        const id = String(body?.id || '').trim() || activeId();
-        try {
-          const r = await scanReviewMonitor({
-            id, registry, stateFor, scheduler, createTaskFromInput,
-            appDir, reviewerRoot, logger, force: body?.force === true,
-          });
-          return sendJson(res, r.ok ? 200 : 400, r);
-        } catch (e) {
-          logger?.warn?.('review scan failed', (e && e.message) || e);
-          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
-        }
-      }
-      if (p === '/api/pipeline/review-fix' && req.method === 'POST') {
-        const body = await readBody(req);
-        const rawId = String(body?.id || '').trim();
-        const id = rawId && registry.get(rawId) ? rawId : activeId();
-        try {
-          const r = await startManualReviewFix({
-            id, registry, stateFor, scheduler, createTaskFromInput,
-            appDir, logger, us: body?.us, comments: body?.comments,
-          });
-          return sendJson(res, r.ok ? 200 : 400, r);
-        } catch (e) {
-          logger?.warn?.('review fix failed', (e && e.message) || e);
-          return sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
-        }
       }
       if (p === '/api/pipeline/watch' && req.method === 'POST') {
         const body = await readBody(req);

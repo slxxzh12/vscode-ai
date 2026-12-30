@@ -1,5 +1,6 @@
 import { JOB_COLUMNS } from './schema.js';
 import { classifyPeriod } from '@devflow/shared/peak-window';
+import { SCHED_URGENT_MIN_WEIGHT } from '@devflow/shared/scheduler';
 
 const JOB_FIELDS = new Set(JOB_COLUMNS);
 const WORK_FIELDS = new Set(['id', 'hostport', 'status', 'lastUpdateTime', 'partitionIds', 'role', 'version', 'topic']);
@@ -95,10 +96,41 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
       );
       const row = rows[0];
       if (!row) return null;
-      await tx.run(
-        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=?',
+      const r = await tx.run(
+        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=? AND status=0',
         [hostport, now, now, category, row.jobId],
       );
+      if (!r.changes) return null;
+      return { ...row, status: 3, workIP: hostport, lastUpdateTime: now, startTime: now, category };
+    });
+  }
+
+  async function claimUrgent({ topic, machineId, hostport, now, minWeight }) {
+    const category = classify(now);
+    const threshold = (minWeight === null || minWeight === undefined || minWeight === '' || !Number.isFinite(Number(minWeight)))
+      ? SCHED_URGENT_MIN_WEIGHT
+      : Number(minWeight);
+    return driver.transaction(async (tx) => {
+      const rows = await tx.query(
+        `SELECT * FROM t_sched_job j
+          WHERE j.topic=? AND j.status=0
+            AND j.weight>=?
+            AND (j.onlyLocal=0 OR j.createMachineId=?)
+            AND j.createTime<=?
+            AND NOT EXISTS (
+              SELECT 1 FROM t_sched_job r
+              WHERE r.topic=j.topic AND r.traceId=j.traceId AND r.status=3
+            )
+          ORDER BY j.weight DESC, j.createTime ASC, j.lastUpdateTime ASC LIMIT 1`,
+        [topic, threshold, machineId, now],
+      );
+      const row = rows[0];
+      if (!row) return null;
+      const r = await tx.run(
+        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=? AND status=0',
+        [hostport, now, now, category, row.jobId],
+      );
+      if (!r.changes) return null;
       return { ...row, status: 3, workIP: hostport, lastUpdateTime: now, startTime: now, category };
     });
   }
@@ -382,7 +414,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
   }
 
   return {
-    insertJob, updateJob, getJob, deleteJob, listJobs, claim, summary, partitionStats,
+    insertJob, updateJob, getJob, deleteJob, listJobs, claim, claimUrgent, summary, partitionStats,
     periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,

@@ -46,6 +46,20 @@ describe('AiSiteView', () => {
     w.unmount();
   });
 
+  it('保存时不上传页面展示的动态 IP/lanHost', async () => {
+    const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="save"], .actions .el-button--primary').trigger('click');
+    await flushPromises();
+    const call = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/ai-site/config' && (c[1] as RequestInit | undefined)?.method === 'POST');
+    expect(call).toBeTruthy();
+    const body = JSON.parse(String((call![1] as RequestInit).body || '{}'));
+    expect(body.lanHost).toBeUndefined();
+    expect(body.listenHost).toBeUndefined();
+    expect(body.listenPort).toBe(22300);
+    w.unmount();
+  });
+
   it('页面提示前往独立的用户授权页签管理用户', async () => {
     const w = mountC(AiSiteView, { global: { plugins: [ElementPlus] } });
     await flushPromises();

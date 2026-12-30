@@ -472,7 +472,7 @@ export function createProxyEngine({ store, capture = null, logger = console, htt
     return {
       id: '__demo_ppt', name: 'demo_ppt', mode: 'path', listenHost: '0.0.0.0', listenPort: 0,
       pathPrefix: prefix, sitePrefix: '', stripPrefix: true, staticDir: defaultPptRoot,
-      spaFallback: true, showTree: false,
+      spaFallback: true, showTree: true,
       target: { protocol: 'http', host: '', port: 0 },
       tlsInsecure: true, preserveHost: true, headers: [], rewrites: [],
       responseReplace: [], locationReplace: [], responseHeaders: [],

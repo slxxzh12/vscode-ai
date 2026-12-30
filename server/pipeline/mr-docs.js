@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readGiteeReleaseIni } from './us-merge.js';
+import { getRepoGitInfo, normalizeRemote } from './code-repo-fetch.js';
+import { t } from '../i18n.js';
 
 function err(code, message) {
   const e = new Error(message || code);
@@ -213,4 +215,240 @@ export async function fetchMrDocs({ url, us, fetchFn = globalThis.fetch } = {}) 
   else throw err('unsupported-merge-url');
   if (!files.length) throw err('no-docs-in-mr');
   return { provider: mr.provider, host: mr.host, number: mr.number, files };
+}
+
+// 判断 MR 链接属于文档仓还是代码仓：比较 MR 的仓库标识与 codeDir/solutionDir 的 git origin。
+// 命中 codeDir → 'code'；命中 solutionDir → 'docs'；都不命中回退 'docs'（保持现有行为）。
+export async function classifyMergeRepo({ url, solutionDir = '', codeDir = '', getInfo = getRepoGitInfo } = {}) {
+  const mr = parseMergeUrl(url);
+  if (!mr.number) throw err('bad-merge-url');
+  const mrKey = normalizeRemote(`https://${mr.host}/${mr.repoPath}`);
+  const originKeyOf = async (dir) => {
+    const d = String(dir || '').trim();
+    if (!d) return '';
+    try {
+      const info = await getInfo(d);
+      return normalizeRemote((info && info.origin) || '');
+    } catch { return ''; }
+  };
+  const codeKey = await originKeyOf(codeDir);
+  if (mrKey && codeKey && mrKey === codeKey) return { kind: 'code', provider: mr.provider, host: mr.host, number: mr.number, mr };
+  const docKey = await originKeyOf(solutionDir);
+  if (mrKey && docKey && mrKey === docKey) return { kind: 'docs', provider: mr.provider, host: mr.host, number: mr.number, mr };
+  return { kind: 'docs', provider: mr.provider, host: mr.host, number: mr.number, mr };
+}
+
+function countDiffLines(diff) {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of String(diff || '').split(/\r?\n/)) {
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) additions += 1;
+    else if (line.startsWith('-')) deletions += 1;
+  }
+  return { additions, deletions };
+}
+
+async function fetchGithubChanges(mr, metaOnly, fetchFn) {
+  const token = tokenFor('github');
+  const apiBase = mr.host === 'github.com' ? 'https://api.github.com' : `${mr.protocol}//${mr.host}/api/v3`;
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'devflow' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const repo = `${mr.owner}/${mr.repo}`;
+  const pr = await readJson(await fetchWithTimeout(fetchFn, `${apiBase}/repos/${repo}/pulls/${mr.number}`, { headers }));
+  const headSha = String(pr?.head?.sha || '');
+  const rows = [];
+  for (let page = 1; page <= 10; page++) {
+    const list = await readJson(await fetchWithTimeout(fetchFn, `${apiBase}/repos/${repo}/pulls/${mr.number}/files?per_page=100&page=${page}`, { headers }));
+    if (!Array.isArray(list) || !list.length) break;
+    rows.push(...list);
+    if (list.length < 100) break;
+  }
+  const out = [];
+  for (const row of rows) {
+    const filePath = String(row?.filename || '');
+    if (!filePath) continue;
+    const status = String(row?.status || 'modified');
+    const item = {
+      path: filePath, status: status === 'removed' ? 'removed' : status,
+      additions: Number(row?.additions) || 0, deletions: Number(row?.deletions) || 0,
+      data: null,
+    };
+    if (!metaOnly && item.status !== 'removed') {
+      const encPath = filePath.split('/').map((x) => encodeURIComponent(x)).join('/');
+      const rawBase = mr.host === 'github.com'
+        ? `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(headSha)}`
+        : `${mr.protocol}//${mr.host}/raw/${repo}/${encodeURIComponent(headSha)}`;
+      const res = await fetchWithTimeout(fetchFn, `${rawBase}/${encPath}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (res && res.ok) item.data = Buffer.from(await res.arrayBuffer());
+      else item.error = 'mr-file-fetch-failed';
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+async function fetchGitlabChanges(mr, metaOnly, fetchFn) {
+  const token = tokenFor('gitlab');
+  const apiBase = `${mr.protocol}//${mr.host}/api/v4`;
+  const headers = {};
+  if (token) headers['PRIVATE-TOKEN'] = token;
+  const enc = encodeURIComponent(mr.repoPath);
+  const data = await readJson(await fetchWithTimeout(fetchFn, `${apiBase}/projects/${enc}/merge_requests/${mr.number}/changes`, { headers }));
+  const headSha = String(data?.diff_refs?.head_sha || data?.sha || '');
+  const changes = Array.isArray(data?.changes) ? data.changes : [];
+  const out = [];
+  for (const ch of changes) {
+    const filePath = String(ch?.new_path || ch?.old_path || '');
+    if (!filePath) continue;
+    const removed = !!ch?.deleted_file;
+    const status = removed ? 'removed' : (ch?.new_file ? 'added' : (ch?.renamed_file ? 'renamed' : 'modified'));
+    const { additions, deletions } = countDiffLines(ch?.diff);
+    const item = { path: filePath, status, additions, deletions, data: null };
+    if (!metaOnly && !removed) {
+      const encPath = encodeURIComponent(filePath);
+      const url = `${apiBase}/projects/${enc}/repository/files/${encPath}/raw${headSha ? `?ref=${encodeURIComponent(headSha)}` : ''}`;
+      const res = await fetchWithTimeout(fetchFn, url, { headers });
+      if (res && res.ok) item.data = Buffer.from(await res.arrayBuffer());
+      else item.error = 'mr-file-fetch-failed';
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+async function fetchGiteeChanges(mr, metaOnly, fetchFn) {
+  const token = tokenFor('gitee');
+  const apiBase = `${mr.protocol}//${mr.host}/api/v5`;
+  const repo = `${mr.owner}/${mr.repo}`;
+  const q = token ? `?access_token=${encodeURIComponent(token)}` : '';
+  const prRes = await fetchWithTimeout(fetchFn, `${apiBase}/repos/${repo}/pulls/${mr.number}${q}`);
+  const pr = await readJson(prRes, 'mr-fetch-failed');
+  const headSha = String(pr?.head?.sha || pr?.head_sha || '');
+  const filesRes = await fetchWithTimeout(fetchFn, `${apiBase}/repos/${repo}/pulls/${mr.number}/files${q}`);
+  const rawFiles = await readJson(filesRes, 'mr-fetch-failed');
+  const rows = Array.isArray(rawFiles) ? rawFiles : (Array.isArray(rawFiles?.files) ? rawFiles.files : []);
+  const out = [];
+  for (const row of rows) {
+    const filePath = String(row?.filename || row?.new_path || row?.path || '');
+    if (!filePath) continue;
+    const rawStatus = String(row?.status || 'modified');
+    const removed = /^(removed|deleted)$/i.test(rawStatus);
+    const item = {
+      path: filePath, status: removed ? 'removed' : rawStatus,
+      additions: Number(row?.additions) || 0, deletions: Number(row?.deletions) || 0,
+      data: null,
+    };
+    if (!metaOnly && !removed) {
+      let data = null;
+      const rawUrl = String(row?.raw_url || '');
+      if (rawUrl) {
+        const res = await fetchWithTimeout(fetchFn, rawUrl);
+        if (res && res.ok) data = Buffer.from(await res.arrayBuffer());
+      }
+      if (!data) {
+        const encPath = filePath.split('/').map((x) => encodeURIComponent(x)).join('/');
+        const params = [];
+        if (token) params.push(`access_token=${encodeURIComponent(token)}`);
+        if (headSha) params.push(`ref=${encodeURIComponent(headSha)}`);
+        const qs = params.length ? `?${params.join('&')}` : '';
+        const url = `${apiBase}/repos/${repo}/contents/${encPath}${qs}`;
+        const res = await fetchWithTimeout(fetchFn, url);
+        if (res && res.ok) {
+          const obj = await res.json().catch(() => null);
+          const b64 = String(obj?.content || '').replace(/\s+/g, '');
+          if (b64) data = Buffer.from(b64, 'base64');
+        }
+      }
+      if (data) item.data = data;
+      else item.error = 'mr-file-fetch-failed';
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+// 抓取 MR 全部变更文件（不按 US 过滤）：metaOnly=true 只取清单元数据，否则同时下载完整新版本全文。
+export async function fetchMrChanges({ url, fetchFn = globalThis.fetch, metaOnly = false } = {}) {
+  if (typeof fetchFn !== 'function') throw err('no-fetch');
+  const mr = parseMergeUrl(url);
+  if (!mr.number) throw err('bad-merge-url');
+  let files = [];
+  if (mr.provider === 'github') files = await fetchGithubChanges(mr, metaOnly, fetchFn);
+  else if (mr.provider === 'gitlab') files = await fetchGitlabChanges(mr, metaOnly, fetchFn);
+  else if (mr.provider === 'gitee') files = await fetchGiteeChanges(mr, metaOnly, fetchFn);
+  else throw err('unsupported-merge-url');
+  if (!files.length) throw err('no-files-in-mr');
+  return { provider: mr.provider, host: mr.host, number: mr.number, files };
+}
+
+export const MR_DIFF_DIR_NAME = 'mr-diff';
+const MR_DIFF_MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MR_DIFF_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const MR_DIFF_MAX_FILES = 200;
+
+function safeRelPath(raw) {
+  const rel = String(raw || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!rel || rel.includes('\0')) throw err('bad-path');
+  const segs = rel.split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..')) throw err('bad-path');
+  return rel;
+}
+
+function escapeCell(v) {
+  return String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+// 把 MR 变更文件全文写入 workflowDir/mr-diff/<仓库相对路径>，并生成 MANIFEST.md。
+export function writeMrDiffFiles({ workflowDir, files = [] } = {}) {
+  const root = String(workflowDir || '').trim();
+  if (!root) throw err('bad-workflow-dir');
+  let st = null;
+  try { st = fs.statSync(root); } catch { st = null; }
+  if (!st || !st.isDirectory()) throw err('bad-workflow-dir');
+  const absRoot = path.resolve(root);
+  const diffDir = path.resolve(absRoot, MR_DIFF_DIR_NAME);
+  if (!(diffDir === absRoot || diffDir.startsWith(absRoot + path.sep))) throw err('bad-path');
+  const list = Array.isArray(files) ? files.slice(0, MR_DIFF_MAX_FILES) : [];
+  fs.mkdirSync(diffDir, { recursive: true });
+  let written = 0;
+  let totalBytes = 0;
+  const rows = [];
+  for (const f of list) {
+    const rel = safeRelPath(f?.path || f?.rel || '');
+    const status = String(f?.status || 'modified');
+    const additions = Number(f?.additions) || 0;
+    const deletions = Number(f?.deletions) || 0;
+    const data = Buffer.isBuffer(f?.data) ? f.data : null;
+    let wrote = '';
+    if (status === 'removed') wrote = t('mr_diff.manifest.wrote_removed');
+    else if (!data) wrote = t('mr_diff.manifest.wrote_nodata');
+    else if (data.length > MR_DIFF_MAX_FILE_BYTES) wrote = t('mr_diff.manifest.wrote_too_large');
+    else if (totalBytes + data.length > MR_DIFF_MAX_TOTAL_BYTES) wrote = t('mr_diff.manifest.wrote_total_limit');
+    else {
+      const out = path.resolve(diffDir, rel);
+      if (!(out === diffDir || out.startsWith(diffDir + path.sep))) throw err('bad-path');
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, data);
+      written += 1;
+      totalBytes += data.length;
+      wrote = t('mr_diff.manifest.wrote_ok');
+    }
+    rows.push({ rel, status, additions, deletions, wrote });
+  }
+  const lines = [
+    `# ${t('mr_diff.manifest.title')}`,
+    '',
+    `- ${t('mr_diff.manifest.total', { n: rows.length })}`,
+    `- ${t('mr_diff.manifest.written_count', { n: written })}`,
+    `- ${t('mr_diff.manifest.dir', { dir: MR_DIFF_DIR_NAME })}`,
+    '',
+    `| ${t('mr_diff.manifest.col_path')} | ${t('mr_diff.manifest.col_status')} | ${t('mr_diff.manifest.col_lines')} | ${t('mr_diff.manifest.col_written')} |`,
+    '| --- | --- | --- | --- |',
+    ...rows.map((r) => `| ${escapeCell(r.rel)} | ${escapeCell(r.status)} | +${r.additions} / -${r.deletions} | ${escapeCell(r.wrote)} |`),
+    '',
+  ];
+  const manifestPath = path.join(diffDir, 'MANIFEST.md');
+  fs.writeFileSync(manifestPath, lines.join('\n'), 'utf8');
+  return { dir: diffDir, rel: MR_DIFF_DIR_NAME, files: rows.length, written, manifest: manifestPath };
 }

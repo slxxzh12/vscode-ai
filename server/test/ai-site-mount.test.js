@@ -65,6 +65,46 @@ test('mount: run endpoint creates a run and exposes meta/files/input', async () 
   assert.equal(input.status, 200);
 });
 
+test('mount：本地运行注入 localEmployeeId 与 apiBase 环境变量', async () => {
+  const { pluginRoot } = setup();
+  const store = {
+    cfg: { pluginRoot: '', mode: 'path', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, listenHost: '0.0.0.0' },
+    get() { return { ...this.cfg }; },
+    save(patch) { this.cfg = { ...this.cfg, ...patch }; return { ...this.cfg }; },
+  };
+  let created = null;
+  const runner = { createRun: (args) => { created = args; return { id: 'r1' }; } };
+  const mount = createAiSiteMount({
+    configStore: store, runner, pluginsRoot: () => pluginRoot,
+    apply: async () => {}, status: () => ({ status: 'stopped' }),
+    apiBase: 'http://127.0.0.1:22222', localEmployeeId: () => 'E10086',
+  });
+  const r = await call(mount, { method: 'POST', path: '/api/ai-site/run', body: { plugin: 'p1', values: { x: '1' } } });
+  assert.equal(r.status, 200);
+  assert.equal(created.env.DEVFLOW_API_BASE, 'http://127.0.0.1:22222');
+  assert.equal(created.env.DEVFLOW_USER_EMPLOYEE_ID, 'E10086');
+});
+
+test('mount：lanHost 支持函数，每次请求动态获取当前 IP', async () => {
+  const { pluginRoot } = setup();
+  const store = {
+    cfg: { pluginRoot: '', mode: 'port', listenPort: 22300, pathPrefix: '/ai', enabled: false, requireAuth: true, listenHost: '0.0.0.0' },
+    get() { return { ...this.cfg }; },
+    save(patch) { this.cfg = { ...this.cfg, ...patch }; return { ...this.cfg }; },
+  };
+  let ip = '10.0.0.1';
+  const mount = createAiSiteMount({
+    configStore: store, runner: {}, pluginsRoot: () => pluginRoot,
+    apply: async () => {}, status: () => ({ status: 'stopped' }),
+    lanHost: () => ip,
+  });
+  const r1 = await call(mount, { path: '/api/ai-site/config' });
+  assert.equal(r1.body.lanHost, '10.0.0.1');
+  ip = '10.0.0.2';
+  const r2 = await call(mount, { path: '/api/ai-site/config' });
+  assert.equal(r2.body.lanHost, '10.0.0.2');
+});
+
 test('mount：js-action 插件本地执行返回结果，使用记录可查并包含用户信息与结果', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-aisite-mount-js-'));
   const pluginRoot = path.join(root, 'plugins');

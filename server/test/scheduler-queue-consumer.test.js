@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SchedulerStore } from '../scheduler/store.js';
-import { createConsumer } from '../scheduler/queue/consumer.js';
+import { createConsumer, resolveTaskCwd } from '../scheduler/queue/consumer.js';
 import { createAiWorkflow } from '../scheduler/ai-workflow.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'qcons-')); }
@@ -557,4 +557,160 @@ test('published workflow: strict agent-result contract enabled, records agentId/
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0].sid, 'ses_pub');
   assert.equal(recorded[0].entry.agentId, 'nga');
+});
+
+test('任务工作目录优先取任务声明的项目路径而非进程安装目录', () => {
+  assert.equal(resolveTaskCwd({ type: 'init', init: { base: 'D:/root/victoria' } }), path.resolve('D:/root/victoria'));
+  assert.equal(resolveTaskCwd({ type: 'docscan', docscan: { base: 'D:/root/victoria' } }), path.resolve('D:/root/victoria'));
+  assert.equal(resolveTaskCwd({ type: 'codegen', codegen: { codeDir: 'D:/root/victoria' } }), path.resolve('D:/root/victoria'));
+  assert.equal(resolveTaskCwd({ type: 'ai', ai: { workflowProjectCwd: 'D:/root/victoria' } }), path.resolve('D:/root/victoria'));
+  assert.equal(resolveTaskCwd({ type: 'init', init: { base: 'D:/root/victoria' }, runCwd: 'D:/other' }), 'D:/other');
+});
+
+test('urgent lane: claims weight>=800 across partitions via claimUrgent and caps concurrency', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'scan', type: 'shell', command: 'echo', noAi: true,
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const makeJob = (jobId, partitionId = 0) => ({
+    jobId, partitionId, maxRunMilliSecond: 10000,
+    paramStr: JSON.stringify({ task, trigger: 'manual' }),
+  });
+  const waitFor = async (cond, ms = 5) => {
+    for (let i = 0; i < 200 && !cond(); i += 1) await new Promise((r) => setTimeout(r, ms));
+  };
+  const pending = [makeJob('u1'), makeJob('u2'), makeJob('u3', 3)];
+  const claimed = [];
+  const urgentCalls = [];
+  const completed = [];
+  const gates = [];
+  const queue = {
+    claim: async () => null,
+    claimUrgent: async (args) => {
+      urgentCalls.push(args);
+      const j = pending.shift() || null;
+      if (j) claimed.push(j.jobId);
+      return j;
+    },
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed.push({ id, ...r }); },
+    listJobs: async () => [],
+    getJob: async () => null,
+  };
+  const runner = {
+    run: ({ runId }) => new Promise((resolve) => {
+      gates.push({ runId, resolve: () => resolve({ exitCode: 0, timedOut: false, durationMs: 1, stdout: '' }) });
+    }),
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+    urgentConcurrency: 2, urgentMinWeight: 800,
+  });
+  await c.runUrgentOnce();
+  await waitFor(() => gates.length === 2);
+  assert.deepEqual(claimed, ['u1', 'u2']);
+  assert.equal(gates.length, 2);
+  assert.equal(urgentCalls[0].minWeight, 800);
+  assert.equal(urgentCalls[0].worker.machineId, 'm1');
+  gates.shift().resolve();
+  for (let i = 0; i < 200 && !claimed.includes('u3'); i += 1) {
+    await c.runUrgentOnce();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.deepEqual(claimed, ['u1', 'u2', 'u3']);
+  await waitFor(() => gates.length === 2);
+  while (gates.length) gates.shift().resolve();
+  await waitFor(() => completed.length === 3, 10);
+  assert.equal(completed.length, 3);
+  assert.ok(completed.every((r) => r.status === 1));
+});
+
+test('urgent lane: failed urgent job frees concurrency slot for the next job', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  const task = store.createTask({
+    name: 'scan-fail', type: 'shell', command: 'echo', noAi: true,
+    schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } },
+  }).task;
+  const makeJob = (jobId) => ({
+    jobId, partitionId: 0, maxRunMilliSecond: 10000,
+    paramStr: JSON.stringify({ task, trigger: 'manual' }),
+  });
+  const waitFor = async (cond, ms = 5) => {
+    for (let i = 0; i < 200 && !cond(); i += 1) await new Promise((r) => setTimeout(r, ms));
+  };
+  const pending = [makeJob('f1'), makeJob('f2')];
+  const claimed = [];
+  const completed = [];
+  const queue = {
+    claim: async () => null,
+    claimUrgent: async () => {
+      const j = pending.shift() || null;
+      if (j) claimed.push(j.jobId);
+      return j;
+    },
+    parseParam: async (job) => JSON.parse(job.paramStr),
+    complete: async (id, r) => { completed.push({ id, ...r }); },
+    listJobs: async () => [],
+    getJob: async () => null,
+  };
+  const runner = {
+    run: async () => { throw new Error('boom'); },
+    stop: () => true,
+  };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 999999,
+    urgentConcurrency: 1, urgentMinWeight: 800,
+  });
+  await c.runUrgentOnce();
+  await waitFor(() => completed.length >= 1);
+  assert.equal(claimed[0], 'f1');
+  assert.equal(completed[0].id, 'f1');
+  for (let i = 0; i < 200 && claimed.length < 2; i += 1) {
+    await c.runUrgentOnce();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.deepEqual(claimed, ['f1', 'f2']);
+  await waitFor(() => completed.length >= 2);
+  assert.equal(completed.length, 2);
+  assert.equal(completed[0].status, 2);
+  c.stop();
+});
+
+test('urgent lane: timer starts on setPartitions, stays single on repeat calls, and stops cleanly', async () => {
+  const dir = tmp();
+  const store = new SchedulerStore({ dir });
+  let calls = 0;
+  const queue = {
+    claim: async () => null,
+    claimUrgent: async () => { calls += 1; return null; },
+    parseParam: async () => ({}),
+    complete: async () => {},
+    listJobs: async () => [],
+    getJob: async () => null,
+  };
+  const runner = { run: async () => ({ exitCode: 0, timedOut: false, durationMs: 1, stdout: '' }), stop: () => true };
+  const c = createConsumer({
+    queue, store, runner, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' },
+    aiPromptLoader: () => '', now: () => 1000, pollMs: 10,
+  });
+  try {
+    c.setPartitions([0]);
+    for (let i = 0; i < 200 && calls < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(calls >= 1, 'urgent loop should claim immediately after setPartitions');
+    c.setPartitions([0]);
+    const before = calls;
+    for (let i = 0; i < 200 && calls <= before; i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(calls > before, 'urgent loop should keep polling after idempotent setPartitions');
+  } finally {
+    c.stop();
+  }
+  const atStop = calls;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls, atStop, 'urgent timer should stop after stop()');
 });

@@ -63,7 +63,7 @@ export function parseStartTimestampMs(raw) {
 
 function newestMtimeMs(dir) {
   let max = 0;
-  const skip = new Set(['.git', 'node_modules', 'void.done']);
+  const skip = new Set(['.git', 'node_modules', 'void.done', 'void.doing']);
   const stack = [dir];
   let count = 0;
   while (stack.length && count < 20000) {
@@ -105,6 +105,10 @@ export function hasDoneSuccess(usDir) {
     const txt = fs.readFileSync(path.join(usDir, 'void.done'), 'utf8');
     return txt.split(/\r?\n/).some((line) => /^[ \t]*status[ \t]*=[ \t]*success[ \t]*$/i.test(line));
   } catch { return false; }
+}
+
+export function hasDoing(usDir) {
+  try { return fs.existsSync(path.join(usDir, 'void.doing')); } catch { return false; }
 }
 
 // void.done 记录的完成时间：优先 updatedAt 字段，缺失时回退标记文件 mtime。
@@ -179,6 +183,7 @@ export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now
       const date = parseUsDate(us);
       if (!date || date < start) continue;
     }
+    if (hasDoing(path.join(solutionDir, us))) continue;
     if (hasDoneSuccess(path.join(solutionDir, us)) && !planUpdatedAfterDone(solutionDir, us)) continue;
     const item = stateItems?.[us];
     const status = item?.status;
@@ -214,7 +219,7 @@ export async function changedUsSince(dir, baseCommit) {
   for (const raw of String(out || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line === '__C__') continue;
-    if (/(^|\/)(void\.done|doc-gate-failed\.json)$/i.test(line)) continue;
+    if (/(^|\/)(void\.done|void\.doing|doc-gate-failed\.json)$/i.test(line)) continue;
     const ref = usRefOfPath(line);
     if (!ref || seen.has(ref)) continue;
     if (!fs.existsSync(path.join(dir, ref))) continue;

@@ -54,6 +54,8 @@ export interface AiSiteApi {
   lanHost: Ref<string>;
   plugins: Ref<AiSitePlugin[]>;
   records: Ref<AiSiteRecord[]>;
+  loadConfig: () => Promise<void>;
+  loadPlugins: () => Promise<void>;
   load: () => Promise<void>;
   loadRecords: () => Promise<void>;
   runPlugin: (plugin: string, values: Record<string, string>, files?: Record<string, { name: string; data: string }>) => Promise<AiSiteRunResult>;
@@ -89,9 +91,15 @@ export function useAiSite(): AiSiteApi {
     } catch { records.value = []; }
   }
 
+  async function loadConfig(): Promise<void> {
+    try {
+      const j = await jfetch('/api/ai-site/config');
+      applySite(j);
+    } catch { /* ignore */ }
+  }
+
   async function load(): Promise<void> {
-    const j = await jfetch('/api/ai-site/config');
-    applySite(j);
+    await loadConfig();
     await loadPlugins();
     await loadRecords();
   }
@@ -133,5 +141,5 @@ export function useAiSite(): AiSiteApi {
     return { plugin: String(j.plugin || ''), items: plugins.value };
   }
 
-  return { config, status, lanHost, plugins, records, load, loadRecords, runPlugin, save, start, stop, pickFolder, uploadPlugin };
+  return { config, status, lanHost, plugins, records, loadConfig, loadPlugins, load, loadRecords, runPlugin, save, start, stop, pickFolder, uploadPlugin };
 }

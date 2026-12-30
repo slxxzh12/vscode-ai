@@ -1,6 +1,6 @@
 {
   "name": "写代码",
-  "description": "上传方案 zip 或填写 Gitee/GitHub/GitLab 合并请求链接，写入代码流水线的方案目录并启动开发工作流（生成代码 + 开发自验证）",
+  "description": "上传方案 zip 或填写 Gitee/GitHub/GitLab 合并请求链接：文档仓 MR/zip 把方案写入当前 AI 流水线的方案目录并提交合并请求；代码仓 MR 下载变更文件差异到代码生成任务工作流目录，按代码生成工作流生成代码；随后自动构建代码生成任务（可选定时执行）。",
   "workflow": "workflow/workflow.md",
   "logo": "logo.svg",
   "fields": [
@@ -12,23 +12,29 @@
     },
     {
       "key": "mergeUrl",
-      "label": "或填写合并请求链接（MR/PR）",
+      "label": "或填写合并请求链接（MR/PR，支持文档仓或代码仓）",
       "type": "text",
       "placeholder": "例如：https://gitee.com/<owner>/<repo>/pulls/<number>"
     },
     {
       "key": "us",
-      "label": "US 目录名（完整，如 US000123-20261230-名称）",
+      "label": "US 目录名（方案 zip / 文档仓 MR 必填，如 US000123-20261230-名称；代码仓 MR 可留空）",
       "type": "text",
-      "required": true,
+      "required": false,
       "placeholder": "US000123-20261230-名称"
     },
     {
       "key": "dts",
-      "label": "DTS 单号",
+      "label": "DTS 单号（方案 zip / 文档仓 MR 必填；代码仓 MR 可留空）",
       "type": "text",
-      "required": true,
+      "required": false,
       "placeholder": "例如：DTS20261230001"
+    },
+    {
+      "key": "scheduledAt",
+      "label": "定时执行时间（可选，留空立即执行）",
+      "type": "text",
+      "placeholder": "YYYY-MM-DD HH:mm，例如 2026-12-30 22:00"
     }
   ]
 }

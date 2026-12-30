@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseWorkflowsXml, sortWorkflows } from '@devflow/shared/workflow-xml';
-import { RENAMED_WORKFLOW_DIRS, canonicalWorkflowLabel } from './workflow-aliases.js';
+import { RENAMED_WORKFLOW_DIRS, REMOVED_WORKFLOW_DIRS, MOVED_DEFAULT_PROMPTS, canonicalWorkflowLabel } from './workflow-aliases.js';
 import { validateWorkflows } from './devflow-config.js';
 import { getLocale } from './i18n.js';
 import { isOfficialDir, markOfficialDir } from './workflow-upgrade.js';
@@ -407,6 +407,30 @@ export function createWorkflowStore({ dir, configFile = null, seedDir = null, se
           try { copyTree(seedWf, newDir); } catch (e) {
             logger?.warn?.('workflow rename migrate copy failed', newName, (e && e.message) || e);
           }
+        }
+      }
+      for (const removedName of REMOVED_WORKFLOW_DIRS) {
+        const removedDir = path.join(root, removedName);
+        if (!fs.existsSync(removedDir)) continue;
+        try { fs.rmSync(removedDir, { recursive: true, force: true }); changed = true; } catch { /* ignore */ }
+      }
+      for (const { from, to } of MOVED_DEFAULT_PROMPTS) {
+        const oldFile = path.join(root, from);
+        if (fs.existsSync(oldFile)) {
+          try { fs.rmSync(oldFile, { force: true }); changed = true; } catch { /* ignore */ }
+        }
+        const newFile = path.join(root, to);
+        if (fs.existsSync(newFile)) continue;
+        const parentWf = path.join(root, String(to).split(/[\\/]/)[0]);
+        if (!fs.existsSync(parentWf)) continue;
+        const seedFile = seedRoot ? path.join(seedRoot, to) : '';
+        if (!seedFile || !fs.existsSync(seedFile)) continue;
+        try {
+          fs.mkdirSync(path.dirname(newFile), { recursive: true });
+          fs.copyFileSync(seedFile, newFile);
+          changed = true;
+        } catch (e) {
+          logger?.warn?.('workflow moved prompt migrate failed', to, (e && e.message) || e);
         }
       }
     }

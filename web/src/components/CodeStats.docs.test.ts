@@ -41,6 +41,16 @@ function mockFetch() {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('CodeStats 代码生成流水线', () => {
+  it('docs 右侧无写代码插件时显示提示', async () => {
+    mockFetch();
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const aside = w.find('.docaside');
+    expect(aside.find('.submit-task').text()).toMatch(/未找到|not found/i);
+    w.unmount();
+  });
+
   it('docs 页签在右侧栏渲染自动提交任务，底部不再有旧列表', async () => {
     mockFetch();
     const w = mountC(CodeStats, { props: { tab: 'docs' } });
@@ -58,6 +68,60 @@ describe('CodeStats 代码生成流水线', () => {
     expect(list.text()).not.toContain('US000002');
 
     expect(w.find('.autotasks').exists()).toBe(false);
+
+    w.unmount();
+  });
+
+  it('docs 右侧内嵌 AI 站点的「写代码」插件表单，提交走 /api/ai-site/run', async () => {
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u === '/api/ai-site/plugins') {
+        return ok({
+          items: [{
+            name: 'code-writer', type: 'workflow', title: '写代码', description: 'd', hasLogo: false, error: null,
+            fields: [{ key: 'mergeUrl', label: '合并请求链接', type: 'text' }],
+          }],
+        });
+      }
+      if (u === '/api/ai-site/run' && init?.method === 'POST') return ok({ ok: true, runId: 'r1' });
+      if (u === '/api/ai-site/runs/r1') return ok({ status: 'success', log: 'done', plugin: 'code-writer' });
+      if (u === '/api/ai-site/runs/r1/files') return ok({ items: [] });
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/code/prefs')) return ok({});
+      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
+      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
+      if (u.startsWith('/api/doc-update')) return ok({});
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+
+    const aside = w.find('.docaside');
+    const boxes = aside.findAll('.submit-task');
+    expect(boxes.length).toBe(1);
+    expect(boxes[0].text()).toContain('写代码');
+    expect(boxes[0].find('textarea').exists()).toBe(false);
+    expect(boxes[0].find('input[type="file"]').exists()).toBe(false);
+
+    const input = boxes[0].find('input[type="text"]');
+    expect(input.exists()).toBe(true);
+    await input.setValue('https://gitee.com/o/r/pulls/7');
+    await boxes[0].find('.el-button--primary').trigger('click');
+    await flushPromises();
+    await flushPromises();
+
+    const runCall = fn.mock.calls.find((c) => String(c[0]) === '/api/ai-site/run');
+    expect(runCall).toBeTruthy();
+    expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({
+      plugin: 'code-writer',
+      values: { mergeUrl: 'https://gitee.com/o/r/pulls/7' },
+    });
+    expect(fn.mock.calls.some((c) => String(c[0]) === '/api/ai-site/runs/r1')).toBe(true);
 
     w.unmount();
   });
@@ -282,7 +346,7 @@ describe('CodeStats 代码生成流水线', () => {
     const link = w.find('.initprogress-link');
     expect(link.exists()).toBe(true);
     await link.trigger('click');
-    expect(pendingSchedulerOpen.value).toEqual({ taskId: 'wpi_x', jobId: 'j_init' });
+    expect(pendingSchedulerOpen.value).toEqual({ taskId: 'wpi_x', jobId: 'j_init', selectOnly: true });
     clearSchedulerOpen();
     w.unmount();
   });
@@ -435,10 +499,9 @@ describe('CodeStats 代码生成流水线', () => {
     expect(w.find('.scheduler-pane').exists()).toBe(false);
     const nav = w.findAll('.topnav .topbtn');
     expect(nav[0].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
-    expect(nav[1].text()).toMatch(/Review意见和代码冲突修复|Review Feedback & Conflict Fix/);
-    expect(nav[2].text()).toMatch(/自动Review|Auto Review/);
-    expect(nav[3].text()).toMatch(/定时任务|Scheduler/);
-    await nav[3].trigger('click');
+    expect(nav[1].text()).toMatch(/定时任务|Scheduler/);
+    expect(nav.length).toBe(5);
+    await nav[1].trigger('click');
     expect(w.emitted('update:tab')?.some((e) => e[0] === 'scheduler')).toBe(true);
     w.unmount();
 
@@ -483,11 +546,9 @@ describe('CodeStats 代码生成流水线', () => {
     await flushPromises();
     const nav = w.findAll('.topnav .topbtn');
     expect(nav[0].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
-    expect(nav[1].text()).toMatch(/Review意见和代码冲突修复|Review Feedback & Conflict Fix/);
-    expect(nav[2].text()).toMatch(/自动Review|Auto Review/);
-    expect(nav[3].text()).toMatch(/定时任务|Scheduler/);
-    expect(nav[4].text()).toMatch(/手机编程|Mobile Coding/);
-    await nav[4].trigger('click');
+    expect(nav[1].text()).toMatch(/定时任务|Scheduler/);
+    expect(nav[2].text()).toMatch(/手机编程|Mobile Coding/);
+    await nav[2].trigger('click');
     expect(w.emitted('update:tab')?.some((e) => e[0] === 'channels')).toBe(true);
     w.unmount();
 

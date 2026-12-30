@@ -4,6 +4,9 @@
   "name": "DF 测试任务 164743",
   "type": "ai",
   "enabled": false,
+  "once": false,
+  "deleteAfter": null,
+  "retentionMs": null,
   "schedule": {
     "daily": {
       "at": "09:30",
@@ -15,6 +18,7 @@
     },
     "mode": "interval"
   },
+  "weight": 300,
   "ai": {
     "prompt": "用一句话说明你当前有哪些 skill。",
     "source": "prompt"

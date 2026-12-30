@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { DEFAULT_STATIC_SITE_PREFIX, AI_SITE_DEFAULT_PORT } from '@devflow/shared';
 import { siteHost } from '../siteHost';
 import { groupMiniTools, type ToolId } from '../tools/catalog';
@@ -66,8 +66,7 @@ function prefixOf(rule: any): string {
 function openStaticSite() {
   window.open(staticSiteHref.value, '_blank', 'noopener');
 }
-onMounted(async () => {
-  void loadVersion();
+async function refreshStaticSite() {
   try {
     const r = await fetch('/api/nginx/rules');
     const j: any = await r.json();
@@ -81,6 +80,15 @@ onMounted(async () => {
       ? `http://${host}:${port}${prefixOf(rule)}/`
       : `http://${host}:${port}${DEFAULT_STATIC_SITE_PREFIX}/`;
   } catch { /* keep default current-package ppt url */ }
+}
+let staticSiteTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  void loadVersion();
+  void refreshStaticSite();
+  staticSiteTimer = setInterval(() => { void refreshStaticSite(); }, 5000);
+});
+onUnmounted(() => {
+  if (staticSiteTimer) { clearInterval(staticSiteTimer); staticSiteTimer = undefined; }
 });
 </script>
 

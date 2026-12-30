@@ -19,8 +19,8 @@ import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
-export const INIT_WF_NAME = '500_\u6587\u6863\u521d\u59cb\u5316';
-export const INIT_WF_NAME_EN = '500_Docs_Initialization';
+export const INIT_WF_NAME = '500_cmo-\u6587\u6863\u521d\u59cb\u5316';
+export const INIT_WF_NAME_EN = '500_CMO_Docs_Initialization';
 const INIT_WF_FALLBACK_ROOT = path.join(path.dirname(SERVER_DIR), '.opencode', 'workflows');
 
 function isDir(p) {

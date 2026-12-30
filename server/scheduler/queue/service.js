@@ -6,7 +6,7 @@ import { resolveRetentionMs } from '../retention.js';
 import { classifyPeriod } from '@devflow/shared/peak-window';
 import { removeTaskTempFromJob } from '../temp-dir.js';
 import {
-  SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SchedulerJobStatus as S,
+  SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SCHED_URGENT_MIN_WEIGHT, normalizeTaskWeight, SchedulerJobStatus as S,
 } from '@devflow/shared/scheduler';
 
 function maxRunFor(task) {
@@ -47,7 +47,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       init: task.type === 'init' ? { ...(task.init || {}) } : undefined,
       docscan: task.type === 'docscan' ? { ...(task.docscan || {}) } : undefined,
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
-      uniqueKey: task.uniqueKey || null, weight: Number(task.weight) || 0,
+      uniqueKey: task.uniqueKey || null, weight: normalizeTaskWeight(task.weight, task.type),
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
       maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
       traceId: task.traceId || null,
@@ -123,7 +123,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       paramStr: JSON.stringify(buildSnapshot(effectiveTask, trigger, scheduledAt, createMachineId)),
       result: null,
       status,
-      weight: Number(task.weight) || 0,
+      weight: normalizeTaskWeight(effectiveTask.weight, effectiveTask.type),
       runtime: null,
       maxRunMilliSecond: maxRunFor(effectiveTask),
       createIP: createIP || null,
@@ -171,6 +171,10 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return repo.claim({ topic, partitionId, machineId: worker.machineId, hostport: worker.hostport, now: now() });
   }
 
+  async function claimUrgent({ worker, minWeight = SCHED_URGENT_MIN_WEIGHT }) {
+    return repo.claimUrgent({ topic, machineId: worker.machineId, hostport: worker.hostport, now: now(), minWeight });
+  }
+
   async function complete(jobId, { status, runtime = null, workIP = null, result = {} }) {
     await repo.updateJob(jobId, {
       status, runtime, workIP, result: JSON.stringify(result || {}), activeKey: null, lastUpdateTime: now(),
@@ -209,7 +213,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       paramStr: typeof job.paramStr === 'string' ? job.paramStr : JSON.stringify(job.paramStr || {}),
       result: job.result == null ? null : (typeof job.result === 'string' ? job.result : JSON.stringify(job.result)),
       status: Number.isInteger(job.status) ? job.status : S.RUNNING,
-      weight: Number(job.weight) || 0,
+      weight: normalizeTaskWeight(job.weight, null),
       runtime: job.runtime ?? null,
       maxRunMilliSecond: clampMaxRun(job.maxRunMilliSecond),
       createIP: job.createIP || null,
@@ -438,7 +442,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   }
 
   return {
-    topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, complete,
+    topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, claimUrgent, complete,
     retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,

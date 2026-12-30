@@ -33,6 +33,7 @@
 | F0027 | F0027-PPT默认模板与首页示例/US000033-20261217-PPT默认火星封面与首页模板示例【TraceId：US000033】 | PPT 默认模板与首页示例 | PPT 封面未写 frontmatter `background` 且文件名无法推断风格时，默认使用 `astro-mars`（对应 `demo_ppt/ppt/cool-cover-astronomy-mars.md`）；首页新增「PPT 模板示例」区块展示 3 个 demo 汇报人/部门/小组与对应模板文件，提示参考 `demo_ppt/ppt` 模板并说明默认 astro-mars，提供「查看 demo_ppt 模板」入口；同步更新 `demo_ppt/skill.md` 与中英词条 |
 | F0028 | F0028-钉钉Agent助手/US000034-20261224-钉钉项目级会话与工作流助手,F0028-钉钉Agent助手/US000035-20261225-消息接入群工作目录与JSON回复 | 钉钉 Agent 助手 | 通过钉钉机器人直接指挥本机 Agent：每个项目目录全局唯一会话（所有人共用、项目级串行）、支持 `/project` `/agent` 切换（切 Agent 复用同一会话）、收到即回执+节流进度+最终结果，保留并增强 `/task` `/cron` `/list`，新增 `/workflow` 触发与状态查看；不做独立手机 H5 页面。US000035 起改为消息接入界面配置默认工作目录/默认启动 Agent、按群会话覆盖工作目录，并要求 Agent 以 JSON 输出最终回复，仅抽取 reply 发回用户 |
 | F0029 | F0029-AI识别文档目录与代码仓/US000036-20261226-AI识别文档目录代码仓与分支并克隆【TraceId：US000036】 | AI 识别文档目录与代码仓 | 代码生成流水线文档配置区新增「AI 识别目录」：调度任务 `docscan`（detect/apply）由 agent 执行 `.opencode/workflows_timer/code_pipeline_scan` 工作流，识别 7 槽位并从 profile.json/readme.md/AGENTS.md 等提取所有代码仓地址/分支/位置，最终输出 JSON（`doc-analyze.json` + 作业 result）；弹窗确认（7 槽位与代码仓表格，只覆盖勾选槽位）；确认后按所选分支 clone/pull 到 `<根>/code/<仓库名>`，界面展示已应用路径，更新文档仓根 `AGENTS.md`（7 槽位与代码仓均相对路径、禁止绝对地址），随后自动开启方案监控扫描方案更新 |
+| F0030 | F0030-MR差异驱动代码生成/US000037-20261230-MR差异驱动代码生成【TraceId：US000037】 | MR 差异驱动代码生成 | AI 工具网站「写代码」输入合并请求链接时按仓库区分：文档仓 MR 取方案文档（现有流程）；代码仓 MR 下载变更文件完整新版本全文+变更清单到代码生成任务工作流目录（`workflowDir/mr-diff/`），由代码流水线的代码生成工作流据此生成代码，并加入任务队列（支持界面 `scheduledAt` 定时）；代码仓 MR 不需要 US/commit-plan |
 
 ## 规则
 

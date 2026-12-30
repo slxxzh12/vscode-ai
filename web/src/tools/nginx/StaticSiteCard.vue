@@ -114,6 +114,7 @@ async function doSave() {
   try {
     if (isDefaultName(form.value.name)) form.value = { ...form.value, name: t('static_site.default_name') };
     const payload = { ...form.value, staticDir: defaultSelected ? '' : customDir, defaultStatic: defaultSelected };
+    delete (payload as any).lanHost;
     if (!payload.id) payload.enabled = true;
     const saved = await props.api.save(payload);
     id.value = saved.id || '';

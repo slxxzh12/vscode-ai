@@ -10,7 +10,7 @@ import { isClaudeAgent } from '../../agent-resume.js';
 import { resolveAgentRunArgsTemplate, agentRunFamily } from '../../agent-run-args.js';
 import { writeRunContext, ensureReport, writeRunResult, stripAnsi, archiveReport } from '../report.js';
 import { readAgentResult, agentResultError } from '../../agent-result.js';
-import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES } from '@devflow/shared/scheduler';
+import { SchedulerJobStatus as S, SCHED_REPORT_MAX_BYTES, SCHED_URGENT_MIN_WEIGHT, SCHED_URGENT_CONCURRENCY_DEFAULT } from '@devflow/shared/scheduler';
 import { tLang } from '../../i18n.js';
 import { writeWorkflowDirHintFile, writeWorkflowHintIntoDir } from '../../workflow-guard.js';
 
@@ -31,6 +31,27 @@ function writePromptFile(promptPath, text) {
 function safeTaskFolder(v, fallback = 'task') {
   const s = String(v || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+|\.+$/g, '').trim();
   return s || fallback;
+}
+
+// 任务自身声明的工作目录（init=文档仓根、docscan=文档仓根、codegen=代码仓根），
+// 优先于兜底的 process.cwd()，避免执行器把软件安装目录当成项目工作目录。
+function taskDeclaredCwd(task) {
+  const type = String(task && task.type || '');
+  const raw = type === 'init' ? task?.init?.base
+    : type === 'docscan' ? task?.docscan?.base
+      : type === 'codegen' ? task?.codegen?.codeDir
+        : String(task?.ai?.workflowProjectCwd || '');
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try { return path.resolve(s); } catch { return s; }
+}
+
+export function resolveTaskCwd(task, projectResolver = () => null) {
+  const explicit = String((task && (task.runCwd || task.cwd)) || '').trim();
+  if (explicit) return explicit;
+  const declared = taskDeclaredCwd(task);
+  if (declared) return declared;
+  return projectResolver(task && task.projectId) || process.cwd();
 }
 
 // 每个任务都是工作流：在共享临时目录 <data>/temp/<taskId>/<任务名>/100_prompt.md 落一份工作流文件，供界面按 session 展示与执行。
@@ -143,6 +164,7 @@ function aiStatusOf(ai) {
 export function createConsumer({
   queue, store, runner, aiPromptLoader = () => '',
   worker, logger = console, now = () => Date.now(), pollMs = 1000,
+  urgentConcurrency = SCHED_URGENT_CONCURRENCY_DEFAULT, urgentMinWeight = SCHED_URGENT_MIN_WEIGHT,
   aiBin = 'opencode', agentId = '', resolveAgent = null, agentRegistry = null, opencodeDataDir = null, projectResolver = () => null, publicBaseUrl = null, onEvent = () => {}, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, runDocAnalyze = null, tempRoot = '',
 }) {
   const shareBase = shareBaseOf(worker.hostport, publicBaseUrl);
@@ -166,6 +188,7 @@ export function createConsumer({
   const callbacks = new Map();
   const controls = new Map();
   let stopped = false;
+  const urgent = { timer: null, busy: false, running: 0 };
 
   // 监控发现任务长时间无动作时触发“继续执行”：脚本型任务写 nudge 文件，
   // 直接 AI 任务终止当前子进程并用同一会话 + 继续提示词重启。
@@ -246,7 +269,7 @@ export function createConsumer({
       });
       return;
     }
-    const cwd = task.runCwd || task.cwd || projectResolver(task.projectId) || process.cwd();
+    const cwd = resolveTaskCwd(task, projectResolver);
     const logPath = store.logPath(logFile);
     const deadline = job.maxRunMilliSecond > 0 ? startedAt + job.maxRunMilliSecond : Infinity;
     const wallDeadline = job.maxRunMilliSecond > 0 ? Date.now() + Number(job.maxRunMilliSecond) : Infinity;
@@ -784,6 +807,36 @@ export function createConsumer({
     }
   }
 
+  // 急件通道：跨分区领取 weight>=urgentMinWeight 的排队作业，与分区 loop 并行执行，不受分区 busy 限制。
+  async function runUrgentOnce() {
+    if (stopped || urgent.busy || typeof queue.claimUrgent !== 'function') return;
+    urgent.busy = true;
+    try {
+      while (!stopped && urgent.running < urgentConcurrency) {
+        const job = await queue.claimUrgent({ worker, minWeight: urgentMinWeight });
+        if (!job) break;
+        urgent.running += 1;
+        void execute(job)
+          .catch((e) => logger?.error?.('scheduler urgent consumer failed', e))
+          .finally(() => {
+            urgent.running = Math.max(0, urgent.running - 1);
+            void runUrgentOnce();
+          });
+      }
+    } catch (e) {
+      logger?.error?.('scheduler urgent consumer failed', e);
+    } finally {
+      urgent.busy = false;
+    }
+  }
+
+  function ensureUrgentLoop() {
+    if (urgent.timer || stopped) return;
+    urgent.timer = setInterval(() => { void runUrgentOnce(); }, pollMs);
+    urgent.timer.unref?.();
+    void runUrgentOnce();
+  }
+
   // 新作业入队后立即触发对应分区领取，避免默认轮询间隔带来的调度延迟。
   function wake(partitionId) {
     if (stopped) return false;
@@ -805,6 +858,7 @@ export function createConsumer({
       loop.timer.unref?.();
       void runOnce(pid);
     }
+    ensureUrgentLoop();
   }
 
   async function stopJob(jobId) {
@@ -831,6 +885,7 @@ export function createConsumer({
     stopped = true;
     for (const loop of loops.values()) clearInterval(loop.timer);
     loops.clear();
+    if (urgent.timer) { clearInterval(urgent.timer); urgent.timer = null; }
     callbacks.clear();
   }
   function isJobRunning(jobId) {
@@ -840,5 +895,5 @@ export function createConsumer({
     try { return !!(runner && typeof runner.isRunning === 'function' && runner.isRunning(id)); } catch { return false; }
   }
 
-  return { execute, runOnce, wake, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, nudgeJob, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
+  return { execute, runOnce, runUrgentOnce, wake, setPartitions, stopJob, stopTask, handleCallback, verifyJobToken, nudgeJob, stop, isJobRunning, runningJobIds: () => [...running.keys()] };
 }

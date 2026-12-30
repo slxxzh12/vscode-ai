@@ -14,12 +14,12 @@ function matchPrefix(prefix, pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined, apiBase = '', lanHost = '' } = {}) {
+export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken = () => false, defaultPluginRoot = '', dataPluginRoot = '', webDist = '', runnerOptions = {}, onRunState = () => {}, staticDispatch = () => false, hasStaticSites = () => false, hasBuiltinStatic = () => false, defaultPort = undefined, apiBase = '', lanHost = '', getPipelineInfo = () => null, localEmployeeId = '' } = {}) {
   const configStore = createAiSiteConfigStore({ file: path.join(dir, 'config.json'), isPrefixTaken, defaultPluginRoot, dataPluginRoot, ...(defaultPort ? { defaultPort } : {}) });
   const authStore = auth || createAuth({ dir: path.join(path.dirname(dir), 'auth'), logger });
   const runner = createAiSiteRunner({ runsDir: path.join(dir, 'runs'), onStateChange: onRunState, ...runnerOptions });
   const jsRuns = createJsRunStore({ dir: path.join(dir, 'js-runs') });
-  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist, siteDir: dir, jsRuns, apiBase });
+  const serve = createAiSiteServe({ getConfig: () => configStore.get(), auth: authStore, runner, logger, webDist, siteDir: dir, jsRuns, apiBase, getPipelineInfo });
   let server = null;
   let listenKey = '';
   let state = { status: 'stopped', error: null };
@@ -103,7 +103,7 @@ export function createAiSite({ dir, auth = null, logger = console, isPrefixTaken
   }
 
   const mount = createAiSiteMount({
-    configStore, apply, runner, siteDir: dir, jsRuns, apiBase, lanHost,
+    configStore, apply, runner, siteDir: dir, jsRuns, apiBase, lanHost, localEmployeeId,
     status: () => ({ ...status(), mode: configStore.get().mode, enabled: configStore.get().enabled }),
     pluginsRoot: () => configStore.get().pluginRoots,
     dataPluginRoot: () => configStore.get().dataPluginRoot,

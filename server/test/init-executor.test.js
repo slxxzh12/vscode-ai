@@ -363,7 +363,7 @@ test('初始化工作流提示词：先盘点现有文档并在现有基础上�
   assert.ok(fallback, '应找到包内初始化工作流');
   const wfRoot = path.dirname(path.dirname(fallback));
   const zhDir = path.join(wfRoot, 'zh-CN', INIT_WF_NAME);
-  const enDir = path.join(wfRoot, 'en', '500_Docs_Initialization');
+  const enDir = path.join(wfRoot, 'en', '500_CMO_Docs_Initialization');
   assert.ok(fs.existsSync(zhDir), '应存在中文初始化工作流');
   const step2 = fs.readFileSync(path.join(zhDir, '200_分析.md'), 'utf8');
   const step3 = fs.readFileSync(path.join(zhDir, '300_知识.md'), 'utf8');

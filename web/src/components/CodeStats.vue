@@ -6,7 +6,7 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, submitCodingPrompt, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, loadReviewMonitor, saveReviewMonitor, uploadPlanZip, startPlanTask, scanPipelineSolutions, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, scanPipelineSolutions, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
 import { detectDocDefaults, defaultDocPaths, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
@@ -18,13 +18,13 @@ import GroupManager from './GroupManager.vue';
 import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import PipelineTabs from './PipelineTabs.vue';
-import ReviewMonitorView from './ReviewMonitorView.vue';
-import ReviewMergeView from './ReviewMergeView.vue';
+import AiPluginTool from '../tools/ai-site/AiPluginTool.vue';
+import { useAiSite } from '../tools/ai-site/useAiSite';
 import ChannelsView from '../channels/ChannelsView.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | 'review' | 'autoreview';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
 type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
@@ -49,7 +49,7 @@ const codeTab = ref<CodeTab>('git');
 watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
-const leftTabs: StatTab[] = ['docs', 'review', 'autoreview', 'scheduler', 'channels'];
+const leftTabs: StatTab[] = ['docs', 'scheduler', 'channels'];
 const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
 // 代码统计目录默认跟随当前工作目录；用户手动改过后仅当前会话生效，不保存
@@ -68,58 +68,13 @@ const docsGroupSlots = DOC_GROUPS[0].slots;
 const opencodeGroupSlots = DOC_GROUPS[2].slots;
 const codeLayout = ref<'auto' | 'subdir' | 'root'>('auto');
 const codeRepoUrls = ref('');
-const manualPrompt = ref('');
-const manualSubmitting = ref(false);
-const manualTaskError = ref('');
-const manualTaskHint = ref('');
-const manualTaskId = ref('');
-const manualJobId = ref('');
-const planZipFile = ref<File | null>(null);
-const planZipUs = ref('');
-const planZipDts = ref('');
-const planZipBusy = ref(false);
-const planZipHint = ref('');
-const planZipError = ref('');
-const planZipTaskId = ref('');
-const planZipJobId = ref('');
-function onPlanZipChange(e: Event) {
-  const input = e.target as HTMLInputElement;
-  planZipFile.value = input.files && input.files[0] ? input.files[0] : null;
-  planZipError.value = '';
-  planZipHint.value = '';
+const aiSiteApi = useAiSite();
+const codeWriterPlugin = computed(() => aiSiteApi.plugins.value.find((p) => p.name === 'code-writer') || null);
+const codeWriterTitle = computed(() => codeWriterPlugin.value?.title || t('pipeline.codewriter_title'));
+async function loadCodeWriterPlugin() {
+  try { await aiSiteApi.loadPlugins(); } catch { /* 无插件或接口失败时显示提示 */ }
 }
-async function submitPlanZipTask() {
-  if (planZipBusy.value) return;
-  const file = planZipFile.value;
-  const us = String(planZipUs.value || '').trim();
-  const dts = String(planZipDts.value || '').trim();
-  if (!file) { planZipError.value = t('pipeline.zip_task_need_file'); return; }
-  if (!us) { planZipError.value = t('pipeline.zip_task_need_us'); return; }
-  planZipBusy.value = true;
-  planZipError.value = '';
-  planZipHint.value = '';
-  planZipTaskId.value = '';
-  planZipJobId.value = '';
-  try {
-    await uploadPlanZip({ file, id: activePipelineId.value || undefined, us, dts });
-    const r = await startPlanTask({ id: activePipelineId.value || undefined, us, dts });
-    if (r.error) throw new Error(r.error);
-    if (r.taskId) planZipTaskId.value = String(r.taskId);
-    if (r.jobId) planZipJobId.value = String(r.jobId);
-    planZipHint.value = t('pipeline.zip_task_done', { job: r.jobId || '-' });
-  } catch (e: any) {
-    planZipError.value = t('pipeline.zip_task_failed', { msg: String(e?.message || e) });
-  } finally {
-    planZipBusy.value = false;
-  }
-}
-function openPlanZipTask() {
-  if (!planZipTaskId.value && !planZipJobId.value) return;
-  requestSchedulerOpen({
-    ...(planZipTaskId.value ? { taskId: planZipTaskId.value } : {}),
-    ...(planZipJobId.value ? { jobId: planZipJobId.value } : {}),
-  });
-}
+watch(() => tab.value, (v) => { if (v === 'docs') void loadCodeWriterPlugin(); }, { immediate: true });
 const verifyRunning = ref(false);
 const verifyError = ref('');
 const verifyHint = ref('');
@@ -155,41 +110,9 @@ async function startSelfVerify() {
 function openVerifyTask() {
   if (!verifyTaskId.value && !verifyJobId.value) return;
   requestSchedulerOpen({
+    selectOnly: true,
     ...(verifyTaskId.value ? { taskId: verifyTaskId.value } : {}),
     ...(verifyJobId.value ? { jobId: verifyJobId.value } : {}),
-  });
-}
-async function submitManualPrompt() {
-  const prompt = String(manualPrompt.value || '').trim();
-  if (!prompt || manualSubmitting.value) return;
-  manualSubmitting.value = true;
-  manualTaskError.value = '';
-  manualTaskHint.value = '';
-  manualTaskId.value = '';
-  manualJobId.value = '';
-  try {
-    const codeDir = String(docState.value.code?.path || '').trim()
-      || String(pipelines.value.find((p) => p.id === activePipelineId.value)?.codeDir || '').trim()
-      || String(docState.value.base?.path || '').trim();
-    const short = prompt.replace(/\s+/g, ' ').trim();
-    const name = t('pipeline.submit_task_name', { text: short.length > 24 ? `${short.slice(0, 24)}…` : short });
-    const r = await submitCodingPrompt({ prompt, name, cwd: codeDir || null });
-    if (r.task?.id) manualTaskId.value = String(r.task.id);
-    if (r.jobId) manualJobId.value = String(r.jobId);
-    if (r.error) throw new Error(r.error);
-    manualPrompt.value = '';
-    manualTaskHint.value = t('pipeline.submit_task_done', { job: r.jobId || '-' });
-  } catch (e: any) {
-    manualTaskError.value = t('pipeline.submit_task_failed', { msg: String(e?.message || e) });
-  } finally {
-    manualSubmitting.value = false;
-  }
-}
-function openManualTask() {
-  if (!manualTaskId.value && !manualJobId.value) return;
-  requestSchedulerOpen({
-    ...(manualTaskId.value ? { taskId: manualTaskId.value } : {}),
-    ...(manualJobId.value ? { jobId: manualJobId.value } : {}),
   });
 }
 const solutionLatestAt = ref(0);
@@ -239,11 +162,6 @@ const watchOn = ref(false);
 const watchBusy = ref(false);
 const watchPending = ref(0);
 const watchLastScan = ref(0);
-const reviewOn = ref(false);
-const reviewBusy = ref(false);
-const reviewPending = ref(0);
-const reviewLastScan = ref(0);
-const reviewError = ref('');
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 // 多流水线（多代码仓）页签：每个仓一份独立配置，同一时刻一个活动仓
 const pipelines = ref<{ id: string; name: string; nameCustom?: boolean; solutionDir: string; codeDir: string; verifyDir?: string }[]>([]);
@@ -478,6 +396,7 @@ async function finalizeInit(final: InitJobResult | null, persist: boolean) {
 function openInitTask() {
   if (!initJobId.value && !initTaskId.value) return;
   requestSchedulerOpen({
+    selectOnly: true,
     ...(initTaskId.value ? { taskId: initTaskId.value } : {}),
     ...(initJobId.value ? { jobId: initJobId.value } : {}),
   });
@@ -640,6 +559,7 @@ function closeAiProgress() { aiProgressOpen.value = false; }
 function openAiTask() {
   if (!aiAnalyzeJobId.value && !aiAnalyzeTaskId.value) return;
   requestSchedulerOpen({
+    selectOnly: true,
     ...(aiAnalyzeTaskId.value ? { taskId: aiAnalyzeTaskId.value } : {}),
     ...(aiAnalyzeJobId.value ? { jobId: aiAnalyzeJobId.value } : {}),
   });
@@ -877,6 +797,7 @@ function openAuditSession() {
 function openAuditTask() {
   if (!auditJobId.value && !auditTaskId.value) return;
   requestSchedulerOpen({
+    selectOnly: true,
     ...(auditTaskId.value ? { taskId: auditTaskId.value } : {}),
     ...(auditJobId.value ? { jobId: auditJobId.value } : {}),
   });
@@ -1088,38 +1009,10 @@ async function loadWatch() {
     watchLastScan.value = Number(r.lastScanAt || 0);
   } catch { /* ignore */ }
 }
-async function loadReviewWatch() {
-  try {
-    const r = await loadReviewMonitor(activePipelineId.value || undefined);
-    reviewOn.value = !!r.running;
-    reviewPending.value = Number(r.pending || 0);
-    reviewLastScan.value = Number(r.lastScanAt || 0);
-    reviewError.value = String(r.error || '');
-  } catch { /* ignore */ }
-}
 async function onCodegenMonitorChange(e: Event) {
   const target = e.target as HTMLInputElement;
   await toggleWatch();
   target.checked = watchOn.value;
-}
-async function toggleReviewMonitor(e: Event) {
-  const target = e.target as HTMLInputElement;
-  const v = !!target.checked;
-  reviewBusy.value = true;
-  docError.value = '';
-  try {
-    const r = await saveReviewMonitor(v, activePipelineId.value || undefined);
-    reviewOn.value = !!r.running;
-    reviewPending.value = Number(r.pending || 0);
-    reviewLastScan.value = Number(r.lastScanAt || 0);
-    reviewError.value = String(r.error || '');
-  } catch {
-    target.checked = !v;
-    reviewOn.value = !v;
-    docError.value = t('pipeline.config_failed');
-  } finally {
-    reviewBusy.value = false;
-  }
 }
 // —— 多流水线（多代码仓）页签：加载 / 新建 / 切换 / 删除 ——
 async function loadPipelines(migrate = true) {
@@ -1196,7 +1089,6 @@ async function switchPipeline(id: string) {
     }
     await loadAutoDev();
     await loadWatch();
-    await loadReviewWatch();
   } catch { docError.value = t('pipeline.config_failed'); }
 }
 async function removePipelineById(id: string) {
@@ -1218,7 +1110,6 @@ async function removePipelineById(id: string) {
       applyPipelineDirs(pipelines.value.find((p) => p.id === activePipelineId.value));
       await loadAutoDev();
       await loadWatch();
-      await loadReviewWatch();
     }
   } catch { docError.value = t('pipeline.config_failed'); }
 }
@@ -1307,8 +1198,7 @@ onMounted(() => {
   void loadAutoDev();
   void loadPipelines();
   void loadWatch();
-  void loadReviewWatch();
-  watchTimer = setInterval(() => { void loadWatch(); void loadReviewWatch(); }, 5000);
+  watchTimer = setInterval(() => { void loadWatch(); }, 5000);
 });
 function hasSpecifiedInitDirs(): boolean {
   return DOC_SLOTS.some((s) => s !== 'verify' && !!String(docState.value[s]?.path || '').trim());
@@ -1526,7 +1416,7 @@ function remember(p: string) {
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
         </div>
         <div class="docbigbtns">
-          <button class="bigbtn" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning" @click="runInitSamples">
+          <button class="bigbtn" :class="{ running: docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning }" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning" @click="runInitSamples">
             {{ docInitRunning ? $t('codestat.docs.initializing') : initButtonText }}
           </button>
           <button class="bigbtn" :class="{ watching: watchOn }" :disabled="watchBusy || docInitRunning" @click="toggleWatch">
@@ -1728,19 +1618,6 @@ function remember(p: string) {
                 <span v-if="watchLastScan"> · {{ $t('pipeline.monitor_last_scan', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</span>
               </div>
             </div>
-            <div class="monitorcard" :class="{ on: reviewOn }">
-              <label class="docchk autodev">
-                <input type="checkbox" :checked="reviewOn" :disabled="reviewBusy" @change="toggleReviewMonitor" />
-                <span>{{ $t('pipeline.monitor_review') }}</span>
-              </label>
-              <div class="dochint">{{ $t('pipeline.monitor_review_hint') }}</div>
-              <div class="monitorstatus">
-                <span class="monitorstate" :class="{ on: reviewOn }">{{ reviewOn ? $t('pipeline.monitor_running') : $t('pipeline.monitor_stopped') }}</span>
-                <span v-if="reviewPending"> · {{ $t('pipeline.monitor_pending', { count: reviewPending }) }}</span>
-                <span v-if="reviewLastScan"> · {{ $t('pipeline.monitor_last_scan', { time: new Date(reviewLastScan).toLocaleTimeString() }) }}</span>
-              </div>
-              <div v-if="reviewError" class="docerr">{{ $t('pipeline.monitor_error', { msg: reviewError }) }}</div>
-            </div>
           </div>
         </div>
         <div class="docgroup">
@@ -1777,66 +1654,16 @@ function remember(p: string) {
       </div>
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
-        <div class="submit-task" :aria-label="$t('pipeline.submit_task')">
-          <div class="submit-task-title">{{ $t('pipeline.submit_task') }}</div>
-          <textarea
-            class="docinput submit-prompt"
-            rows="3"
-            v-model="manualPrompt"
-            :placeholder="$t('pipeline.submit_task_ph')"
-            :disabled="manualSubmitting"
-          ></textarea>
-          <div class="submit-task-row">
-            <button
-              type="button"
-              class="submit-task-btn"
-              :disabled="manualSubmitting || !manualPrompt.trim()"
-              @click="submitManualPrompt"
-            >{{ manualSubmitting ? $t('pipeline.submit_task_running') : $t('pipeline.submit_task_btn') }}</button>
-            <button v-if="manualTaskId || manualJobId" type="button" class="initprogress-link" @click="openManualTask">
-              {{ $t('pipeline.submit_task_view') }}
-            </button>
-          </div>
-          <div class="dochint">{{ $t('pipeline.submit_task_hint') }}</div>
-          <div v-if="manualTaskHint" class="docdone">{{ manualTaskHint }}</div>
-          <div v-if="manualTaskError" class="docerr">{{ manualTaskError }}</div>
-        </div>
-        <div class="submit-task" :aria-label="$t('pipeline.zip_task_title')">
-          <div class="submit-task-title">{{ $t('pipeline.zip_task_title') }}</div>
-          <input class="docinput zipfile-input" type="file" accept=".zip" :disabled="planZipBusy" @change="onPlanZipChange" />
-          <input class="docinput" type="text" v-model="planZipUs" :placeholder="$t('pipeline.zip_task_us_ph')" :disabled="planZipBusy" />
-          <input class="docinput" type="text" v-model="planZipDts" :placeholder="$t('pipeline.zip_task_dts_ph')" :disabled="planZipBusy" />
-          <div class="submit-task-row">
-            <button
-              type="button"
-              class="submit-task-btn"
-              :disabled="planZipBusy || !planZipFile || !planZipUs.trim()"
-              @click="submitPlanZipTask"
-            >{{ planZipBusy ? $t('pipeline.zip_task_running') : $t('pipeline.zip_task_btn') }}</button>
-            <button v-if="planZipTaskId || planZipJobId" type="button" class="initprogress-link" @click="openPlanZipTask">
-              {{ $t('pipeline.zip_task_view') }}
-            </button>
-          </div>
-          <div class="dochint">{{ $t('pipeline.zip_task_hint') }}</div>
-          <div v-if="planZipHint" class="docdone">{{ planZipHint }}</div>
-          <div v-if="planZipError" class="docerr">{{ planZipError }}</div>
+        <div class="submit-task" :aria-label="codeWriterTitle">
+          <div class="submit-task-title">{{ codeWriterTitle }}</div>
+          <template v-if="codeWriterPlugin && !codeWriterPlugin.error">
+            <AiPluginTool :plugin="codeWriterPlugin" :api="aiSiteApi" :show-description="false" />
+          </template>
+          <div v-else class="dochint">{{ $t('pipeline.codewriter_unavailable') }}</div>
         </div>
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
-    </section>
-    <section v-else-if="tab === 'review'" class="pane scroll review-pane">
-      <ReviewMonitorView
-        :pipelines="pipelines"
-        :pipeline-id="activePipelineId"
-        @switch="switchPipeline"
-        @add="addPipeline"
-        @remove="removePipelineById"
-        @rename="renamePipeline"
-      />
-    </section>
-    <section v-else-if="tab === 'autoreview'" class="pane scroll review-pane">
-      <ReviewMergeView />
     </section>
     <section v-else-if="tab === 'scheduler'" class="pane scheduler-pane">
       <SchedulerView :terminal="terminal" :project-root="projectRoot || ''" :project-id="projectId ?? null" :on-open-session="onOpenSession" />
@@ -1957,8 +1784,10 @@ function remember(p: string) {
 .docinput { flex: 1; min-width: 0; background: var(--bg4); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 6px 9px; font-size: 13px; }
 .docbigbtns { display: flex; flex-wrap: wrap; gap: 12px; }
 .bigbtn { flex: 1 1 220px; max-width: 320px; padding: 14px 22px; font-size: 14px; font-weight: 600; background: var(--bg4); color: var(--tx1); border: 1px solid var(--bd); border-radius: 6px; cursor: pointer; }
-.bigbtn:hover:not(:disabled) { border-color: var(--ac); color: var(--ac); }
+.bigbtn:hover:not(:disabled) { border-color: var(--bd); }
 .bigbtn:disabled { opacity: .6; cursor: default; }
+.bigbtn.running { background: #2563eb; border-color: #2563eb; color: #fff; }
+.bigbtn.running:hover:not(:disabled) { border-color: #1d4ed8; color: #fff; }
 .bigbtn.watching { background: #16a34a; border-color: #16a34a; color: #fff; }
 .bigbtn.watching:hover:not(:disabled) { border-color: #15803d; color: #fff; }
 .branchrow .docchk { min-width: 90px; }
@@ -1966,11 +1795,6 @@ function remember(p: string) {
 .solutionlatest { color: var(--tx2); font-weight: 600; }
 .submit-task { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--bd2); }
 .submit-task-title { font-size: 14px; font-weight: 600; color: var(--tx1); }
-.submit-prompt { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; font-family: inherit; line-height: 1.5; }
-.submit-task-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.submit-task-btn { padding: 6px 14px; font-size: 12px; font-weight: 600; border: 1px solid var(--ac2, #3b82f6); border-radius: 6px; background: var(--bg4); color: var(--tx1); cursor: pointer; }
-.submit-task-btn:hover:not(:disabled) { border-color: var(--ac); color: var(--ac2); }
-.submit-task-btn:disabled { opacity: .55; cursor: default; }
 .docerr { color: var(--err); font-size: 12px; }
 .initprogress { border: 1px solid var(--bd2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg1); }
 .initprogress-title { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tx2); margin-bottom: 6px; }

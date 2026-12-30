@@ -254,3 +254,36 @@ test('调整优先级：排队/待审可调，运行中/非法值拒绝', async 
   assert.equal((await svc.setJobPriority(job.jobId, 1)).error, 'not-adjustable');
   await driver.close();
 });
+
+test('enqueueTask weight defaults: missing 300, explicit 0 kept, docscan 800', async () => {
+  const { svc, driver } = await setup();
+  const base = { ...task };
+  delete base.weight;
+  const r1 = await svc.enqueueTask({ ...base, id: 't_default' }, { trigger: 'schedule' });
+  assert.equal(r1.job.weight, 300);
+  assert.equal(JSON.parse(r1.job.paramStr).task.weight, 300);
+  const r2 = await svc.enqueueTask({ ...task, id: 't_zero', weight: 0 }, { trigger: 'schedule' });
+  assert.equal(r2.job.weight, 0);
+  const scanTask = { ...base, id: 't_scan', type: 'docscan', docscan: { base: 'x', mode: 'detect' } };
+  const r3 = await svc.enqueueTask(scanTask, { trigger: 'schedule' });
+  assert.equal(r3.job.weight, 800);
+  const initTask = { ...base, id: 't_init', type: 'init', init: { base: 'x' } };
+  const r4 = await svc.enqueueTask(initTask, { trigger: 'schedule' });
+  assert.equal(r4.job.weight, 800);
+  await driver.close();
+});
+
+test('claimUrgent: crosses partitions and only claims weight>=800', async () => {
+  const { svc, driver } = await setup();
+  const worker = { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' };
+  const low = (await svc.enqueueTask({ ...task, id: 't_low', uniqueKey: 'low', weight: 300, partitionId: 3 }, { trigger: 'schedule' })).job;
+  const high = (await svc.enqueueTask({ ...task, id: 't_high', uniqueKey: 'high', weight: 800, partitionId: 7 }, { trigger: 'schedule' })).job;
+  const claimed = await svc.claimUrgent({ worker });
+  assert.equal(claimed.jobId, high.jobId);
+  assert.equal(claimed.status, 3);
+  assert.equal(claimed.workIP, 'w:1');
+  assert.equal(await svc.claimUrgent({ worker }), null);
+  const claimedLow = await svc.claim({ partitionId: low.partitionId, worker });
+  assert.equal(claimedLow.jobId, low.jobId);
+  await driver.close();
+});

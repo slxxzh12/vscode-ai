@@ -53,6 +53,7 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
       schedule: task.schedule, once: true, enabled: false,
       retentionMs: task.retentionMs || null,
       uniqueKey: `timer:${task.id}`, partitionId: task.partitionId,
+      weight: task.weight,
       maxRunMilliSecond: task.maxRunMilliSecond, groupName: task.groupName,
       timerTaskId: task.id,
     };

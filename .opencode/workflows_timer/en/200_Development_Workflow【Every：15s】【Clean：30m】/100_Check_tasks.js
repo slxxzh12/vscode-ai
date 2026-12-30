@@ -42,9 +42,27 @@
   // 1) fetch; 2) stash local/untracked changes (kept, not lost); 3) back up unpushed commits to a backup branch; 4) force-align to FETCH_HEAD.
   function safeRef(s) { return String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-'); }
   function pullLatest(dir, branch) {
+    var doing = {};
+    try {
+      listUsDirs(dir).forEach(function (us) {
+        var f = path.join(dir, us, 'void.doing');
+        try { doing[f] = fs.readFileSync(f, 'utf8'); } catch (e) { /* no marker */ }
+      });
+    } catch (e) { /* ignore */ }
+    function restoreDoing() {
+      Object.keys(doing).forEach(function (f) {
+        try {
+          if (!fs.existsSync(f)) {
+            fs.mkdirSync(path.dirname(f), { recursive: true });
+            fs.writeFileSync(f, doing[f], 'utf8');
+          }
+        } catch (e) { /* ignore */ }
+      });
+    }
     try {
       git(dir, ['fetch', 'origin', branch]);
     } catch (e) {
+      restoreDoing();
       return false;
     }
     try {
@@ -63,10 +81,12 @@
       }
       git(dir, ['checkout', '-f', '-B', branch, fetched]);
       git(dir, ['reset', '--hard', fetched]);
+      restoreDoing();
       return true;
     } catch (e) {
       try { git(dir, ['rebase', '--abort']); } catch (e2) { /* ignore */ }
       try { git(dir, ['merge', '--abort']); } catch (e2) { /* ignore */ }
+      restoreDoing();
       return false;
     }
   }
@@ -109,7 +129,7 @@
   }
   function newestMtimeMs(dir) {
     var max = 0;
-    var skip = { '.git': 1, node_modules: 1, 'void.done': 1 };
+    var skip = { '.git': 1, node_modules: 1, 'void.done': 1, 'void.doing': 1 };
     var stack = [dir];
     var count = 0;
     while (stack.length && count < 20000) {
@@ -165,6 +185,9 @@
       });
     } catch (e) { return false; }
   }
+  function hasDoing(dir) {
+    try { return fs.existsSync(path.join(dir, 'void.doing')); } catch (e) { return false; }
+  }
   function doneUpdatedAtMs(dir) {
     try {
       var txt = fs.readFileSync(path.join(dir, 'void.done'), 'utf8');
@@ -203,6 +226,7 @@
         var date = parseUsDate(us);
         if (!date || date < start) return;
       }
+      if (hasDoing(path.join(docsDir, us))) return;
       if (hasDoneSuccess(path.join(docsDir, us)) && !planUpdatedAfterDone(docsDir, us)) return;
       var it = items && items[us] ? items[us] : null;
       var st = it ? it.status : '';
@@ -228,9 +252,9 @@
     return Promise.resolve({ dryRun: true });
   }
 
-  // Auto Review (repo + branch): the server dedupes by each rule's poll interval and cursor.
-  var reviewMergeScan = doEnqueue
-    ? post('/api/review-merge/scan', {}).catch(function () { return null; })
+  // Merge monitor: check merge requests recorded in void.doing for conflicts / merge completion (server-side cooldown).
+  var mergeMonitorScan = doEnqueue
+    ? post('/api/pipeline/merge-monitor/scan', {}).catch(function () { return null; })
     : Promise.resolve(null);
 
   fetch(base + '/api/pipeline/pipelines').then(function (r) { return r.json(); }).then(function (d) {
@@ -238,11 +262,6 @@
     return Promise.all(list.map(function (p) {
       var cfg = p.config || {};
       var jobs = [];
-      // Review comments & conflict monitor: the server dedupes with a cooldown, so repeated calls stay cheap.
-      if (cfg.reviewMonitor) {
-        if (doEnqueue) jobs.push(post('/api/pipeline/review-scan', { id: p.id }).catch(function () { return null; }));
-        else console.log(JSON.stringify({ dryRun: true, action: { reviewScan: p.id } }));
-      }
       if (!cfg.watch || !cfg.autoDev) return Promise.all(jobs);
       var docsDir = String(p.solutionDir || '').trim();
       if (!docsDir) return Promise.all(jobs);
@@ -264,6 +283,6 @@
       }));
       return Promise.all(jobs);
     }));
-  }).then(function () { return reviewMergeScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
+  }).then(function () { return mergeMonitorScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });
 })();

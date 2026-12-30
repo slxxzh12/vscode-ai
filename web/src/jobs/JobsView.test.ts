@@ -314,4 +314,30 @@ describe('JobsView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('ses_init', 'nga');
     expect(w.find('.job-drawer').exists()).toBe(false);
   }, 60000);
+
+  it('初始化任务排队/进行中且尚无会话时标题不可点击，点击行只开详情不触发恢复', async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_init_running', status: 3, partitionId: 0, createTime: 61, lastUpdateTime: 61,
+          methodName: 'init',
+          result: JSON.stringify({ ok: false }),
+          paramStr: '{"task":{"name":"代码仓智能初始化","type":"init"}}',
+        }], summary: { queued: 0, running: 1, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const onOpenSession = vi.fn();
+    const w = mountC(JobsView, { props: { onOpenSession }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(w.find('.task-title-link').exists()).toBe(false);
+    expect(w.find('.sess-open').exists()).toBe(false);
+    await w.find('.el-table__row').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-section="job-detail-modal"]').exists()).toBe(true);
+    expect(fetchFn.mock.calls.some((c) => String(c[0]).includes('/resume'))).toBe(false);
+    expect(onOpenSession).not.toHaveBeenCalled();
+  }, 60000);
 });

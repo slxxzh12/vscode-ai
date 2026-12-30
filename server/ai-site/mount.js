@@ -37,9 +37,16 @@ function readBuffer(req, limit = 20 * 1024 * 1024) {
   });
 }
 
-export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dataPluginRoot, runner, siteDir = '', jsRuns: injectedRuns = null, apiBase = '', lanHost = '' }) {
+export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dataPluginRoot, runner, siteDir = '', jsRuns: injectedRuns = null, apiBase = '', lanHost = '', localEmployeeId = '' }) {
   const siteRoot = siteDir ? path.resolve(siteDir) : '';
   const jsRuns = injectedRuns || createJsRunStore({ dir: path.join(siteRoot || path.join(os.tmpdir(), 'df-ai-site'), 'js-runs') });
+  // 局域网 IP 可能变化：支持传入函数，每次请求实时获取当前地址。
+  const lanHostNow = () => {
+    try { return typeof lanHost === 'function' ? String(lanHost() || '') : String(lanHost || ''); } catch { return ''; }
+  };
+  const localEmployeeIdNow = () => {
+    try { return typeof localEmployeeId === 'function' ? String(localEmployeeId() || '') : String(localEmployeeId || ''); } catch { return ''; }
+  };
   return async function mount(req, res, url) {
     const seg = url.pathname.replace(/^\/api\/ai-site\/?/, '').split('/').filter(Boolean);
     const head = seg[0] || '';
@@ -58,22 +65,22 @@ export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dat
         return sendJson(res, 410, { error: 'gone' });
       }
       if (head === 'config' && !seg[1]) {
-        if (method === 'GET') return sendJson(res, 200, { config: configStore.get(), status: status(), lanHost });
+        if (method === 'GET') return sendJson(res, 200, { config: configStore.get(), status: status(), lanHost: lanHostNow() });
         if (method === 'POST') {
           const saved = configStore.save(body);
           await apply(saved);
-          return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
+          return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost: lanHostNow() });
         }
       }
       if (head === 'start' && method === 'POST') {
         const saved = configStore.save({ enabled: true });
         await apply(saved);
-        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
+        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost: lanHostNow() });
       }
       if (head === 'stop' && method === 'POST') {
         const saved = configStore.save({ enabled: false });
         await apply(saved);
-        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost });
+        return sendJson(res, 200, { ok: true, config: saved, status: status(), lanHost: lanHostNow() });
       }
       if (head === 'plugins' && method === 'GET') {
         return sendJson(res, 200, { items: listPlugins(pluginsRoot()) });
@@ -127,7 +134,7 @@ export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dat
           const clean = {};
           for (const f of plugin.fields) if (values[f.key] !== undefined) clean[f.key] = String(values[f.key] ?? '');
           const startedAt = Date.now();
-          const localUser = { id: '', employeeId: '', username: 'local' };
+          const localUser = { id: '', employeeId: localEmployeeIdNow(), username: 'local' };
           try {
             const out = await runJsPlugin({ plugin, payload: { body: clean, query: {}, headers: {} }, user: localUser, siteDir: siteRoot });
             const rec = jsRuns.create({ plugin: plugin.name, pluginTitle: plugin.title, user: 'local', userInfo: localUser, ui: plugin.ui, startedAt, finishedAt: Date.now(), result: out.result });
@@ -143,11 +150,16 @@ export function createAiSiteMount({ configStore, apply, status, pluginsRoot, dat
         const payload = cleanRunPayload(plugin, body);
         if (payload.error) return sendJson(res, 400, { error: payload.error });
         if (payload.missing.length) return sendJson(res, 400, { error: 'required', fields: payload.missing.map((f) => f.key) });
+        const emp = localEmployeeIdNow();
         const run = runner.createRun({
           pluginName: plugin.name, pluginTitle: plugin.title, pluginDir: plugin.dir,
           workflowPath: path.join(plugin.dir, plugin.workflow),
           values: payload.values, files: payload.files,
-          env: apiBase ? { DEVFLOW_API_BASE: apiBase } : {}, user: 'local', ip: '',
+          env: {
+            ...(apiBase ? { DEVFLOW_API_BASE: apiBase } : {}),
+            ...(emp ? { DEVFLOW_USER_EMPLOYEE_ID: emp } : {}),
+          },
+          user: 'local', ip: '',
         });
         return sendJson(res, 200, { ok: true, runId: run.id });
       }

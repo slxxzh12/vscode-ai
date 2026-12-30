@@ -88,7 +88,9 @@ function onUpgrade() {
 .ep-btn:hover { border-color: var(--ac); color: var(--ac); }
 .ep-btn:disabled { opacity: .55; cursor: not-allowed; }
 .ep-primary { background: var(--ac); border-color: var(--ac); color: #fff; }
-.upg-actions .upg-now { padding: 9px 26px; font-size: 14px; font-weight: 600; }
+.upg-actions .upg-now { padding: 10px 26px; font-size: 14px; font-weight: 700; letter-spacing: .5px; border-radius: 6px; background: #2f6feb; border-color: #2f6feb; color: #fff; box-shadow: 0 4px 14px rgba(47, 111, 235, .35); transition: filter .15s, box-shadow .15s, transform .15s; }
+.upg-actions .upg-now:hover:not(:disabled) { filter: brightness(1.08); color: #fff; border-color: #2f6feb; box-shadow: 0 6px 18px rgba(47, 111, 235, .45); transform: translateY(-1px); }
+.upg-actions .upg-now:active:not(:disabled) { transform: translateY(0); filter: brightness(.96); }
 .upg-actions .upg-go { padding: 6px 14px; font-size: 12px; }
 .ep-primary:hover { filter: brightness(1.08); color: #fff; }
 .upg-links .ep-btn { padding: 2px 4px; border-color: transparent; background: transparent; color: var(--tx3); font-size: 11px; }

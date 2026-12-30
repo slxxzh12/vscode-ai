@@ -140,3 +140,44 @@ test('rehash 保留合法手动 partition，非 JSON/越界回退哈希', async 
   assert.equal((await repo.getJob('j4')).partitionId, 1);
   await driver.close();
 });
+
+test('claimUrgent: cross-partition weight>=minWeight, respects onlyLocal/traceId/createTime, conditional claim', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('low', { partitionId: 5, weight: 300, traceId: 'LOW' }));
+  await repo.insertJob(job('highA', { partitionId: 7, weight: 800, traceId: 'A', onlyLocal: 1, createMachineId: 'm1' }));
+  await repo.insertJob(job('highB', { partitionId: 9, weight: 900, traceId: 'B', createMachineId: 'm2' }));
+  await repo.insertJob(job('highB2', { partitionId: 3, weight: 800, traceId: 'B', createMachineId: 'm2' }));
+  await repo.insertJob(job('future', { partitionId: 1, weight: 800, traceId: 'F', createTime: 100 }));
+  const w = { machineId: 'm1', hostport: 'w:1' };
+  const first = await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 10 });
+  assert.equal(first.jobId, 'highB');
+  assert.equal(first.status, 3);
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', machineId: 'm2', hostport: 'w:2', now: 10 }), null);
+  const second = await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 10 });
+  assert.equal(second.jobId, 'highA');
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 10 }), null);
+  await repo.updateJob('highB', { status: 1, lastUpdateTime: 10 });
+  assert.equal((await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 10 })).jobId, 'highB2');
+  await repo.updateJob('highB2', { status: 1, lastUpdateTime: 10 });
+  assert.equal((await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 100 })).jobId, 'future');
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 100 }), null);
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 100, minWeight: null }), null);
+  assert.equal((await repo.claimUrgent({ topic: 'scheduler.jobs', ...w, now: 100, minWeight: '300' })).jobId, 'low');
+  await driver.close();
+});
+
+test('claim / claimUrgent conditional UPDATE returns null when changes=0', async () => {
+  const row = {
+    jobId: 'j_lost', topic: 'scheduler.jobs', partitionId: 0, status: 0, weight: 900,
+    traceId: 'T', onlyLocal: 0, createMachineId: 'm1', createTime: 1, lastUpdateTime: 1,
+  };
+  const stub = {
+    transaction: async (fn) => fn({
+      query: async () => [row],
+      run: async () => ({ changes: 0 }),
+    }),
+  };
+  const repo = createRepository(stub);
+  assert.equal(await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w:1', now: 10 }), null);
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', machineId: 'm1', hostport: 'w:1', now: 10 }), null);
+});

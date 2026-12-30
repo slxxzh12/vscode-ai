@@ -4,11 +4,7 @@ import path from 'node:path';
 export const STATUSES = ['pending', 'running', 'success', 'failed'];
 
 export function emptyState(solutionDir = '') {
-  return { solutionDir, baseline: [], revs: {}, items: {}, lastScanAt: 0, lastScanHead: '', reviewMonitor: emptyReviewMonitor() };
-}
-
-function emptyReviewMonitor() {
-  return { lastScanAt: 0, pending: 0, lastError: '' };
+  return { solutionDir, baseline: [], revs: {}, items: {}, lastScanAt: 0, lastScanHead: '' };
 }
 
 function normalizeItem(v) {
@@ -28,14 +24,6 @@ function normalizeItem(v) {
     mergeProvider: typeof it.mergeProvider === 'string' ? it.mergeProvider : null,
     docRev: typeof it.docRev === 'string' ? it.docRev : null,
     docAuthor: typeof it.docAuthor === 'string' ? it.docAuthor : null,
-    reviewHandledIds: Array.isArray(it.reviewHandledIds) ? it.reviewHandledIds.map(String).filter(Boolean) : [],
-    conflictHandledSha: typeof it.conflictHandledSha === 'string' ? it.conflictHandledSha : null,
-    reviewConflict: it.reviewConflict === true,
-    reviewFixJobId: typeof it.reviewFixJobId === 'string' ? it.reviewFixJobId : null,
-    reviewFixKind: typeof it.reviewFixKind === 'string' ? it.reviewFixKind : null,
-    reviewFixAt: Number.isFinite(it.reviewFixAt) ? it.reviewFixAt : null,
-    reviewError: typeof it.reviewError === 'string' ? it.reviewError : null,
-    reviewCheckedAt: Number.isFinite(it.reviewCheckedAt) ? it.reviewCheckedAt : null,
   };
 }
 
@@ -49,18 +37,12 @@ export function normalizeState(raw) {
   if (src.revs && typeof src.revs === 'object') {
     for (const [us, r] of Object.entries(src.revs)) if (typeof r === 'string') revs[us] = r;
   }
-  const rm = src.reviewMonitor && typeof src.reviewMonitor === 'object' ? src.reviewMonitor : {};
   return {
     solutionDir: typeof src.solutionDir === 'string' ? src.solutionDir : '',
     baseline: Array.isArray(src.baseline) ? src.baseline.filter((x) => typeof x === 'string') : [],
     revs, items,
     lastScanAt: Number.isFinite(src.lastScanAt) ? src.lastScanAt : 0,
     lastScanHead: typeof src.lastScanHead === 'string' ? src.lastScanHead : '',
-    reviewMonitor: {
-      lastScanAt: Number.isFinite(rm.lastScanAt) ? rm.lastScanAt : 0,
-      pending: Number.isFinite(rm.pending) ? rm.pending : 0,
-      lastError: typeof rm.lastError === 'string' ? rm.lastError : '',
-    },
   };
 }
 
@@ -88,7 +70,7 @@ export function createStateStore({ file, logger = console } = {}) {
 }
 
 export function resetBaseline(solutionDir, current) {
-  return { solutionDir, baseline: [...current], revs: {}, items: {}, lastScanAt: 0, lastScanHead: '', reviewMonitor: emptyReviewMonitor() };
+  return { solutionDir, baseline: [...current], revs: {}, items: {}, lastScanAt: 0, lastScanHead: '' };
 }
 
 export function selectPending(state, current, revs = null) {

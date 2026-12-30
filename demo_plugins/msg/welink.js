@@ -208,25 +208,38 @@ function normalizeMessage(raw, groupId) {
   return { userId, conversationId, text, extra };
 }
 
+// 命令输出可能是 UTF-8（welink-cli 自身）或 GBK（Windows cmd 的中文报错），优先按 UTF-8 严格解码，失败再按 GBK 解码，避免乱码。
+function decodeOutput(buf) {
+  if (typeof buf === 'string') return buf;
+  if (!buf || !buf.length) return '';
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    try { return new TextDecoder('gbk').decode(buf); } catch { return Buffer.from(buf).toString('utf8'); }
+  }
+}
+
 function execOnce(bin, args, opts) {
   return new Promise((resolve, reject) => {
     execFile(bin, args, opts, (err, stdout, stderr) => {
+      const out = decodeOutput(stdout);
+      const errText = decodeOutput(stderr);
       if (err) {
-        const detail = String(stderr || stdout || err.message || err).trim();
+        const detail = String(errText || out || err.message || err).trim();
         const e = new Error(detail || String(err.message || err));
         e.code = err.code;
-        e.stdout = String(stdout || '');
-        e.stderr = String(stderr || '');
+        e.stdout = out;
+        e.stderr = errText;
         reject(e);
         return;
       }
-      resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+      resolve({ stdout: out, stderr: errText });
     });
   });
 }
 
 async function execCli(cliPath, args, timeoutMs = REQUEST_TIMEOUT_MS) {
-  const opts = { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' };
+  const opts = { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' };
   try {
     return await execOnce(cliPath, args, opts);
   } catch (e) {
@@ -592,7 +605,7 @@ class WelinkChannel extends MessageChannel {
         child = spawn(bin, ['auth', 'login'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       }
       this.loginProc = child;
-      const onData = (buf) => { try { this.ingestLoginOutput(buf); } catch { /* ignore */ } };
+      const onData = (buf) => { try { this.ingestLoginOutput(decodeOutput(buf)); } catch { /* ignore */ } };
       child.stdout?.on('data', onData);
       child.stderr?.on('data', onData);
       child.on?.('error', (e) => {

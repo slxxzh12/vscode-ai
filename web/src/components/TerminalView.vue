@@ -698,13 +698,10 @@ function createErrorText(e: unknown): string {
   }
   return t('term.create_failed', { msg: err?.message || String(e) });
 }
-function sameRootPath(a: string, b: string): boolean {
-  const n = (s: string) => String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  return !!a && n(a) === n(b);
-}
 function runInWorkspace(cwd: string | undefined, run: () => Promise<void> | void) {
-  const path = String(cwd || '').trim();
-  if (!path || sameRootPath(path, props.projectRoot || '')) return run();
+  // 会话目录与当前目录不一致时先切顶栏目录与左侧文件树；一致时也切到该目录的文件树
+  const path = String(cwd || props.projectRoot || '').trim();
+  if (!path) return run();
   window.dispatchEvent(new CustomEvent('df-agent-workspace', { detail: { path, run } }));
   return Promise.resolve();
 }
@@ -1217,7 +1214,7 @@ function advanceStep(c: FlatChip) {
   props.terminal.send(C2S.WF_NEXT, { runId: r.runId });
 }
 // —— 分组自动执行：run 状态与回退 ——
-interface WfRunStep { id: string; stageId: string; status: string; }
+interface WfRunStep { id: string; stageId: string; status: string; deliveryStatus?: string; }
 interface WfRunSnap {
   runId: string; workflowId: string; workflowName?: string; groupName: string; status: string;
   currentIndex: number; steps: WfRunStep[]; sessionId?: string; updatedAt?: number; errorMessage?: string | null;
@@ -1229,6 +1226,12 @@ const wfStarting = ref<Record<string, number>>({});
 const wfActiveSid = computed(() => props.terminal.state.activeSessionId || '');
 const wfRun = computed<WfRunSnap | null>(() => wfRuns.value[wfActiveSid.value]?.run || null);
 const wfAnchor = computed<string>(() => wfRuns.value[wfActiveSid.value]?.anchor || '');
+const wfDeliverStatus = computed<string>(() => {
+  const r = wfRun.value;
+  if (!r || r.status !== 'running') return '';
+  const step = (r.steps || [])[r.currentIndex];
+  return step?.deliveryStatus || '';
+});
 function wfSetRun(sessionId: string | null | undefined, run: WfRunSnap | null, anchor?: string) {
   const sid = sessionId || '';
   if (!sid) return;
@@ -2403,13 +2406,6 @@ onBeforeUnmount(() => {
     <div v-if="newOpen" class="setmask" @click.self="closeNew">
       <div class="newmodal" @keydown.up.prevent="moveNew(-1)" @keydown.down.prevent="moveNew(1)">
         <header class="seth"><span>{{ newAgentOnly ? $t('welcome.new_agent') : $t('term.new_session') }}</span><button class="setx" @click="closeNew">×</button></header>
-        <div v-if="!newAgentOnly" class="newname">
-          <div class="newname-row">
-            <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
-          </div>
-          <div v-if="newNameError" class="newname-err">{{ newNameError }}</div>
-          <div v-else class="newname-hint">{{ $t('term.new_task_name_hint') }}</div>
-        </div>
         <div class="newlist">
           <button v-for="c in newChoices" :key="c.id" class="newitem" :class="{ on: newSelected === c.id }" @click="pickNew(c.id)">
             <span class="ni-label">{{ c.label }}</span>
@@ -2423,7 +2419,7 @@ onBeforeUnmount(() => {
             <button type="button" class="newdir-pick" @click="pickNewCwd">{{ $t('top.choose') }}</button>
           </div>
         </div>
-        <div v-if="newAgentOnly" class="newname">
+        <div class="newname">
           <div class="newname-row">
             <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
           </div>
@@ -2744,6 +2740,7 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="clearWorkflowRun"
           >{{ $t('term.clear_format') }}</button>
+          <span v-if="wfDeliverStatus === 'sent' || wfDeliverStatus === 'retrying'" class="wfinput" :class="wfDeliverStatus">{{ $t(wfDeliverStatus === 'retrying' ? 'term.wfinput.retrying' : 'term.wfinput.sent') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
@@ -3083,6 +3080,8 @@ onBeforeUnmount(() => {
 .wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
 .chipbar .wfrun { flex: none; align-self: center; margin-left: 0; }
+.wfinput { flex: none; align-self: center; font-size: 12px; color: var(--ac2); padding-left: 4px; }
+.wfinput.retrying { color: var(--err); }
 /* 执行按钮旁的「⋯」更多菜单（清除执行状态等收进这里，默认不露出） */
 .chipbar .wfmore { flex: none; align-self: center; }
 .wfbtn.wfmore-btn { display: inline-flex; align-items: center; justify-content: center; color: var(--tx3); border: 1px solid var(--bd); background: var(--bg4); border-radius: 4px; padding: 2px 8px; line-height: 1; }

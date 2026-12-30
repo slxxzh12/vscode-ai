@@ -17,8 +17,10 @@ function normalizePrefix(raw) {
 export function normalizeConfig(input, prev = {}, { isPrefixTaken = () => false, checkRoot = true, defaultPluginRoot = '', defaultPort = DEFAULT_AI_SITE_PORT } = {}) {
   const mode = 'path';
 
-  const listenHost = String(input?.listenHost ?? prev.listenHost ?? '0.0.0.0').trim();
+  let listenHost = String(input?.listenHost ?? prev.listenHost ?? '0.0.0.0').trim();
   if (!listenHost || /[\s/]/.test(listenHost)) throw err('bad-request', 'bad listen host');
+  // 不保存当前局域网 IP：显示地址按请求动态获取，落盘只保留通用监听地址。
+  if (!['0.0.0.0', '::', '127.0.0.1', '::1', 'localhost'].includes(listenHost)) listenHost = '0.0.0.0';
 
   const listenPort = Number(input?.listenPort ?? prev.listenPort ?? defaultPort);
   if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) throw err('bad-request', 'bad listen port');
