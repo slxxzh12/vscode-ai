@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loginPage, listPage, formPage, runPage, apiDocPage, actionPage, jsFormPage, jsResultPage } from './pages.js';
+import { loginPage, listPage, formPage, runPage, apiDocPage, actionPage, jsFormPage, jsResultPage, isCodeWriterPlugin } from './pages.js';
 import { listPlugins, readPlugin, readLogo } from './plugins.js';
 import { createJsRunStore, resolveJsResultFile, runJsPlugin } from './js-runner.js';
 import { cleanRunPayload } from './run-input.js';
@@ -73,12 +73,18 @@ function clientIp(req) {
   return String(ip).replace(/^::ffff:/, '');
 }
 
-export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '', siteDir = '', jsRuns: injectedRuns = null, apiBase = '' }) {
+export function createAiSiteServe({ getConfig, auth, runner, logger = console, webDist = '', siteDir = '', jsRuns: injectedRuns = null, apiBase = '', getPipelineInfo = () => null }) {
   const siteRoot = siteDir ? path.resolve(siteDir) : path.join(os.tmpdir(), 'df-ai-site');
   const jsRuns = injectedRuns || createJsRunStore({ dir: path.join(siteRoot, 'js-runs') });
   function rootsOf(cfg) {
     if (Array.isArray(cfg?.pluginRoots) && cfg.pluginRoots.length) return cfg.pluginRoots;
     return cfg?.pluginRoot ? [cfg.pluginRoot] : [];
+  }
+  function pipelineInfo() {
+    try {
+      const info = typeof getPipelineInfo === 'function' ? getPipelineInfo() : null;
+      return info && typeof info === 'object' ? info : null;
+    } catch { return null; }
   }
   function tokenFromHeader(req) {
     const h = req.headers || {};
@@ -169,7 +175,7 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
     const roots = rootsOf(cfg);
 
     if (p === '/' && method === 'GET') {
-      return sendHtml(res, 200, listPage({ base, plugins: listPlugins(roots), authenticated: cfg.requireAuth }));
+      return sendHtml(res, 200, listPage({ base, plugins: listPlugins(roots), authenticated: cfg.requireAuth, pipeline: pipelineInfo() }));
     }
 
     const logoMatch = p.match(/^\/__assets\/logo\/([^/]+)$/);
@@ -190,6 +196,7 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
           name: plugin.name, type: plugin.type, title: plugin.title, description: plugin.description,
           fields: plugin.fields, ui: plugin.ui,
         },
+        pipeline: isCodeWriterPlugin(plugin) ? pipelineInfo() : null,
       });
     }
 
@@ -231,7 +238,7 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
         if ((plugin.fields || []).length) return sendHtml(res, 200, jsFormPage({ base, plugin }));
         return sendHtml(res, 200, actionPage({ base, plugin }));
       }
-      return sendHtml(res, 200, formPage({ base, plugin }));
+      return sendHtml(res, 200, formPage({ base, plugin, pipeline: isCodeWriterPlugin(plugin) ? pipelineInfo() : null }));
     }
 
     const jsApiMatch = p.match(/^\/p\/([^/]+)\/api$/);
@@ -342,7 +349,11 @@ export function createAiSiteServe({ getConfig, auth, runner, logger = console, w
           pluginName: plugin.name, pluginTitle: plugin.title, pluginDir: plugin.dir,
           workflowPath: path.join(plugin.dir, plugin.workflow),
           values: payload.values, files: payload.files,
-          env: apiBase ? { DEVFLOW_API_BASE: apiBase } : {},
+          env: {
+            ...(apiBase ? { DEVFLOW_API_BASE: apiBase } : {}),
+            DEVFLOW_USER_EMPLOYEE_ID: String(user.employeeId || ''),
+            DEVFLOW_USER_USERNAME: String(user.username || ''),
+          },
           user: user.username || user.employeeId || user.id || 'anonymous', ip: clientIp(req),
         });
       } catch (e) {

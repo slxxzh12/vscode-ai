@@ -28,6 +28,24 @@ test('pages：列表页展示 logo/name/description 与链接', () => {
   assert.match(html, /__assets\/logo\/translate/);
 });
 
+test('pages：流水线信息默认不展示，仅写代码工具表单页展示', () => {
+  const pipeline = {
+    id: 'default', name: '演示流水线', docsDir: 'D:/repo%docs', solutionDir: 'D:/repo%docs/version',
+    codeDir: 'D:/repo%code', verifyDir: 'D:/repo%docs/verify',
+  };
+  const listHtml = listPage({ base: '/ai', plugins: [PLUGIN], pipeline });
+  assert.doesNotMatch(listHtml, /<main>[\s\S]*<section class="pipebar">[\s\S]*<\/main>/);
+  assert.doesNotMatch(listHtml, /D:\/repo%docs\/version/);
+  const formHtml = formPage({ base: '/ai', plugin: PLUGIN, pipeline });
+  assert.doesNotMatch(formHtml, /<section class="pipebar">/);
+  assert.doesNotMatch(formHtml, /D:\/repo%docs/);
+  const codeWriterHtml = formPage({ base: '/ai', plugin: { ...PLUGIN, name: 'code-writer' }, pipeline });
+  assert.match(codeWriterHtml, /<section class="pipebar">/);
+  assert.match(codeWriterHtml, /文档目录/);
+  assert.match(codeWriterHtml, /方案目录/);
+  assert.match(codeWriterHtml, /D:\/repo%docs\/version/);
+});
+
 test('pages：表单页按字段类型渲染', () => {
   const html = formPage({ base: '/ai', plugin: PLUGIN });
   assert.match(html, /<textarea[^>]+name="text"[^>]*required/);

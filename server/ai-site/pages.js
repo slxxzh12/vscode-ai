@@ -53,10 +53,33 @@ pre{background:#e9edf2;border:1px solid #ccd4de;border-radius:8px;padding:10px;w
 .tablewrap{overflow:auto;max-height:420px;border-radius:8px}
 .summary{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 4px;color:#4b5866;font-size:13px}
 .summary b{color:#111827}
+.pipebar{display:flex;flex-direction:column;gap:4px;margin:0 0 14px;padding:10px 12px;border:1px solid #ccd4de;border-radius:10px;background:#dfe5ec}
+.pipeitem{display:flex;gap:10px;font-size:13px;color:#4b5866;align-items:flex-start}
+.pipeitem span{flex:none;min-width:84px;color:#5b6776}
+.pipeval{color:#111827;font-weight:600;word-break:break-all}
 `;
 
 function shell(title, body) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
+}
+
+const CODE_WRITER_PLUGIN = 'code-writer';
+
+export function isCodeWriterPlugin(plugin) {
+  return !!plugin && String(plugin.name || '') === CODE_WRITER_PLUGIN;
+}
+
+function pipelineInfoHtml(pipeline) {
+  if (!pipeline || typeof pipeline !== 'object') return '';
+  const items = [
+    [t('ai_site.pipeline.name'), pipeline.name || pipeline.id || ''],
+    [t('ai_site.pipeline.docs_dir'), pipeline.docsDir || ''],
+    [t('ai_site.pipeline.solution_dir'), pipeline.solutionDir || ''],
+    [t('ai_site.pipeline.code_dir'), pipeline.codeDir || ''],
+    [t('ai_site.pipeline.verify_dir'), pipeline.verifyDir || ''],
+  ].filter(([, value], i) => (i === 0 ? !!value : true));
+  if (!items.length) return '';
+  return `<section class="pipebar">${items.map(([label, value]) => `<div class="pipeitem"><span>${esc(label)}</span><b class="pipeval">${esc(value || '-')}</b></div>`).join('')}</section>`;
 }
 
 export function loginPage({ base = '', error = false }) {
@@ -70,7 +93,7 @@ ${error ? `<p class="err">${esc(t('ai_site.login.error'))}</p>` : ''}
 </form></main>`);
 }
 
-export function listPage({ base = '', plugins = [], authenticated = false }) {
+export function listPage({ base = '', plugins = [], authenticated = false, pipeline = null }) {
   const cards = plugins.map((p) => {
     const inner = `<span class="logo">${p.hasLogo ? `<img class="logo" src="${esc(`${base}/__assets/logo/${encodeURIComponent(p.name)}`)}" alt="" />` : '🧩'}</span>
 <span><b>${esc(p.title)}</b><small>${esc(p.description || '')}${p.error ? ` · ${esc(t('ai_site.plugins.bad'))}` : ''}</small></span>`;
@@ -88,6 +111,12 @@ export function listPage({ base = '', plugins = [], authenticated = false }) {
     apiAuthHint: t('ai_site.api.auth_hint'),
     apiBodyHint: t('ai_site.api.body_hint'),
     apiCurlHint: t('ai_site.api.curl_hint'),
+    ptitle: t('ai_site.pipeline.name'),
+    pdocs: t('ai_site.pipeline.docs_dir'),
+    psol: t('ai_site.pipeline.solution_dir'),
+    pcode: t('ai_site.pipeline.code_dir'),
+    pverify: t('ai_site.pipeline.verify_dir'),
+    codeWriter: CODE_WRITER_PLUGIN,
   };
   const script = `
 (function(){
@@ -100,6 +129,13 @@ export function listPage({ base = '', plugins = [], authenticated = false }) {
   function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return ESC[c]; }); }
   function fileToBase64(file){ return new Promise(function(resolve, reject){ var r = new FileReader(); r.onload = function(){ var s = String(r.result || ''); resolve(s.indexOf(',') >= 0 ? s.slice(s.indexOf(',') + 1) : s); }; r.onerror = function(){ reject(r.error || new Error('read failed')); }; r.readAsDataURL(file); }); }
   function closeModal(){ modal.hidden = true; mbody.innerHTML = ''; }
+  function pipelineHtml(p, plugin){
+    if (!p) return '';
+    if (!plugin || String(plugin.name || '') !== L.codeWriter) return '';
+    const rows = [[L.ptitle, p.name || p.id || ''], [L.pdocs, p.docsDir || ''], [L.psol, p.solutionDir || ''], [L.pcode, p.codeDir || ''], [L.pverify, p.verifyDir || '']].filter(function(x, i){ return i === 0 ? !!x[1] : true; });
+    if (!rows.length) return '';
+    return '<section class="pipebar">' + rows.map(function(r){ return '<div class="pipeitem"><span>' + esc(r[0]) + '</span><b class="pipeval">' + esc(r[1] || '-') + '</b></div>'; }).join('') + '</section>';
+  }
   document.getElementById('mclose').addEventListener('click', function(e){ e.preventDefault(); closeModal(); });
   modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !modal.hidden) closeModal(); });
@@ -206,13 +242,16 @@ export function listPage({ base = '', plugins = [], authenticated = false }) {
   }
   async function openPlugin(name){
     let plugin;
+    let curPipeline = null;
     try {
       const r = await fetch(base + '/__api/plugin/' + encodeURIComponent(name));
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      plugin = (await r.json()).plugin;
+      const data = await r.json();
+      plugin = data.plugin;
+      if (data.pipeline !== undefined) curPipeline = data.pipeline;
     } catch(e){ return; }
     mtitle.textContent = plugin.title || plugin.name;
-    let html = '<p class="muted">' + esc(plugin.description || '') + '</p>';
+    let html = '<p class="muted">' + esc(plugin.description || '') + '</p>' + pipelineHtml(curPipeline, plugin);
     if (plugin.type === 'js') {
       const endpoint = base + '/p/' + encodeURIComponent(plugin.name) + '/api';
       const q = String.fromCharCode(34);
@@ -324,7 +363,7 @@ function fieldHtml(f) {
   return `${label}<input ${attrs} />`;
 }
 
-export function formPage({ base = '', plugin }) {
+export function formPage({ base = '', plugin, pipeline = null }) {
   const fields = (plugin.fields || []).map(fieldHtml).join('');
   const script = `
 const base = ${JSON.stringify(base)};
@@ -364,6 +403,7 @@ form.addEventListener('submit', async (ev) => {
     `<header><h1>${esc(plugin.title)}</h1><a href="${esc(base || '/')}">${esc(t('ai_site.title'))}</a></header>
 <main>
 <p class="muted">${esc(plugin.description || '')}</p>
+${isCodeWriterPlugin(plugin) ? pipelineInfoHtml(pipeline) : ''}
 <form id="f" class="card">${fields}
 <p><button type="submit">${esc(t('ai_site.form.run'))}</button> <span id="status" class="muted"></span></p>
 </form>
