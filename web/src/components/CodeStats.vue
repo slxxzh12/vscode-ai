@@ -650,17 +650,6 @@ function openAiAnalyzeSession() {
   if (wp) props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined, wp);
   else props.onOpenSession?.(sid, aiAnalyzeAgentId.value || undefined);
 }
-function openAiWorkflowOrTask() {
-  const sid = aiAnalyzeSessionId.value.trim();
-  if (sid) {
-    aiProgressOpen.value = false;
-    openAiAnalyzeSession();
-    return;
-  }
-  if (!aiAnalyzeTaskId.value && !aiAnalyzeJobId.value) return;
-  aiProgressOpen.value = false;
-  openAiTask();
-}
 function closeAiProgress() { aiProgressOpen.value = false; }
 function openAiDialog(res: DocAnalyzeDetectResult) {
   const slots = emptyAiSlots();
@@ -1955,14 +1944,11 @@ function remember(p: string) {
         </div>
         <div v-if="docError && !aiAnalyzeRunning" class="docerr">{{ docError }}</div>
         <div v-if="aiAnalyzeTaskId || aiAnalyzeJobId || aiAnalyzeSessionId" class="ai-task-box">
-          <button type="button" class="ai-task-link" @click="openAiWorkflowOrTask">
+          <button v-if="aiAnalyzeTaskId || aiAnalyzeJobId" type="button" class="ai-task-link" @click="openAiTask(); aiProgressOpen = false">
             <span class="ai-task-name">{{ $t('codestat.docs.ai_progress_task', { name: $t('pipeline.docscan_task_name') }) }}</span>
-            <span class="ai-task-go">{{ $t('codestat.docs.ai_progress_enter') }} →</span>
+            <span class="ai-task-go">{{ $t('codestat.docs.view_task') }} →</span>
           </button>
           <div v-if="aiAnalyzeSessionId" class="dochint ai-task-session">{{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}</div>
-          <button v-if="aiAnalyzeTaskId || aiAnalyzeJobId" type="button" class="initprogress-link" @click="openAiTask(); aiProgressOpen = false">
-            {{ $t('codestat.docs.view_task') }} →
-          </button>
         </div>
       </div>
       <template #footer>

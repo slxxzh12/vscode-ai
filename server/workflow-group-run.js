@@ -27,6 +27,13 @@ export class GroupRun {
     this._heartbeatTimer = null;
     this._lastDataAt = 0;
     this.finalStatus = finalStatus;
+    this._cancelReady = null;
+  }
+  _cancelReadyWait() {
+    if (!this._cancelReady) return;
+    const fn = this._cancelReady;
+    this._cancelReady = null;
+    try { fn(); } catch { /* ignore */ }
   }
   _resetBuf() { this._buf = ''; this._stall = 0; }
   _maybeStallLog() {
@@ -135,11 +142,13 @@ export class GroupRun {
   }
   _finishGroup() {
     this._clearTimeout();
+    this._cancelReadyWait();
     this.status = this.finalStatus;
     this._emit();
   }
   _fail(msg) {
     this._clearTimeout();
+    this._cancelReadyWait();
     this.errorMessage = msg;
     this.status = 'failed';
     const step = this._current();
@@ -184,6 +193,7 @@ export class GroupRun {
   }
   abort() {
     this._clearTimeout();
+    this._cancelReadyWait();
     const step = this._current();
     if (step && step.status !== 'done') step.status = 'error';
     this.status = 'aborted';

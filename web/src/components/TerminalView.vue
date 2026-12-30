@@ -32,14 +32,13 @@ import { useMessageHistory } from '../useMessageHistory';
 import { t, locale } from '../i18n';
 import { useVersion } from '../useVersion';
 import { useSkillsInstall } from '../useSkillsInstall';
-import { useUpgrade, refreshUpgrade, clearUpgrade, loadUpgradeConfig, saveUpgradeConfig } from '../useUpgrade';
+import { clearUpgrade, loadUpgradeConfig, saveUpgradeConfig } from '../useUpgrade';
 import { autoCheckUpgrade, setAutoCheckUpgrade, upgradeAsked, setUpgradeAsked } from '../upgradePrefs';
-import { useSelfUpgrade, upgradeStatusText } from '../useSelfUpgrade';
+import { openUpdateCheck } from '../useUpdateCheck';
 import { canRestart, restartHintKey, planConfirm, type PortRuntimeState } from './portRestart';
 import { getFileAssoc, setFileAssoc } from '../fileAssoc';
 import { buildChips, appendText, type Chip } from '../phaseChips';
 import WorkflowEditor from './WorkflowEditor.vue';
-import UpdateCheckDialog from './UpdateCheckDialog.vue';
 import { usePromptCollect } from '../prompts/usePromptCollect';
 import { pipelineScrollTarget } from './pipelineScroll';
 import { isAdvanceArrowClickable } from './pipelineArrow';
@@ -479,7 +478,6 @@ async function revealAppDir() {
   revealAppDirAt = now;
   try { await fetch('/api/app-dir/reveal', { method: 'POST' }); } catch { /* ignore */ }
 }
-const { upgrade: upgradeInfo, loading: upgradeLoading, checkNow } = useUpgrade();
 const upgradeLocalDir = ref('');
 const upgradeDirSaving = ref(false);
 const upgradeDirErr = ref('');
@@ -497,7 +495,7 @@ async function saveUpgradeLocalDir() {
     return;
   }
   upgradeLocalDir.value = r.dir || '';
-  await refreshUpgrade(true);
+  await openUpdateCheck();
 }
 async function browseUpgradeLocalDir() {
   try {
@@ -508,40 +506,6 @@ async function browseUpgradeLocalDir() {
   } catch (e: any) {
     upgradeDirErr.value = String(e?.message || e);
   }
-}
-const {
-  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade,
-} = useSelfUpgrade();
-const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
-const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
-function onSelfUpgrade() {
-  checkOpen.value = false;
-  void startSelfUpgrade();
-}
-const checkOpen = ref(false);
-const checkResult = ref<typeof upgradeInfo.value>(null);
-const checkErr = ref('');
-// 手动检查：无论是否有新版本都弹窗展示结果与发布目录，便于确认当前是否最新。
-async function runCheckNow() {
-  checkOpen.value = true;
-  checkErr.value = '';
-  checkResult.value = null;
-  try {
-    await checkNow();
-    checkResult.value = upgradeInfo.value;
-    if (!upgradeInfo.value?.ok) checkErr.value = upgradeInfo.value?.error || t('upgrade.failed');
-  } catch (e: any) {
-    checkErr.value = String(e?.message || e);
-  }
-}
-function openReleases() {
-  window.open(checkResult.value?.url || RELEASES_URL, '_blank', 'noopener');
-}
-function disableUpgradeCheck() {
-  setAutoCheckUpgrade(false);
-  setUpgradeAsked(true);
-  clearUpgrade();
-  checkOpen.value = false;
 }
 const serverPort = ref<number | null>(null);
 const loadedPort = ref<number | null>(null);
@@ -574,13 +538,13 @@ async function loadStartupPrefs() {
 }
 function onToggleAutoUpgrade(v: boolean) {
   setAutoCheckUpgrade(v);
-  if (v) void refreshUpgrade();
+  if (v) void openUpdateCheck();
   else clearUpgrade();
 }
 // 设置面板关闭即视为用户已确认当前勾选状态；确认前不发起任何检测请求。
 function confirmUpgradeChoice() {
   setUpgradeAsked(true);
-  if (autoCheckUpgrade.value) void refreshUpgrade();
+  if (autoCheckUpgrade.value) void openUpdateCheck();
   else clearUpgrade();
 }
 async function setHideServerBg(v: boolean) {
@@ -2585,12 +2549,6 @@ onBeforeUnmount(() => {
             <div class="setsec">
               <div class="settitle">{{ $t('upgrade.check') }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.current') }}</span><span class="aboutv">{{ appVersion || '-' }}</span></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.latest') }}</span><span class="aboutv">{{ upgradeInfo?.latest || '-' }}</span></div>
-              <div v-if="upgradeInfo?.hasUpdate && upgradeInfo?.source === 'local'" class="aboutrow"><span class="aboutk">{{ $t('upgrade.source') }}</span><span class="aboutv">{{ $t('upgrade.source_local') }}</span></div>
-              <div v-if="upgradeInfo?.error" class="aboutrow"><span class="aboutk"></span><span class="aboutv warn">{{ $t('upgrade.failed_detail', { msg: upgradeInfo.error }) }}</span></div>
-              <div class="aboutrow"><span class="aboutk">{{ $t('term.about.download_url') }}</span>
-                <a class="aboutv link" :href="upgradeInfo?.url || RELEASES_URL" target="_blank" rel="noopener">{{ upgradeInfo?.url || RELEASES_URL }}</a>
-              </div>
               <div class="aboutrow upgdirrow">
                 <span class="aboutk">{{ $t('upgrade.local_dir') }}</span>
                 <input v-model="upgradeLocalDir" class="ainput upgdirinput" :placeholder="$t('upgrade.local_dir_placeholder')" @keyup.enter="saveUpgradeLocalDir" />
@@ -2600,16 +2558,8 @@ onBeforeUnmount(() => {
               <div class="cfghint">{{ $t('upgrade.local_dir_hint') }}</div>
               <div v-if="upgradeDirErr" class="cfghint warn">{{ upgradeDirErr }}</div>
               <div class="aboutrow"><span class="aboutk"></span>
-                <button class="upgbtn" :disabled="upgradeLoading" @click="runCheckNow">{{ upgradeLoading ? $t('upgrade.checking') : $t('upgrade.check_now') }}</button>
-                <button
-                  v-if="upgradeInfo?.hasUpdate"
-                  class="upgbtn upgnow"
-                  :disabled="selfUpgradeBusy || upgradeInfo?.canUpgrade === false"
-                  :title="upgradeInfo?.canUpgrade === false ? (upgradeInfo?.upgradeMessage || '') : ''"
-                  @click="onSelfUpgrade"
-                >{{ selfUpgradeBusy ? $t('upgrade.upgrading') : $t('upgrade.now') }}</button>
+                <button class="upgbtn" @click="openUpdateCheck">{{ $t('upgrade.check_now') }}</button>
               </div>
-              <div v-if="selfUpgradeProgress || selfUpgradeErr" class="cfghint" :class="{ warn: !!selfUpgradeErr }">{{ selfUpgradeErr || selfUpgradeProgress }}</div>
             </div>
             <div class="setsec">
               <div class="settitle">{{ $t('term.about.contacts') }}</div>
@@ -2900,24 +2850,6 @@ onBeforeUnmount(() => {
     </div>
   </div>
   <WorkflowEditor v-if="editorOpen" :session-id="terminal.state.activeSessionId || ''" :project-id="projectId" @close="editorOpen = false" @saved="loadWorkflows" />
-  <UpdateCheckDialog
-    :open="checkOpen"
-    :current="appVersion"
-    :latest="checkResult?.latest || ''"
-    :url="checkResult?.url || RELEASES_URL"
-    :has-update="!!checkResult?.hasUpdate"
-    :checking="upgradeLoading"
-    :error="checkErr"
-    :can-upgrade="checkResult?.canUpgrade !== false"
-    :upgrade-tip="checkResult?.upgradeMessage || ''"
-    :upgrading="selfUpgradeBusy"
-    :status-text="selfUpgradeProgress"
-    :upgrade-error="selfUpgradeErr"
-    @close="checkOpen = false"
-    @open-releases="openReleases"
-    @upgrade="onSelfUpgrade"
-    @disable-check="disableUpgradeCheck"
-  />
 </template>
 
 <style scoped>

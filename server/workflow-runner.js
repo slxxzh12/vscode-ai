@@ -4,6 +4,7 @@ import { appendBuffer, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './work
 import { expandGroupSteps, expandAllSteps } from '@devflow/shared/workflow-group';
 import { GroupRun } from './workflow-group-run.js';
 import { t } from './i18n.js';
+import { waitForAgentReady, DEFAULT_AGENT_READY_TIMEOUT_MS, DEFAULT_AGENT_READY_QUIET_MS } from './agent-ready.js';
 
 export const DEFAULT_HEARTBEAT_MS = 2 * 60 * 1000;
 
@@ -21,6 +22,13 @@ class Run {
     this.steps = workflow.steps.map((s) => ({ ...s, status: 'waiting', startedAt: null, finishedAt: null }));
     this._buf = '';
     this._stall = 0;
+    this._cancelReady = null;
+  }
+  _cancelReadyWait() {
+    if (!this._cancelReady) return;
+    const fn = this._cancelReady;
+    this._cancelReady = null;
+    try { fn(); } catch { /* ignore */ }
   }
   _resetBuf() { this._buf = ''; this._stall = 0; }
   _maybeStallLog() {
@@ -51,6 +59,7 @@ class Run {
     this._emit();
   }
   _fail(msg) {
+    this._cancelReadyWait();
     this.errorMessage = msg;
     this.status = 'aborted';
     const step = this._current();
@@ -58,6 +67,7 @@ class Run {
     this._emit();
   }
   _finish() {
+    this._cancelReadyWait();
     this.status = 'done';
     this._emit();
   }
@@ -107,6 +117,7 @@ class Run {
     }
   }
   abort() {
+    this._cancelReadyWait();
     const step = this._current();
     if (step && step.status !== 'done') step.status = 'error';
     this.status = 'aborted';
@@ -116,8 +127,10 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS }) {
     this.sm = sessionManager;
+    this.agentReadyTimeoutMs = agentReadyTimeoutMs;
+    this.agentReadyQuietMs = agentReadyQuietMs;
     this.workflows = workflows;
     this.getWorkflows = getWorkflows;
     this.stepTimeoutMs = stepTimeoutMs;
@@ -183,6 +196,25 @@ export class WorkflowRunner {
     timer.unref?.();
     return true;
   }
+  // 新建 Agent 启动可能很慢：首个步骤先等 Agent 出现输入框（就绪）再写入提示词，
+  // 避免提示词在 TUI 启动完成前被吞掉。非 Agent 会话或已就绪时同步执行。
+  _runWhenReady(run, session, startFn) {
+    const w = waitForAgentReady(this.sm, session.id, {
+      timeoutMs: this.agentReadyTimeoutMs,
+      quietMs: this.agentReadyQuietMs,
+      logger: this.log,
+    });
+    if (!w.promise) { startFn(); return; }
+    run._cancelReady = w.cancel;
+    w.promise.then((ready) => {
+      if (run._cancelReady === w.cancel) run._cancelReady = null;
+      if (run.status !== 'running') return;
+      const cur = this.sm.get(session.id);
+      if (!cur || !cur.alive) return;
+      if (!ready) this.log?.debug?.(`[wf] agent ready timeout: session=${session.id}`);
+      startFn();
+    });
+  }
   list() {
     return this.workflows.map((w) => ({ id: w.id, name: w.name, steps: w.steps }));
   }
@@ -211,8 +243,10 @@ export class WorkflowRunner {
     this.runs.set(run.runId, run);
     this._sessionRun.set(sessionId, run.runId);
     const first = run.steps[0];
-    if (first.advance === 'manual') run._beginManual();
-    else run._beginStep(0);
+    this._runWhenReady(run, session, () => {
+      if (first.advance === 'manual') run._beginManual();
+      else run._beginStep(0);
+    });
     return { ok: true, run };
   }
   startGroup({ workflowId, groupAnchor, sessionId }) {
@@ -230,7 +264,7 @@ export class WorkflowRunner {
     const run = new GroupRun(this, wf, expanded.group, steps, session);
     this.runs.set(run.runId, run);
     this._sessionRun.set(sessionId, run.runId);
-    if (steps.length) run._beginStep(0);
+    if (steps.length) this._runWhenReady(run, session, () => run._beginStep(0));
     else run._finishGroup();
     return { ok: true, run };
   }
@@ -247,7 +281,7 @@ export class WorkflowRunner {
     const run = new GroupRun(this, { id: wf.id, label: wf.label || wf.id, dir: wf.dir || '' }, wf.label || wf.id, steps, session, finalStatus);
     this.runs.set(run.runId, run);
     this._sessionRun.set(sessionId, run.runId);
-    if (steps.length) run._beginStep(0);
+    if (steps.length) this._runWhenReady(run, session, () => run._beginStep(0));
     else run._finishGroup();
     return { ok: true, run };
   }

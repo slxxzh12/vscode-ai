@@ -165,6 +165,12 @@ function resolveClientModel(merged, currentModel, fallbackModel) {
   return '';
 }
 
+function normalizeClientProviderId(id) {
+  let s = String(id || '').trim();
+  while (s.startsWith('devflow-')) s = s.slice('devflow-'.length);
+  return s ? `devflow-${s}` : '';
+}
+
 // 把「客户端接入中转站」的 devflow-* 条目合并进 opencode.json：
 // 保留其它 provider 与有效顶层 model，只清掉旧的 devflow-* 再写入当前选中项（幂等同步）。
 export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}, model = '', now = new Date() } = {}) {
@@ -195,7 +201,20 @@ export function mergeClientProviders({ dir = opencodeConfigDir(), providers = {}
     if (/^devflow-/.test(id)) continue;   // 清掉旧的客户端接入条目，保持同步
     merged[id] = p;
   }
-  for (const [id, p] of Object.entries(providers || {})) merged[id] = p;
+  for (const [rawId, p] of Object.entries(providers || {})) {
+    const id = normalizeClientProviderId(rawId);
+    if (!id) continue;
+    const prev = merged[id];
+    if (prev && isPlainObject(prev) && isPlainObject(p)) {
+      merged[id] = {
+        ...prev,
+        ...p,
+        models: { ...(isPlainObject(prev.models) ? prev.models : {}), ...(isPlainObject(p.models) ? p.models : {}) },
+      };
+    } else {
+      merged[id] = p;
+    }
+  }
   config.provider = merged;
   const nextModel = resolveClientModel(merged, config.model, model);
   if (nextModel) config.model = nextModel; else delete config.model;

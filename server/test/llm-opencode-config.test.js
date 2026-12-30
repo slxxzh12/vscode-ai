@@ -182,6 +182,23 @@ test('mergeClientProviders：model 为空时写入默认模型，指向已移除
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir2, 'opencode.json'), 'utf8')).model, 'devflow-test/m1');
 });
 
+test('mergeClientProviders：嵌套 devflow-* 归一化并去重', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({
+    provider: { 'devflow-devflow-old': {}, keep: {} },
+  }));
+  const r = mergeClientProviders({
+    dir,
+    providers: {
+      'devflow-devflow-test': { options: { baseURL: 'http://x' }, models: { a: {} } },
+      'devflow-test': { options: { baseURL: 'http://x' }, models: { b: {} } },
+    },
+  });
+  const saved = JSON.parse(fs.readFileSync(r.path, 'utf8'));
+  assert.deepEqual(Object.keys(saved.provider).sort(), ['devflow-test', 'keep']);
+  assert.deepEqual(Object.keys(saved.provider['devflow-test'].models).sort(), ['a', 'b']);
+});
+
 test('mergeClientProviders：无文件时新建并补 $schema', () => {
   const dir = tmpDir();
   const r = mergeClientProviders({ dir, providers: { 'devflow-x': { options: { baseURL: 'http://x' } } } });

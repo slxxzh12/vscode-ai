@@ -171,9 +171,26 @@ export function buildOpencodeConfigMulti({ host, port, token, providers = [], so
   const exported = [];
   const srcProviders = sourceConfig && typeof sourceConfig === 'object' && sourceConfig.provider && typeof sourceConfig.provider === 'object' && !Array.isArray(sourceConfig.provider)
     ? sourceConfig.provider : {};
-  for (const p of providers) {
-    if (!p || !p.id) continue;
-    if (!p.baseURL && !p.jsProxy) continue;
+  // 同一个上游 provider 只生成一个 devflow-* 条目；重复选择或选到已生成的 devflow-* 时合并/还原，避免 devflow-devflow-*。
+  const merged = new Map();
+  const list = [];
+  for (const raw of providers) {
+    if (!raw || !raw.id) continue;
+    if (!raw.baseURL && !raw.jsProxy) continue;
+    let id = String(raw.id).trim();
+    while (id.startsWith('devflow-')) id = id.slice('devflow-'.length);
+    if (!id) continue;
+    const models = Array.isArray(raw.models) ? raw.models.map((m) => String(m).trim()).filter(Boolean) : [];
+    const hit = merged.get(id);
+    if (hit) {
+      for (const m of models) if (!hit.models.includes(m)) hit.models.push(m);
+      continue;
+    }
+    const entry = { ...raw, id, models: [...new Set(models)] };
+    merged.set(id, entry);
+    list.push(entry);
+  }
+  for (const p of list) {
     const srcP = srcProviders[p.id] || srcProviders[`devflow-${p.id}`] || {};
     const modelConfigs = srcP && srcP.models && typeof srcP.models === 'object' && !Array.isArray(srcP.models) ? srcP.models : {};
     const one = buildOpencodeConfig({

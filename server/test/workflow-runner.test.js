@@ -480,3 +480,79 @@ test('onStatus 返回退订函数', async () => {
   assert.equal(typeof off, 'function');
   off();
 });
+
+const AGENT_WFS = [{
+  id: 'agentwf', label: 'AGENTWF', stages: [
+    { id: 's', label: 'S', group: '', prompts: ['p-a'] },
+  ],
+}];
+
+async function makeAgentRunner(opts = {}) {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'AG', kind: 'agent', agentId: 'opencode', agentCmd: 'opencode' });
+  const runner = new WorkflowRunner({
+    sessionManager: sm,
+    getWorkflows: () => AGENT_WFS,
+    doneMarker: (token) => `DONE>${token}`,
+    ...opts,
+  });
+  return { sm, instances, session, runner };
+}
+
+test('新建 Agent 启动慢：首个提示词等输入框出现后再写入', async () => {
+  const { session, runner, instances } = await makeAgentRunner();
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  assert.equal(res.ok, true);
+  assert.equal(instances[0].pty.writes.length, 0, 'Agent 未就绪前不应写入提示词');
+  instances[0].pty.__emitData('booting...\n');
+  assert.equal(instances[0].pty.writes.length, 0);
+  assert.equal(res.run.snapshot().steps[0].status, 'waiting');
+  instances[0].pty.__emitData('\x1b[2mAsk anything\x1b[0m\n');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(instances[0].pty.writes.length, 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-a'));
+  assert.equal(res.run.snapshot().steps[0].status, 'running');
+  runner.stopAll();
+});
+
+test('Agent 已就绪（缓冲含输入框标记）时首个提示词立即写入', async () => {
+  const { session, runner, instances } = await makeAgentRunner();
+  session.ring.push('ctrl+p commands  tab agents  Ask anything');
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  assert.equal(instances[0].pty.writes.length, 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-a'));
+  runner.stopAll();
+});
+
+test('等待 Agent 就绪超时后兜底写入首个提示词', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ agentReadyTimeoutMs: 20 });
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  assert.equal(instances[0].pty.writes.length, 0);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(instances[0].pty.writes.length, 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-a'));
+  runner.stopAll();
+});
+
+test('等待 Agent 就绪期间 abort 不再写入提示词', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ agentReadyTimeoutMs: 1000 });
+  const res = runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  res.run.abort();
+  instances[0].pty.__emitData('Ask anything');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(instances[0].pty.writes.length, 0);
+  runner.stopAll();
+});
+
+test('非 opencode Agent 首次输出后静默即视为就绪（quiet 判定）', async () => {
+  const { session, runner, instances } = await makeAgentRunner({ agentReadyQuietMs: 20, agentReadyTimeoutMs: 1000 });
+  session.agentId = 'claudecode';
+  session.agentCmd = 'claudecode';
+  runner.startAll({ workflowId: 'agentwf', sessionId: session.id });
+  instances[0].pty.__emitData('Claude Code ready\n');
+  assert.equal(instances[0].pty.writes.length, 0);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(instances[0].pty.writes.length, 1);
+  runner.stopAll();
+});

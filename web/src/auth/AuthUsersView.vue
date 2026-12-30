@@ -155,6 +155,19 @@ function addrText(u: AuthUser): string {
   const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return `${h}:${port}`;
 }
+function hostPrimary(u: AuthUser): string {
+  return String(u.hostname || '').trim() || addrText(u) || '-';
+}
+function hostSecondary(u: AuthUser): string {
+  const parts: string[] = [];
+  if (String(u.hostname || '').trim()) {
+    const addr = addrText(u);
+    if (addr) parts.push(addr);
+  }
+  const ver = String(u.version || '').trim();
+  if (ver) parts.push(ver);
+  return parts.join(' · ');
+}
 function fmtExp(exp: number): string {
   return exp > 0 ? new Date(exp * 1000).toLocaleString() : t('auth.never_expire');
 }
@@ -564,27 +577,20 @@ async function submitSecret() {
             <span class="empid">{{ row.employeeId }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.hostname')" prop="hostname" min-width="96" show-overflow-tooltip sortable="custom">
+        <el-table-column :label="$t('auth.col.host')" prop="hostname" min-width="132" sortable="custom">
           <template #default="{ row }">
-            <span>{{ row.hostname || '-' }}</span>
+            <div class="hostcell">
+              <span class="hostname">{{ hostPrimary(row) }}</span>
+              <span v-if="hostSecondary(row)" class="hostmeta">{{ hostSecondary(row) }}</span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.version')" prop="version" min-width="96" show-overflow-tooltip sortable="custom">
-          <template #default="{ row }">
-            <span>{{ row.version || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="$t('auth.col.address')" prop="_address" min-width="118" show-overflow-tooltip sortable="custom">
-          <template #default="{ row }">
-            <span>{{ addrText(row) || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="$t('auth.col.user')" prop="_user" min-width="84" show-overflow-tooltip sortable="custom">
+        <el-table-column :label="$t('auth.col.user')" prop="_user" width="72" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">
             <span>{{ row.name || row.username || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.groups')" prop="_groups" min-width="96" sortable="custom">
+        <el-table-column :label="$t('auth.col.groups')" prop="_groups" min-width="72" sortable="custom">
           <template #default="{ row }">
             <template v-if="(row.groups || []).length">
               <el-tag v-for="g in row.groups" :key="g" size="small" class="grptag">{{ g }}</el-tag>
@@ -631,7 +637,7 @@ async function submitSecret() {
             <span class="muted" :title="fmtTime(row.lastRunAt)"> / {{ fmtShortTime(row.lastRunAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('auth.col.actions')" width="286" fixed="right">
+        <el-table-column :label="$t('auth.col.actions')" width="320" fixed="right">
           <template #default="{ row }">
             <div class="actions">
               <el-button link size="small" type="primary" data-action="edit-auth-user" @click="openEdit(row)">
@@ -816,6 +822,9 @@ async function submitSecret() {
 .muted { color: var(--tx4); font-size: 12px; }
 .empcell { display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
 .empid { color: var(--tx1); }
+.hostcell { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; min-width: 0; }
+.hostname { color: var(--tx1); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hostmeta { color: var(--tx4); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grptag { margin: 1px 4px 1px 0; }
 .online-cell { display: inline-flex; align-items: center; gap: 6px; }
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tx6); opacity: .55; }

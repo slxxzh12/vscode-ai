@@ -148,6 +148,20 @@ test('buildOpencodeConfigMulti 生成多个 provider 条目', () => {
   assert.deepEqual(Object.keys(c.provider).sort(), ['devflow-deepseek', 'devflow-glm']);
 });
 
+test('buildOpencodeConfigMulti 同一 provider 去重合并，不生成 devflow-devflow-*', () => {
+  const c = buildOpencodeConfigMulti({
+    host: '192.168.1.5', port: 22222, token: 'JWT',
+    providers: [
+      { id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['a'] },
+      { id: 'deepseek', baseURL: 'https://api.deepseek.com/v1', models: ['b'] },
+      { id: 'devflow-deepseek', baseURL: 'http://relay/api/llm/deepseek/v1', models: ['c'] },
+    ],
+  });
+  assert.deepEqual(Object.keys(c.provider), ['devflow-deepseek']);
+  assert.deepEqual(Object.keys(c.provider['devflow-deepseek'].models), ['a', 'b', 'c']);
+  assert.equal(c.provider['devflow-deepseek'].options.baseURL, 'http://192.168.1.5:22222/api/llm/deepseek/v1');
+});
+
 test('buildOpencodeConfig：图片/视觉模型补全 attachment 与 modalities', () => {
   const c = buildOpencodeConfig({
     host: 'h', port: 1, providerId: 'qwen', baseURL: 'https://x/v1', token: 'JWT',

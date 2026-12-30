@@ -1,0 +1,70 @@
+// Agent 终端就绪等待：新建 Agent 启动可能要很久，工作流不能在输入框出现前就写入提示词，
+// 否则首个提示词会被 TUI 吞掉。这里订阅 PTY 输出判断 Agent 是否已进入可输入状态。
+import { stripAnsi } from './workflow-marker.js';
+
+const TUI_NOISE_RE = /[\u2500-\u257F\u2580-\u259F\u25A0-\u25FF\u2800-\u28FF\u2B1D]/g;
+export const AGENT_READY_RE = /ctrl\+p commands|tab agents|Ask anything/i;
+export const DEFAULT_AGENT_READY_TIMEOUT_MS = 2 * 60 * 1000;
+export const DEFAULT_AGENT_READY_QUIET_MS = 600;
+const READY_BUF_MAX = 65536;
+
+export function agentOutputReady(text) {
+  const clean = stripAnsi(String(text || '')).replace(TUI_NOISE_RE, '').replace(/\s+/g, ' ');
+  return AGENT_READY_RE.test(clean);
+}
+
+export function isOpencodeSession(session) {
+  const text = `${session?.agentId || ''} ${session?.agentCmd || ''} ${session?.launchCommand || ''}`;
+  return /opencode/i.test(text);
+}
+
+// 等待 Agent 就绪（出现输入框/可输入状态）。
+// 返回 { promise, cancel }：promise 为 null 表示无需等待（非 Agent 会话或已就绪），调用方可同步继续。
+export function waitForAgentReady(sessionManager, sessionId, {
+  timeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS,
+  quietMs = DEFAULT_AGENT_READY_QUIET_MS,
+  logger = null,
+} = {}) {
+  const session = sessionManager?.get?.(sessionId);
+  if (!session || session.kind !== 'agent') return { promise: null, cancel() {} };
+  const isOpencode = isOpencodeSession(session);
+  let acc = String(session.ring?.content || '').slice(-READY_BUF_MAX);
+  if (agentOutputReady(acc)) return { promise: null, cancel() {} };
+  let cancelNow = () => {};
+  const promise = new Promise((resolve) => {
+    let done = false;
+    let sawData = false;
+    let quietTimer = null;
+    let maxTimer = null;
+    const finish = (ok, reason = '') => {
+      if (done) return;
+      done = true;
+      if (quietTimer) clearTimeout(quietTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      try { sessionManager.off?.('data', onData); } catch { /* ignore */ }
+      if (!ok && reason) logger?.warn?.(`[agent-ready] ${reason} session=${sessionId}`);
+      resolve(ok);
+    };
+    const armQuiet = () => {
+      if (isOpencode) return;
+      if (quietTimer) clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => finish(sawData), Math.max(50, quietMs));
+      quietTimer.unref?.();
+    };
+    const onData = (s, chunk) => {
+      if (!s || s.id !== sessionId) return;
+      sawData = true;
+      acc = (acc + String(chunk || '')).slice(-READY_BUF_MAX);
+      if (agentOutputReady(acc)) { finish(true); return; }
+      armQuiet();
+    };
+    cancelNow = () => finish(false);
+    if (Number(timeoutMs) > 0) {
+      maxTimer = setTimeout(() => finish(false, 'ready timeout'), Math.max(50, Number(timeoutMs)));
+      maxTimer.unref?.();
+    }
+    sessionManager.on?.('data', onData);
+    if (acc) { sawData = true; armQuiet(); }
+  });
+  return { promise, cancel: () => cancelNow() };
+}

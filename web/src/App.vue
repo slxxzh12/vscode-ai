@@ -28,8 +28,8 @@ import { useVersion } from './useVersion';
 import { useUpgrade, refreshUpgrade, upgradeBadgeText, upgradeOpenTarget } from './useUpgrade';
 import { upgradeAsked } from './upgradePrefs';
 import { useSelfUpgrade, upgradeStatusText } from './useSelfUpgrade';
-import UpgradeDialog from './components/UpgradeDialog.vue';
-import UpgradeSplash from './components/UpgradeSplash.vue';
+import UpdateCheckDialog from './components/UpdateCheckDialog.vue';
+import { checkOpen, checkResult, checkErr, checking, openUpdateCheck, closeUpdateCheck, disableAutoCheck } from './useUpdateCheck';
 import VoidLogo from './components/VoidLogo.vue';
 import SkillsInstallDialog from './components/SkillsInstallDialog.vue';
 import OpencodeInstallDialog from './components/OpencodeInstallDialog.vue';
@@ -90,12 +90,11 @@ const activeToolTab = computed(() => (center.active.value?.kind === 'tool' ? cen
 const activeTool = computed(() => activeToolTab.value?.tool as ToolId | undefined);
 const projectsApi = useProjects();
 const { version: appVersion, loadVersion } = useVersion();
-const { upgrade: upgradeInfo, loadUpgrade, clearUpgrade } = useUpgrade();
+const { upgrade: upgradeInfo, loadUpgrade } = useUpgrade();
 const {
-  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, splash: selfUpgradeSplash, startSelfUpgrade, dismissUpgradeSplash, resumeSelfUpgradeTracking,
+  status: selfUpgradeStatus, busy: selfUpgradeBusy, error: selfUpgradeError, startSelfUpgrade, resumeSelfUpgradeTracking,
 } = useSelfUpgrade();
 const selfUpgradeProgress = computed(() => (selfUpgradeError.value ? '' : upgradeStatusText(selfUpgradeStatus.value)));
-const selfUpgradeErr = computed(() => (selfUpgradeError.value ? t('upgrade.upgrade_failed', { msg: selfUpgradeError.value }) : ''));
 const selfUpgradeActive = computed(() => !!selfUpgradeBusy.value || ['downloading', 'extracting', 'restarting', 'waiting'].includes(String(selfUpgradeStatus.value?.state || '')));
 const selfUpgradePercent = computed(() => {
   const s = selfUpgradeStatus.value;
@@ -106,7 +105,6 @@ const selfUpgradePercent = computed(() => {
 const SELF_UPG_RING_C = 2 * Math.PI * 9;
 const selfUpgradeDash = computed(() => SELF_UPG_RING_C * (1 - selfUpgradePercent.value / 100));
 const selfUpgradeIndeterminate = computed(() => ['extracting', 'restarting', 'waiting'].includes(String(selfUpgradeStatus.value?.state || '')));
-const showUpgrade = ref(false);
 const { status: skillsStatus, installing: skillsInstalling, loadSkillsStatus, installMissingSkills } = useSkillsInstall();
 const showSkillsInstall = ref(false);
 const skillsDialogTargets = computed(() => (skillsStatus.value?.targets || []).filter((t) => t.missing.length > 0));
@@ -189,30 +187,19 @@ async function installSkillsNow() {
   const r = await installMissingSkills();
   if (r) showSkillsInstall.value = false;
 }
-const UPGRADE_POPUP_KEY = 'devflow-upgrade-popup-at';
-const UPGRADE_SKIP_KEY = 'devflow-upgrade-skip';
 let upgradeTimer: ReturnType<typeof setInterval> | null = null;
 let clientHeartbeat: ReturnType<typeof startClientHeartbeat> | null = null;
 function openUpgrade() {
-  void refreshUpgrade(true);                          // 手动打开强制刷新（不受自动检查开关限制）
-  showUpgrade.value = true;
+  void openUpdateCheck();
 }
-function upgradeGo() {
-  void refreshUpgrade(true);
-  const u = upgradeOpenTarget(upgradeInfo.value);     // releases 页面，始终最新，不固定版本
-  window.open(u, '_blank');
-  markUpgradePopup();
-  showUpgrade.value = false;
+function openCheckReleases() {
+  const u = upgradeOpenTarget(checkResult.value);
+  if (u) window.open(u, '_blank', 'noopener');
 }
 function upgradeStart() {
-  markUpgradePopup();
-  showUpgrade.value = false;
+  closeUpdateCheck();
   void startSelfUpgrade();
 }
-function markUpgradePopup() { try { localStorage.setItem(UPGRADE_POPUP_KEY, String(Date.now())); } catch { /* ignore */ } }
-function upgradeSnooze() { markUpgradePopup(); showUpgrade.value = false; }
-function upgradeClose() { markUpgradePopup(); showUpgrade.value = false; }
-function upgradeSkip() { try { localStorage.setItem(UPGRADE_SKIP_KEY, upgradeInfo.value?.latest || ''); } catch { /* ignore */ } showUpgrade.value = false; }
 const { theme, toggle } = useTheme();
 const { locale, setLocale, t } = useI18n();
 function toggleLang() { setLocale(locale.value === 'en' ? 'zh-CN' : 'en'); }
@@ -1508,7 +1495,7 @@ onBeforeUnmount(() => {
               <circle class="bupg-bar" cx="12" cy="12" r="9" :stroke-dasharray="SELF_UPG_RING_C" :stroke-dashoffset="selfUpgradeDash" />
               <path class="bupg-arrow" d="M12 7.5v7m0 0-2.8-2.8M12 14.5l2.8-2.8" />
             </svg>
-            <span class="brand-upg-pct">{{ selfUpgradePercent }}%</span>
+            <span class="brand-upg-txt">{{ selfUpgradeProgress || $t('upgrade.upgrading') }}</span>
           </span>
         </span>
         <span v-if="appVersion" class="app-ver">{{ appVersion }}</span>
@@ -1585,28 +1572,21 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <LocalDropOverlay v-if="localDragging" />
-    <UpgradeSplash
-      v-if="selfUpgradeSplash"
-      :status="selfUpgradeStatus"
-      :error="selfUpgradeErr"
-      :version="String(selfUpgradeStatus?.version || upgradeInfo?.latest || '')"
-      @close="dismissUpgradeSplash"
-    />
-    <UpgradeDialog
-      :open="showUpgrade"
+    <UpdateCheckDialog
+      :open="checkOpen"
       :current="appVersion"
-      :latest="upgradeInfo?.latest || ''"
-      :download-url="upgradeInfo?.downloadUrl || ''"
-      :can-upgrade="upgradeInfo?.canUpgrade !== false"
-      :upgrade-tip="upgradeInfo?.upgradeMessage || ''"
+      :latest="checkResult?.latest || ''"
+      :url="checkResult?.url || ''"
+      :has-update="!!checkResult?.hasUpdate"
+      :checking="checking"
+      :error="checkErr"
+      :can-upgrade="checkResult?.canUpgrade !== false"
+      :upgrade-tip="checkResult?.upgradeMessage || ''"
       :upgrading="selfUpgradeBusy"
-      :status-text="selfUpgradeProgress"
-      :error="selfUpgradeErr"
-      @go="upgradeGo"
+      @close="closeUpdateCheck"
+      @open-releases="openCheckReleases"
       @upgrade="upgradeStart"
-      @snooze="upgradeSnooze"
-      @close="upgradeClose"
-      @skip="upgradeSkip"
+      @disable-check="disableAutoCheck"
     />
     <SkillsInstallDialog :open="showSkillsInstall" :targets="skillsDialogTargets" :installing="skillsInstalling" @install="installSkillsNow" @close="showSkillsInstall = false" />
     <OpencodeInstallDialog :open="showOpencodeInstall" :status="opencodeStatus" :installing="opencodeInstalling" :need-api-key="opencodeNeedApiKey" @install="installOpencodeNow" @open-llm="openLlmFromOpencode" @close="closeOpencodeInstall" />
@@ -1638,6 +1618,7 @@ onBeforeUnmount(() => {
 .bupg-track { fill: none; stroke: rgba(255,255,255,.28); stroke-width: 2.4; }
 .bupg-bar { fill: none; stroke: #7dd3fc; stroke-width: 2.4; stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
 .brand-upg-icon.spin .bupg-bar { stroke-dasharray: 16 40 !important; stroke-dashoffset: 0 !important; }
+.brand-upg-txt { white-space: nowrap; }
 .bupg-arrow { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .top-center .app-ver { color: rgba(255,255,255,.88); }
 .logo { display: flex; align-items: center; gap: 6px; color: var(--ac3); flex: none; }

@@ -111,12 +111,36 @@ function providerBasePath(p, contextFor) {
   return p && p.jsProxy ? chatBasePath(contextFor(p.id).endpoints) : '';
 }
 
+function isClientProviderId(id) {
+  return typeof id === 'string' && id.startsWith('devflow-');
+}
+
+// 生成的客户端条目（devflow-*）不能再次作为上游写入，否则会嵌套成 devflow-devflow-*；
+// 选择到这类条目时回到对应的上游 provider，找不到上游则跳过。
+function resolveUpstreamProviderId(id) {
+  const raw = String(id || '').trim();
+  if (!raw) return '';
+  if (!isClientProviderId(raw)) return raw;
+  let base = raw;
+  while (base.startsWith('devflow-')) base = base.slice('devflow-'.length);
+  return base && getProvider(base) ? base : '';
+}
+
+// 同一个 provider 只保留一次，重复选择时合并模型清单。
+function mergeProviderEntry(out, entry) {
+  const hit = out.find((x) => x.id === entry.id);
+  if (!hit) { out.push(entry); return; }
+  for (const m of entry.models || []) if (!hit.models.includes(m)) hit.models.push(m);
+}
+
 function selectionsToProviders(url, contextFor) {
   const providers = [];
-  for (const [pid, asked] of parseSelections(url)) {
+  for (const [rawPid, asked] of parseSelections(url)) {
+    const pid = resolveUpstreamProviderId(rawPid);
+    if (!pid) continue;
     const p = getProvider(pid);
     if (!p || (!p.baseURL && !p.jsProxy)) continue;
-    providers.push({
+    mergeProviderEntry(providers, {
       id: pid,
       baseURL: p.baseURL,
       basePath: providerBasePath(p, contextFor),
@@ -132,13 +156,14 @@ function selectionsToProviders(url, contextFor) {
 function configuredProviders(contextFor) {
   const all = loadOpencodeProviders();
   const defModel = all.model && all.model.includes('/') ? all.model.slice(all.model.indexOf('/') + 1) : '';
+  const defaultId = isClientProviderId(all.defaultProvider) ? resolveUpstreamProviderId(all.defaultProvider) : all.defaultProvider;
   const out = [];
   for (const p of all.providers || []) {
-    if (!p || !p.id || (!p.baseURL && !p.jsProxy)) continue;
+    if (!p || !p.id || isClientProviderId(p.id) || (!p.baseURL && !p.jsProxy)) continue;
     let models = providerModels(p, contextFor).slice();
-    if (!models.length && p.id === all.defaultProvider && defModel) models = [defModel];
+    if (!models.length && p.id === defaultId && defModel) models = [defModel];
     if (!models.length) continue;
-    out.push({
+    mergeProviderEntry(out, {
       id: p.id,
       baseURL: p.baseURL,
       basePath: providerBasePath(p, contextFor),
@@ -154,11 +179,13 @@ function providersFromSelections(list, contextFor) {
   if (!Array.isArray(list)) return out;
   for (const sel of list) {
     if (!sel || typeof sel.id !== 'string' || !sel.id) continue;
-    const p = getProvider(sel.id);
+    const pid = resolveUpstreamProviderId(sel.id);
+    if (!pid) continue;
+    const p = getProvider(pid);
     if (!p || (!p.baseURL && !p.jsProxy)) continue;
     const asked = Array.isArray(sel.models) ? sel.models.map((m) => String(m).trim()).filter(Boolean) : [];
-    out.push({
-      id: sel.id,
+    mergeProviderEntry(out, {
+      id: pid,
       baseURL: p.baseURL,
       basePath: providerBasePath(p, contextFor),
       jsProxy: !!p.jsProxy,
@@ -307,20 +334,23 @@ export function createLlmMount({ vault, auth, host, port, logger = console, plug
         const hasSecret = !!(auth && auth.hasSecret && auth.hasSecret());
         const jsProxyEndpoints = currentEndpoints();
         const jsProxyModels = currentModels();
-        const providers = lp.providers.map((p) => {
+        const visible = lp.providers.filter((p) => !isClientProviderId(p.id));
+        const providers = visible.map((p) => {
           if (!p.jsProxy) return p;
           const eps = currentEndpoints(p.id);
           const models = currentModelNames(p.id);
           const name = currentProviderName(p.id) || p.name || p.id;
           return { ...p, name, models: models.length ? models : p.models, basePath: chatBasePath(eps) };
         });
+        const wantDefault = isClientProviderId(lp.defaultProvider) ? resolveUpstreamProviderId(lp.defaultProvider) : lp.defaultProvider;
+        const defaultProvider = providers.some((p) => p.id === wantDefault) ? wantDefault : (providers[0]?.id || null);
         return sendJson(res, 200, {
           vault: s,
           enabled: relayEnabled(),
           hasSecret,
           host,
           port,
-          defaultProvider: lp.defaultProvider,
+          defaultProvider,
           providers,
           jsProxyEndpoints,
           jsProxyModels,

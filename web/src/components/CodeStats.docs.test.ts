@@ -833,10 +833,13 @@ describe('CodeStats AI 识别目录', () => {
       expect(prog!.querySelector('.ai-spinner')).toBeTruthy();
       const taskLink = prog!.querySelector('.ai-task-link') as HTMLButtonElement;
       expect(taskLink).toBeTruthy();
-      expect(taskLink.textContent).toMatch(/文档目录识别|Docs directory analysis/);
+      expect(taskLink.textContent).toMatch(/查看任务|View task/);
+      clearSchedulerOpen();
       taskLink.click();
       await flushPromises();
-      expect(onOpenSession).toHaveBeenCalledWith('ses_live', 'opencode', wfPath);
+      expect(pendingSchedulerOpen.value).toMatchObject({ taskId: 'ds_doc', jobId: 'j_ai' });
+      expect(onOpenSession).not.toHaveBeenCalled();
+      clearSchedulerOpen();
 
       await vi.advanceTimersByTimeAsync(1600);
       await flushPromises();

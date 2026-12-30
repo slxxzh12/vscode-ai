@@ -384,6 +384,16 @@ test('opencode-apply 把 devflow-* 写入本机 opencode.json，保留其它 pro
   assert.equal(saved.provider['devflow-corp'].options.baseURL, 'http://127.0.0.1:1234/api/llm/corp/v1');
   assert.ok(saved.provider['devflow-corp'].options.apiKey);
 
+  const st = JSON.parse((await jget(server, '/api/llm-admin/status')).body);
+  assert.equal(st.providers.some((p) => p.id.startsWith('devflow-')), false);
+
+  const nested = await jpost(server, '/api/llm-admin/opencode-apply', { token: tok.id, providers: [{ id: 'devflow-corp', models: ['b'] }] });
+  assert.equal(nested.status, 200);
+  assert.deepEqual(JSON.parse(nested.body).providers, ['devflow-corp']);
+  const savedNested = JSON.parse(fs.readFileSync(path.join(oc, 'opencode.json'), 'utf8'));
+  assert.equal(Object.keys(savedNested.provider).some((id) => id.startsWith('devflow-devflow-')), false);
+  assert.equal(savedNested.provider['devflow-corp'].options.baseURL, 'http://127.0.0.1:1234/api/llm/corp/v1');
+
   const bad = await jpost(server, '/api/llm-admin/opencode-apply', { token: 'nope', providers: [{ id: 'corp', models: ['a'] }] });
   assert.equal(bad.status, 404);
 

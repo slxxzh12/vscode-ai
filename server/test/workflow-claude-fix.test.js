@@ -17,11 +17,15 @@ test('Claude 会话的提示词写入拆成正文与回车两次，避免粘贴�
   const runner = new WorkflowRunner({
     sessionManager: sm,
     getWorkflows: () => [{ id: 'w', label: 'W', stages: [{ id: 's1', prompts: ['p0'] }, { id: 's2', prompts: ['p1'] }] }],
+    agentReadyQuietMs: 10,
+    agentReadyTimeoutMs: 500,
   });
   const res = runner.startAll({
     workflowId: 'w', sessionId: session.id,
   });
   const run = res.run;
+  instances[0].pty.__emitData('Claude Code ready\n');
+  await new Promise((r) => setTimeout(r, 70));
   assert.equal(instances[0].pty.writes.length, 1);
   assert.ok(!instances[0].pty.writes[0].endsWith('\r'), '正文不应挤在同一个 \r 写入里');
   assert.ok(instances[0].pty.writes[0].includes('p0'));
