@@ -20,6 +20,7 @@ const { spawn, spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { copyRuntimeDeps } = require("./runtime-deps");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { prunePortable } = require("./pack-optimize");
 const { startTimer } = require("./build-timer");
 const { isSkipPackEntry } = require("./pack-filter");
 
@@ -337,6 +338,8 @@ function buildArch(arch, nodeBin) {
   chmodX(path.join(APP, "script", "launch.sh"));
   chmodX(path.join(APP, "start.command"));
   chmodX(path.join(APP, "node_modules", "node-pty", prebuildKeep, "spawn-helper"));
+
+  prunePortable(APP, { platform: process.platform, arch });
 
   // 产物自检
   console.log("[build-mac] verifying " + arch);

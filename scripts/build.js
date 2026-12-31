@@ -20,6 +20,7 @@ const { copyRuntimeDeps } = require("./runtime-deps");
 const { webInputMtime } = require("./web-build-fresh");
 const { zipDir } = require("./zip-dir");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { prunePortable } = require("./pack-optimize");
 const { startTimer } = require("./build-timer");
 const { packFilterFor } = require("./pack-filter");
 
@@ -335,6 +336,8 @@ const readmeZh = [
 ].join("\r\n");
 fs.writeFileSync(path.join(APP, "README.md"), readmeEn, "utf8");
 fs.writeFileSync(path.join(APP, "README.zh-CN.md"), readmeZh, "utf8");
+
+prunePortable(APP, { platform: process.platform, arch: process.arch });
 
 console.log("[build] 4/5 verify output");
 // 运行时敏感文件不得进入安装包：协作身份/群数据（含 Ed25519 私钥）与环境/数据目录。

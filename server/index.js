@@ -2143,7 +2143,7 @@ function initWorkspace(paths, port) {
   if (ws.memberHeartbeat) { ws.memberHeartbeat.stop(); ws.memberHeartbeat.start(); }
   // 升级检测：启动查一次，之后每 10 天一次（非阻塞、失败静默）
   upgradeChecker.check().catch(() => { /* ignore */ });
-  const upgradeTimer = setInterval(() => { upgradeChecker.check().catch(() => { /* ignore */ }); }, 10 * 24 * 3600 * 1000);
+  const upgradeTimer = setInterval(() => { upgradeChecker.check().catch(() => { /* ignore */ }); }, 3600 * 1000);
   upgradeTimer.unref?.();
   if (!['0', 'off', 'false'].includes(String(process.env.DEVFLOW_SCHEDULER || '').toLowerCase())) {
     ws.scheduler.start()

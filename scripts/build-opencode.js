@@ -21,6 +21,7 @@ const { todayVersion } = require("../shared/version.cjs");
 const { makeLaunchPs1 } = require("./launcher.js");
 const { zipDir } = require("./zip-dir");
 const { removeSourceMaps } = require("./remove-source-maps");
+const { prunePortable } = require("./pack-optimize");
 const { startTimer } = require("./build-timer");
 
 const timer = startTimer();
@@ -218,6 +219,8 @@ if (!BASE_FROM) {
   rm(FINAL);
   renameWithRetry(APP, FINAL);
 }
+
+prunePortable(FINAL, { platform: process.platform, arch: process.arch });
 
 console.log("[build-opencode] 5/5 verify output");
 const finalExe = path.join(FINAL, "opencode", ZIP_ENTRY);

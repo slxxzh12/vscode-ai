@@ -658,6 +658,16 @@ function moveNew(delta: number) {
   const next = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
   pickNew(list[next].id);
 }
+// 弹框打开后把光标定位到会话名输入框：等 DOM 渲染完再聚焦，并用下一帧/短暂延迟兜底（防止被终端等抢焦点）
+async function focusNewName() {
+  await nextTick();
+  const el = newNameEl.value;
+  if (!el) return;
+  try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+  const again = () => { if (newOpen.value && document.activeElement !== newNameEl.value) newNameEl.value?.focus(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(again));
+  setTimeout(again, 60);
+}
 function openNew() {
   newAgentOnly.value = false;
   const ids = newChoices.value.map((c) => c.id);
@@ -667,7 +677,7 @@ function openNew() {
   newNameError.value = '';
   newCwd.value = props.projectRoot || '';
   newOpen.value = true;
-  void nextTick(() => newNameEl.value?.focus());
+  void focusNewName();
 }
 function openNewAgent() {
   newAgentOnly.value = true;
@@ -677,7 +687,7 @@ function openNewAgent() {
   newNameError.value = '';
   newCwd.value = props.projectRoot || '';
   newOpen.value = true;
-  void nextTick(() => newNameEl.value?.focus());
+  void focusNewName();
 }
 async function pickNewCwd() {
   try {
@@ -688,7 +698,52 @@ async function pickNewCwd() {
   }
 }
 watch(newName, () => { if (newNameError.value) newNameError.value = ''; });
-function closeNew() { newOpen.value = false; }
+// 回车/点「确定」后先弹确认框：红色提示新窗口的工作目录，5 秒倒计时后自动进入；回车立即进入，Esc/取消回退
+interface PendingCreate { agentOnly: boolean; c: any; isAgent: boolean; finalName: string; cwd?: string }
+const newConfirmOpen = ref(false);
+const newConfirmCwd = ref('');
+const newConfirmCountdown = ref(5);
+const newConfirmEl = ref<HTMLElement | null>(null);
+let newConfirmTimer: ReturnType<typeof setInterval> | null = null;
+let pendingCreate: PendingCreate | null = null;
+function stopNewConfirmTimer() {
+  if (newConfirmTimer !== null) { clearInterval(newConfirmTimer); newConfirmTimer = null; }
+}
+function openNewConfirm(p: PendingCreate) {
+  stopNewConfirmTimer();
+  pendingCreate = p;
+  newConfirmCwd.value = String(p.cwd || props.projectRoot || '').trim();
+  newConfirmCountdown.value = 5;
+  newConfirmOpen.value = true;
+  newConfirmTimer = setInterval(() => {
+    newConfirmCountdown.value -= 1;
+    if (newConfirmCountdown.value <= 0) void confirmNewConfirm();
+  }, 1000);
+  void nextTick(() => {
+    newConfirmEl.value?.focus();
+    setTimeout(() => { if (newConfirmOpen.value) newConfirmEl.value?.focus(); }, 60);
+  });
+}
+function cancelNewConfirm() {
+  stopNewConfirmTimer();
+  newConfirmOpen.value = false;
+  pendingCreate = null;
+  void nextTick(() => focusNewName());
+}
+async function confirmNewConfirm() {
+  if (!newConfirmOpen.value) return;
+  stopNewConfirmTimer();
+  const p = pendingCreate;
+  newConfirmOpen.value = false;
+  pendingCreate = null;
+  if (p) await doCreateNew(p);
+}
+function closeNew() {
+  stopNewConfirmTimer();
+  newConfirmOpen.value = false;
+  pendingCreate = null;
+  newOpen.value = false;
+}
 // 创建会话失败（服务端 reject）时的提示：项目目录不存在给专门文案，其余带原始错误
 function createErrorText(e: unknown): string {
   const err = e as { code?: string; message?: string } | null;
@@ -705,23 +760,27 @@ function runInWorkspace(cwd: string | undefined, run: () => Promise<void> | void
   window.dispatchEvent(new CustomEvent('df-agent-workspace', { detail: { path, run } }));
   return Promise.resolve();
 }
-async function createNew(id: string) {
+function createNew(id: string) {
   const c = newChoices.value.find((x) => x.id === id) || newChoices.value[0];
   // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（手动输入）
   const isAgent = newAgentOnly.value || (c && c.id !== 'cmd');
   const name = newName.value.trim();
   if (isAgent && !name) {
     newNameError.value = t('term.name_required');
-    void nextTick(() => newNameEl.value?.focus());
+    void focusNewName();
     return;
   }
   // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
   const finalName = newAgentOnly.value ? withDateSuffix(name) : name;
   const cwd = isAgent ? (newCwd.value.trim() || undefined) : undefined;
+  openNewConfirm({ agentOnly: newAgentOnly.value, c, isAgent, finalName, cwd });
+}
+async function doCreateNew(p: PendingCreate) {
+  const { c, isAgent, finalName, cwd } = p;
   newOpen.value = false;
   newName.value = '';
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
-  if (newAgentOnly.value) {
+  if (p.agentOnly) {
     if (c && agents.value.some((a) => a.id === c.id)) { agentId.value = c.id; saveCfg(); }
     await runInWorkspace(cwd, () => startAgent(true, finalName, cwd));
     return;
@@ -1226,12 +1285,6 @@ const wfStarting = ref<Record<string, number>>({});
 const wfActiveSid = computed(() => props.terminal.state.activeSessionId || '');
 const wfRun = computed<WfRunSnap | null>(() => wfRuns.value[wfActiveSid.value]?.run || null);
 const wfAnchor = computed<string>(() => wfRuns.value[wfActiveSid.value]?.anchor || '');
-const wfDeliverStatus = computed<string>(() => {
-  const r = wfRun.value;
-  if (!r || r.status !== 'running') return '';
-  const step = (r.steps || [])[r.currentIndex];
-  return step?.deliveryStatus || '';
-});
 function wfSetRun(sessionId: string | null | undefined, run: WfRunSnap | null, anchor?: string) {
   const sid = sessionId || '';
   if (!sid) return;
@@ -2358,6 +2411,7 @@ onMounted(async () => {
   wfPollTimer = setInterval(() => { void syncWorkflowRunState(); }, 3000);
 });
 onBeforeUnmount(() => {
+  stopNewConfirmTimer();
   setComposerDraft(draftSid, composerText.value);
   window.removeEventListener('resize', onResize);
   window.removeEventListener('df-layout-settled', manualRefresh);
@@ -2403,6 +2457,20 @@ onBeforeUnmount(() => {
 <template>
   <div class="center-wrap">
 
+    <div v-if="newConfirmOpen" class="setmask setmask-top" @click.self="cancelNewConfirm">
+      <div ref="newConfirmEl" class="newmodal newconfirm" tabindex="-1" @keydown.enter.prevent.stop="confirmNewConfirm" @keydown.esc.prevent.stop="cancelNewConfirm">
+        <header class="seth"><span>{{ $t('term.new_confirm_cwd_title') }}</span></header>
+        <div class="newconfirm-body">
+          <div class="newconfirm-label">{{ $t('term.new_confirm_cwd_label') }}</div>
+          <div class="newconfirm-cwd">{{ newConfirmCwd || '—' }}</div>
+          <div class="newconfirm-count">{{ $t('term.new_confirm_cwd_countdown', { n: newConfirmCountdown }) }}</div>
+        </div>
+        <div class="newconfirm-foot">
+          <button type="button" class="newconfirm-cancel" @click="cancelNewConfirm">{{ $t('term.new_confirm_cancel') }}</button>
+          <button type="button" class="newok newconfirm-ok" @click="confirmNewConfirm">{{ $t('term.new_confirm_enter') }}</button>
+        </div>
+      </div>
+    </div>
     <div v-if="newOpen" class="setmask" @click.self="closeNew">
       <div class="newmodal" @keydown.up.prevent="moveNew(-1)" @keydown.down.prevent="moveNew(1)">
         <header class="seth"><span>{{ newAgentOnly ? $t('welcome.new_agent') : $t('term.new_session') }}</span><button class="setx" @click="closeNew">×</button></header>
@@ -2421,7 +2489,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="newname">
           <div class="newname-row">
-            <input ref="newNameEl" v-model="newName" class="newname-input" :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
+            <input ref="newNameEl" v-model="newName" class="newname-input" autofocus :placeholder="$t('term.new_task_name')" @keyup.enter="createNew(newSelected)" />
           </div>
           <div v-if="newNameError" class="newname-err">{{ newNameError }}</div>
           <div v-else class="newname-hint">{{ $t('term.new_task_name_hint') }}</div>
@@ -2740,7 +2808,6 @@ onBeforeUnmount(() => {
             @mousedown.stop
             @click="clearWorkflowRun"
           >{{ $t('term.clear_format') }}</button>
-          <span v-if="wfDeliverStatus === 'sent' || wfDeliverStatus === 'retrying'" class="wfinput" :class="wfDeliverStatus">{{ $t(wfDeliverStatus === 'retrying' ? 'term.wfinput.retrying' : 'term.wfinput.sent') }}</span>
           <div class="chipstage">
             <template v-if="isFlat">
               <div class="pipeline" ref="pipelineEl">
@@ -3004,7 +3071,17 @@ onBeforeUnmount(() => {
 .aname { width: 110px; flex: none; }
 .acmd { flex: 1; font-family: Consolas, monospace; }
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
+.setmask-top { z-index: 210; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
+.newconfirm { width: 460px; outline: none; }
+.newconfirm-body { padding: 14px 14px 6px; }
+.newconfirm-label { color: var(--tx3); font-size: 12px; margin-bottom: 6px; }
+.newconfirm-cwd { color: var(--err, #e5484d); font-size: 14px; font-weight: 700; word-break: break-all; font-family: ui-monospace, Consolas, monospace; background: color-mix(in srgb, var(--err, #e5484d) 12%, transparent); border: 1px solid color-mix(in srgb, var(--err, #e5484d) 45%, transparent); border-radius: 6px; padding: 10px 12px; }
+.newconfirm-count { margin-top: 10px; color: var(--tx3); font-size: 12px; }
+.newconfirm-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 10px 14px 14px; }
+.newconfirm-cancel { background: none; border: 1px solid var(--bd); color: var(--tx2); border-radius: 6px; padding: 8px 16px; font-size: 13px; cursor: pointer; }
+.newconfirm-cancel:hover { border-color: var(--ac); color: var(--ac); }
+.newconfirm-foot .newconfirm-ok { width: auto; padding: 8px 20px; }
 .newlist { display: flex; flex-direction: column; padding: 8px; gap: 4px; }
 .newdir { display: flex; flex-direction: column; gap: 4px; margin: 0 8px 8px; padding: 8px 10px; min-width: 0; border: 1px solid var(--bd); border-radius: 6px; }
 .newdir-label { color: var(--tx3); font-size: 11px; flex: none; }
@@ -3080,8 +3157,6 @@ onBeforeUnmount(() => {
 .wfbtn.wfrun.stop { color: var(--err); border-color: color-mix(in srgb, var(--err) 60%, transparent); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .wfbtn.wfrun.stop:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 22%, transparent); }
 .chipbar .wfrun { flex: none; align-self: center; margin-left: 0; }
-.wfinput { flex: none; align-self: center; font-size: 12px; color: var(--ac2); padding-left: 4px; }
-.wfinput.retrying { color: var(--err); }
 /* 执行按钮旁的「⋯」更多菜单（清除执行状态等收进这里，默认不露出） */
 .chipbar .wfmore { flex: none; align-self: center; }
 .wfbtn.wfmore-btn { display: inline-flex; align-items: center; justify-content: center; color: var(--tx3); border: 1px solid var(--bd); background: var(--bg4); border-radius: 4px; padding: 2px 8px; line-height: 1; }

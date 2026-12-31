@@ -829,6 +829,8 @@ function buildReport(): string {
       <div class="card"><div class="clabel">{{ $t('usage.chat_messages') }}</div><div class="cvalue">{{ fmtNum(usageTotals.chatMessages) }}</div></div>
     </section>
 
+    <WorkStatusList ref="workStatusRef" />
+
     <section class="box">
       <h4>{{ $t('master.merge_stats_title') }}</h4>
       <div class="hint">{{ $t('master.merge_stats_hint') }}</div>
@@ -873,8 +875,6 @@ function buildReport(): string {
       <div class="hint">{{ $t('master.member_usage_hint') }}</div>
       <MemberUsageTable :collab="collab" :peers="usagePeers" :online="usageOnline" :server-info="usageServer" :group="selectedServerGroup" :auth-users="memberAuthUsers" />
     </section>
-
-    <WorkStatusList ref="workStatusRef" />
 
     <section class="box">
       <h4>{{ $t('master.monthly_title') }}</h4>

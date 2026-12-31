@@ -1378,7 +1378,7 @@ onMounted(async () => {
   void processSessionParam();
   clientHeartbeat = startClientHeartbeat();
   clientHeartbeat.start();
-  upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 30 * 60 * 1000);
+  upgradeTimer = setInterval(() => { void refreshUpgrade(); }, 60 * 60 * 1000);
   void resumeSelfUpgradeTracking();
 });
 onBeforeUnmount(() => {
