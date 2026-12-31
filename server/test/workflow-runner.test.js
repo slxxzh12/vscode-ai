@@ -638,7 +638,8 @@ test('Agent 提示词未确认时默认持续每 5 秒重发，不因前几次�
   const runId = res.run.runId;
   const pty = instances[0].pty;
   const sendsOfPrompt = () => pty.writes.filter((w) => w.includes('p-a')).length;
-  assert.ok(pty.writes.find((w) => w.includes('p-a')).includes(`<!-- DF_PROMPT:${runId}:0 -->`), 'Agent 提示词应带投递标记');
+  assert.ok(pty.writes.find((w) => w.includes('p-a')).includes(`[DF_PROMPT:${runId}:0]`), 'Agent 提示词应带投递标记');
+  assert.ok(!pty.writes.find((w) => w.includes('p-a')).includes('<!--'), '投递标记不能含 !（opencode TUI 会触发 Shell 模式）');
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(sendsOfPrompt() >= 3, '未确认时应持续重发，不受旧的两三次上限限制');
   assert.equal(res.run.snapshot().status, 'running');
@@ -662,6 +663,90 @@ test('Agent 提示词多次重发仍未确认：标记本步失败并给出错�
   assert.equal(snap.errorMessage, 'prompt not delivered');
   assert.ok(instances[0].pty.writes.filter((w) => w.includes('p-a')).length >= 2, '应至少重发过一次');
   runner.stopAll();
+});
+
+const AGENT_MULTI_WFS = [{
+  id: 'agentmulti', label: 'AGENTMULTI', stages: [
+    { id: 's1', label: 'S1', group: '', prompts: ['p-one'] },
+    { id: 's2', label: 'S2', group: '', prompts: ['p-two'] },
+  ],
+}];
+
+test('Agent 上一步完成后等 TUI 空闲再写下一步（就绪提示 + 静置）', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'AG', kind: 'agent', agentId: 'nga', agentCmd: 'nga' });
+  session.ring.push('Ask anything');
+  const runner = new WorkflowRunner({
+    sessionManager: sm,
+    getWorkflows: () => AGENT_MULTI_WFS,
+    doneMarker: (token) => `DONE>${token}`,
+    agentReadySettleMs: 10,
+    stepReadySettleMs: 25,
+    stepReadyQuietMs: 200,
+    stepReadyMaxMs: 500,
+  });
+  const res = runner.startAll({ workflowId: 'agentmulti', sessionId: session.id });
+  const pty = instances[0].pty;
+  assert.ok(pty.writes.some((w) => w.includes('p-one')));
+  const writesBefore = pty.writes.length;
+  pty.__emitData(`DF_DONE:${res.run.runId}:0`);
+  // 标记一命中不能立刻写下一步：此时 TUI 仍在收尾
+  assert.equal(pty.writes.length, writesBefore);
+  assert.equal(res.run.snapshot().steps[1].status, 'waiting');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(pty.writes.length, writesBefore, '等就绪提示/静默前不写下一步');
+  // 局部重绘的页脚只回传 "ctrl+p comman" + 光标前进 + "s"
+  pty.__emitData('\x1b[38;2;238;238;238mctrl+p \x1b[38;2;128;128;128mcomman\x1b[1Cs\x1b[35;6H');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(pty.writes.some((w) => w.includes('p-two')), '就绪并静置后写入下一步提示词');
+  runner.stopAll();
+});
+
+test('Agent 上一步完成后无就绪提示时按静默兜底进入下一步', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'AG', kind: 'agent', agentId: 'claudecode', agentCmd: 'claudecode' });
+  session.ring.push('Ask anything');
+  const runner = new WorkflowRunner({
+    sessionManager: sm,
+    getWorkflows: () => AGENT_MULTI_WFS,
+    doneMarker: (token) => `DONE>${token}`,
+    agentReadySettleMs: 10,
+    stepReadySettleMs: 10,
+    stepReadyQuietMs: 40,
+    stepReadyMaxMs: 300,
+  });
+  const res = runner.startAll({ workflowId: 'agentmulti', sessionId: session.id });
+  const pty = instances[0].pty;
+  pty.__emitData(`DF_DONE:${res.run.runId}:0`);
+  assert.ok(!pty.writes.some((w) => w.includes('p-two')));
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(pty.writes.some((w) => w.includes('p-two')), '静默兜底后进入下一步');
+  runner.stopAll();
+});
+
+test('Agent 上一步完成后等待就绪期间 abort 不再写下一步', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'AG', kind: 'agent', agentId: 'nga', agentCmd: 'nga' });
+  session.ring.push('Ask anything');
+  const runner = new WorkflowRunner({
+    sessionManager: sm,
+    getWorkflows: () => AGENT_MULTI_WFS,
+    doneMarker: (token) => `DONE>${token}`,
+    agentReadySettleMs: 10,
+    stepReadySettleMs: 20,
+    stepReadyQuietMs: 200,
+    stepReadyMaxMs: 500,
+  });
+  const res = runner.startAll({ workflowId: 'agentmulti', sessionId: session.id });
+  const pty = instances[0].pty;
+  pty.__emitData(`DF_DONE:${res.run.runId}:0`);
+  res.run.abort();
+  pty.__emitData('ctrl+p commands');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(!pty.writes.some((w) => w.includes('p-two')), 'abort 后等待被取消，不写下一步');
 });
 
 test('Agent 会话写提示词分两次发送：正文与回车分离', async () => {

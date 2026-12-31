@@ -28,6 +28,7 @@ export class GroupRun {
     this._lastDataAt = 0;
     this.finalStatus = finalStatus;
     this._cancelReady = null;
+    this._turnReadyCancel = null;
     this.deliverCheckMs = Math.max(20, Number(runner.deliverCheckMs) || 5000);
     const mr = Number(runner.deliverMaxRetries);
     // 0/未配置表示不限制重试次数：每 deliverCheckMs 重发一次，直到提示词被确认或步骤超时/中止
@@ -118,6 +119,12 @@ export class GroupRun {
     this._cancelReady = null;
     try { fn(); } catch { /* ignore */ }
   }
+  _cancelTurnWait() {
+    if (!this._turnReadyCancel) return;
+    const fn = this._turnReadyCancel;
+    this._turnReadyCancel = null;
+    try { fn(); } catch { /* ignore */ }
+  }
   _resetBuf() { this._buf = ''; this._stall = 0; }
   _maybeStallLog() {
     this._stall += 1;
@@ -137,7 +144,17 @@ export class GroupRun {
   _marker(i) { return `\x1b]777;dfdone;${this.runId}_${i}\x07`; }
   _token(i) { return `DF_DONE:${this.runId}:${i}`; }
 
+  _startStep(i) {
+    this._cancelTurnWait();
+    if (i >= this.steps.length) { this._finishGroup(); return; }
+    this.runner._afterStepReady(this, this.sessionId, () => {
+      if (this.status !== 'running') return;
+      if (i >= this.steps.length) { this._finishGroup(); return; }
+      this._beginStep(i);
+    });
+  }
   _beginStep(i) {
+    this._cancelTurnWait();
     const step = this.steps[i];
     if (!step) { this._finishGroup(); return; }
     step.status = 'running';
@@ -162,8 +179,9 @@ export class GroupRun {
       line = manualPrompt
         ? text
         : `${text}\n\n${this.runner.doneMarker(this._token(i), { runId: this.runId, index: i })}`;
-      // Agent TUI 粘贴可能被吞：末尾带唯一投递标记（输入框光标在末尾，标记必然可见），回显即确认已真正输入（换行折叠也能匹配）
-      if (!manualPrompt && session.kind === 'agent') line = `${line}\n<!-- DF_PROMPT:${this.runId}:${i} -->`;
+      // Agent TUI 粘贴可能被吞：末尾带唯一投递标记（输入框光标在末尾，标记必然可见），回显即确认已真正输入（换行折叠也能匹配）。
+      // 不要用 <!-- --> 注释包裹：其中的 "!" 在 opencode/nga TUI 里会触发 Shell 模式，后续提示词会被当 shell 命令执行（ParserError）。
+      if (!manualPrompt && session.kind === 'agent') line = `${line}\n[DF_PROMPT:${this.runId}:${i}]`;
     }
     const ok = step.type === 'cmd'
       ? this.runner.sm.write(this.sessionId, line + '\r')
@@ -225,18 +243,20 @@ export class GroupRun {
     this.currentIndex += 1;
     // 标记驱动默认尊重 manual 的暂停边界；用户主动 advance 时传 honorManualPause:false 一步到位。
     if (honorManualPause && step.advance === 'manual') { this.status = 'paused'; this._emit(); return; }
-    if (this.currentIndex < this.steps.length) this._beginStep(this.currentIndex);
+    if (this.currentIndex < this.steps.length) this._startStep(this.currentIndex);
     else this._finishGroup();
   }
   _finishGroup() {
     this._clearTimeout();
     this._cancelReadyWait();
+    this._cancelTurnWait();
     this.status = this.finalStatus;
     this._emit();
   }
   _fail(msg) {
     this._clearTimeout();
     this._cancelReadyWait();
+    this._cancelTurnWait();
     this.errorMessage = msg;
     this.status = 'failed';
     const step = this._current();
@@ -263,6 +283,7 @@ export class GroupRun {
     const idx = this.steps.findIndex((s) => s.id === stepId);
     if (idx < 0) return false;
     this._clearTimeout();
+    this._cancelTurnWait();
     for (let i = idx; i < this.steps.length; i += 1) {
       this.steps[i].status = 'waiting';
       this.steps[i].startedAt = null;
@@ -277,7 +298,7 @@ export class GroupRun {
   }
   advance() {
     const cur = this._current();
-    if (cur && cur.status === 'waiting') { this._beginStep(this.currentIndex); return; }
+    if (cur && cur.status === 'waiting') { this._cancelTurnWait(); this._beginStep(this.currentIndex); return; }
     // 用户主动推进：manual 当前步也在同一次调用里完成并开始下一步、发出提示词（R6/D 验收）。
     if (cur) { this._succeedStep(this.currentIndex, { honorManualPause: false }); return; }
     this._finishGroup();
@@ -285,6 +306,7 @@ export class GroupRun {
   abort() {
     this._clearTimeout();
     this._cancelReadyWait();
+    this._cancelTurnWait();
     const step = this._current();
     if (step && step.status !== 'done') step.status = 'error';
     this.status = 'aborted';

@@ -9,6 +9,12 @@ export const DEFAULT_AGENT_READY_QUIET_MS = 600;
 export const DEFAULT_AGENT_READY_CHECK_MS = 2000;
 export const DEFAULT_AGENT_READY_SETTLE_MS = 1500;
 export const DEFAULT_AGENT_READY_IDLE_MS = 15000;
+// 上一步完成（看到完成标记）后，等 Agent TUI 回到空闲再写下一步提示词：
+// 若在 TUI 仍忙时写入，opencode/nga 会把输入当成 shell 命令执行（ParserError），提示词丢失后只能等 2 分钟心跳。
+// 就绪提示在 TUI 全屏重绘时可能只回传局部片段（如 "ctrl+p comman" + 光标前进 + "s"），因此后半段用宽松匹配。
+export const AGENT_TURN_READY_RE = /ctrl\+p|Ask anything|tab agents/i;
+export const DEFAULT_AGENT_TURN_QUIET_MS = 3000;
+export const DEFAULT_AGENT_TURN_MAX_MS = 5000;
 const READY_BUF_MAX = 65536;
 
 export function agentOutputReady(text) {
@@ -108,6 +114,75 @@ export function waitForAgentReady(sessionManager, sessionId, {
     }
     sessionManager.on?.('data', onData);
     if (acc) { sawData = true; armQuiet(); }
+  });
+  return { promise, cancel: () => cancelNow() };
+}
+
+// 一步完成后等待 Agent 回到可输入状态（只看调用之后的新输出，不读历史 ring）：
+// - 新输出出现就绪提示且静置 settleMs；
+// - 或新输出静默 quietMs；
+// - 或达到 maxMs 兜底。
+// 返回 { promise, cancel }：promise 为 null 表示非 Agent 会话，调用方可同步继续。
+export function waitForAgentTurnReady(sessionManager, sessionId, {
+  settleMs = DEFAULT_AGENT_READY_SETTLE_MS,
+  quietMs = DEFAULT_AGENT_TURN_QUIET_MS,
+  maxMs = DEFAULT_AGENT_TURN_MAX_MS,
+  logger = null,
+} = {}) {
+  const session = sessionManager?.get?.(sessionId);
+  if (!session || session.kind !== 'agent') return { promise: null, cancel() {} };
+  let cancelNow = () => {};
+  const promise = new Promise((resolve) => {
+    let done = false;
+    let settled = false;
+    let settleTimer = null;
+    let quietTimer = null;
+    let maxTimer = null;
+    const finish = (reason = '') => {
+      if (done) return;
+      done = true;
+      if (settleTimer) clearTimeout(settleTimer);
+      if (quietTimer) clearTimeout(quietTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      try { sessionManager.off?.('data', onData); } catch { /* ignore */ }
+      if (reason) logger?.debug?.(`[agent-turn] ready by ${reason} session=${sessionId}`);
+      resolve(true);
+    };
+    const armSettle = () => {
+      if (settled || done) return;
+      settled = true;
+      if (quietTimer) { clearTimeout(quietTimer); quietTimer = null; }
+      if (maxTimer) { clearTimeout(maxTimer); maxTimer = null; }
+      settleTimer = setTimeout(() => finish('settle'), Math.max(0, Number(settleMs) || 0));
+      settleTimer.unref?.();
+    };
+    const armQuiet = () => {
+      if (settled || done) return;
+      if (quietTimer) clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => finish('quiet'), Math.max(50, Number(quietMs) || 50));
+      quietTimer.unref?.();
+    };
+    const onData = (s, chunk) => {
+      if (!s || s.id !== sessionId || done) return;
+      const clean = stripAnsi(String(chunk || ''));
+      if (AGENT_TURN_READY_RE.test(clean)) armSettle();
+      else armQuiet();
+    };
+    cancelNow = () => {
+      if (done) return;
+      done = true;
+      if (settleTimer) clearTimeout(settleTimer);
+      if (quietTimer) clearTimeout(quietTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      try { sessionManager.off?.('data', onData); } catch { /* ignore */ }
+      resolve(false);
+    };
+    if (Number(maxMs) > 0) {
+      maxTimer = setTimeout(() => finish('timeout'), Math.max(50, Number(maxMs)));
+      maxTimer.unref?.();
+    }
+    armQuiet();
+    sessionManager.on?.('data', onData);
   });
   return { promise, cancel: () => cancelNow() };
 }

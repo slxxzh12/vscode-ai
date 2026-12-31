@@ -4,7 +4,7 @@ import { appendBuffer, matchCmdMarker, stripAnsi, STALL_LOG_EVERY } from './work
 import { expandGroupSteps, expandAllSteps } from '@devflow/shared/workflow-group';
 import { GroupRun } from './workflow-group-run.js';
 import { t } from './i18n.js';
-import { waitForAgentReady, DEFAULT_AGENT_READY_TIMEOUT_MS, DEFAULT_AGENT_READY_QUIET_MS, DEFAULT_AGENT_READY_CHECK_MS, DEFAULT_AGENT_READY_SETTLE_MS, DEFAULT_AGENT_READY_IDLE_MS } from './agent-ready.js';
+import { waitForAgentReady, waitForAgentTurnReady, DEFAULT_AGENT_READY_TIMEOUT_MS, DEFAULT_AGENT_READY_QUIET_MS, DEFAULT_AGENT_READY_CHECK_MS, DEFAULT_AGENT_READY_SETTLE_MS, DEFAULT_AGENT_READY_IDLE_MS, DEFAULT_AGENT_TURN_QUIET_MS, DEFAULT_AGENT_TURN_MAX_MS } from './agent-ready.js';
 
 export const DEFAULT_HEARTBEAT_MS = 2 * 60 * 1000;
 
@@ -23,12 +23,30 @@ class Run {
     this._buf = '';
     this._stall = 0;
     this._cancelReady = null;
+    this._turnReadyCancel = null;
   }
   _cancelReadyWait() {
     if (!this._cancelReady) return;
     const fn = this._cancelReady;
     this._cancelReady = null;
     try { fn(); } catch { /* ignore */ }
+  }
+  _cancelTurnWait() {
+    if (!this._turnReadyCancel) return;
+    const fn = this._turnReadyCancel;
+    this._turnReadyCancel = null;
+    try { fn(); } catch { /* ignore */ }
+  }
+  _startFrom(i) {
+    this._cancelTurnWait();
+    if (i >= this.steps.length) { this._finish(); return; }
+    this.status = 'running';
+    this.runner._afterStepReady(this, this.sessionId, () => {
+      if (this.status !== 'running') return;
+      if (i >= this.steps.length) { this._finish(); return; }
+      if (this.steps[i].advance === 'manual') this._beginManual();
+      else this._beginStep(i);
+    });
   }
   _resetBuf() { this._buf = ''; this._stall = 0; }
   _maybeStallLog() {
@@ -60,6 +78,7 @@ class Run {
   }
   _fail(msg) {
     this._cancelReadyWait();
+    this._cancelTurnWait();
     this.errorMessage = msg;
     this.status = 'aborted';
     const step = this._current();
@@ -68,6 +87,7 @@ class Run {
   }
   _finish() {
     this._cancelReadyWait();
+    this._cancelTurnWait();
     this.status = 'done';
     this._emit();
   }
@@ -82,12 +102,7 @@ class Run {
       step.finishedAt = Date.now();
       this._resetBuf();
       this.currentIndex += 1;
-      if (this.currentIndex < this.steps.length) {
-        if (this.steps[this.currentIndex].advance === 'manual') this._beginManual();
-        else this._beginStep(this.currentIndex);
-      } else {
-        this._finish();
-      }
+      this._startFrom(this.currentIndex);
     } else {
       this._maybeStallLog();
     }
@@ -109,15 +124,11 @@ class Run {
     step.finishedAt = Date.now();
     this._resetBuf();
     this.currentIndex += 1;
-    if (this.currentIndex < this.steps.length) {
-      if (this.steps[this.currentIndex].advance === 'manual') this._beginManual();
-      else this._beginStep(this.currentIndex);
-    } else {
-      this._finish();
-    }
+    this._startFrom(this.currentIndex);
   }
   abort() {
     this._cancelReadyWait();
+    this._cancelTurnWait();
     const step = this._current();
     if (step && step.status !== 'done') step.status = 'error';
     this.status = 'aborted';
@@ -127,13 +138,16 @@ class Run {
 }
 
 export class WorkflowRunner {
-  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS, enterDelayMs = 60, deliverCheckMs = 5000, deliverMaxRetries = 0 }) {
+  constructor({ sessionManager, workflows = [], getWorkflows = null, stepTimeoutMs = 30 * 60 * 1000, heartbeatMs = DEFAULT_HEARTBEAT_MS, doneMarker = null, runStore = null, logger = console, agentReadyTimeoutMs = DEFAULT_AGENT_READY_TIMEOUT_MS, agentReadyQuietMs = DEFAULT_AGENT_READY_QUIET_MS, agentReadyCheckMs = DEFAULT_AGENT_READY_CHECK_MS, agentReadySettleMs = DEFAULT_AGENT_READY_SETTLE_MS, agentReadyIdleMs = DEFAULT_AGENT_READY_IDLE_MS, stepReadySettleMs = agentReadySettleMs, stepReadyQuietMs = DEFAULT_AGENT_TURN_QUIET_MS, stepReadyMaxMs = DEFAULT_AGENT_TURN_MAX_MS, enterDelayMs = 60, deliverCheckMs = 5000, deliverMaxRetries = 0 }) {
     this.sm = sessionManager;
     this.agentReadyTimeoutMs = agentReadyTimeoutMs;
     this.agentReadyQuietMs = agentReadyQuietMs;
     this.agentReadyCheckMs = agentReadyCheckMs;
     this.agentReadySettleMs = agentReadySettleMs;
     this.agentReadyIdleMs = agentReadyIdleMs;
+    this.stepReadySettleMs = stepReadySettleMs;
+    this.stepReadyQuietMs = stepReadyQuietMs;
+    this.stepReadyMaxMs = stepReadyMaxMs;
     this.enterDelayMs = enterDelayMs;
     this.deliverCheckMs = deliverCheckMs;
     this.deliverMaxRetries = deliverMaxRetries;
@@ -220,6 +234,28 @@ export class WorkflowRunner {
       if (!cur || !cur.alive) return;
       if (!ready) this.log?.debug?.(`[wf] agent ready timeout: session=${session.id}`);
       startFn();
+    });
+  }
+  // 上一步完成标记命中后，Agent TUI 可能仍在收尾/重绘；等它回到可输入状态再写下一步提示词，
+  // 否则 opencode/nga 会把输入当 shell 命令执行，提示词丢失，只能等 2 分钟心跳续跑。
+  _afterStepReady(run, sessionId, fn) {
+    const session = this.sm.get(sessionId);
+    if (!session || session.kind !== 'agent') { fn(); return; }
+    const w = waitForAgentTurnReady(this.sm, sessionId, {
+      settleMs: this.stepReadySettleMs,
+      quietMs: this.stepReadyQuietMs,
+      maxMs: this.stepReadyMaxMs,
+      logger: this.log,
+    });
+    if (!w.promise) { fn(); return; }
+    run._cancelTurnWait?.();
+    run._turnReadyCancel = w.cancel;
+    w.promise.then((ok) => {
+      if (run._turnReadyCancel === w.cancel) run._turnReadyCancel = null;
+      if (!ok || run.status !== 'running') return;
+      const cur = this.sm.get(sessionId);
+      if (!cur || !cur.alive) return;
+      fn();
     });
   }
   list() {

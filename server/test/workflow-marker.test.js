@@ -37,6 +37,15 @@ test('A2 ANSI 包裹/插在段内仍命中', () => {
   assert.equal(matchDoneToken(broken, token(1)), true);
 });
 
+test('A2b TUI 装饰字符（边框/进度条/旋转指示器）插入 token 仍命中', () => {
+  // opencode TUI 流式输出会把 spinner/边框字符穿插在标记里（如 DF_DONE⬝⬝⬝:id:0）
+  assert.equal(matchDoneToken(`DF_DONE⬝⬝⬝:${RUN}:0`, token(0)), true);
+  assert.equal(matchDoneToken(`结果完成\nDF_DONE:${RUN}\u2502:0\n`, token(0)), true);
+  assert.equal(matchDoneToken(`DF\u2800_DONE:${RUN}:0`, token(0)), true);
+  // 含 TUI 装饰字符的指令回显仍不误命中
+  assert.equal(matchDoneToken(`JOIN "DF_DONE⬝⬝⬝:", "${RUN}", ":0"`, token(0)), false);
+});
+
 test('A3 段间空白/换行仍命中', () => {
   assert.equal(matchDoneToken(`DF_DONE: ${RUN}:2`, token(2)), true);
   assert.equal(matchDoneToken(`DF_DONE:\n${RUN}\n:2`, token(2)), true);
@@ -77,6 +86,17 @@ test('cmd 其它 OSC / 多个标记不误判', () => {
   assert.equal(matchCmdMarker(`${other}\n${marker}`, marker), true);
 });
 
+test('A2c 标记被 TUI 分帧写到同一行不同列（中间穿插状态栏输出）仍命中', () => {
+  // 真实 opencode/nga 输出：先写 DF_DONE:grp，穿插 tokens 计数刷新，再定位到同一行下一列写 _xxx:0
+  const raw = [
+    '\x1b[?25l\x1b[38;2;238;238;238m\x1b[27;6H第一步完成。\x1b[28;6HDF_DONE:grp\x1b[35;6H\x1b[?25h',
+    '\x1b[38;2;128;128;128m\x1b[5;101H25,345 tokens\x1b[6;101H2\x1b[28;17H_3cf9fb63:0\x1b[30;41H · 6.0s\x1b[35;6H',
+  ].join('');
+  assert.equal(matchDoneToken(raw, 'DF_DONE:grp_3cf9fb63:0'), true);
+  // 屏幕重建后不同 runId 仍不误命中
+  assert.equal(matchDoneToken(raw, 'DF_DONE:grp_ffffffff:0'), false);
+});
+
 test('BUF_MAX 常量用于滚动缓冲上限', () => {
-  assert.equal(BUF_MAX, 4096);
+  assert.equal(BUF_MAX, 16384);
 });
