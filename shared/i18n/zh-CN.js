@@ -904,7 +904,7 @@ export const messages = {
   'codestat.tab.docs': '代码生成流水线',
   'codestat.tab.scheduler': '定时任务',
   'codestat.tab.channels': '手机编程',
-  'codestat.tab.server': '服务器流水线',
+  'codestat.tab.server': '服务器代码生成流水线',
   'codestat.tab.docstats': '方案统计',
   'docstat.need_config': '请先在「代码生成流水线」配置并勾选文档目录（方案/规则/知识/经验/流程/技能）。',
   'docstat.dirs.title': '文档目录',

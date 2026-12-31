@@ -54,7 +54,7 @@ test('remote mount：非本机 403；servers 拉取流水线；embed 返回地�
   assert.equal(eres.out.body.token, 'jwt-token');
 });
 
-test('remote mount：与本地同 IP+端口的 Server 不展示', async () => {
+test('remote mount：本地同 IP+端口的 Server 也返回，便于本地验证', async () => {
   const fetchFn = async () => ({ ok: true, json: async () => ({ pipelines: [{ id: 'p1', name: 'Self' }] }) });
   const engine = {
     pub: { machineId: 'me', host: '10.0.0.5', port: 22222 },
@@ -69,8 +69,8 @@ test('remote mount：与本地同 IP+端口的 Server 不展示', async () => {
   const mount = createRemotePipelineMount({ engine, isLocal: () => true, fetchFn, cacheMs: 0 });
   const res = mkRes();
   await mount(mkReq('GET', '/'), res, new URL('http://x/api/pipeline/remote/servers'));
-  assert.equal(res.out.body.servers.length, 1);
-  assert.equal(res.out.body.servers[0].id, 'gother');
+  assert.equal(res.out.body.servers.length, 2);
+  assert.deepEqual(res.out.body.servers.map((s) => s.id).sort(), ['gother', 'gself']);
 });
 
 test('remote mount：Server 不可达时返回 error 并保留上次列表', async () => {

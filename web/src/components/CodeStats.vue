@@ -30,6 +30,7 @@ type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
   tab?: StatTab;
+  hideTabs?: boolean;
   terminal?: ReturnType<typeof useTerminal>;
   projectId?: string | null;
   onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void;
@@ -51,11 +52,10 @@ watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
 const remoteServers = ref<RemoteServerInfo[]>([]);
-const remoteTabs = ref<{ id: string; name: string; remote: { serverId: string; host: string; port: number }; pipelineId: string }[]>([]);
-const activeRemoteTabId = ref('');
+const visibleRemoteServers = computed(() => remoteServers.value.filter((s) => (s.pipelines && s.pipelines.length > 0) || !s.error));
 const leftTabs = computed<StatTab[]>(() => {
   const base: StatTab[] = ['docs', 'scheduler', 'channels'];
-  if (remoteServers.value.length) base.push('server');
+  if (visibleRemoteServers.value.length) base.push('server');
   return base;
 });
 const rightTabs: StatTab[] = ['docstats', 'code'];
@@ -1127,16 +1127,6 @@ async function loadPipelines(migrate = true) {
     }
   } catch { /* 忽略 */ }
 }
-const allPipelines = computed(() => [
-  ...pipelines.value.map((p) => ({ ...p })),
-  ...remoteTabs.value.map((r) => ({ id: r.id, name: r.name, remote: r.remote })),
-]);
-const activeTabId = computed(() => activeRemoteTabId.value || activePipelineId.value);
-const activeRemoteTab = computed(() => remoteTabs.value.find((r) => r.id === activeRemoteTabId.value) || null);
-
-const embedState = ref<{ url: string; token: string; pipelineId: string } | null>(null);
-const embedError = ref('');
-const embedFrame = ref<HTMLIFrameElement | null>(null);
 let remoteTimer: ReturnType<typeof setInterval> | undefined;
 const standaloneServerId = ref('');
 const standaloneEmbed = ref<{ url: string; token: string } | null>(null);
@@ -1146,59 +1136,8 @@ const standaloneFrame = ref<HTMLIFrameElement | null>(null);
 async function loadRemoteServers() {
   try {
     const r = await listRemoteServers();
-    const servers = Array.isArray(r?.servers) ? r.servers : [];
-    remoteServers.value = servers;
-    const nextTabs: typeof remoteTabs.value = [];
-    for (const s of servers) {
-      for (const p of (s.pipelines || [])) {
-        nextTabs.push({
-          id: `remote:${s.id}:${p.id}`, name: p.name,
-          remote: { serverId: s.id, host: s.host, port: s.port }, pipelineId: p.id,
-        });
-      }
-    }
-    remoteTabs.value = nextTabs;
-    if (activeRemoteTabId.value && !nextTabs.some((t) => t.id === activeRemoteTabId.value)) {
-      activeRemoteTabId.value = '';
-    }
-    if (activeRemoteTab.value) void loadEmbedFor(activeRemoteTab.value);
+    remoteServers.value = Array.isArray(r?.servers) ? r.servers : [];
   } catch { /* 保留上次同步结果 */ }
-}
-
-async function loadEmbedFor(tab: { id: string; name: string; remote: { serverId: string; host: string; port: number }; pipelineId: string }) {
-  embedError.value = '';
-  embedState.value = null;
-  try {
-    const r = await getRemoteEmbed(tab.remote.serverId);
-    if (!r?.url || !r?.token) throw new Error('embed-unavailable');
-    embedState.value = { url: r.url, token: r.token, pipelineId: tab.pipelineId };
-  } catch (e: any) {
-    embedError.value = t('pipeline.remote_embed.failed', { msg: String(e?.message || e) });
-  }
-}
-
-function onEmbedFrameLoad() {
-  if (!embedState.value || !embedFrame.value?.contentWindow) return;
-  let origin = '';
-  try { origin = new URL(embedState.value.url).origin; } catch { return; }
-  embedFrame.value.contentWindow.postMessage(
-    { type: 'df-embed-auth', token: embedState.value.token, target: { tab: 'docs', pipelineId: embedState.value.pipelineId } },
-    origin,
-  );
-}
-
-function onPipelineTabSwitch(id: string) {
-  if (String(id).startsWith('remote:')) {
-    const tab = remoteTabs.value.find((r) => r.id === id);
-    if (!tab) return;
-    activeRemoteTabId.value = id;
-    void loadEmbedFor(tab);
-    return;
-  }
-  activeRemoteTabId.value = '';
-  embedState.value = null;
-  embedError.value = '';
-  void switchPipeline(id);
 }
 
 async function loadStandaloneEmbed() {
@@ -1222,8 +1161,8 @@ function onStandaloneFrameLoad() {
   standaloneFrame.value.contentWindow.postMessage({ type: 'df-embed-auth', token: standaloneEmbed.value.token, target: { tab: 'docs' } }, origin);
 }
 
-watch([remoteServers, standaloneServerId], () => {
-  if (!standaloneServerId.value && remoteServers.value.length) standaloneServerId.value = remoteServers.value[0].id;
+watch([visibleRemoteServers, standaloneServerId], () => {
+  if (!standaloneServerId.value && visibleRemoteServers.value.length) standaloneServerId.value = visibleRemoteServers.value[0].id;
   void loadStandaloneEmbed();
 });
 
@@ -1539,7 +1478,7 @@ function remember(p: string) {
 
 <template>
   <div class="cs">
-    <header class="bar">
+    <header v-if="!hideTabs" class="bar">
       <span class="ttl">{{ $t('codestat.title') }}</span>
       <nav class="topnav">
         <button v-for="k in leftTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ $t('codestat.tab.' + k) }}</button>
@@ -1595,31 +1534,17 @@ function remember(p: string) {
     </div>
 
     <section v-else-if="tab === 'docs'" class="pane scroll">
-      <PipelineTabs
-        :pipelines="allPipelines"
-        :active-id="activeTabId"
-        @switch="onPipelineTabSwitch"
-        @add="addPipeline"
-        @remove="removePipelineById"
-        @rename="renamePipeline"
-      />
-      <div v-if="activeRemoteTab" class="remote-embed-wrap">
-        <div v-if="embedError" class="docerr">{{ embedError }}</div>
-        <iframe
-          v-else-if="embedState"
-          ref="embedFrame"
-          class="remote-embed-frame"
-          :src="embedState.url"
-          :title="activeRemoteTab.name"
-          referrerpolicy="no-referrer"
-          allow="clipboard-read; clipboard-write"
-          @load="onEmbedFrameLoad"
-        />
-      </div>
-      <template v-else>
       <div class="docgrid">
       <div class="docmain">
       <div class="docwrap">
+        <PipelineTabs
+          :pipelines="pipelines"
+          :active-id="activePipelineId"
+          @switch="switchPipeline"
+          @add="addPipeline"
+          @remove="removePipelineById"
+          @rename="renamePipeline"
+        />
         <div class="docgroup">
           <div class="docrow baserow">
             <label class="docchk"><span>{{ $t('codestat.docs.base') }}</span></label>
@@ -1870,20 +1795,19 @@ function remember(p: string) {
         </div>
         </template>
       </div>
+      <AuditLogPanel class="docmain-audit" />
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
         <PlanUploadCard :pipeline-id="activePipelineId" />
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
-      <AuditLogPanel />
-      </template>
     </section>
     <section v-else-if="tab === 'server'" class="pane server-embed-pane">
       <div class="server-embed-bar">
         <label class="docchk"><span>{{ $t('pipeline.remote_embed.select_server') }}</span></label>
         <select v-model="standaloneServerId" class="docinput docselect">
-          <option v-for="s in remoteServers" :key="s.id" :value="s.id">{{ s.name }} · {{ s.host }}:{{ s.port }}</option>
+          <option v-for="s in visibleRemoteServers" :key="s.id" :value="s.id">{{ s.name }} · {{ s.host }}:{{ s.port }}</option>
         </select>
         <button type="button" class="pick" @click="loadStandaloneEmbed">{{ $t('audit.refresh') }}</button>
       </div>
@@ -2152,7 +2076,7 @@ function remember(p: string) {
 .base-choice { display: flex; flex-direction: column; gap: 14px; }
 .base-choice-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .audit-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--tx2); line-height: 1.7; }
-.remote-embed-wrap { margin-top: 8px; }
+.docmain-audit { margin: 0 12px 12px; }
 .remote-embed-frame { width: 100%; height: calc(100vh - 140px); min-height: 520px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg1); }
 .remote-embed-frame.standalone { height: calc(100vh - 190px); }
 .server-embed-pane { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }

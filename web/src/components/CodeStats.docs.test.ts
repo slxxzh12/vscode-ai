@@ -839,8 +839,8 @@ describe('CodeStats AI 识别目录', () => {
   });
 });
 
-describe('CodeStats Server 流水线内嵌', () => {
-  it('同步 Server 多个流水线为红色页签（带 IP:端口），选中后渲染 iframe，本地页签仍可见', async () => {
+describe('CodeStats 服务器代码生成流水线', () => {
+  it('本地流水线页签不展示红色 Server 页签；在「服务器代码生成流水线」页签整页内嵌 Server 页面', async () => {
     const fn = vi.fn(async (url: string) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/remote/servers')) return ok({
@@ -858,16 +858,19 @@ describe('CodeStats Server 流水线内嵌', () => {
     vi.stubGlobal('fetch', fn);
     const w = mountC(CodeStats, { props: { tab: 'docs' } });
     await flushPromises(); await flushPromises();
-    const remoteTabs = w.findAll('.ptab.remote');
-    expect(remoteTabs.length).toBe(2);
-    expect(remoteTabs[0].text()).toContain('10.0.0.5:22222');
+    expect(w.findAll('.ptab.remote').length).toBe(0);
     expect(w.findAll('.ptab:not(.remote)').some((t) => t.text().includes('本地仓'))).toBe(true);
-    await remoteTabs[0].find('.ptab-name').trigger('click');
+    const navBtn = w.findAll('.topnav .topbtn').find((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()));
+    expect(navBtn).toBeTruthy();
+    w.unmount();
+
+    const w2 = mountC(CodeStats, { props: { tab: 'server' } });
     await flushPromises(); await flushPromises();
-    const frame = w.find('iframe.remote-embed-frame');
+    await flushPromises();
+    const frame = w2.find('iframe.remote-embed-frame.standalone');
     expect(frame.exists()).toBe(true);
     expect(frame.attributes('src')).toBe('http://10.0.0.5:22222/embed');
-    expect(w.find('.docgrid').exists()).toBe(false);
-    w.unmount();
+    expect(w2.find('.docgrid').exists()).toBe(false);
+    w2.unmount();
   });
 });

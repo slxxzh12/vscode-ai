@@ -3,6 +3,7 @@ import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
 import 'element-plus/theme-chalk/dark/css-vars.css';
 import App from './App.vue';
+import EmbedPipeline from './EmbedPipeline.vue';
 import './styles.css';
 import { t } from './i18n';
 import { applyLegacyEdgeClass } from './legacyEdge';
@@ -20,7 +21,7 @@ try {
 } catch { /* ignore */ }
 
 function mountApp() {
-  const app = createApp(App);
+  const app = createApp(isEmbedMode() ? EmbedPipeline : App);
   app.config.globalProperties.$t = t;
   app.use(ElementPlus);
   app.mount('#app');

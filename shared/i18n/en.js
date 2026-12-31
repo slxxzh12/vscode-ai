@@ -904,7 +904,7 @@ export const messages = {
   'codestat.tab.docs': 'Code Generation Pipeline',
   'codestat.tab.scheduler': 'Scheduler',
   'codestat.tab.channels': 'Mobile Coding',
-  'codestat.tab.server': 'Server Pipeline',
+  'codestat.tab.server': 'Server Code Generation Pipeline',
   'codestat.tab.docstats': 'Doc Contribution',
   'docstat.need_config': 'Configure doc directories first in "Code Generation Pipeline" (solution/rules/knowledge/experience/workflow/skills).',
   'docstat.dirs.title': 'Document directories',
