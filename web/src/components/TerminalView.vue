@@ -698,11 +698,11 @@ async function pickNewCwd() {
   }
 }
 watch(newName, () => { if (newNameError.value) newNameError.value = ''; });
-// 回车/点「确定」后先弹确认框：红色提示新窗口的工作目录，5 秒倒计时后自动进入；回车立即进入，Esc/取消回退
+// 回车/点「确定」后先弹确认框：红色提示新窗口的工作目录，3 秒倒计时后自动进入；回车立即进入，Esc/取消回退
 interface PendingCreate { agentOnly: boolean; c: any; isAgent: boolean; finalName: string; cwd?: string }
 const newConfirmOpen = ref(false);
 const newConfirmCwd = ref('');
-const newConfirmCountdown = ref(5);
+const newConfirmCountdown = ref(3);
 const newConfirmEl = ref<HTMLElement | null>(null);
 let newConfirmTimer: ReturnType<typeof setInterval> | null = null;
 let pendingCreate: PendingCreate | null = null;
@@ -713,7 +713,7 @@ function openNewConfirm(p: PendingCreate) {
   stopNewConfirmTimer();
   pendingCreate = p;
   newConfirmCwd.value = String(p.cwd || props.projectRoot || '').trim();
-  newConfirmCountdown.value = 5;
+  newConfirmCountdown.value = 3;
   newConfirmOpen.value = true;
   newConfirmTimer = setInterval(() => {
     newConfirmCountdown.value -= 1;
@@ -3122,7 +3122,8 @@ onBeforeUnmount(() => {
 .tabmenu { position: fixed; min-width: 150px; background: var(--bg2); border: 1px solid var(--bd); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .tabmenu-item { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--tx1); font-size: 12px; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
 .tabmenu-item:hover { background: color-mix(in srgb, var(--ac) 22%, transparent); color: var(--ac2); }
-.new { background: none; border: none; color: var(--ac2); cursor: pointer; flex: none; margin-left: 4px; }
+.new { background: var(--ac); border: 1px solid var(--ac); color: #fff; font-weight: 700; font-size: 12px; line-height: 1; padding: 5px 12px; border-radius: 6px; cursor: pointer; flex: none; margin-left: 6px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac) 30%, transparent); }
+.new:hover { background: var(--ac2); border-color: var(--ac2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac2) 40%, transparent); }
 .net { margin-left: auto; color: var(--warn); flex: none; }
 .term-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .term-cwd { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border-bottom: 1px solid var(--bd2); background: var(--bg2); color: var(--tx3); font-size: 12px; min-width: 0; }

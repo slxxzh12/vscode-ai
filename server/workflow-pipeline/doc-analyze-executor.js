@@ -5,7 +5,7 @@ import { exec } from 'node:child_process';
 import { detectDocsDir } from '../pipeline/doc-defaults.js';
 import { applyCodeRepos } from '../pipeline/code-repo-fetch.js';
 import {
-  buildDocAnalyzePrompt, parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos, stripAnsi,
+  buildDocAnalyzePrompt, parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos, stripAnsi, docAnalyzeOutFile,
 } from '../pipeline/doc-analyze-agent.js';
 import {
   DOC_AUDIT_WF_NAME, DOC_AUDIT_WRITE_WF_NAME, parseAuditReport, parseAuditWriteResult,
@@ -141,6 +141,14 @@ function sanitizeErr(text) {
     .replace(/\/\/[^/@\s]+:[^/@\s]+@/g, '//***@')
     .trim()
     .slice(0, 500);
+}
+
+function writeJsonResultFile(file, data) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    return file;
+  } catch { return ''; }
 }
 
 export function createDocAnalyzeExecutor({
@@ -356,7 +364,12 @@ export function createDocAnalyzeExecutor({
         if (!report) {
           return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', workflowPath: wf.dir, ...sessionInfo } };
         }
-        const result = { ok: true, error: null, base, docsPath, codePath, workflowPath: wf.dir, report, ...sessionInfo };
+        const resultFile = writeJsonResultFile(path.join(base, 'doc-audit.json'), report);
+        const result = {
+          ok: true, error: null, base, docsPath, codePath, workflowPath: wf.dir, report,
+          ...(resultFile ? { resultFile } : {}),
+          ...sessionInfo,
+        };
         return { ok: true, error: null, result };
       }
       const writeRes = parseAuditWriteResult(rawText);
@@ -364,6 +377,8 @@ export function createDocAnalyzeExecutor({
         return { ok: false, error: 'bad-json', result: { ok: false, base, error: 'bad-json', workflowPath: wf.dir, ...sessionInfo } };
       }
       const ok = writeRes.ok !== false;
+      const writeResult = { ok, summary: writeRes.summary, updatedFiles: writeRes.updatedFiles };
+      const resultFile = writeJsonResultFile(path.join(base, 'doc-audit-write.json'), writeResult);
       const result = {
         ok,
         error: ok ? null : 'write-failed',
@@ -371,6 +386,7 @@ export function createDocAnalyzeExecutor({
         workflowPath: wf.dir,
         summary: writeRes.summary,
         updatedFiles: writeRes.updatedFiles,
+        ...(resultFile ? { resultFile } : {}),
         ...sessionInfo,
       };
       return { ok, error: ok ? null : 'write-failed', result };
@@ -452,7 +468,7 @@ export function createDocAnalyzeExecutor({
     let repos = validated.repos;
     try { repos = await enrichDetectedRepos(repos, { ...(git ? { git } : {}) }); } catch { /* keep raw */ }
     const gitProvider = providerFromUrls(repos.map((x) => x && x.url).filter(Boolean));
-    const result = {
+    const resultPayload = {
       ok: true,
       base,
       workflowPath: wf.dir,
@@ -464,6 +480,11 @@ export function createDocAnalyzeExecutor({
       warnings: validated.warnings,
       errors: [],
       ...(gitProvider ? { gitProvider } : {}),
+    };
+    const resultFile = writeJsonResultFile(docAnalyzeOutFile(base), resultPayload);
+    const result = {
+      ...resultPayload,
+      ...(resultFile ? { resultFile } : {}),
       ...sessionInfo,
     };
     return { ok: true, error: null, result };

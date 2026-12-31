@@ -463,78 +463,9 @@ const sessionChartSeries = computed(() => {
     .map(({ name, data }) => ({ name, type: 'line' as const, smooth: true, symbolSize: 4, data }));
 });
 
-interface ClientMonthUser { userId: string; userName: string; messages: number; chars: number }
-interface ClientMonthCell { messages: number; chars: number; users: ClientMonthUser[] }
-interface ClientMonthRow { machineId: string; name: string; isSelf: boolean; months: Record<string, ClientMonthCell> }
-
-function addClientMonthCell(out: Record<string, ClientMonthCell>, month: string, userId: string, userName: string, messages: number, chars: number) {
-  if (!/^\d{4}-\d{2}$/.test(month)) return;
-  if (!messages && !chars) return;
-  if (!out[month]) out[month] = { messages: 0, chars: 0, users: [] };
-  const cell = out[month];
-  cell.messages += messages;
-  cell.chars += chars;
-  const key = userId || userName;
-  let u = cell.users.find((x) => (x.userId || x.userName) === key);
-  if (!u) {
-    u = { userId, userName, messages: 0, chars: 0 };
-    cell.users.push(u);
-  }
-  if (!u.userName && userName) u.userName = userName;
-  u.messages += messages;
-  u.chars += chars;
-}
-function finalizeClientMonth(out: Record<string, ClientMonthCell>) {
-  for (const cell of Object.values(out)) cell.users.sort((a, b) => b.messages - a.messages || b.chars - a.chars);
-  return out;
-}
-function peerMonthly(p: CollabUsage): Record<string, ClientMonthCell> {
-  const out: Record<string, ClientMonthCell> = {};
-  const months = Array.isArray(p.voidMonths) ? p.voidMonths : [];
-  if (months.length) {
-    for (const r of months) {
-      addClientMonthCell(out, String(r?.month || ''), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
-    }
-  } else {
-    // 旧版 Client 没有 voidMonths：用每日×用户明细按天兜底汇总到月
-    for (const r of p.voidSessionDays || []) {
-      addClientMonthCell(out, String(r?.day || '').slice(0, 7), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
-    }
-  }
-  return finalizeClientMonth(out);
-}
-const clientRows = computed<ClientMonthRow[]>(() => {
-  const own = ownMachineId.value;
-  const group = selectedServerGroup.value;
-  const members = (group?.members || []) as Array<{ machineId?: string; username?: string; employeeId?: string }>;
-  const memberIds = new Set(members.map((m) => String(m?.machineId || '')).filter(Boolean));
-  const selfMonths: Record<string, ClientMonthCell> = {};
-  for (const r of stats.value.months) {
-    addClientMonthCell(selfMonths, String(r?.month || ''), String(r?.userId || ''), String(r?.userName || ''), Number(r?.messages) || 0, Number(r?.chars) || 0);
-  }
-  const rows: ClientMonthRow[] = [{
-    machineId: own || '__self__',
-    name: t('master.this_machine'),
-    isSelf: true,
-    months: finalizeClientMonth(selfMonths),
-  }];
-  for (const [mid, peer] of Object.entries(usagePeers.value)) {
-    if (!mid || mid === own) continue;
-    // 只展示当前服务器/群的成员（含离线但有数据的）；未选到群时退回展示全部已上报机器
-    if (memberIds.size && !memberIds.has(mid)) continue;
-    const name = peerDisplayName(mid, peer);
-    rows.push({ machineId: mid, name, isSelf: false, months: peerMonthly(peer || ({} as CollabUsage)) });
-  }
-  rows.sort((a, b) => (a.isSelf === b.isSelf ? a.name.localeCompare(b.name) : a.isSelf ? -1 : 1));
-  return rows;
-});
-
 const monthList = computed(() => {
   const set = new Set<string>();
   for (const m of stats.value.months) if (m.month && m.month >= startMonthStr.value) set.add(m.month);
-  for (const row of clientRows.value) {
-    for (const mk of Object.keys(row.months)) if (mk >= startMonthStr.value) set.add(mk);
-  }
   return [...set].sort().reverse().slice(0, 12);
 });
 const monthMap = computed(() => {
@@ -563,24 +494,6 @@ const monthlyUsers = computed(() => {
   }
   return rows;
 });
-
-// Client × 月份：点击某格展开该 Client 该月的分用户明细
-const expandedCell = ref('');
-function cellKey(machineId: string, month: string) { return `${machineId}|${month}`; }
-function toggleClientCell(row: ClientMonthRow, month: string) {
-  if (!row.months[month]) return;
-  const key = cellKey(row.machineId, month);
-  expandedCell.value = expandedCell.value === key ? '' : key;
-}
-function expandedMonthOf(row: ClientMonthRow): string {
-  if (!expandedCell.value.startsWith(`${row.machineId}|`)) return '';
-  const month = expandedCell.value.slice(row.machineId.length + 1);
-  return row.months[month] ? month : '';
-}
-function clientUserLabel(u: ClientMonthUser, row: ClientMonthRow): string {
-  const mapped = authDisplayName(u.userId, u.userName);
-  return mapped || (u.userId ? u.userId : (row.isSelf ? t('master.host_user') : row.name));
-}
 
 // 合并（按天）：OpenCode agent 用量（全量 daily，机器·天）+ 黑洞本应用输入（本机 days + 各成员 voidSessionDays）
 const ocDailyByDay = computed(() => {
@@ -897,47 +810,6 @@ function buildReport(): string {
           </tbody>
         </table>
       </div>
-      <template v-if="monthList.length">
-        <h5 class="sub-title">{{ $t('master.client_monthly_title') }}</h5>
-        <div class="hint">{{ $t('master.client_monthly_hint') }}</div>
-        <div class="scroll">
-          <table class="tbl client-tbl">
-            <thead><tr>
-              <th>{{ $t('master.col_client') }}</th>
-              <th v-for="m in monthList" :key="m">{{ m }}</th>
-            </tr></thead>
-            <tbody>
-              <template v-for="row in clientRows" :key="row.machineId">
-                <tr>
-                  <td>{{ row.name }}</td>
-                  <td
-                    v-for="m in monthList"
-                    :key="m"
-                    class="cell"
-                    :class="{ clickable: !!row.months[m], on: expandedCell === cellKey(row.machineId, m) }"
-                    @click="toggleClientCell(row, m)"
-                  >
-                    <template v-if="row.months[m]">
-                      <b>{{ row.months[m].messages }}</b>
-                      <span class="sub">{{ row.months[m].chars }} {{ $t('master.chars') }}</span>
-                    </template>
-                    <span v-else class="sub">-</span>
-                  </td>
-                </tr>
-                <tr v-if="expandedMonthOf(row)" class="detailrow">
-                  <td :colspan="monthList.length + 1">
-                    <span class="detail-title">{{ row.name }} · {{ expandedMonthOf(row) }} · {{ $t('master.month_detail_title') }}</span>
-                    <span v-for="u in row.months[expandedMonthOf(row)].users" :key="u.userId || u.userName" class="detail-item">
-                      <b>{{ clientUserLabel(u, row) }}</b>
-                      {{ u.messages }} {{ $t('master.col_messages') }} / {{ u.chars }} {{ $t('master.chars') }}
-                    </span>
-                  </td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </div>
-      </template>
     </section>
 
     <section class="box">
@@ -1052,13 +924,6 @@ function buildReport(): string {
 .tbl th { position: sticky; top: 0; background: var(--bg4); color: var(--tx1); }
 .cell .sub { display: block; color: var(--tx4); font-size: 10px; }
 .auth-online-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #2ecc71; vertical-align: middle; box-shadow: 0 0 0 2px rgba(46, 204, 113, .18); }
-.cell.clickable { cursor: pointer; }
-.cell.clickable:hover { background: var(--bg4); }
-.cell.on { background: color-mix(in srgb, var(--ac) 18%, transparent); }
-.detailrow td { white-space: normal; background: var(--bg3); color: var(--tx2); }
-.detail-title { display: inline-block; margin-right: 10px; color: var(--tx4); font-size: 11px; }
-.detail-item { display: inline-block; margin-right: 12px; color: var(--tx2); }
-.sub-title { margin: 8px 0 0; font-size: 13px; color: var(--tx1); }
 .sub { color: var(--tx4); }
 .tbl tr.totalrow td { font-weight: 600; color: var(--tx1); border-top: 1px solid var(--bd); background: var(--bg4); }
 .tbl tr.clickable { cursor: pointer; }

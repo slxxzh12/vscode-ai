@@ -40,6 +40,7 @@ import { allowedRestoreIds, loadRecentTabs, loadRestoreTabs, pushRecentTab, save
 import { pendingToolTab, clearPendingToolTab, pendingProxyTab, requestProxyTab, activeProxyTab, requestStartAgentNamed, pendingAgentRun, requestAgentPrompt, requestAgentDraft, requestAgentWorkflow, pendingSettingsTab, clearPendingSettingsTab, requestWorkflowList } from './uiIntents';
 import { parseSchedulerPromptFromSearch, requestSchedulerPrompt, SCHEDULER_PROMPT_PARAMS, parseSchedulerEditFromSearch, requestSchedulerEdit, SCHEDULER_EDIT_PARAMS, pendingSchedulerOpen, requestSchedulerOpen, parseSchedulerOpenFromSearch, SCHEDULER_OPEN_PARAMS } from './scheduler/schedulerIntent';
 import { CollabS2C } from '@devflow/shared/collab';
+import { isEmbedMode } from './embed';
 interface AutoRunJob { workflowId?: string; schedulerTaskId?: string; jobId?: string }
 interface AutoRunNotice { taskId?: string; name?: string; workflows?: { id: string; label?: string }[]; jobs?: AutoRunJob[] }
 interface PendingWorkflowItem { id?: string; name?: string; content?: string; workflows?: { id: string; label?: string }[] }
@@ -171,6 +172,7 @@ async function installOpencodeNow() {
 function closeOpencodeInstall() {
   markAgentSetupReminded();
   showOpencodeInstall.value = false;
+  void maybeSkillsPopup();
 }
 function openLlmFromOpencode() {
   markAgentSetupReminded();
@@ -318,7 +320,7 @@ const NEW_WINDOW = (() => {
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
 const messageSearchTab = ref<'sessions' | 'messages'>('messages');
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | 'server';
 const statTab = ref<StatTab>('scheduler');
 
 // —— URL hash 锚点解析/路由组件在 ./routes（页签可刷新直达：#rail 或 #rail/sub）——
@@ -1297,6 +1299,10 @@ function openAgentSettings(firstRun = false, tab: 'general' | 'active' | 'cleanu
   setTimeout(() => window.dispatchEvent(new CustomEvent('df-open-agent-settings', { detail: { firstRun, tab, startup } })), 120);
 }
 onMounted(async () => {
+  if (isEmbedMode()) {
+    rail.value = 'stat';
+    statTab.value = 'docs';
+  }
   loadVersion();
   applyHash();
   const editIntent = parseSchedulerEditFromSearch(window.location.search);
@@ -1501,7 +1507,7 @@ onBeforeUnmount(() => {
     <div class="main">
       <aside class="activity">
         <button class="a-btn" :class="{ on: rail === 'explorer' }" :title="$t('nav.explorer')" @click="rail = 'explorer'">▤</button>
-        <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">📅</button>
+        <button class="a-btn" :class="{ on: rail === 'stat' }" :title="$t('nav.stat')" @click="rail = 'stat'">🧑‍💻</button>
         <button class="a-btn" :class="{ on: rail === 'proxy' }" :title="$t('nav.proxy')" @click="rail = 'proxy'">🔀</button>
         <button class="a-btn gearbot" :title="$t('nav.settings')" @click="openAgentSettings()">⚙</button>
       </aside>

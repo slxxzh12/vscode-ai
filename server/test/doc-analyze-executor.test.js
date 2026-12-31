@@ -91,6 +91,12 @@ test('detect: runs workflow via runner, validates JSON output and falls back mis
   assert.ok(seen.spec.args.includes(`--dir=${path.join(outputDir, 'workflows')}`));
   assert.ok(seen.spec.args.includes(`--workflow=${DOC_SCAN_WF_NAME}`));
   assert.equal(fs.existsSync(outFile), false, 'temp output file should be removed after reading');
+  const resultFile = path.join(base, 'doc-analyze.json');
+  assert.equal(r.result.resultFile, resultFile);
+  assert.equal(fs.existsSync(resultFile), true, 'doc-analyze.json should be persisted in docs repo');
+  const persisted = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+  assert.equal(persisted.slots.knowledge, path.join(base, 'docs', 'knowledge'));
+  assert.equal(persisted.repos.length, 1);
 });
 
 test('detect: 通过 agentRegistry 发现会话并写入 <jobId>.session 与结果 agentSessionId', async () => {
@@ -145,6 +151,7 @@ test('detect: missing JSON output fails with bad-json and creates no default dir
   assert.equal(r.ok, false);
   assert.equal(r.error, 'bad-json');
   assert.equal(fs.existsSync(path.join(base, 'docs')), false);
+  assert.equal(fs.existsSync(path.join(base, 'doc-analyze.json')), false);
 });
 
 test('apply: clones via applyRepos, updates AGENTS.md layout with relative paths', async () => {
@@ -230,6 +237,12 @@ test('audit: runs audit workflow via runner, returns report JSON and cleans temp
   assert.equal(r.result.report.reuseGuidelines.length, 2);
   assert.ok(seenArgs.includes('--workflow=code_pipeline_audit'));
   assert.equal(fs.existsSync(outFile), false, 'temp audit output should be removed');
+  const resultFile = path.join(base, 'doc-audit.json');
+  assert.equal(r.result.resultFile, resultFile);
+  assert.equal(fs.existsSync(resultFile), true, 'doc-audit.json should be persisted in docs repo');
+  const persisted = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+  assert.equal(persisted.summary, 'docs need util update');
+  assert.equal(persisted.utils[0].path, 'src/utils/date.js');
 });
 
 test('audit-write: passes report file to workflow and returns updated files', async () => {
@@ -268,4 +281,10 @@ test('audit-write: passes report file to workflow and returns updated files', as
   assert.ok(seenArgs.includes('--workflow=code_pipeline_audit_write'));
   assert.equal(fs.existsSync(reportFile), false, 'temp report input should be removed');
   assert.equal(fs.existsSync(outFile), false);
+  const resultFile = path.join(base, 'doc-audit-write.json');
+  assert.equal(r.result.resultFile, resultFile);
+  assert.equal(fs.existsSync(resultFile), true, 'doc-audit-write.json should be persisted in docs repo');
+  const persisted = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+  assert.equal(persisted.ok, true);
+  assert.deepEqual(persisted.updatedFiles, ['docs/knowledge/代码工具与复用规范.md']);
 });

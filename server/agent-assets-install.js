@@ -77,6 +77,6 @@ export function installAgentAssets({ sourceRoot = process.cwd(), targets = null,
 }
 
 // 启动入口：默认只装缺失的 skills/workflows/agent 到 opencode 与 Claude Code 目录。
-export function installAgentAssetsAtStartup({ sourceRoot = process.cwd(), targets = null, logger = null } = {}) {
-  return installAgentAssets({ sourceRoot, targets, logger });
+export function installAgentAssetsAtStartup({ sourceRoot = process.cwd(), targets = null, subdirs = null, logger = null } = {}) {
+  return installAgentAssets({ sourceRoot, targets, subdirs: subdirs || ASSET_SUBDIRS, logger });
 }

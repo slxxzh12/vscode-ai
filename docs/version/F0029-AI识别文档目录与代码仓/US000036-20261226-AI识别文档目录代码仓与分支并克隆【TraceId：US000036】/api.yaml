@@ -205,13 +205,16 @@ components:
           nullable: true
     DetectResult:
       type: object
-      description: detect 模式作业结果（与 agent 写入的临时输出文件同结构；临时文件读取后立即删除）
+      description: detect 模式作业结果（校验后落盘 <base>/doc-analyze.json；临时输出文件读取后删除）
       required: [ok, base, slots, sources, missing, codePath, repos]
       properties:
         ok:
           type: boolean
         base:
           type: string
+        resultFile:
+          type: string
+          description: 落盘结果文件路径（<base>/doc-analyze.json）
         slots:
           $ref: '#/components/schemas/Slots'
         sources:

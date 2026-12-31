@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 
 defineProps<{
-  pipelines: { id: string; name: string; solutionDir?: string }[];
+  pipelines: { id: string; name: string; solutionDir?: string; remote?: { serverId: string; host: string; port: number } }[];
   activeId: string;
 }>();
 
@@ -44,12 +44,14 @@ function commitRename(p: { id: string; name: string }) {
 
 <template>
   <div class="pipeline-tabs">
-    <div v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activeId, hasx: pipelines.length > 1 }">
-      <input v-if="editingId === p.id" :ref="bindRenameInput" v-model="editingName" class="ptab-edit"
+    <div v-for="p in pipelines" :key="p.id" class="ptab" :class="{ on: p.id === activeId, hasx: pipelines.length > 1, remote: !!p.remote }">
+      <input v-if="editingId === p.id && !p.remote" :ref="bindRenameInput" v-model="editingName" class="ptab-edit"
         @click.stop @keydown.enter.prevent="commitRename(p)" @keydown.esc.prevent="cancelRename" @blur="commitRename(p)" />
-      <button v-else type="button" class="ptab-name" :title="$t('pipeline.tab_rename') + (p.solutionDir ? ' · ' + p.solutionDir : '')"
-        @click="emit('switch', p.id)" @dblclick.stop="startRename(p)">{{ p.name }}</button>
-      <button v-if="pipelines.length > 1" type="button" class="ptab-x" :title="$t('pipeline.tab_remove')" @click="emit('remove', p.id)">×</button>
+      <button v-else type="button" class="ptab-name" :title="(p.remote ? p.name : $t('pipeline.tab_rename')) + (p.solutionDir ? ' · ' + p.solutionDir : '')"
+        @click="emit('switch', p.id)" @dblclick.stop="!p.remote && startRename(p)">
+        {{ p.name }}<span v-if="p.remote" class="ptab-srv">{{ p.remote.host }}:{{ p.remote.port }}</span>
+      </button>
+      <button v-if="pipelines.length > 1 && !p.remote" type="button" class="ptab-x" :title="$t('pipeline.tab_remove')" @click="emit('remove', p.id)">×</button>
     </div>
     <button type="button" class="ptab padd" :title="$t('pipeline.tab_add')" @click="emit('add')">＋</button>
   </div>
@@ -68,4 +70,8 @@ function commitRename(p: { id: string; name: string }) {
 .ptab.on .ptab-x:hover { background: rgba(255, 255, 255, .25); }
 .ptab.padd { padding: 4px 10px; font-weight: 700; cursor: pointer; }
 .ptab:hover { border-color: var(--acc, #2563eb); }
+.ptab.remote { border-color: #d33; color: #e5484d; }
+.ptab.remote.on { background: #d33; border-color: #d33; color: #fff; }
+.ptab.remote:hover { border-color: #d33; }
+.ptab-srv { margin-left: 6px; font-size: 11px; opacity: .85; }
 </style>

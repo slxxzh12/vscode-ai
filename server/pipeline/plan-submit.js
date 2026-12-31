@@ -137,9 +137,11 @@ export async function commitPlanBranch({
 
   try {
     const dest = path.join(workDir, ...rel.split('/'));
-    fs.rmSync(dest, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(srcDir, dest, { recursive: true });
+    if (path.resolve(dest).toLowerCase() !== path.resolve(srcDir).toLowerCase()) {
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.cpSync(srcDir, dest, { recursive: true });
+    }
     const addedFiles = await git(workDir, ['add', '--', rel]);
     if (addedFiles.code !== 0) throw err('git-add-failed', addedFiles.stderr.trim());
     const staged = await git(workDir, ['diff', '--cached', '--quiet']);

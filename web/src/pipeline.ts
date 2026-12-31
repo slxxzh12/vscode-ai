@@ -366,6 +366,17 @@ export function startPlanTask(input: {
   return api('POST', '/api/pipeline/start-plan-task', input);
 }
 
+export interface RemoteServerInfo {
+  id: string; name: string; host: string; port: number;
+  pipelines: { id: string; name: string }[]; activeId?: string; error?: string;
+}
+export function listRemoteServers(): Promise<{ servers: RemoteServerInfo[] }> {
+  return api('GET', '/api/pipeline/remote/servers');
+}
+export function getRemoteEmbed(serverId: string): Promise<{ url: string; token: string; server?: { id: string; name: string; host: string; port: number } }> {
+  return api('GET', `/api/pipeline/remote/embed?server=${encodeURIComponent(serverId)}`);
+}
+
 export function getDocAnalyzeStatus(opts: { jobId?: string; base?: string; mode?: 'detect' | 'apply' | 'audit' | 'audit-write' }): Promise<DocAnalyzeStatusResult> {
   const q = new URLSearchParams();
   if (opts.jobId) q.set('jobId', opts.jobId);

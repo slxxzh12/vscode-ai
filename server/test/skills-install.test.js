@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listSkills, detectSkillTargets, skillsStatus, installSkills, skillTargets, autoInstallMissingSkills, readVoidSkills, readSkillsChecked, markSkillsChecked, skillsStateFile } from '../skills-install.js';
+import { listSkills, detectSkillTargets, skillsStatus, installSkills, skillTargets, defaultSkillTarget, autoInstallMissingSkills, readVoidSkills, readSkillsChecked, markSkillsChecked, skillsStateFile, isFirstRunForVersion } from '../skills-install.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'df-skills-')); }
 
@@ -139,6 +139,18 @@ test('skillTargets：配置里的 pi agent 复用同一个 pi skills 目录', ()
   }
 });
 
+test('defaultSkillTarget 解析默认 agent 的 skills 目录，未装工具也纳入检测', () => {
+  const custom = tmp();
+  assert.equal(defaultSkillTarget({ id: 'mine', cmd: 'mine', skillsDir: custom }).dir, path.resolve(custom));
+  const oc = defaultSkillTarget({ id: 'opencode', name: 'OpenCode', cmd: 'opencode' });
+  assert.equal(oc.label, 'OpenCode');
+  assert.ok(oc.dir.endsWith(path.join('skills')));
+  const detected = detectSkillTargets([oc]);
+  assert.equal(detected.length, 1);
+  assert.equal(detected[0].id, 'opencode');
+  assert.equal(defaultSkillTarget({ id: 'mystery', cmd: 'mystery' }), null);
+});
+
 test('autoInstallMissingSkills 检测到缺失自动补齐并返回最新状态', () => {
   const { targets } = fakeTargets();
   const src = tmp();
@@ -164,6 +176,14 @@ test('readVoidSkills 多来源目录按 id 去重，先出现者优先', () => {
   const out = readVoidSkills([a, b]);
   assert.deepEqual(out.map((s) => s.id), ['ecc/a', 'ecc/b']);
   assert.ok(fs.readFileSync(path.join(out[0].dir, 'SKILL.md'), 'utf8').includes('from-a'));
+});
+
+test('isFirstRunForVersion：首次启动与升级到新版本返回 true，同版本再次启动返回 false', () => {
+  const base = tmp();
+  assert.equal(isFirstRunForVersion(base, 'v20260101_000000'), true, '无记录视为首次启动');
+  markSkillsChecked(base, { version: 'v20260101_000000', missing: 0 });
+  assert.equal(isFirstRunForVersion(base, 'v20260101_000000'), false, '同版本不是首次启动');
+  assert.equal(isFirstRunForVersion(base, 'v20260202_000000'), true, '升级到新版本重新提示');
 });
 
 test('检测状态记录：写在 <baseDir>/.opencode/skills-checked.json，可重复读取', () => {

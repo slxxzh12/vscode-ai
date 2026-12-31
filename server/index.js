@@ -79,11 +79,14 @@ import { backupWorkflowDir, canMigrateFromVersion, restoreNonOfficial } from './
 import { syncTimerWorkflowTasks } from './workflow-timer-sync.js';
 import { localWorkflowDir, localWorkflowDirs, globalWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
 import { syncLocalWorkflowState, workflowLabelKey } from './workflow-local-state.js';
-import { skillsStatus, installSkills, autoInstallMissingSkills, skillTargets, markSkillsChecked } from './skills-install.js';
+import { skillsStatus, installSkills, defaultSkillTarget, isFirstRunForVersion, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
 import { fallbackWorkflows } from './workflow-xml.js';
 import { setLocale, getLocale, t } from './i18n.js';
 import { isPeerRequest, resolveBindHost, hostRestartNeeded } from './remote-gate.js';
+import { createEmbedAuth, isEmbedShellPath } from './embed-auth.js';
+import { createAuditLog } from './audit-log.js';
+import { createRemotePipelineMount } from './pipeline/remote-mount.js';
 import { LOCALES } from '@devflow/shared/i18n';
 import { readHistory, writeHistory, appendHistory, applyHistoryOps as applyHistoryOpsToList } from './message-history.js';
 import { summarizeHistory, dayKey } from './history-stats.js';
@@ -413,12 +416,15 @@ function denyRemote(res) {
   res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify({ error: 'local-only' }));
 }
+let embedAuthResolver = null;
 function remoteAllowed(req) {
   return remoteActive() && remoteWebAllowedNow() && !!remoteSessionOf(req);
 }
 // 当前请求对应的登录用户（本机返回 null，视为主机本人）
 function remoteUserOf(req) {
   if (isLocalReq(req)) return null;
+  const embed = embedAuthResolver ? embedAuthResolver(req) : null;
+  if (embed && embed.user) return { ...embed.user, via: 'embed' };
   const session = remoteSessionOf(req);
   if (!session?.userId) return null;
   try { return ws?.auth?.getUser(session.userId) || null; } catch { return null; }
@@ -514,7 +520,9 @@ function readJsonBody(req, limit = 1024 * 1024) {
 // requireAuth 占位钩子（spec §11）：HTTP 用 requireAuthHttp；WS 走 upgrade 处，远程需登录会话
 const requireAuthWs = (req) => {
   if (isLocalReq(req)) return true;
-  return remoteAllowed(req);
+  if (remoteAllowed(req)) return true;
+  const embed = embedAuthResolver ? embedAuthResolver(req) : null;
+  return !!embed;
 };
 
 let gateway = null;                                  // createGateway 赋值（档案就绪后）
@@ -708,25 +716,20 @@ function skillsSourceDirs(ws, sessionId) {
   return dirs;
 }
 
-// 安装目标：内置 opencode/Claude Code + devflow.xml 已配置的 agent（codeagentcli 等同属 Claude 系）
+// 安装目标：devflow.xml 当前默认的 agent（未显式配置 skillsDir 时按其类型落对应工具目录）
 function configuredSkillTargets() {
-  return skillTargets(loadDevflowConfig(configFile).agents.list || []);
+  const c = loadDevflowConfig(configFile);
+  const list = c.agents.list || [];
+  const agent = list.find((a) => a.id === c.agents.default) || list[0] || { id: 'opencode', cmd: 'opencode' };
+  const t = defaultSkillTarget(agent);
+  return t ? [t] : [];
 }
 
-// 启动时自动补缺失：不依赖浏览器打开，服务一起来就按启动目录的 .opencode/skills 补齐
+// 启动时把 workflows/agents 装进已存在的 opencode / Claude Code 目录；
+// skills 不静默安装，由前端首次启动/升级到新版本时弹窗让用户确认安装。
 function autoInstallSkillsAtStartup() {
-  const sourceDirs = [path.join(process.cwd(), '.opencode', 'skills')];
-  const targets = configuredSkillTargets();
   try {
-    const r = autoInstallMissingSkills({ sourceDirs, targets, logger: log });
-    if (r.install && r.install.installed) log.info(`skills auto-installed: ${r.install.installed}`);
-    if (r.status.missing) log.warn(`skills still missing after auto-install: ${r.status.missing}`);
-  } catch (e) {
-    log.warn('skills auto-install failed', (e && e.message) || e);
-  }
-  // 把 skills/workflows/agents 装进已存在的 opencode / Claude Code 目录，保证 agent 启动即加载
-  try {
-    const r = installAgentAssetsAtStartup({ sourceRoot: process.cwd(), logger: log });
+    const r = installAgentAssetsAtStartup({ sourceRoot: process.cwd(), subdirs: ['workflows', 'agents'], logger: log });
     if (r && r.installed) log.info(`agent assets installed: ${r.installed}`);
   } catch (e) {
     log.warn('agent assets install failed', (e && e.message) || e);
@@ -2072,7 +2075,61 @@ function buildWorkspace({ paths, port }) {
     isLocal: isLocalReq,
     projectRoots: () => projects.listProjects().map((p) => p.root),
   });
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks };
+  const auditLog = createAuditLog({ file: path.join(paths.dir, 'logs', 'audit.log'), logger: log });
+  const embedAuth = createEmbedAuth({
+    auth,
+    getGroups: () => { try { return engine.store.listGroups(); } catch { return []; } },
+    getSelfId: () => (engine.pub && engine.pub.machineId) || '',
+    isServerModeOn: () => serverModeOn(),
+  });
+  const remotePipelineMount = createRemotePipelineMount({ engine, isLocal: isLocalReq, logger: log });
+  function resolveAuditActor(req) {
+    if (isLocalReq(req)) {
+      return {
+        employeeId: String(engine.pub?.employeeId || identity.employeeId || identity.username || 'local'),
+        username: String(engine.pub?.username || identity.username || ''),
+        name: '',
+        via: 'local',
+      };
+    }
+    const u = remoteUserOf(req);
+    if (u) {
+      return {
+        employeeId: String(u.employeeId || ''), username: String(u.username || ''), name: String(u.name || ''),
+        via: u.via === 'embed' ? 'embed' : 'remote-web',
+      };
+    }
+    return { employeeId: '', username: '', name: '', via: 'unknown' };
+  }
+  function auditRequest(req, res, url) {
+    const method = String(req.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+    if (!(
+      url.pathname.startsWith('/api/pipeline/')
+      || url.pathname === '/api/doc-update'
+      || url.pathname.startsWith('/api/scheduler/jobs')
+      || url.pathname.startsWith('/api/scheduler/tasks')
+      || url.pathname.startsWith('/api/scheduler/queue')
+      || url.pathname.startsWith('/api/scheduler/cleanup')
+    )) return;
+    res.on('finish', () => {
+      try {
+        const status = Number(res.statusCode) || 0;
+        const id = String(url.searchParams.get('id') || '').trim();
+        const us = String(url.searchParams.get('us') || '').trim();
+        auditLog.record({
+          actor: resolveAuditActor(req),
+          ip: clientIpOf(req),
+          action: `${method} ${url.pathname}`,
+          target: { type: 'api', id: url.pathname, name: us || id || '' },
+          result: status >= 400 ? 'error' : 'ok',
+          status,
+          ...(status >= 400 ? { error: `http-${status}` } : {}),
+        });
+      } catch { /* ignore */ }
+    });
+  }
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks, embedAuth, auditLog, auditRequest, remotePipelineMount };
 }
 
 // ---- 工作区（端口档案）----
@@ -2081,6 +2138,7 @@ let actualPort = null;       // 实际监听端口
 
 function initWorkspace(paths, port) {
   ws = buildWorkspace({ paths, port });
+  embedAuthResolver = ws.embedAuth && typeof ws.embedAuth.resolve === 'function' ? ws.embedAuth.resolve : null;
   actualPort = port;
   llmRelayMount = ws.llmMount;
   void llmRelay.start();
@@ -2189,74 +2247,96 @@ const server = http.createServer(async (req, res) => {
         return;
       }
     } else {
-      if (!remoteActive()) {
-        if (url.pathname.startsWith('/api/')) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'remote-disabled' }));
+      const embedHit = ws && ws.embedAuth && typeof ws.embedAuth.resolve === 'function' ? ws.embedAuth.resolve(req) : null;
+      const shellAllowed = !embedHit && serverModeOn() && isEmbedShellPath(url.pathname);
+      if (!embedHit && !shellAllowed) {
+        if (!remoteActive()) {
+          if (url.pathname.startsWith('/api/')) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'remote-disabled' }));
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(remoteBlockPage());
           return;
         }
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(remoteBlockPage());
-        return;
-      }
-      if (!remoteWebAllowedNow()) {
-        if (url.pathname.startsWith('/api/')) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'remote-web-disabled' }));
+        if (!remoteWebAllowedNow()) {
+          if (url.pathname.startsWith('/api/')) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'remote-web-disabled' }));
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(remoteWebBlockPage());
           return;
         }
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(remoteWebBlockPage());
-        return;
-      }
-      // 远程访问必须手动输入有效 JWT Token 登录（不提供 ?access= 自动登录）
-      if (isDocumentReq(url, req.method)) {
-        // 每次打开/刷新页面都必须重新输入 JWT Token；一次性页面令牌只用于登录后的当次跳转
-        if (!consumePageToken(url.searchParams.get('__df'))) {
+        // 远程访问必须手动输入有效 JWT Token 登录（不提供 ?access= 自动登录）
+        if (isDocumentReq(url, req.method)) {
+          // 每次打开/刷新页面都必须重新输入 JWT Token；一次性页面令牌只用于登录后的当次跳转
+          if (!consumePageToken(url.searchParams.get('__df'))) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(remoteLoginPage(false, pageNext(url)));
+            return;
+          }
+        } else if (!remoteAllowed(req)) {
+          if (url.pathname === '/__access' && req.method === 'POST') {
+            let body = '';
+            req.on('data', (c) => { body += c; });
+            req.on('end', () => {
+              const form = new URLSearchParams(body);
+              const next = safeNextPath(form.get('next'));
+              const token = form.get('token') || '';
+              const u = verifyJwtUser(token);
+              if (u) {
+                // 会话 Cookie（最长 24 小时）；记录授权用户身份；每次打开/刷新页面仍需重新输入 JWT Token
+                const sid = createRemoteSession(u, token, clientIpOf(req));
+                const loc = new URL(next, 'http://localhost');
+                loc.searchParams.set('__df', issuePageToken());
+                res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sid}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search || '') });
+                res.end();
+              } else {
+                try { log.warn(`remote login failed: ip=${clientIpOf(req)}`); } catch { /* ignore */ }
+                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+                res.end(remoteLoginPage(true, next));
+              }
+            });
+            return;
+          }
+          if (url.pathname.startsWith('/api/')) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'remote-auth-required' }));
+            return;
+          }
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(remoteLoginPage(false, pageNext(url)));
           return;
         }
-      } else if (!remoteAllowed(req)) {
-        if (url.pathname === '/__access' && req.method === 'POST') {
-          let body = '';
-          req.on('data', (c) => { body += c; });
-          req.on('end', () => {
-            const form = new URLSearchParams(body);
-            const next = safeNextPath(form.get('next'));
-            const token = form.get('token') || '';
-            const u = verifyJwtUser(token);
-            if (u) {
-              // 会话 Cookie（最长 24 小时）；记录授权用户身份；每次打开/刷新页面仍需重新输入 JWT Token
-              const sid = createRemoteSession(u, token, clientIpOf(req));
-              const loc = new URL(next, 'http://localhost');
-              loc.searchParams.set('__df', issuePageToken());
-              res.writeHead(302, { 'Set-Cookie': `${ACCESS_COOKIE}=${sid}; HttpOnly; SameSite=Lax; Max-Age=${REMOTE_SESSION_MS / 1000}; Path=/`, Location: loc.pathname + (loc.search || '') });
-              res.end();
-            } else {
-              try { log.warn(`remote login failed: ip=${clientIpOf(req)}`); } catch { /* ignore */ }
-              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-              res.end(remoteLoginPage(true, next));
-            }
-          });
-          return;
-        }
-        if (url.pathname.startsWith('/api/')) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'remote-auth-required' }));
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(remoteLoginPage(false, pageNext(url)));
-        return;
       }
     }
+  }
+
+  if (ws && typeof ws.auditRequest === 'function') {
+    try { ws.auditRequest(req, res, url); } catch { /* ignore */ }
   }
 
   // 客户端心跳：远程请求已在上面门禁里刷新 remoteSessions.lastSeen；本地请求直接返回 ok。
   if (url.pathname === '/api/remote/heartbeat' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ ok: true, ts: Date.now() }));
+    return;
+  }
+  if (url.pathname === '/api/audit/logs' && req.method === 'GET') {
+    const q = {
+      actor: url.searchParams.get('actor') || '',
+      action: url.searchParams.get('action') || '',
+      from: Number(url.searchParams.get('from') || 0) || 0,
+      to: Number(url.searchParams.get('to') || 0) || 0,
+      page: Number(url.searchParams.get('page') || 1) || 1,
+      pageSize: Number(url.searchParams.get('pageSize') || 20) || 20,
+    };
+    const out = ws?.auditLog ? ws.auditLog.query(q) : { logs: [], total: 0, page: q.page, pageSize: q.pageSize };
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(out));
     return;
   }
   if (url.pathname === '/api/workflows-extra-dirs' && req.method === 'GET') {
@@ -2443,20 +2523,17 @@ const server = http.createServer(async (req, res) => {
     const sourceDirs = skillsSourceDirs(ws, sessionId);
     const targets = configuredSkillTargets();
     const startup = url.searchParams.get('startup') === '1';
-    // 启动检测后自动补齐缺失技能（含 opencode、claudecode、codeagentcli 等已配置 agent）；
-    // 只补缺失、不覆盖已有，安装结果记录到 <当前目录>/.opencode/skills-checked.json。
-    let status = startup
-      ? autoInstallMissingSkills({ sourceDirs, targets, logger: log }).status
-      : skillsStatus({ sourceDirs, targets });
-    if (startup) {
+    const status = skillsStatus({ sourceDirs, targets });
+    status.startupPrompt = false;
+    // 首次启动或升级到新版本时检测：默认 agent 缺少 .opencode/skills 技能则弹窗提示用户安装；
+    // 同一版本只提示一次，安装结果记录到 <当前目录>/.opencode/skills-checked.json。
+    if (startup && isFirstRunForVersion(process.cwd(), VERSION)) {
       markSkillsChecked(process.cwd(), {
+        version: VERSION,
         missing: status.missing,
         targets: status.targets.map((t) => ({ id: t.id, dir: t.dir, missing: t.missing.length })),
       });
-      // 自动安装后仍缺失（如权限/占用导致失败）才弹窗让用户手动重试
       status.startupPrompt = status.missing > 0;
-    } else {
-      status.startupPrompt = false;
     }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(status));
@@ -3281,6 +3358,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/translate')) { await ws.translateMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/collab')) { await ws.collabMount(req, res); return; }
   if (url.pathname.startsWith('/api/usage/')) { await ws.usageMount(req, res, url); return; }
+  if (url.pathname.startsWith('/api/pipeline/remote/')) { await ws.remotePipelineMount(req, res, url); return; }
   if (url.pathname.startsWith('/api/pipeline/')) { await ws.pipelineMount(req, res); return; }
   if (url.pathname.startsWith('/api/scheduler/jobs') && /\/resume$/.test(url.pathname) && req.method === 'POST') {
     const id = decodeURIComponent(url.pathname.split('/')[4] || '');

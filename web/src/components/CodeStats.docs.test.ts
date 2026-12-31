@@ -41,16 +41,6 @@ function mockFetch() {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('CodeStats 代码生成流水线', () => {
-  it('docs 右侧无写代码插件时显示提示', async () => {
-    mockFetch();
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
-    await flushPromises();
-    await flushPromises();
-    const aside = w.find('.docaside');
-    expect(aside.find('.submit-task').text()).toMatch(/未找到|not found/i);
-    w.unmount();
-  });
-
   it('docs 页签在右侧栏渲染自动提交任务，底部不再有旧列表', async () => {
     mockFetch();
     const w = mountC(CodeStats, { props: { tab: 'docs' } });
@@ -68,60 +58,6 @@ describe('CodeStats 代码生成流水线', () => {
     expect(list.text()).not.toContain('US000002');
 
     expect(w.find('.autotasks').exists()).toBe(false);
-
-    w.unmount();
-  });
-
-  it('docs 右侧内嵌 AI 站点的「写代码」插件表单，提交走 /api/ai-site/run', async () => {
-    const fn = vi.fn(async (url: string, init?: any) => {
-      const u = String(url);
-      if (u === '/api/ai-site/plugins') {
-        return ok({
-          items: [{
-            name: 'code-writer', type: 'workflow', title: '写代码', description: 'd', hasLogo: false, error: null,
-            fields: [{ key: 'mergeUrl', label: '合并请求链接', type: 'text' }],
-          }],
-        });
-      }
-      if (u === '/api/ai-site/run' && init?.method === 'POST') return ok({ ok: true, runId: 'r1' });
-      if (u === '/api/ai-site/runs/r1') return ok({ status: 'success', log: 'done', plugin: 'code-writer' });
-      if (u === '/api/ai-site/runs/r1/files') return ok({ items: [] });
-      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
-      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
-      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
-      if (u.startsWith('/api/code/prefs')) return ok({});
-      if (u.startsWith('/api/code/groups')) return ok({ groups: [], members: {} });
-      if (u.startsWith('/api/collab/snapshot')) return ok({ identity: { publicKey: '' } });
-      if (u.startsWith('/api/doc-update')) return ok({});
-      return ok({});
-    });
-    vi.stubGlobal('fetch', fn);
-
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
-    await flushPromises();
-    await flushPromises();
-
-    const aside = w.find('.docaside');
-    const boxes = aside.findAll('.submit-task');
-    expect(boxes.length).toBe(1);
-    expect(boxes[0].text()).toContain('写代码');
-    expect(boxes[0].find('textarea').exists()).toBe(false);
-    expect(boxes[0].find('input[type="file"]').exists()).toBe(false);
-
-    const input = boxes[0].find('input[type="text"]');
-    expect(input.exists()).toBe(true);
-    await input.setValue('https://gitee.com/o/r/pulls/7');
-    await boxes[0].find('.el-button--primary').trigger('click');
-    await flushPromises();
-    await flushPromises();
-
-    const runCall = fn.mock.calls.find((c) => String(c[0]) === '/api/ai-site/run');
-    expect(runCall).toBeTruthy();
-    expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({
-      plugin: 'code-writer',
-      values: { mergeUrl: 'https://gitee.com/o/r/pulls/7' },
-    });
-    expect(fn.mock.calls.some((c) => String(c[0]) === '/api/ai-site/runs/r1')).toBe(true);
 
     w.unmount();
   });
@@ -900,5 +836,38 @@ describe('CodeStats AI 识别目录', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('CodeStats Server 流水线内嵌', () => {
+  it('同步 Server 多个流水线为红色页签（带 IP:端口），选中后渲染 iframe，本地页签仍可见', async () => {
+    const fn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/remote/servers')) return ok({
+        servers: [{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, pipelines: [{ id: 'p1', name: '远端仓A' }, { id: 'p2', name: '远端仓B' }] }],
+      });
+      if (u.startsWith('/api/pipeline/remote/embed')) return ok({ url: 'http://10.0.0.5:22222/embed', token: 'tok', server: { id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222 } });
+      if (u.startsWith('/api/audit/logs')) return ok({ logs: [], total: 0, page: 1, pageSize: 20 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '本地仓', solutionDir: 'D:/sol', codeDir: 'D:/code' }] });
+      if (u.startsWith('/api/pipeline/state')) return ok({ solutionDir: 'D:/sol', revs: {}, baseline: [], items: {} });
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/doc-update')) return ok({});
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises(); await flushPromises();
+    const remoteTabs = w.findAll('.ptab.remote');
+    expect(remoteTabs.length).toBe(2);
+    expect(remoteTabs[0].text()).toContain('10.0.0.5:22222');
+    expect(w.findAll('.ptab:not(.remote)').some((t) => t.text().includes('本地仓'))).toBe(true);
+    await remoteTabs[0].find('.ptab-name').trigger('click');
+    await flushPromises(); await flushPromises();
+    const frame = w.find('iframe.remote-embed-frame');
+    expect(frame.exists()).toBe(true);
+    expect(frame.attributes('src')).toBe('http://10.0.0.5:22222/embed');
+    expect(w.find('.docgrid').exists()).toBe(false);
+    w.unmount();
   });
 });

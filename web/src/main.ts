@@ -6,10 +6,11 @@ import App from './App.vue';
 import './styles.css';
 import { t } from './i18n';
 import { applyLegacyEdgeClass } from './legacyEdge';
+import { initEmbedMode, isEmbedMode } from './embed';
 
 applyLegacyEdgeClass();
 
-// 远程登录后 302 会带一次性页面令牌 __df：用后即从地址栏抹掉（一次性，刷新即失效，需重新输密码）
+// 远程登录页 302 会带一次性页面令牌 __df：用后即从地址栏抹掉（一次性，刷新即失效，需重新输密码）
 try {
   const u = new URL(location.href);
   if (u.searchParams.has('__df')) {
@@ -18,7 +19,15 @@ try {
   }
 } catch { /* ignore */ }
 
-const app = createApp(App);
-app.config.globalProperties.$t = t;
-app.use(ElementPlus);
-app.mount('#app');
+function mountApp() {
+  const app = createApp(App);
+  app.config.globalProperties.$t = t;
+  app.use(ElementPlus);
+  app.mount('#app');
+}
+
+if (isEmbedMode()) {
+  void initEmbedMode().then(() => { mountApp(); });
+} else {
+  mountApp();
+}

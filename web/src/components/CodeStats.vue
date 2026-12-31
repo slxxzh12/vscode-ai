@@ -6,7 +6,9 @@ import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
 import { ElMessageBox } from 'element-plus';
-import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, scanPipelineSolutions, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
+import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, scanPipelineSolutions, listRemoteServers, getRemoteEmbed, type RemoteServerInfo, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
+import AuditLogPanel from './AuditLogPanel.vue';
+import { embedTargetValue, isEmbedMode } from '../embed';
 import { detectDocDefaults, defaultDocPaths, normalizeDocRoot } from '../docDefaults';
 import { pickErrorText } from '../pickFolder';
 import { requestSchedulerOpen, pendingSchedulerOpen } from '../scheduler/schedulerIntent';
@@ -19,13 +21,11 @@ import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import PlanUploadCard from './PlanUploadCard.vue';
 import PipelineTabs from './PipelineTabs.vue';
-import AiPluginTool from '../tools/ai-site/AiPluginTool.vue';
-import { useAiSite } from '../tools/ai-site/useAiSite';
 import ChannelsView from '../channels/ChannelsView.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
 
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | 'server';
 type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
@@ -50,7 +50,14 @@ const codeTab = ref<CodeTab>('git');
 watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
-const leftTabs: StatTab[] = ['docs', 'scheduler', 'channels'];
+const remoteServers = ref<RemoteServerInfo[]>([]);
+const remoteTabs = ref<{ id: string; name: string; remote: { serverId: string; host: string; port: number }; pipelineId: string }[]>([]);
+const activeRemoteTabId = ref('');
+const leftTabs = computed<StatTab[]>(() => {
+  const base: StatTab[] = ['docs', 'scheduler', 'channels'];
+  if (remoteServers.value.length) base.push('server');
+  return base;
+});
 const rightTabs: StatTab[] = ['docstats', 'code'];
 const dirs = ref<string[]>(['']);
 // 代码统计目录默认跟随当前工作目录；用户手动改过后仅当前会话生效，不保存
@@ -69,13 +76,6 @@ const docsGroupSlots = DOC_GROUPS[0].slots;
 const opencodeGroupSlots = DOC_GROUPS[2].slots;
 const codeLayout = ref<'auto' | 'subdir' | 'root'>('auto');
 const codeRepoUrls = ref('');
-const aiSiteApi = useAiSite();
-const codeWriterPlugin = computed(() => aiSiteApi.plugins.value.find((p) => p.name === 'code-writer') || null);
-const codeWriterTitle = computed(() => codeWriterPlugin.value?.title || t('pipeline.codewriter_title'));
-async function loadCodeWriterPlugin() {
-  try { await aiSiteApi.loadPlugins(); } catch { /* 无插件或接口失败时显示提示 */ }
-}
-watch(() => tab.value, (v) => { if (v === 'docs') void loadCodeWriterPlugin(); }, { immediate: true });
 const verifyRunning = ref(false);
 const verifyError = ref('');
 const verifyHint = ref('');
@@ -1111,6 +1111,12 @@ async function loadPipelines(migrate = true) {
       id: p.id, name: p.name, nameCustom: p.nameCustom === true, solutionDir: p.solutionDir || '', codeDir: p.codeDir || '', verifyDir: p.verifyDir || '',
     }));
     activePipelineId.value = r.activeId || (pipelines.value[0]?.id || '');
+    if (isEmbedMode()) {
+      const target = embedTargetValue();
+      if (target?.pipelineId && pipelines.value.some((p) => p.id === target.pipelineId) && target.pipelineId !== activePipelineId.value) {
+        void switchPipeline(target.pipelineId);
+      }
+    }
     // 首次：把已有全局目录迁移进当前流水线，避免空流水线把已有配置清掉
     const act = pipelines.value.find((p) => p.id === activePipelineId.value);
     const sol = docState.value.solution?.path || '';
@@ -1121,6 +1127,106 @@ async function loadPipelines(migrate = true) {
     }
   } catch { /* 忽略 */ }
 }
+const allPipelines = computed(() => [
+  ...pipelines.value.map((p) => ({ ...p })),
+  ...remoteTabs.value.map((r) => ({ id: r.id, name: r.name, remote: r.remote })),
+]);
+const activeTabId = computed(() => activeRemoteTabId.value || activePipelineId.value);
+const activeRemoteTab = computed(() => remoteTabs.value.find((r) => r.id === activeRemoteTabId.value) || null);
+
+const embedState = ref<{ url: string; token: string; pipelineId: string } | null>(null);
+const embedError = ref('');
+const embedFrame = ref<HTMLIFrameElement | null>(null);
+let remoteTimer: ReturnType<typeof setInterval> | undefined;
+const standaloneServerId = ref('');
+const standaloneEmbed = ref<{ url: string; token: string } | null>(null);
+const standaloneError = ref('');
+const standaloneFrame = ref<HTMLIFrameElement | null>(null);
+
+async function loadRemoteServers() {
+  try {
+    const r = await listRemoteServers();
+    const servers = Array.isArray(r?.servers) ? r.servers : [];
+    remoteServers.value = servers;
+    const nextTabs: typeof remoteTabs.value = [];
+    for (const s of servers) {
+      for (const p of (s.pipelines || [])) {
+        nextTabs.push({
+          id: `remote:${s.id}:${p.id}`, name: p.name,
+          remote: { serverId: s.id, host: s.host, port: s.port }, pipelineId: p.id,
+        });
+      }
+    }
+    remoteTabs.value = nextTabs;
+    if (activeRemoteTabId.value && !nextTabs.some((t) => t.id === activeRemoteTabId.value)) {
+      activeRemoteTabId.value = '';
+    }
+    if (activeRemoteTab.value) void loadEmbedFor(activeRemoteTab.value);
+  } catch { /* 保留上次同步结果 */ }
+}
+
+async function loadEmbedFor(tab: { id: string; name: string; remote: { serverId: string; host: string; port: number }; pipelineId: string }) {
+  embedError.value = '';
+  embedState.value = null;
+  try {
+    const r = await getRemoteEmbed(tab.remote.serverId);
+    if (!r?.url || !r?.token) throw new Error('embed-unavailable');
+    embedState.value = { url: r.url, token: r.token, pipelineId: tab.pipelineId };
+  } catch (e: any) {
+    embedError.value = t('pipeline.remote_embed.failed', { msg: String(e?.message || e) });
+  }
+}
+
+function onEmbedFrameLoad() {
+  if (!embedState.value || !embedFrame.value?.contentWindow) return;
+  let origin = '';
+  try { origin = new URL(embedState.value.url).origin; } catch { return; }
+  embedFrame.value.contentWindow.postMessage(
+    { type: 'df-embed-auth', token: embedState.value.token, target: { tab: 'docs', pipelineId: embedState.value.pipelineId } },
+    origin,
+  );
+}
+
+function onPipelineTabSwitch(id: string) {
+  if (String(id).startsWith('remote:')) {
+    const tab = remoteTabs.value.find((r) => r.id === id);
+    if (!tab) return;
+    activeRemoteTabId.value = id;
+    void loadEmbedFor(tab);
+    return;
+  }
+  activeRemoteTabId.value = '';
+  embedState.value = null;
+  embedError.value = '';
+  void switchPipeline(id);
+}
+
+async function loadStandaloneEmbed() {
+  standaloneError.value = '';
+  standaloneEmbed.value = null;
+  const id = standaloneServerId.value;
+  if (!id) return;
+  try {
+    const r = await getRemoteEmbed(id);
+    if (!r?.url || !r?.token) throw new Error('embed-unavailable');
+    standaloneEmbed.value = { url: r.url, token: r.token };
+  } catch (e: any) {
+    standaloneError.value = t('pipeline.remote_embed.failed', { msg: String(e?.message || e) });
+  }
+}
+
+function onStandaloneFrameLoad() {
+  if (!standaloneEmbed.value || !standaloneFrame.value?.contentWindow) return;
+  let origin = '';
+  try { origin = new URL(standaloneEmbed.value.url).origin; } catch { return; }
+  standaloneFrame.value.contentWindow.postMessage({ type: 'df-embed-auth', token: standaloneEmbed.value.token, target: { tab: 'docs' } }, origin);
+}
+
+watch([remoteServers, standaloneServerId], () => {
+  if (!standaloneServerId.value && remoteServers.value.length) standaloneServerId.value = remoteServers.value[0].id;
+  void loadStandaloneEmbed();
+});
+
 async function addPipeline() {
   let name = '';
   try {
@@ -1288,6 +1394,8 @@ onMounted(() => {
   void loadPipelines();
   void loadWatch();
   watchTimer = setInterval(() => { void loadWatch(); }, 5000);
+  void loadRemoteServers();
+  remoteTimer = setInterval(() => { void loadRemoteServers(); }, 10000);
 });
 function hasSpecifiedInitDirs(): boolean {
   return DOC_SLOTS.some((s) => s !== 'verify' && !!String(docState.value[s]?.path || '').trim());
@@ -1371,7 +1479,7 @@ function markDirsManual() { dirsManual.value = true; }
 
 watch(() => props.projectRoot, () => { syncDirsToProject(); });
 
-onBeforeUnmount(() => { clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
+onBeforeUnmount(() => { clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); if (remoteTimer) clearInterval(remoteTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
 
 function addDir() {
   markDirsManual();
@@ -1487,17 +1595,31 @@ function remember(p: string) {
     </div>
 
     <section v-else-if="tab === 'docs'" class="pane scroll">
+      <PipelineTabs
+        :pipelines="allPipelines"
+        :active-id="activeTabId"
+        @switch="onPipelineTabSwitch"
+        @add="addPipeline"
+        @remove="removePipelineById"
+        @rename="renamePipeline"
+      />
+      <div v-if="activeRemoteTab" class="remote-embed-wrap">
+        <div v-if="embedError" class="docerr">{{ embedError }}</div>
+        <iframe
+          v-else-if="embedState"
+          ref="embedFrame"
+          class="remote-embed-frame"
+          :src="embedState.url"
+          :title="activeRemoteTab.name"
+          referrerpolicy="no-referrer"
+          allow="clipboard-read; clipboard-write"
+          @load="onEmbedFrameLoad"
+        />
+      </div>
+      <template v-else>
       <div class="docgrid">
       <div class="docmain">
       <div class="docwrap">
-        <PipelineTabs
-          :pipelines="pipelines"
-          :active-id="activePipelineId"
-          @switch="switchPipeline"
-          @add="addPipeline"
-          @remove="removePipelineById"
-          @rename="renamePipeline"
-        />
         <div class="docgroup">
           <div class="docrow baserow">
             <label class="docchk"><span>{{ $t('codestat.docs.base') }}</span></label>
@@ -1751,16 +1873,31 @@ function remember(p: string) {
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
         <PlanUploadCard :pipeline-id="activePipelineId" />
-        <div class="submit-task" :aria-label="codeWriterTitle">
-          <div class="submit-task-title">{{ codeWriterTitle }}</div>
-          <template v-if="codeWriterPlugin && !codeWriterPlugin.error">
-            <AiPluginTool :plugin="codeWriterPlugin" :api="aiSiteApi" :show-description="false" />
-          </template>
-          <div v-else class="dochint">{{ $t('pipeline.codewriter_unavailable') }}</div>
-        </div>
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
+      <AuditLogPanel />
+      </template>
+    </section>
+    <section v-else-if="tab === 'server'" class="pane server-embed-pane">
+      <div class="server-embed-bar">
+        <label class="docchk"><span>{{ $t('pipeline.remote_embed.select_server') }}</span></label>
+        <select v-model="standaloneServerId" class="docinput docselect">
+          <option v-for="s in remoteServers" :key="s.id" :value="s.id">{{ s.name }} · {{ s.host }}:{{ s.port }}</option>
+        </select>
+        <button type="button" class="pick" @click="loadStandaloneEmbed">{{ $t('audit.refresh') }}</button>
+      </div>
+      <div v-if="standaloneError" class="docerr">{{ standaloneError }}</div>
+      <iframe
+        v-else-if="standaloneEmbed"
+        ref="standaloneFrame"
+        class="remote-embed-frame standalone"
+        :src="standaloneEmbed.url"
+        title="server-pipeline"
+        referrerpolicy="no-referrer"
+        allow="clipboard-read; clipboard-write"
+        @load="onStandaloneFrameLoad"
+      />
     </section>
     <section v-else-if="tab === 'scheduler'" class="pane scheduler-pane">
       <SchedulerView :terminal="terminal" :project-root="projectRoot || ''" :project-id="projectId ?? null" :on-open-session="onOpenSession" />
@@ -1950,8 +2087,6 @@ function remember(p: string) {
 .branchrow .docchk { min-width: 90px; }
 .docdone { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .solutionlatest { color: var(--tx2); font-weight: 600; }
-.submit-task { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--bd2); }
-.submit-task-title { font-size: 14px; font-weight: 600; color: var(--tx1); }
 .docerr { color: var(--err); font-size: 12px; }
 .initprogress { border: 1px solid var(--bd2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg1); }
 .initprogress-title { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tx2); margin-bottom: 6px; }
@@ -2017,4 +2152,9 @@ function remember(p: string) {
 .base-choice { display: flex; flex-direction: column; gap: 14px; }
 .base-choice-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .audit-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--tx2); line-height: 1.7; }
+.remote-embed-wrap { margin-top: 8px; }
+.remote-embed-frame { width: 100%; height: calc(100vh - 140px); min-height: 520px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg1); }
+.remote-embed-frame.standalone { height: calc(100vh - 190px); }
+.server-embed-pane { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.server-embed-bar { display: flex; align-items: center; gap: 8px; }
 </style>

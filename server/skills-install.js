@@ -42,15 +42,55 @@ export function piAgentDir(env = process.env) {
   return custom ? path.resolve(custom) : path.join(os.homedir(), '.pi', 'agent');
 }
 
+// 单个 agent 对应的 skills 目录：自定义 skillsDir 优先，否则按 agent 类型映射到工具默认目录。
+function agentSkillTarget(agent, roots) {
+  const id = String(agent?.id || '').trim();
+  if (!id) return null;
+  const custom = agent?.skillsDir && String(agent.skillsDir).trim();
+  let dir = '';
+  let toolDir = '';
+  if (custom) {
+    dir = path.resolve(custom);
+    toolDir = dir;
+  } else if (isOpencodeAgent(agent)) {
+    dir = path.join(roots.opencodeRoot, 'skills');
+    toolDir = roots.opencodeRoot;
+  } else if (isClaudeAgent(agent)) {
+    dir = path.join(roots.claudeRoot, 'skills');
+    toolDir = roots.claudeRoot;
+  } else if (isPiAgent(agent)) {
+    dir = path.join(roots.piRoot, 'skills');
+    toolDir = roots.piRoot;
+  } else if (isCodexAgent(agent)) {
+    dir = path.join(roots.codexRoot, 'skills');
+    toolDir = roots.codexRoot;
+  }
+  if (!dir) return null;
+  return { id, label: String(agent?.name || id), toolDir, dir };
+}
+
+function agentRoots() {
+  return {
+    opencodeRoot: opencodeConfigDir(),
+    claudeRoot: path.join(os.homedir(), '.claude'),
+    piRoot: piAgentDir(),
+    codexRoot: codexHomeDir(),
+  };
+}
+
+// 默认安装目标：当前默认 agent 对应的 skills 目录（不依赖工具目录是否已存在，安装时会自动创建）。
+export function defaultSkillTarget(agent) {
+  const t = agentSkillTarget(agent, agentRoots());
+  return t ? { ...t, always: true } : null;
+}
+
 // 各 agent 的 skills 目录：toolDir 用于判断工具是否装在本机，skillsDir 为实际安装目标。
 // 内置 opencode / Claude Code（claudecode、codeagentcli 等同属 Claude 系，共用 ~/.claude/skills），
 // 再按 devflow.xml 的 agents 补充：opencode 系共用 opencode 目录、Claude 系共用 Claude 目录、
 // 其余用各自 skillsDir；按目录去重，避免同一目录重复计数/重复安装。
 export function skillTargets(agents = []) {
-  const opencodeRoot = opencodeConfigDir();
-  const claudeRoot = path.join(os.homedir(), '.claude');
-  const piRoot = piAgentDir();
-  const codexRoot = codexHomeDir();
+  const roots = agentRoots();
+  const { opencodeRoot, claudeRoot, piRoot, codexRoot } = roots;
   const list = [
     {
       id: 'opencode',
@@ -79,31 +119,11 @@ export function skillTargets(agents = []) {
   ];
   const byDir = new Map(list.map((t) => [path.resolve(t.dir), t]));
   for (const agent of Array.isArray(agents) ? agents : []) {
-    const id = String(agent?.id || '').trim();
-    if (!id) continue;
-    const custom = agent?.skillsDir && String(agent.skillsDir).trim();
-    let dir = '';
-    let toolDir = '';
-    if (custom) {
-      dir = path.resolve(custom);
-      toolDir = dir;
-    } else if (isOpencodeAgent(agent)) {
-      dir = path.join(opencodeRoot, 'skills');
-      toolDir = opencodeRoot;
-    } else if (isClaudeAgent(agent)) {
-      dir = path.join(claudeRoot, 'skills');
-      toolDir = claudeRoot;
-    } else if (isPiAgent(agent)) {
-      dir = path.join(piRoot, 'skills');
-      toolDir = piRoot;
-    } else if (isCodexAgent(agent)) {
-      dir = path.join(codexRoot, 'skills');
-      toolDir = codexRoot;
-    }
-    if (!dir) continue;
-    const key = path.resolve(dir);
+    const t = agentSkillTarget(agent, roots);
+    if (!t) continue;
+    const key = path.resolve(t.dir);
     if (byDir.has(key)) continue;
-    byDir.set(key, { id, label: agent.name || id, toolDir, dir });
+    byDir.set(key, t);
   }
   return [...byDir.values()];
 }
@@ -119,7 +139,7 @@ export function detectSkillTargets(targets = skillTargets()) {
       label: t.label,
       dir: t.dir,
       exists: isDir(t.dir),
-      detected: isDir(t.toolDir) || isDir(t.dir),
+      detected: t.always === true || isDir(t.toolDir) || isDir(t.dir),
     }))
     .filter((t) => t.detected);
 }
@@ -177,6 +197,13 @@ export function readSkillsChecked(baseDir) {
   } catch {
     return null;
   }
+}
+
+// 当前版本是否首次启动（首次使用或刚升级到新版本）：以已记录版本号与当前版本比较。
+export function isFirstRunForVersion(baseDir, version) {
+  if (!baseDir || !version) return false;
+  const data = readSkillsChecked(baseDir);
+  return !data || String(data.version || '') !== String(version);
 }
 
 export function markSkillsChecked(baseDir, info = {}) {
