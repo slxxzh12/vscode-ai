@@ -207,6 +207,7 @@ export class SchedulerStore {
       timerAt: Number(input.timerAt) > 0 ? Number(input.timerAt) : (markers.timerAt || null),
       maxRunMilliSecond: Number(input.maxRunMilliSecond) > 0 ? Math.min(MAX_RUN_MS, Number(input.maxRunMilliSecond)) : null,
       groupName: input.groupName ? String(input.groupName).slice(0, 128) : 'default',
+      agentId: input.agentId ? String(input.agentId) : null,
       createdAt: base.createdAt || now,
       updatedAt: now,
     };

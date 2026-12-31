@@ -8,9 +8,11 @@ import { createChannelGateway } from './gateway/client.js';
 import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageText } from './commands.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
+import { workflowDirHint } from '../workflow-guard.js';
 import { buildLaunchCommand, agentSupportsPromptArg, isClaudeAgent } from '../agent-resume.js';
 import { pickUsableAgent } from '../agent-availability.js';
 import { createTurnMonitor } from './turn-monitor.js';
+import { createMessageWorkflow } from './message-workflow.js';
 import { t } from '../i18n.js';
 import { VERSION } from '../version.js';
 
@@ -1930,7 +1932,11 @@ export function createChannels({
       : null;
     const willRebuild = !preRec || !preRec.sessionId || !!conversationSessionMismatch(preRec, preLive, project, preAgent);
     const firstTurn = !promptedProjects.has(preKey) || willRebuild;
-    const prompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
+    const basePrompt = chatPromptWithTool(channel, msg, project, text, marker, firstTurn);
+    const wf = createMessageWorkflow({ projectRoot: project.root, prompt: basePrompt });
+    if (wf.error) addLog(channel, 'warn', `create message workflow failed: ${wf.message || wf.error}`);
+    const wfHint = wf.dir ? workflowDirHint(wf.dir, project.root) : '';
+    const prompt = wfHint ? `${wfHint}\n\n${basePrompt}` : basePrompt;
     const simulated = !!(msg.extra && msg.extra.simulated);
     const msgRecord = store.addMessage({
       channel,

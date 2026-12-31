@@ -16,6 +16,11 @@ export function localWorkflowDir(baseDir) {
   return baseDir ? path.join(baseDir, '.opencode', 'workflows') : '';
 }
 
+// 临时工作流写到 agent 运行目录（用户工作目录）下的 .opencode/workflows_temp，随会话工作流栏展示。
+export function tempWorkflowRoot(baseDir) {
+  return baseDir ? path.join(baseDir, '.opencode', 'workflows_temp') : '';
+}
+
 // 读取来源：.opencode 优先（打包只带这处），.void 作为历史/本地补充。
 export function localWorkflowDirs(baseDir) {
   if (!baseDir) return [];

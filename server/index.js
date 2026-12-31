@@ -612,6 +612,15 @@ function workflowsForSession(ws, sessionId, logger = console, language = '', pro
   } catch { /* ignore */ }
   // 仅当前会话关联的临时工作流目录（或 URL 传入的 workflowPath 所属临时目录）
   const rawTemp = sessionWorkflowDirs(ws, sessionId);
+  if (sessionId) {
+    try {
+      const sessCwd = String(ws?.sessionManager?.get?.(sessionId)?.cwd || '').trim();
+      const cwdTemp = sessCwd ? path.join(sessCwd, '.opencode', 'workflows_temp') : '';
+      if (cwdTemp) {
+        try { if (fs.statSync(cwdTemp).isDirectory()) rawTemp.push(cwdTemp); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+  }
   const wfPathParam = String(workflowPath || '').trim();
   if (wfPathParam) {
     try {

@@ -101,7 +101,7 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(doneTxt.includes('status=success'), '初始化成功后应在根目录写入 void.done 完成标记');
   const wfSpec = calls.find(isWorkflowSpec);
   assert.ok(wfSpec, '生成阶段应走 run-workflow-steps');
-  assert.ok(argOf(wfSpec, 'dir').endsWith('workflows'));
+  assert.equal(path.resolve(argOf(wfSpec, 'dir')), path.resolve(path.join(base, '.opencode', 'workflows_temp')));
   assert.equal(argOf(wfSpec, 'workflow'), INIT_WF_NAME);
   assert.ok(argOf(wfSpec, 'agent-result').endsWith('agent-result.json'), '初始化生成阶段应启用 agent-result 完成判定');
   assert.ok(String(wfSpec.env && wfSpec.env.DEVFLOW_AGENT_RESULT_PATH).endsWith('agent-result.json'));

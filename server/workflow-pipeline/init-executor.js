@@ -18,6 +18,7 @@ import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, buildAgentRunArgs } from '../agent-run-args.js';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
+import { tempWorkflowRoot } from '../workflow-local.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
@@ -331,7 +332,7 @@ export function createInitExecutor({
           }
           const wf = prepareDocScanWorkflow({
             sourceDir: scanSource,
-            destRoot: path.join(scratchRoot, 'scan-workflows'),
+            destRoot: tempWorkflowRoot(base),
             base,
             docsDir,
             outFile,
@@ -517,7 +518,8 @@ export function createInitExecutor({
     if (!hasCode) {
       pushPhase({ id: 'generate', status: 'skipped', reason: 'no-code', error: null });
     } else {
-      const sourceDir = findInitWorkflowDir({ workflowsDir });
+      const explicitWf = String(task?.ai?.workflowDir || task?.workflowDir || task?.workflowPath || '').trim();
+      const sourceDir = explicitWf && isDir(explicitWf) ? explicitWf : findInitWorkflowDir({ workflowsDir });
       if (!sourceDir) {
         const err = 'no-init-workflow';
         errors.push(`generate: ${err}`);
@@ -532,7 +534,7 @@ export function createInitExecutor({
         try {
           wf = prepareInitWorkflow({
             sourceDir,
-            destRoot: path.join(scratchRoot, 'workflows'),
+            destRoot: tempWorkflowRoot(base),
             base,
             docsDir,
             codeDir: effectiveCodeDir,

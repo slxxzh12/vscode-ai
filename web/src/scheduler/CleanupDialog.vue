@@ -38,6 +38,30 @@ async function loadConfig() {
 
 watch(() => props.open, (v) => { if (v) void loadConfig(); });
 
+async function cleanupByConfig() {
+  const out = { jobs: 0, once: 0, records: 0 };
+  if (isMaster.value && jobDays.value > 0) {
+    try {
+      const r = await api('POST', '/api/scheduler/jobs/cleanup', { days: jobDays.value });
+      out.jobs = Number(r.deleted) || 0;
+    } catch { /* ignore */ }
+  }
+  if (onceDays.value > 0) {
+    try {
+      const r = await api('POST', '/api/scheduler/tasks/cleanup-once', { days: onceDays.value });
+      out.once = Number(r.deleted) || 0;
+    } catch { /* ignore */ }
+  }
+  if (recordDays.value > 0) {
+    try {
+      const r = await api('POST', '/api/scheduler/records/cleanup', { days: recordDays.value });
+      const d = r.deleted || {};
+      out.records = (Number(d.tasks) || 0) + (Number(d.logs) || 0) + (Number(d.reports) || 0);
+    } catch { /* ignore */ }
+  }
+  return out;
+}
+
 async function saveConfig() {
   if (!valid(jobDays.value) || !valid(onceDays.value) || !valid(recordDays.value)) { alert(t('sched.cleanup.invalid')); return; }
   busy.value = 'save';
@@ -45,60 +69,28 @@ async function saveConfig() {
     const patch: Record<string, number> = { onceRetentionDays: onceDays.value, recordRetentionDays: recordDays.value };
     if (isMaster.value) patch.jobRetentionDays = jobDays.value;
     await api('PUT', '/api/scheduler/queue/cleanup-config', patch);
-    alert(t('sched.cleanup.saved'));
+    const c = await cleanupByConfig();
+    alert(t('sched.cleanup.saved_cleaned', { j: c.jobs, o: c.once, r: c.records }));
     emit('changed');
   } catch (e: any) { alert(String(e?.message || e)); }
   finally { busy.value = ''; }
 }
 
-async function cleanupJobs() {
-  if (jobDays.value === 0) { alert(t('jobs.cleanup.disabled')); return; }
-  busy.value = 'jobs';
-  try {
-    const pv = await api('GET', `/api/scheduler/jobs/cleanup/preview?days=${jobDays.value}`);
-    const n = Number(pv.count) || 0;
-    if (!n) { alert(t('jobs.cleanup.done', { n: 0 })); return; }
-    if (!window.confirm(t('jobs.cleanup.preview', { n }))) return;
-    const r = await api('POST', '/api/scheduler/jobs/cleanup', { days: jobDays.value });
-    alert(t('jobs.cleanup.done', { n: Number(r.deleted) || 0 }));
-    emit('changed');
-  } catch (e: any) { alert(String(e?.message || e)); }
-  finally { busy.value = ''; }
-}
-
-async function cleanupJobsAll() {
+async function cleanupFinishedAll() {
   if (!window.confirm(t('jobs.cleanup.all_confirm'))) return;
   busy.value = 'all';
   try {
-    const r = await api('POST', '/api/scheduler/jobs/cleanup', { all: true });
-    alert(t('jobs.cleanup.done', { n: Number(r.deleted) || 0 }));
-    emit('changed');
-  } catch (e: any) { alert(String(e?.message || e)); }
-  finally { busy.value = ''; }
-}
-
-async function cleanupOnce() {
-  busy.value = 'once';
-  try {
-    const pv = await api('POST', '/api/scheduler/tasks/cleanup-once?preview=1');
-    const n = Number(pv.count) || 0;
-    if (!n) { alert(t('sched.once.cleanup_none')); return; }
-    if (!window.confirm(t('sched.once.cleanup_confirm', { n }))) return;
-    const r = await api('POST', '/api/scheduler/tasks/cleanup-once');
-    alert(t('sched.once.cleanup_done', { n: Number(r.deleted) || 0 }));
-    emit('changed');
-  } catch (e: any) { alert(String(e?.message || e)); }
-  finally { busy.value = ''; }
-}
-
-async function cleanupRecord() {
-  if (recordDays.value === 0) { alert(t('sched.records.cleanup_off')); return; }
-  if (!window.confirm(t('sched.records.cleanup_confirm'))) return;
-  busy.value = 'record';
-  try {
-    const r = await api('POST', '/api/scheduler/records/cleanup', { days: recordDays.value });
-    const d = r.deleted || {};
-    alert(t('sched.records.cleanup_done', { t: Number(d.tasks) || 0, l: Number(d.logs) || 0, r: Number(d.reports) || 0 }));
+    let jobs = 0;
+    if (isMaster.value) {
+      const r = await api('POST', '/api/scheduler/jobs/cleanup', { all: true });
+      jobs = Number(r.deleted) || 0;
+    }
+    let once = 0;
+    try {
+      const ob = await api('POST', '/api/scheduler/tasks/cleanup-once');
+      once = Number(ob.deleted) || 0;
+    } catch { /* ignore */ }
+    alert(t('jobs.cleanup.done', { n: jobs + once }));
     emit('changed');
   } catch (e: any) { alert(String(e?.message || e)); }
   finally { busy.value = ''; }
@@ -130,12 +122,7 @@ async function cleanupRecord() {
         </div>
         <div class="sep" />
         <div class="actions wrap">
-          <button v-if="isMaster" :disabled="!!busy" @click="cleanupJobs">{{ $t('jobs.action.cleanup') }}</button>
-          <button :disabled="!!busy" @click="cleanupOnce">{{ $t('sched.once.cleanup') }}</button>
-          <button :disabled="!!busy" @click="cleanupRecord">{{ $t('sched.records.cleanup') }}</button>
-        </div>
-        <div v-if="isMaster" class="actions">
-          <button class="danger" :disabled="!!busy" @click="cleanupJobsAll">{{ $t('jobs.cleanup.all') }}</button>
+          <button class="danger" :disabled="!!busy" @click="cleanupFinishedAll">{{ $t('jobs.action.cleanup') }}</button>
         </div>
       </template>
       <div class="foot">

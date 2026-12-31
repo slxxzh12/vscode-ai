@@ -275,6 +275,66 @@ describe('JobsView', () => {
     expect(w.find('.job-drawer').exists()).toBe(false);
   }, 60000);
 
+  it('作业详情展示工作流地址、工作目录与运行 Agent，并可保存到任务队列', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    const patchBodies: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_cfg', status: 0, partitionId: 0, createTime: 80, lastUpdateTime: 80,
+          methodName: 'ai',
+          paramStr: JSON.stringify({
+            task: {
+              id: 't_cfg', name: '配置任务', type: 'ai',
+              ai: { source: 'prompt', prompt: 'p', workflowDir: 'D:/old_wf' },
+              runCwd: 'D:/old_cwd', agentId: 'nga',
+            },
+          }),
+        }], summary: { queued: 1, running: 0, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/agents') return ok({ default: 'nga', agents: [{ id: 'nga', name: 'nga' }, { id: 'opencode', name: 'OpenCode' }] });
+      if (url === '/api/scheduler/jobs/j_cfg/task-config') {
+        if (typeof init.body === 'string') patchBodies.push(init.body);
+        const body = JSON.parse(init.body || '{}');
+        return ok({
+          ok: true, taskUpdated: true,
+          job: {
+            jobId: 'j_cfg', status: 0, partitionId: 0, createTime: 80, lastUpdateTime: 80,
+            methodName: 'ai',
+            paramStr: JSON.stringify({
+              task: {
+                id: 't_cfg', name: '配置任务', type: 'ai',
+                ai: { source: 'prompt', prompt: 'p', workflowDir: body.workflowPath },
+                runCwd: body.cwd, agentId: body.agentId,
+              },
+            }),
+          },
+        });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await w.find('[data-action="job-detail"]').trigger('click');
+    await flushPromises();
+    const cfg = w.find('[data-section="job-task-config"]');
+    expect(cfg.exists()).toBe(true);
+    const inputs = cfg.findAll('input.tce-input');
+    expect(inputs).toHaveLength(2);
+    expect((inputs[0].element as HTMLInputElement).value).toBe('D:/old_wf');
+    expect((inputs[1].element as HTMLInputElement).value).toBe('D:/old_cwd');
+    expect(cfg.text()).toContain('nga');
+    await inputs[0].setValue('D:/new_wf');
+    await inputs[1].setValue('D:/new_cwd');
+    await cfg.find('.tce-save').trigger('click');
+    await flushPromises();
+    expect(patchBodies.length).toBeGreaterThan(0);
+    expect(JSON.parse(patchBodies[0])).toEqual({
+      workflowPath: 'D:/new_wf', cwd: 'D:/new_cwd', agentId: 'nga',
+    });
+  }, 60000);
+
   it('失败作业操作列最左侧可点重试，弹框选择 agent 后提交', async () => {
     const retryBodies: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: any = {}) => {

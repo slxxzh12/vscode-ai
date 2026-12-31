@@ -4,5 +4,12 @@
 2) Read the corresponding US plan under `docs/version`: `方案设计.md`, `验收清单.md` (and existing `api.yaml`/`db.sql`/`安全设计.md`/`UI设计.md`); clarify scope, acceptance criteria and constraints; if ambiguous, stop and confirm instead of guessing.
 3) Implement according to the implementation plan and acceptance checklist; prefer the `developer` / `gitee_developer` agent.
 4) Follow the repository's existing structure and conventions; never hardcode absolute paths or sensitive data.
-5) Change only code relevant to this task; avoid unrelated refactoring.
-6) Self-check when done: does the change cover the acceptance checklist? Any missed branches/boundaries?
+5) Follow the "Code optimization" requirements (see `280_Code_Optimization.md` in this workflow) while coding — write code to that standard from the start rather than deferring it to the optimization stage:
+   - Read the full call chain of reference interfaces first (interface definition/route entry → controller/handler → business logic/service → data access/model → shared utils → frontend calls), and code according to the repository's standard patterns and conventions (naming, layering, parameter validation, error handling, response shape, logging).
+   - When shared classes/logic or duplicated code are found (utility functions, constants, request wrappers, validation, conversion, formatting, etc.), extract them into shared utils, prefer reusing existing repository utils instead of reinventing the wheel, and extract identical or similar logic into shared functions/utils.
+   - Reuse existing code as much as possible: prefer extracting shared classes/utils from existing code; do not modify the original code, implement new logic by adding or extending.
+   - Keep code concise and clean: remove duplication and redundancy, merge similar branches, flatten nesting, split overly long functions, delete dead code and unused dependencies while keeping behavior equivalent; do not nest classes multiple levels deep — one wrapper class per file.
+   - Handle thrown exceptions and outward-facing errors only at the top controller layer; minimize redundant validation in lower layers (service/data access, etc.) so validation and error handling converge at the top layer.
+   - Only make changes relevant to this task; do not change API contracts or introduce breaking changes.
+6) Change only code relevant to this task; avoid unrelated refactoring.
+7) Self-check when done: does the change cover the acceptance checklist? Any missed branches/boundaries? Does it meet the code optimization requirements above?

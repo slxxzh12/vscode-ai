@@ -280,6 +280,7 @@ export function createScheduler({
     continueJob: (jobId) => continueWorkflowJob(jobId),
     agentProfiles,
     projectResolver,
+    engine,
   });
   return {
     store, engine, queue, mount, agentMount, jobsMount, start, stop, syncQueueConfig,

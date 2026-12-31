@@ -235,6 +235,40 @@ test('channels core：插件收消息、白名单、绑定、收到回执并在�
   assert.equal(core.status().channels.custom.running, false);
 });
 
+test('channels core：每条用户消息先在 .opencode/workflows 下创建工作流再执行', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const projectRoot = tmp();
+  writePlugin(root);
+  globalThis.__chSent = [];
+  delete globalThis.__chOnMessage;
+  const sm = new FakeSessionManager();
+  const sch = fakeScheduler();
+  const projects = { listProjects: () => [{ id: 'p1', name: 'P1', root: projectRoot, exists: true }] };
+  const core = createChannels({ dir, root, sessionManager: sm, scheduler: sch, projects, logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 400 });
+  await core.updateConfig({
+    accessMode: 'whitelist',
+    whitelist: [{ channel: 'custom', userId: 'u1', conversationId: '' }],
+    bindings: [{ channel: 'custom', userId: 'u1', projectId: 'p1' }],
+    custom: { enabled: true, pluginPath: 'plugin.js', config: {} },
+  });
+  await core.start();
+  await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '帮我修一个 bug' });
+  const wfRoot = path.join(projectRoot, '.opencode', 'workflows');
+  const dirs = fs.readdirSync(wfRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.equal(dirs.length, 1);
+  const wfDir = path.join(wfRoot, dirs[0]);
+  const promptFile = path.join(wfDir, '100_提示词.md');
+  assert.ok(fs.existsSync(promptFile), '应创建 100_提示词.md');
+  assert.match(fs.readFileSync(promptFile, 'utf8'), /帮我修一个 bug/);
+  assert.ok(fs.existsSync(path.join(wfDir, '000_系统提示词.md')), '应写入工作流目录提示');
+  assert.ok(sm.writes.some((w) => w.data.includes('帮我修一个 bug') && w.data.includes('DF_DONE:')));
+  assert.ok(sm.writes.some((w) => w.data.includes(wfDir) || w.data.includes(wfDir.replace(/\\/g, '/'))));
+  await wait(80);
+  assert.equal(globalThis.__chSent[0].text, '最终答案内容');
+  await core.stop();
+});
+
 test('channels core：Claude 系 Agent（codeagentcli）启动命令带 --session-id（与 claudecode 一致）', async () => {
   const dir = tmp();
   const root = tmp();

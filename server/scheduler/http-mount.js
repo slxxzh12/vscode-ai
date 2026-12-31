@@ -128,7 +128,18 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
       }
       if (p === '/api/scheduler/tasks/cleanup-once' && req.method === 'POST') {
         const preview = url.searchParams.get('preview') === '1';
-        const targets = store.listTasks().filter((t) => t && t.once && (Number(t.completedAt) > 0 || Number(t.deleteAfter) > 0));
+        const body = await readBody(req).catch(() => ({}));
+        const hasDays = body && body.days !== undefined && body.days !== null && body.days !== '';
+        const days = hasDays ? Number(body.days) : null;
+        if (days !== null && (!Number.isInteger(days) || days < 0 || days > 3650)) return sendJson(res, 400, { error: 'invalid-days' });
+        if (days === 0) return sendJson(res, 200, preview ? { count: 0, days } : { deleted: 0, days, skipped: 'retention-off' });
+        const cutoff = days === null ? null : Date.now() - days * 86400000;
+        const targets = store.listTasks().filter((t) => {
+          if (!t || !t.once) return false;
+          const done = Number(t.completedAt) || Number(t.deleteAfter) || 0;
+          if (done <= 0) return false;
+          return cutoff === null || done <= cutoff;
+        });
         if (preview) {
           return sendJson(res, 200, { count: targets.length, tasks: targets.map((t) => ({ id: t.id, name: t.name })) });
         }

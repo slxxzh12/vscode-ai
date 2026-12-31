@@ -128,6 +128,8 @@ export function useJobs() {
       return r;
     },
     setPriority: (id: string, weight: number) => api('PUT', `/api/scheduler/jobs/${encodeURIComponent(id)}/priority`, { weight }),
+    updateJobTaskConfig: (id: string, body: { workflowPath?: string; cwd?: string; agentId?: string }) =>
+      api('PUT', `/api/scheduler/jobs/${encodeURIComponent(id)}/task-config`, body),
     resume: (id: string) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/resume`),
   };
 }

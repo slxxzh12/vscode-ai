@@ -61,6 +61,7 @@ onMounted(async () => {
   void jobs.loadPeriodStats();
   void loadWorkers();
   void loadConfig();
+  void loadCliAgents();
   if (props.initialJobId) {
     if (props.selectOnly) await selectJobById(props.initialJobId);
     else openJobById(props.initialJobId);
@@ -128,10 +129,39 @@ async function loadDetailPrompt(row: Job | null) {
     if (seq === detailPromptSeq) detailPromptLoading.value = false;
   }
 }
+const editWorkflowPath = ref('');
+const editCwd = ref('');
+const editAgentId = ref('');
+const savingTaskConfig = ref(false);
 function openDetail(row: Job) {
   detail.value = row;
   priorityInput.value = Number(row.weight) || 0;
+  editWorkflowPath.value = jobTaskWorkflowPathOf(row);
+  editCwd.value = jobTaskCwdOf(row);
+  editAgentId.value = jobTaskAgentIdOf(row);
+  if (!cliAgents.value.length) void loadCliAgents();
   void loadDetailPrompt(row);
+}
+async function saveTaskConfig() {
+  if (!detail.value || savingTaskConfig.value) return;
+  savingTaskConfig.value = true;
+  try {
+    const r: any = await jobs.updateJobTaskConfig(detail.value.jobId, {
+      workflowPath: editWorkflowPath.value.trim(),
+      cwd: editCwd.value.trim(),
+      agentId: editAgentId.value.trim(),
+    });
+    if (r?.job) detail.value = r.job;
+    await jobs.refresh();
+    syncDetail();
+    if (detail.value) void loadDetailPrompt(detail.value);
+    alert(t('jobs.task_config.saved'));
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    alert(msg === 'bad-snapshot' ? t('jobs.task_config.bad_snapshot') : msg);
+  } finally {
+    savingTaskConfig.value = false;
+  }
 }
 const retryOpen = ref(false);
 const retryTarget = ref<Job | null>(null);
@@ -436,8 +466,40 @@ function jobWorkflowPathOf(job: Job | null): string {
     || '',
   ).trim();
 }
-function resultOf(job: Job): any {
-  try { return JSON.parse(job.result || '{}'); } catch { return {}; }
+function resultOf(job: Job | null): any {
+  try { return JSON.parse(job?.result || '{}'); } catch { return {}; }
+}
+function taskSnapshotOf(job: Job | null): any {
+  if (!job) return {};
+  const t = paramOf(job).task;
+  return t && typeof t === 'object' ? t : {};
+}
+function declaredTaskCwd(task: any): string {
+  const type = String(task?.type || '');
+  const raw = type === 'init' ? task?.init?.base
+    : type === 'docscan' ? task?.docscan?.base
+      : type === 'codegen' ? task?.codegen?.codeDir
+        : String(task?.ai?.workflowProjectCwd || '');
+  return String(raw || '').trim();
+}
+function jobTaskWorkflowPathOf(job: Job | null): string {
+  const t = taskSnapshotOf(job);
+  return String(
+    t.workflowPath
+    || t.ai?.workflowDir
+    || t.workflowDir
+    || t.codegen?.subtaskDir
+    || resultOf(job)?.workflowPath
+    || '',
+  ).trim();
+}
+function jobTaskCwdOf(job: Job | null): string {
+  const t = taskSnapshotOf(job);
+  return String(t.runCwd || t.cwd || declaredTaskCwd(t) || resultOf(job)?.cwd || '').trim();
+}
+function jobTaskAgentIdOf(job: Job | null): string {
+  const t = taskSnapshotOf(job);
+  return String(t.agentId || resultOf(job)?.agentId || '').trim();
 }
 function executorOf(job: Job): string {
   const p = paramOf(job);
@@ -757,7 +819,6 @@ onMounted(() => { void loadPipelineAutoDev(); });
               </span>
             </div>
             <div v-if="sessionUrlOf(detail)" class="jm-row jm-span"><span class="jm-label">URL</span><span class="jm-value session-url"><a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a></span></div>
-            <div v-if="jobWorkflowPathOf(detail)" class="jm-row jm-span"><span class="jm-label">{{ $t('jobs.prompt.field.workflow') }}</span><span class="jm-value" :title="jobWorkflowPathOf(detail)">{{ jobWorkflowPathOf(detail) }}</span></div>
             <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.ip') }}</span><span class="jm-value">{{ detail.workIP || detail.createIP || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">parentJobId</span><span class="jm-value">{{ detail.parentJobId || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">traceId</span><span class="jm-value">{{ detail.traceId || '—' }}</span></div>
@@ -773,6 +834,29 @@ onMounted(() => { void loadPipelineAutoDev(); });
             <div v-if="detailReportId" class="jm-row"><span class="jm-label">{{ $t('sched.report.id') }}</span><span class="jm-value">{{ detailReportId }}</span></div>
             <div v-if="detailReportArchive" class="jm-row jm-span"><span class="jm-label">{{ $t('sched.report.archive') }}</span><span class="jm-value" :title="detailReportArchive">{{ detailReportArchive }}</span></div>
             <div v-if="detailReportUrl" class="jm-row jm-span"><span class="jm-label">Report URL</span><span class="jm-value report-url"><a :href="detailReportUrl" target="_blank" rel="noopener">{{ detailReportUrl }}</a></span></div>
+          </div>
+          <div class="task-config-edit" data-section="job-task-config">
+            <div class="tce-title">{{ $t('jobs.task_config.title') }}</div>
+            <div class="tce-grid">
+              <label class="tce-row tce-span">
+                <span class="jm-label">{{ $t('jobs.task_config.workflow') }}</span>
+                <input v-model="editWorkflowPath" class="tce-input" :placeholder="$t('jobs.task_config.workflow_ph')" />
+              </label>
+              <label class="tce-row tce-span">
+                <span class="jm-label">{{ $t('jobs.task_config.cwd') }}</span>
+                <input v-model="editCwd" class="tce-input" :placeholder="$t('jobs.task_config.cwd_ph')" />
+              </label>
+              <label class="tce-row">
+                <span class="jm-label">{{ $t('jobs.task_config.agent') }}</span>
+                <el-select v-model="editAgentId" size="small" filterable default-first-option :placeholder="$t('jobs.retry.agent_default')" class="tce-select">
+                  <el-option value="" :label="defaultCliAgentLabel" />
+                  <el-option v-for="a in cliAgents" :key="a.id" :value="a.id" :label="a.name || a.id" />
+                </el-select>
+              </label>
+            </div>
+            <div class="tce-actions">
+              <button class="tce-save" :disabled="savingTaskConfig" @click="saveTaskConfig">{{ $t('jobs.task_config.save') }}</button>
+            </div>
           </div>
           <div v-if="detail.status === 0 || detail.status === 4" class="priority-edit">
             <label>{{ $t('jobs.col.weight') }}
@@ -910,6 +994,16 @@ onMounted(() => { void loadPipelineAutoDev(); });
 .session-url { font-size: 12px; word-break: break-all; }
 .session-url a { color: var(--ac2, #3b82f6); }
 .st-icon { margin-left: 6px; }
+.task-config-edit { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--bd, var(--border-color, #333)); }
+.tce-title { font-size: 12px; font-weight: 700; color: var(--tx1, var(--tx)); }
+.tce-grid { display: flex; flex-direction: column; gap: 6px; }
+.tce-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.tce-row .jm-label { min-width: 90px; }
+.tce-input { flex: 1; min-width: 0; background: var(--bg1, transparent); color: var(--tx1, inherit); border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+.tce-select { flex: 1; min-width: 0; }
+.tce-actions { display: flex; justify-content: flex-end; }
+.tce-save { border: 1px solid var(--bd, var(--border-color, #333)); background: var(--bg1, transparent); color: var(--tx1, inherit); border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.tce-save:hover { border-color: var(--ac2, #3b82f6); color: var(--ac2, #3b82f6); }
 .priority-edit { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .priority-edit input { width: 90px; }
 .hint { font-size: 12px; opacity: .65; }

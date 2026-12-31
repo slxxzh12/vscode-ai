@@ -36,6 +36,7 @@ function setup(role = 'master', store = null) {
     runNow: async (id) => (id === 'bad' ? { error: 'not-active' } : { job: { jobId: 'j_new' } }),
     cleanupFinished: async () => 1,
     cleanupExpired: async () => 2,
+    cleanupByCleanTime: async () => 4,
     countFinished: async () => 3,
     setPartitionCount: async (n) => ({ ok: true, count: n }),
     jobStats: async (filters) => {
@@ -208,9 +209,9 @@ test('GET /jobs/cleanup/preview 返回将删除数量', async () => {
 test('POST /jobs/cleanup 按天数清过期；0 不清空；all 清空', async () => {
   const { mount } = setup();
   let r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { days: 30 });
-  assert.deepEqual(JSON.parse(r.body), { deleted: 2, days: 30 });
+  assert.deepEqual(JSON.parse(r.body), { deleted: 6, days: 30 });
   r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { days: 0 });
-  assert.equal(JSON.parse(r.body).deleted, 0);
+  assert.equal(JSON.parse(r.body).deleted, 4);
   assert.equal(JSON.parse(r.body).skipped, 'retention-off');
   r = await call(mount, 'POST', '/api/scheduler/jobs/cleanup', { all: true });
   assert.deepEqual(JSON.parse(r.body), { deleted: 1, all: true });

@@ -15,6 +15,7 @@ import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate } from '../agent-run-args.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
+import { tempWorkflowRoot } from '../workflow-local.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
@@ -297,7 +298,7 @@ export function createDocAnalyzeExecutor({
       try {
         wf = prepareAuditWorkflow({
           sourceDir,
-          destRoot: path.join(outDir, 'workflows'),
+          destRoot: tempWorkflowRoot(base),
           name: wfName,
           vars: {
             base, docsPath, codePath, knowledgePath, agentsFile,
@@ -398,7 +399,8 @@ export function createDocAnalyzeExecutor({
     // 输出文件放在 base 内（agent 对 cwd 外目录可能被权限拒绝），读取后立即删除。
     const outFile = path.join(base, `.devflow-doc-analyze-${safeJob}.json`);
     try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
-    const sourceDir = findDocScanWorkflowDir({ workflowsDir });
+    const explicitWf = String(task?.ai?.workflowDir || task?.workflowDir || task?.workflowPath || '').trim();
+    const sourceDir = explicitWf && isDir(explicitWf) ? explicitWf : findDocScanWorkflowDir({ workflowsDir });
     if (!sourceDir) {
       return { ok: false, error: 'no-workflow', result: { ok: false, base, error: 'no-workflow' } };
     }
@@ -409,7 +411,7 @@ export function createDocAnalyzeExecutor({
       : path.join(outDir, `${job?.jobId || 'docscan'}.session`);
     let wf;
     try {
-      wf = prepareDocScanWorkflow({ sourceDir, destRoot: path.join(outDir, 'workflows'), base, docsDir, outFile });
+      wf = prepareDocScanWorkflow({ sourceDir, destRoot: tempWorkflowRoot(base), base, docsDir, outFile });
     } catch (e) {
       const err = sanitizeErr(e && e.message ? e.message : e);
       return { ok: false, error: err, result: { ok: false, base, error: err } };

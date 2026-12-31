@@ -5,6 +5,7 @@ import { buildSteps } from '../run-workflow-steps.mjs';
 import { cleanupRecords } from './cleanup.js';
 import { locateVerifyReport } from '../pipeline/us-verify.js';
 import { jobTaskIdsOf } from './task-job-ids.js';
+import { pickTaskConfigPatch, applySnapshotTaskConfig, buildTaskDefinitionPatch } from './job-task-config.js';
 
 const JOB_ID_RE = /^j_[A-Za-z0-9]+$/;
 const sendJson = (res, status, obj) => {
@@ -91,7 +92,7 @@ function readPromptDetail({ job, store }) {
   return out;
 }
 
-export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null, agentProfiles = () => [], projectResolver = null }) {
+export function createJobsMount({ queue, registry = () => null, role = 'master', logger = console, hostport = '', machineId = '', stopJob = null, onCallback = null, continueJob = null, store = null, agentProfiles = () => [], projectResolver = null, engine = null }) {
   const isMaster = () => role === 'master';
   const PAGE_SIZES = [50, 100, 200, 1000];
   const normPage = (v) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) && n > 0 ? n : 1; };
@@ -216,7 +217,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(file, 'utf8'));
       }
-      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|run-now|callback|log|report|priority|continue|prompt))?$/);
+      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|run-now|callback|log|report|priority|continue|prompt|task-config))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);
         const action = m[2];
@@ -307,6 +308,31 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           if (r.error) return sendJson(res, r.error === 'not-found' ? 404 : 409, { error: r.error });
           return sendJson(res, 200, r);
         }
+        if (action === 'task-config' && req.method === 'PUT') {
+          const body = await readBody(req);
+          const job = await queue.getJob(id);
+          if (!job) return sendJson(res, 404, { error: 'not-found' });
+          const patch = pickTaskConfigPatch(body);
+          if (!Object.keys(patch).length) return sendJson(res, 400, { error: 'empty-patch' });
+          let snap = {};
+          try { snap = JSON.parse(job.paramStr || '{}'); } catch { return sendJson(res, 409, { error: 'bad-snapshot' }); }
+          const taskId = String(job.taskId || snap?.task?.id || '').trim();
+          let taskUpdated = false;
+          if (store && taskId && typeof store.getTask === 'function' && typeof store.updateTask === 'function') {
+            const existing = store.getTask(taskId);
+            if (existing) {
+              const r = store.updateTask(taskId, buildTaskDefinitionPatch(existing, patch), {});
+              if (r && r.error) return sendJson(res, r.error === 'not-found' ? 404 : 400, { error: r.error });
+              taskUpdated = true;
+              try { engine?.reschedule?.(r.task); engine?.notifyTasksChanged?.(); } catch { /* ignore */ }
+            }
+          }
+          const nextSnap = applySnapshotTaskConfig(snap, patch);
+          if (typeof queue.updateJobParam !== 'function') return sendJson(res, 501, { error: 'unavailable' });
+          const r = await queue.updateJobParam(id, nextSnap);
+          if (!r || r.error) return sendJson(res, r && r.error === 'not-found' ? 404 : 409, { error: (r && r.error) || 'update-failed' });
+          return sendJson(res, 200, { ok: true, job: decorateRunningJob(r.job), taskUpdated });
+        }
       }
       if (p === '/api/scheduler/jobs/cleanup/preview' && req.method === 'GET') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
@@ -327,9 +353,14 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           ? Number(body.days)
           : await queue.getRetentionDays();
         if (!Number.isInteger(days) || days < 0 || days > 3650) return sendJson(res, 400, { error: 'invalid-days' });
-        if (days === 0) return sendJson(res, 200, { deleted: 0, days, skipped: 'retention-off' });
-        const deleted = await queue.cleanupExpired({ before: Date.now() - days * 86400000 });
-        return sendJson(res, 200, { deleted, days });
+        const at = Date.now();
+        let byClean = 0;
+        try {
+          if (typeof queue.cleanupByCleanTime === 'function') byClean = Number(await queue.cleanupByCleanTime({ at })) || 0;
+        } catch { byClean = 0; }
+        if (days === 0) return sendJson(res, 200, { deleted: byClean, days, skipped: 'retention-off' });
+        const deleted = Number(await queue.cleanupExpired({ before: at - days * 86400000 })) || 0;
+        return sendJson(res, 200, { deleted: byClean + deleted, days });
       }
       if (p === '/api/scheduler/records/cleanup' && req.method === 'POST') {
         if (!store) return sendJson(res, 501, { error: 'unavailable' });

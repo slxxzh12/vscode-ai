@@ -398,6 +398,15 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     return r.error ? r : { ok: true, weight: w };
   }
 
+  async function updateJobParam(jobId, param) {
+    const job = await repo.getJob(jobId);
+    if (!job) return { error: 'not-found' };
+    const paramStr = typeof param === 'string' ? param : JSON.stringify(param || {});
+    const at = now();
+    const r = await repo.updateJob(jobId, { paramStr, lastUpdateTime: at });
+    return r.error ? r : { ok: true, job: { ...job, paramStr, lastUpdateTime: at } };
+  }
+
   async function purgeTaskJobs(taskId) {
     return repo.purgeTaskJobs(topic, taskId);
   }
@@ -485,7 +494,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   return {
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, claimUrgent, complete,
-    retry, runNow, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning, requeueRunning,
+    retry, runNow, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, updateJobParam, failRunningByWorker, recoverRunning, requeueRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,

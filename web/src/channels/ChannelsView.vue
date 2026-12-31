@@ -61,12 +61,24 @@ function mailProviderOf(ch: any): string {
 function mailAuthPlaceholder(ch: any, provider: string): string {
   return ch?.secretsSet?.[`${provider}AuthCode`] ? t('channels.secret_keep_ph') : '';
 }
+function isMailFlagOn(v: any): boolean {
+  return v === true || v === 1 || v === 'true' || v === '1';
+}
+function mailActiveMethod(ch: any): string {
+  const cfg = ch?.config || {};
+  if (isMailFlagOn(cfg.jsEmail)) return 'js';
+  if (String(cfg.sendVia || '').toLowerCase() === 'welink') return 'welink';
+  return mailProviderOf(ch);
+}
 function setDefaultMailProvider(ch: any, provider: string) {
   if (!ch?.config) return;
+  ch.config.jsEmail = false;
+  ch.config.sendVia = 'smtp';
   ch.config.provider = provider;
 }
 function setMailSendVia(ch: any, via: string) {
   if (!ch?.config) return;
+  ch.config.jsEmail = false;
   ch.config.sendVia = via === 'welink' ? 'welink' : 'smtp';
   if (ch.config.sendVia === 'welink') {
     ch.enabled = true;
@@ -78,8 +90,10 @@ function setMailSendVia(ch: any, via: string) {
 }
 function selectMailTab(ch: any, id: string) {
   mailTab.value = id;
+  if (!ch?.config) return;
   if (id === 'welink') setMailSendVia(ch, 'welink');
-  else if (id === 'qq' || id === '163' || id === '126') ch?.config && (ch.config.sendVia = 'smtp');
+  else if (id === 'js') ch.config.jsEmail = true;
+  else if (id === 'qq' || id === '163' || id === '126') setDefaultMailProvider(ch, id);
 }
 function secretEditKey(chId: string, fieldKey: string): string {
   return `${String(chId || '')}:${String(fieldKey || '')}`;
@@ -793,14 +807,7 @@ function syncForm() {
       if (mail.secretsSet[`${p.id}AuthCode`] == null) mail.secretsSet[`${p.id}AuthCode`] = false;
     }
     if (!mailTabInit || !MAIL_PROVIDERS.some((p) => p.id === mailTab.value)) {
-      const via = mail.config.sendVia;
-      if (via === 'welink') mailTab.value = 'welink';
-      else if (mail.config.jsEmail) mailTab.value = 'js';
-      else if (via === 'smtp') mailTab.value = prov;
-      else {
-        mailTab.value = 'welink';
-        setMailSendVia(mail, 'welink');
-      }
+      mailTab.value = mailActiveMethod(mail);
       mailTabInit = true;
     }
   }
@@ -959,6 +966,11 @@ async function saveAll() {
         } else {
           cfgObj[field.key] = typeof val === 'string' ? val.trim() : val;
         }
+      }
+      if (String(ch.id || '').toLowerCase() === 'email' && ch.config) {
+        cfgObj.sendVia = String(ch.config.sendVia || '').toLowerCase() === 'welink' ? 'welink' : 'smtp';
+        cfgObj.jsEmail = isMailFlagOn(ch.config.jsEmail);
+        cfgObj.welinkCliPath = typeof ch.config.welinkCliPath === 'string' ? ch.config.welinkCliPath.trim() : '';
       }
       return {
         id: String(ch.id || '').trim(),
@@ -1648,10 +1660,24 @@ function ifaceCheckText(c: any): string {
                   <div class="cv-row">
                     <span class="cv-label">{{ $t('channels.mail.js_email_enable') }}</span>
                     <el-switch v-model="mailChannel.config.jsEmail" :data-field="'email-js-email'" />
+                    <el-tag v-if="mailActiveMethod(mailChannel) === 'js'" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
                   </div>
                   <div class="cv-hint">{{ $t('channels.mail.js_email_hint') }}</div>
                 </template>
                 <template v-else-if="p.id === 'welink'">
+                  <div class="cv-row cv-mail-default-row">
+                    <label class="cv-mail-default">
+                      <input
+                        type="radio"
+                        name="df-mail-default-provider"
+                        value="welink"
+                        :checked="mailActiveMethod(mailChannel) === 'welink'"
+                        @change="selectMailTab(mailChannel, 'welink')"
+                      />
+                      <span>{{ $t('channels.mail.default') }}</span>
+                    </label>
+                    <el-tag v-if="mailActiveMethod(mailChannel) === 'welink'" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
+                  </div>
                   <div class="cv-row">
                     <span class="cv-label">{{ $t('channels.mail.welink_cli_path') }}</span>
                     <el-input
@@ -1670,12 +1696,12 @@ function ifaceCheckText(c: any): string {
                         type="radio"
                         name="df-mail-default-provider"
                         :value="p.id"
-                        :checked="mailChannel.config.provider === p.id"
+                        :checked="mailActiveMethod(mailChannel) === p.id"
                         @change="setDefaultMailProvider(mailChannel, p.id)"
                       />
                       <span>{{ $t('channels.mail.default') }}</span>
                     </label>
-                    <el-tag v-if="mailChannel.config.provider === p.id" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
+                    <el-tag v-if="mailActiveMethod(mailChannel) === p.id" size="small" type="success">{{ $t('channels.mail.default_badge') }}</el-tag>
                   </div>
                   <el-form label-position="top" size="small">
                     <el-form-item :label="$t('channels.mail.mailbox')">

@@ -87,8 +87,8 @@ test('detect: runs workflow via runner, validates JSON output and falls back mis
   assert.equal(r.result.codePath, path.join(base, 'code'));
   assert.equal(r.result.repos.length, 1);
   assert.equal(r.result.repos[0].branch, 'dev');
-  assert.equal(path.resolve(r.result.workflowPath), path.join(outputDir, 'workflows', DOC_SCAN_WF_NAME));
-  assert.ok(seen.spec.args.includes(`--dir=${path.join(outputDir, 'workflows')}`));
+  assert.equal(path.resolve(r.result.workflowPath), path.join(base, '.opencode', 'workflows_temp', DOC_SCAN_WF_NAME));
+  assert.ok(seen.spec.args.includes(`--dir=${path.join(base, '.opencode', 'workflows_temp')}`));
   assert.ok(seen.spec.args.includes(`--workflow=${DOC_SCAN_WF_NAME}`));
   assert.equal(fs.existsSync(outFile), false, 'temp output file should be removed after reading');
   const resultFile = path.join(base, 'doc-analyze.json');
