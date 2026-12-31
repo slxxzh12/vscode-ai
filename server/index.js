@@ -77,7 +77,7 @@ import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
 import { backupWorkflowDir, canMigrateFromVersion, restoreNonOfficial } from './workflow-upgrade.js';
 import { syncTimerWorkflowTasks } from './workflow-timer-sync.js';
-import { localWorkflowDir, localWorkflowDirs, globalWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from './workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, globalWorkflowDirs, readLocalWorkflows, resolveWorkflowsByPriority, resolveWorkflowSource, workflowKey } from './workflow-local.js';
 import { syncLocalWorkflowState, workflowLabelKey } from './workflow-local-state.js';
 import { skillsStatus, installSkills, defaultSkillTarget, isFirstRunForVersion, markSkillsChecked } from './skills-install.js';
 import { installVoid } from './void-install.js';
@@ -587,27 +587,25 @@ function sessionWorkflowDirs(ws, sessionId) {
 
 function workflowsForSession(ws, sessionId, logger = console, language = '', projectId = '', workflowPath = '') {
   const opts = language ? { language } : {};
-  const base = ws?.workflowStore?.readAll(opts) || [];
-  const dirs = [];
   const rootEntries = [];
+  const projectDirs = [];
   for (const root of workflowBaseRoots(ws, sessionId, projectId)) {
     const localDirs = localWorkflowDirs(root);
-    dirs.push(...localDirs);
-    const labels = readLocalWorkflows(localDirs, logger, opts).map(workflowLabelKey).filter(Boolean);
+    projectDirs.push(...localDirs);
+    const labels = readLocalWorkflows(localDirs, logger, opts).map(workflowKey).filter(Boolean);
     rootEntries.push({ key: root, labels });
   }
-  // 全局 opencode 工作流目录：%USERPROFILE%/.config/opencode/workflows（默认扫描）
+  // 按优先级分层：项目 .opencode > 用户目录 ~/.config/opencode > 手动添加目录 > 会话临时 > 服务器（数据目录）。
+  // 同名只保留最高优先级来源，服务器（数据目录）里的同名工作流不再显示。
+  const layers = [readLocalWorkflows(projectDirs, logger, opts)];
   try {
     const globalDirs = globalWorkflowDirs();
-    if (globalDirs.length) dirs.push(...globalDirs);
+    if (globalDirs.length) layers.push(readLocalWorkflows(globalDirs, logger, opts));
   } catch { /* ignore */ }
-  // 用户手动添加的工作流目录（持久化，对全部会话展示）
-  let extraList = [];
   try {
     const extra = ws?.workflowExtraDirs?.list?.() || [];
     if (Array.isArray(extra) && extra.length) {
-      dirs.push(...extra);
-      extraList = readLocalWorkflows(extra, logger, opts);
+      layers.push(readLocalWorkflows(extra, logger, opts).map((w) => ({ ...w, extra: true })));
     }
   } catch { /* ignore */ }
   // 仅当前会话关联的临时工作流目录（或 URL 传入的 workflowPath 所属临时目录）
@@ -629,18 +627,11 @@ function workflowsForSession(ws, sessionId, logger = console, language = '', pro
     } catch { /* ignore */ }
   }
   const tempDirs = [...new Set(rawTemp.filter(Boolean).map((d) => path.resolve(d)))];
-  if (tempDirs.length) dirs.push(...tempDirs);
-  const merged = mergeLocalWorkflows(base, dirs, logger, opts);
-  const mark = (list, field) => {
-    if (!Array.isArray(list) || !list.length) return;
-    const ids = new Set(list.map((w) => String(w.id)));
-    const labels = new Set(list.map(workflowLabelKey));
-    for (const w of merged) {
-      if (ids.has(String(w.id)) || labels.has(workflowLabelKey(w))) w[field] = true;
-    }
-  };
-  mark(extraList, 'extra');
-  if (tempDirs.length) mark(readLocalWorkflows(tempDirs, logger, opts), 'temp');
+  if (tempDirs.length) {
+    layers.push(readLocalWorkflows(tempDirs, logger, opts).map((w) => ({ ...w, temp: true })));
+  }
+  layers.push(ws?.workflowStore?.readAll(opts) || []);
+  const merged = resolveWorkflowsByPriority(layers);
   const stateFile = ws?.paths?.dir ? path.join(ws.paths.dir, 'workflows-local-state.json') : '';
   const deleted = syncLocalWorkflowState({ file: stateFile, roots: rootEntries, logger });
   return merged.filter((w) => (w.stages || []).length > 0 && !deleted.has(workflowLabelKey(w)));

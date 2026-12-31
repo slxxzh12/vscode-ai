@@ -1,12 +1,15 @@
 // 项目级本地工作流：同时读取 <目录>/.opencode/workflows（默认/随包发布）与
-// <目录>/.void/workflows（历史/团队本地），并与系统默认工作流合并。
-// 规则：本地定义优先排在最前、同名覆盖默认内容，默认工作流仍全部保留；按目录顺序去重（先出现者优先）。
+// <目录>/.void/workflows（历史/团队本地），按优先级分层合并，同名只保留最高优先级来源。
+// 优先级：项目 .opencode > 用户目录 ~/.config/opencode/workflows > 服务器（数据目录）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sortWorkflows } from '@devflow/shared/workflow-xml';
 import { readWorkflowsDir, readWorkflowFolder } from './workflow-store.js';
-import { mergeWorkflowList, preferLocalFirst } from './collaboration/workflow-merge.js';
+
+export function workflowKey(w) {
+  return String((w && (w.label || w.id)) || '').trim();
+}
 
 export function opencodeConfigDir() {
   return process.env.DEVFLOW_OPENCODE_CONFIG || path.join(os.homedir(), '.config', 'opencode');
@@ -59,8 +62,25 @@ export function readLocalWorkflows(dirs = [], logger = null, options = {}) {
       list = readWorkflowsDir(dir, logger, options);
     }
     for (const w of list) {
-      const key = String(w.label || w.id).trim();
-      if (seen.has(key)) continue;
+      const key = workflowKey(w);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(w);
+    }
+  }
+  return out;
+}
+
+// 按来源优先级合并（单一入口）：layers 从高到低排列，同名只保留先出现的那一份，
+// 低优先级来源（如服务器/数据目录）的同名项直接不再显示，不做二次覆盖/重排。
+export function resolveWorkflowsByPriority(layers = []) {
+  const out = [];
+  const seen = new Set();
+  for (const layer of Array.isArray(layers) ? layers : []) {
+    for (const w of Array.isArray(layer) ? layer : []) {
+      if (!w) continue;
+      const key = workflowKey(w);
+      if (!key || seen.has(key)) continue;
       seen.add(key);
       out.push(w);
     }
@@ -71,7 +91,7 @@ export function readLocalWorkflows(dirs = [], logger = null, options = {}) {
 export function mergeLocalWorkflows(base = [], dirs = [], logger = null, options = {}) {
   const local = readLocalWorkflows(dirs, logger, options);
   if (!local.length) return base;
-  return preferLocalFirst(sortWorkflows(mergeWorkflowList(base, local)), local);
+  return resolveWorkflowsByPriority([local, sortWorkflows(base)]);
 }
 
 // 提示词增改落点：合并列表同名时保留默认 id，但内容来自本地，所以本地要按 id 或 label 再匹配一次。

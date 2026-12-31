@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkflowStore } from '../workflow-store.js';
-import { localWorkflowDir, localWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowSource } from '../workflow-local.js';
+import { localWorkflowDir, localWorkflowDirs, readLocalWorkflows, mergeLocalWorkflows, resolveWorkflowsByPriority, resolveWorkflowSource } from '../workflow-local.js';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'df-wflocal-')); }
 
@@ -105,6 +105,15 @@ test('mergeLocalWorkflows 本地排最前，同名覆盖，默认仍保留', () 
 test('没有本地工作流时原样返回默认列表', () => {
   const base = [{ id: 'x', label: 'X', stages: [] }];
   assert.equal(mergeLocalWorkflows(base, [path.join(tmp(), 'none')]), base);
+});
+
+test('resolveWorkflowsByPriority 同名只保留最高优先级来源，低优先级不再显示', () => {
+  const project = [{ id: '100_A', label: 'A', dir: 'project', stages: [] }, { id: '200_P', label: 'P', dir: 'project', stages: [] }];
+  const global = [{ id: '100_A', label: 'A', dir: 'global', stages: [] }, { id: '300_G', label: 'G', dir: 'global', stages: [] }];
+  const server = [{ id: '100_A', label: 'A', dir: 'server', stages: [] }, { id: '300_G', label: 'G', dir: 'server', stages: [] }, { id: '400_S', label: 'S', dir: 'server', stages: [] }];
+  const out = resolveWorkflowsByPriority([project, global, server]);
+  assert.deepEqual(out.map((w) => `${w.label}:${w.dir}`), ['A:project', 'P:project', 'G:global', 'S:server']);
+  assert.equal(out.length, 4);
 });
 
 test('resolveWorkflowSource：同名本地工作流按 label 命中，否则回落默认', () => {
