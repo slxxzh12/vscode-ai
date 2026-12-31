@@ -513,6 +513,11 @@ const aiAnalyzeSessionId = ref('');
 const aiAnalyzeAgentId = ref('');
 const aiAnalyzeWorkflowPath = ref('');
 const aiProgressOpen = ref(false);
+type AiSlotRow = { checked: boolean; path: string; detected: string; current: string; source: 'ai' | 'default'; differs: boolean };
+type AiRepoRow = { enabled: boolean; url: string; branch: string; localPath: string; targetDir: string; name: string };
+const aiDialogOpen = ref(false);
+const aiSlots = ref<Record<string, AiSlotRow>>({});
+const aiRepos = ref<AiRepoRow[]>([]);
 const aiApplyRunning = ref(false);
 const appliedSlots = ref<Record<string, string>>({});
 const appliedRepos = ref<DocAnalyzeAppliedRepo[]>([]);
@@ -520,6 +525,17 @@ let aiGen = 0;
 const appliedSlotRows = computed(() => Object.entries(appliedSlots.value).map(([slot, path]) => ({
   slot, label: t('codestat.docs.' + slot), path,
 })));
+const aiSlotRows = computed(() => DOC_SLOTS.map((slot) => ({
+  slot,
+  label: t('codestat.docs.' + slot),
+  ...(aiSlots.value[slot] || { checked: false, path: '', detected: '', current: '', source: 'default' as const, differs: false }),
+})));
+const aiDiffSlots = computed(() => aiSlotRows.value.filter((r) => r.differs));
+const aiHasDiff = computed(() => aiDiffSlots.value.length > 0);
+function normComparePath(p: string): string {
+  return String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+function closeAiDialog() { aiDialogOpen.value = false; }
 function aiActionLabel(action: string): string {
   const key = 'codestat.docs.ai_analyze_action_' + action;
   const s = t(key);
@@ -610,13 +626,62 @@ async function applyDefaultBlanks(root: string) {
   lastPromptedRoot = docState.value.base.path.trim();
   docHint.value = t('codestat.docs.ai_analyze_fallback_defaults');
 }
-async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, gen: number): Promise<string> {
+function openAiConfirmDialog(result: DocAnalyzeDetectResult) {
+  const rows: Record<string, AiSlotRow> = {};
+  for (const s of DOC_SLOTS) {
+    const current = String(docState.value[s]?.path || '').trim();
+    const detected = String(result.slots?.[s] || '').trim();
+    const source: 'ai' | 'default' = result.sources?.[s] === 'ai' ? 'ai' : 'default';
+    const differs = !!(current && detected && normComparePath(current) !== normComparePath(detected));
+    const checked = !!(detected && (!current || (differs && source === 'ai')));
+    rows[s] = { checked, path: detected, detected, current, source, differs };
+  }
+  aiSlots.value = rows;
+  aiRepos.value = (Array.isArray(result.repos) ? result.repos : [])
+    .filter((r) => r && String(r.url || '').trim())
+    .map((r) => ({
+      enabled: true,
+      url: String(r.url || ''),
+      branch: String(r.branch || ''),
+      localPath: String(r.localPath || ''),
+      targetDir: String(r.targetDir || ''),
+      name: String(r.name || ''),
+    }));
+  aiDialogOpen.value = true;
+}
+async function pollAndShowDocAnalyze(jobId: string, root: string, gen: number): Promise<{ ok: boolean; aborted: boolean }> {
+  aiAnalyzeJobId.value = jobId;
+  const result = await pollDocAnalyze(jobId, gen);
+  if (!result || gen !== aiGen) return { ok: false, aborted: true };
+  if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
+  if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
+  const wp = String((result as any).workflowPath || '').trim();
+  if (wp) aiAnalyzeWorkflowPath.value = wp;
+  aiProgressOpen.value = false;
+  if (!result.ok) {
+    docError.value = aiErrText(result.error || (result.errors && result.errors[0]) || 'agent-failed');
+    await applyDefaultBlanks(root);
+    await persistDocState();
+    return { ok: false, aborted: false };
+  }
+  await applyDetectedGitProvider(result.gitProvider);
+  openAiConfirmDialog(result);
+  docHint.value = t('codestat.docs.ai_analyze_done');
+  return { ok: true, aborted: false };
+}
+async function confirmAiDialog(replace: boolean) {
+  if (aiApplyRunning.value) return;
+  const root = normalizeDocRoot(aiAnalyzeBase.value || docState.value.base.path.trim());
+  if (!root) { aiDialogOpen.value = false; return; }
+  aiGen += 1; const gen = aiGen;
   const slotsPayload: Record<string, string> = {};
   for (const s of DOC_SLOTS) {
-    const detected = String(result.slots?.[s] || '').trim();
-    const isAi = result.sources?.[s] === 'ai';
-    const cur = String(docState.value[s]?.path || '').trim();
-    const next = isAi ? detected : (cur || detected);
+    const row = aiSlots.value[s];
+    const current = String(docState.value[s]?.path || '').trim();
+    const detected = String(row?.detected || '').trim();
+    const next = replace
+      ? ((row?.checked && detected) ? detected : (current || detected))
+      : (current || detected);
     if (!next) continue;
     slotsPayload[s] = next;
     docState.value[s].path = next;
@@ -632,21 +697,22 @@ async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, 
   }
   appliedSlots.value = { ...slotsPayload };
   appliedRepos.value = [];
+  aiDialogOpen.value = false;
   await persistDocState();
-  const repos = (Array.isArray(result.repos) ? result.repos : [])
-    .filter((r) => r && String(r.url || '').trim())
+  const repos = aiRepos.value
+    .filter((r) => r.enabled && r.url.trim())
     .map((r) => ({
-      url: String(r.url).trim(),
-      branch: String(r.branch || '').trim() || null,
+      url: r.url.trim(),
+      branch: r.branch.trim() || null,
       name: r.name || null,
-      targetDir: String(r.targetDir || '').trim() || null,
+      targetDir: r.targetDir.trim() || null,
       enabled: true,
     }));
   aiApplyRunning.value = true;
   aiAnalyzeRunning.value = true;
   docError.value = '';
   docHint.value = '';
-  let codePath = '';
+  let chain = false;
   try {
     const r = await applyDocAnalyze(root, repos, slotsPayload);
     if (r.error) throw new Error(r.error);
@@ -660,11 +726,11 @@ async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, 
     if (!jobId) throw new Error('no-job');
     aiAnalyzeJobId.value = jobId;
     const res = await pollDocAnalyze(jobId, gen) as DocAnalyzeApplyResult | null;
-    if (!res || gen !== aiGen) return '';
+    if (!res || gen !== aiGen) return;
     const appliedList = Array.isArray(res.repos) ? res.repos : [];
     appliedRepos.value = appliedList;
     await applyDetectedGitProvider(res.gitProvider);
-    codePath = String(res.codePath || '').trim();
+    const codePath = String(res.codePath || '').trim();
     if (codePath && !docState.value.code.path.trim()) {
       docState.value.code.path = codePath;
       docState.value.code.selected = true;
@@ -680,30 +746,14 @@ async function applyAnalyzeResult(root: string, result: DocAnalyzeDetectResult, 
       .filter((x) => x && x.url)
       .map((x) => [String(x.url), String(x.branch || '').trim()].filter(Boolean).join(' '));
     if (repoLines.length) codeRepoUrls.value = repoLines.join('\n');
+    else if (repos.length) codeRepoUrls.value = repos.map((x) => [x.url, String(x.branch || '').trim()].filter(Boolean).join(' ')).join('\n');
+    chain = true;
   } catch (e: any) {
     if (gen === aiGen) docError.value = aiErrText(e?.message || String(e));
   } finally {
     if (gen === aiGen) { aiApplyRunning.value = false; aiAnalyzeRunning.value = false; }
   }
-  return codePath;
-}
-async function pollAndApplyDocAnalyze(jobId: string, root: string, gen: number): Promise<{ ok: boolean; aborted: boolean }> {
-  aiAnalyzeJobId.value = jobId;
-  const result = await pollDocAnalyze(jobId, gen);
-  if (!result || gen !== aiGen) return { ok: false, aborted: true };
-  if (result.agentSessionId) aiAnalyzeSessionId.value = String(result.agentSessionId);
-  if (result.agentId) aiAnalyzeAgentId.value = String(result.agentId);
-  const wp = String((result as any).workflowPath || '').trim();
-  if (wp) aiAnalyzeWorkflowPath.value = wp;
-  aiProgressOpen.value = false;
-  if (!result.ok) {
-    await applyDefaultBlanks(root);
-    await persistDocState();
-    return { ok: false, aborted: false };
-  }
-  await applyDetectedGitProvider(result.gitProvider);
-  await applyAnalyzeResult(root, result, gen);
-  return { ok: true, aborted: false };
+  if (chain && gen === aiGen) await continueDocAnalyzeChain(root, gen, true);
 }
 async function continueDocAnalyzeChain(root: string, gen: number, ok: boolean) {
   if (gen !== aiGen) return;
@@ -731,7 +781,7 @@ async function runDocAnalyze() {
   aiAnalyzeSessionId.value = '';
   aiAnalyzeAgentId.value = '';
   aiAnalyzeWorkflowPath.value = '';
-  let ok = false;
+  let fallbackChain = false;
   try {
     await persistDocState();
     const r = await startDocAnalyze(root);
@@ -744,21 +794,21 @@ async function runDocAnalyze() {
       if (st.taskId) aiAnalyzeTaskId.value = String(st.taskId);
     }
     if (!jobId) throw new Error('no-job');
-    const res = await pollAndApplyDocAnalyze(jobId, root, gen);
-    if (res.aborted) return;
-    ok = res.ok;
+    await pollAndShowDocAnalyze(jobId, root, gen);
   } catch (e: any) {
     if (gen !== aiGen) return;
     aiProgressOpen.value = false;
+    docError.value = aiErrText(e?.message || String(e));
     await applyDefaultBlanks(root);
     await persistDocState();
+    fallbackChain = true;
   } finally {
     if (gen === aiGen) aiAnalyzeRunning.value = false;
   }
-  await continueDocAnalyzeChain(root, gen, ok);
+  if (fallbackChain && gen === aiGen) await continueDocAnalyzeChain(root, gen, false);
 }
 // 页面刷新/再次进入时：若有正在运行的目录识别扫描任务，直接恢复展示并继续轮询（不再新增任务）；
-// 上一个任务结束后才允许再次点击新建。
+// 第一个扫描工作流结束后展示识别结果与配置差异确认，用户确认后才发起第二个初始化工作流。
 async function restoreDocAnalyze(baseInput?: string) {
   const root = normalizeDocRoot(String(baseInput ?? docState.value.base.path ?? '').trim());
   if (!root || aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value) return;
@@ -778,18 +828,14 @@ async function restoreDocAnalyze(baseInput?: string) {
   aiAnalyzeSessionId.value = String((s.result as any)?.agentSessionId || '');
   aiAnalyzeAgentId.value = String((s.result as any)?.agentId || '');
   aiAnalyzeWorkflowPath.value = String((s.result as any)?.workflowPath || '');
-  let ok = false;
   try {
-    const res = await pollAndApplyDocAnalyze(jobId, root, gen);
-    if (res.aborted) return;
-    ok = res.ok;
+    await pollAndShowDocAnalyze(jobId, root, gen);
   } catch {
     if (gen !== aiGen) return;
     aiProgressOpen.value = false;
   } finally {
     if (gen === aiGen) aiAnalyzeRunning.value = false;
   }
-  await continueDocAnalyzeChain(root, gen, ok);
 }
 
 // —— 文档梳理（audit 报告 + 确认后 audit-write 写入）——
@@ -1327,7 +1373,13 @@ watch(() => props.projectRoot, () => { syncDirsToProject(); });
 
 onBeforeUnmount(() => { clearTimeout(docSaveTimer); clearTimeout(solutionLatestTimer); if (watchTimer) clearInterval(watchTimer); stopInitPolling(); unsubs.forEach((u) => u()); });
 
-function addDir() { markDirsManual(); pickIndex.value = -1; pickPath.value = ''; pickError.value = ''; pickOpen.value = true; }
+function addDir() {
+  markDirsManual();
+  pickIndex.value = -1;
+  pickPath.value = String(props.projectRoot || '').trim() || dirs.value.map((d) => d.trim()).find(Boolean) || '';
+  pickError.value = '';
+  pickOpen.value = true;
+}
 function removeDir(i: number) {
   markDirsManual();
   const next = dirs.value.filter((_, j) => j !== i);
@@ -1743,6 +1795,66 @@ function remember(p: string) {
       </div>
       <template #footer>
         <el-button @click="closeAiProgress">{{ $t('common.close') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-if="aiDialogOpen" v-model="aiDialogOpen" :title="$t('codestat.docs.ai_analyze_title')" width="min(960px, 94vw)" append-to-body :close-on-click-modal="false">
+      <div class="aidlg ai-confirm-dlg">
+        <el-alert v-if="aiHasDiff" type="warning" :closable="false" show-icon :title="$t('codestat.docs.ai_analyze_diff_prompt', { n: aiDiffSlots.length })" />
+        <div v-else class="dochint">{{ $t('codestat.docs.ai_analyze_no_diff') }}</div>
+        <div class="aisec-title">{{ $t('codestat.docs.ai_analyze_slots') }}</div>
+        <div class="dochint">{{ $t('codestat.docs.ai_analyze_slots_hint') }}</div>
+        <el-table :data="aiSlotRows" size="small" border>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_slot')" width="110">
+            <template #default="{ row }">{{ row.label }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_current')" min-width="180">
+            <template #default="{ row }"><span :title="row.current">{{ row.current || '-' }}</span></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_detected')" min-width="180">
+            <template #default="{ row }"><span :title="row.detected">{{ row.detected || '-' }}</span></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_source')" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.source === 'ai' ? 'success' : 'info'">
+                {{ row.source === 'ai' ? $t('codestat.docs.ai_analyze_source_ai') : $t('codestat.docs.ai_analyze_source_default') }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_status')" width="90">
+            <template #default="{ row }">
+              <el-tag v-if="row.differs" size="small" type="warning">{{ $t('codestat.docs.ai_analyze_diff_tag') }}</el-tag>
+              <el-tag v-else size="small" type="info">{{ $t('codestat.docs.ai_analyze_same_tag') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_replace')" width="80">
+            <template #default="{ row }"><el-checkbox v-model="aiSlots[row.slot].checked" :disabled="!row.detected" /></template>
+          </el-table-column>
+        </el-table>
+        <div class="aisec-title">{{ $t('codestat.docs.ai_analyze_repos') }}</div>
+        <div v-if="!aiRepos.length" class="dochint">{{ $t('codestat.docs.ai_analyze_repos_empty') }}</div>
+        <el-table v-else :data="aiRepos" size="small" border>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_enabled')" width="60">
+            <template #default="{ row }"><el-checkbox v-model="row.enabled" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_url')" min-width="220">
+            <template #default="{ row }">{{ row.url }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_branch')" width="130">
+            <template #default="{ row }"><el-input v-model="row.branch" size="small" :placeholder="$t('codestat.docs.ai_analyze_branch_ph')" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_local')" min-width="150">
+            <template #default="{ row }"><el-input v-model="row.localPath" size="small" /></template>
+          </el-table-column>
+          <el-table-column :label="$t('codestat.docs.ai_analyze_col_target')" min-width="170">
+            <template #default="{ row }"><el-input v-model="row.targetDir" size="small" /></template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="closeAiDialog">{{ $t('common.cancel') }}</el-button>
+        <el-button v-if="aiHasDiff" :loading="aiApplyRunning" @click="confirmAiDialog(false)">{{ $t('codestat.docs.ai_analyze_keep') }}</el-button>
+        <el-button type="primary" :loading="aiApplyRunning" @click="confirmAiDialog(true)">{{ $t(aiHasDiff ? 'codestat.docs.ai_analyze_replace_continue' : 'codestat.docs.ai_analyze_confirm_continue') }}</el-button>
       </template>
     </el-dialog>
 

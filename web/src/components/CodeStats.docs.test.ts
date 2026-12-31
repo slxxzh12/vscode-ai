@@ -604,7 +604,7 @@ describe('CodeStats AI 识别目录', () => {
       if (u.startsWith('/api/doc-update')) {
         return ok({
           base: { path: 'D:/repo', selected: true },
-          knowledge: { path: '', selected: false },
+          knowledge: { path: 'D:/repo/docs/legacy', selected: true },
           solution: { path: '', selected: false },
           workflow: { path: '', selected: false },
           experience: { path: '', selected: false },
@@ -685,7 +685,18 @@ describe('CodeStats AI 识别目录', () => {
 
     expect(document.body.querySelector('.init-choice-ai')).toBeFalsy();
     expect(detectCalls.some((u) => u.includes('jobId=j_ai'))).toBe(true);
-    expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
+    // 第一个工作流只做扫描：展示识别到的文档目录与当前配置差异，确认前不发起下载/初始化
+    const dlg = document.body.querySelector('.ai-confirm-dlg');
+    expect(dlg).toBeTruthy();
+    expect(dlg!.textContent).toContain('D:/repo/docs/legacy');
+    expect(dlg!.textContent).toContain('D:/repo/docs/knowledge');
+    expect(applyPosts.length).toBe(0);
+    expect(fn.mock.calls.some((c) => String(c[0]) === '/api/pipeline/init')).toBe(false);
+    const footerBtns = Array.from(document.body.querySelectorAll('.el-dialog__footer .el-button')) as HTMLButtonElement[];
+    const replaceBtn = footerBtns.find((b) => /Replace and initialize|替换并继续初始化/i.test(b.textContent || ''));
+    expect(replaceBtn).toBeTruthy();
+    replaceBtn!.click();
+    for (let i = 0; i < 16; i++) await flushPromises();
 
     expect(docPosts.length).toBeGreaterThan(0);
     const lastDoc = docPosts[docPosts.length - 1];
@@ -728,6 +739,7 @@ describe('CodeStats AI 识别目录', () => {
     vi.useFakeTimers();
     try {
       let statusCalls = 0;
+      let detectPosted = false;
       const onOpenSession = vi.fn();
       const fn = vi.fn(async (url: string, init?: any) => {
         const u = String(url);
@@ -737,6 +749,7 @@ describe('CodeStats AI 识别目录', () => {
         if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
         if (u.startsWith('/api/pipeline/init/status')) return ok({});
         if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+          if (!detectPosted) return ok({});
           statusCalls += 1;
           if (statusCalls === 1) {
             return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, result: { agentSessionId: 'ses_live', agentId: 'opencode' } });
@@ -754,6 +767,7 @@ describe('CodeStats AI 识别目录', () => {
           });
         }
         if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+          detectPosted = true;
           return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
         }
         return ok({});
@@ -790,7 +804,15 @@ describe('CodeStats AI 识别目录', () => {
       for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1600);
       for (let i = 0; i < 12; i++) await flushPromises();
       expect(w.find('.ai-spinner').exists()).toBe(false);
-      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
+      const dlg = document.body.querySelector('.ai-confirm-dlg');
+      expect(dlg).toBeTruthy();
+      expect(dlg!.textContent).toContain('D:/repo/docs/knowledge');
+      expect(dlg!.textContent).toContain('D:/repo/code');
+      const footerBtns = Array.from(document.body.querySelectorAll('.el-dialog__footer .el-button')) as HTMLButtonElement[];
+      const confirmBtn = footerBtns.find((b) => /Confirm and initialize|确认并继续初始化/i.test(b.textContent || ''));
+      expect(confirmBtn).toBeTruthy();
+      confirmBtn!.click();
+      for (let i = 0; i < 8; i++) await flushPromises();
       const values = w.findAll('.docinput').map((i) => (i.element as HTMLInputElement).value);
       expect(values).toContain('D:/repo/docs/knowledge');
       expect(values).toContain('D:/repo/code');
@@ -804,6 +826,7 @@ describe('CodeStats AI 识别目录', () => {
     vi.useFakeTimers();
     try {
       let statusCalls = 0;
+      let detectPosted = false;
       const onOpenSession = vi.fn();
       const wfPath = 'D:/repo/workflows/code_pipeline_scan';
       const fn = vi.fn(async (url: string, init?: any) => {
@@ -814,6 +837,7 @@ describe('CodeStats AI 识别目录', () => {
         if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
         if (u.startsWith('/api/pipeline/init/status')) return ok({});
         if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+          if (!detectPosted) return ok({});
           statusCalls += 1;
           if (statusCalls === 1) {
             return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, result: { agentSessionId: 'ses_live', agentId: 'opencode', workflowPath: wfPath } });
@@ -832,6 +856,7 @@ describe('CodeStats AI 识别目录', () => {
           });
         }
         if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+          detectPosted = true;
           return ok({ ok: true, jobId: 'j_ai', taskId: 'ds_doc', deduped: false });
         }
         return ok({});
@@ -869,7 +894,7 @@ describe('CodeStats AI 识别目录', () => {
 
       for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1600);
       for (let i = 0; i < 12; i++) await flushPromises();
-      expect(document.body.querySelectorAll('.ai-slot-row').length).toBe(0);
+      expect(document.body.querySelector('.ai-confirm-dlg')).toBeTruthy();
       expect(w.find('.ai-spinner').exists()).toBe(false);
       w.unmount();
     } finally {
