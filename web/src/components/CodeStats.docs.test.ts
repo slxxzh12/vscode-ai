@@ -909,7 +909,7 @@ describe('CodeStats 服务器代码生成流水线页签显示', () => {
     w.unmount();
   });
 
-  it('远端未配置路径时不显示「服务器代码生成流水线」页签', async () => {
+  it('远端可达但未配置路径时仍显示「服务器代码生成流水线」；不可达且从未 ready 时不显示', async () => {
     remoteFetch([]);
     const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises(); await flushPromises();
@@ -919,8 +919,14 @@ describe('CodeStats 服务器代码生成流水线页签显示', () => {
     remoteFetch([{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, watched: true, ready: false, pipelines: [{ id: 'p1', name: '远端仓' }] }]);
     const w2 = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises(); await flushPromises();
-    expect(w2.findAll('.topnav .topbtn').some((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()))).toBe(false);
+    expect(w2.findAll('.topnav .topbtn').some((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()))).toBe(true);
     w2.unmount();
+
+    remoteFetch([{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, watched: true, ready: false, error: 'unreachable', pipelines: [] }]);
+    const w3 = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
+    await flushPromises(); await flushPromises();
+    expect(w3.findAll('.topnav .topbtn').some((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()))).toBe(false);
+    w3.unmount();
   });
 
   it('接入多个配置了路径的 Server 时展示多个页签，各自内嵌对应服务器页面', async () => {
@@ -930,7 +936,7 @@ describe('CodeStats 服务器代码生成流水线页签显示', () => {
         servers: [
           { id: 'g1', name: 'SrvA', host: '10.0.0.5', port: 22222, watched: false, ready: true, pipelines: [] },
           { id: 'g2', name: 'SrvB', host: '10.0.0.6', port: 22222, watched: true, ready: true, pipelines: [] },
-          { id: 'g3', name: 'SrvC', host: '10.0.0.7', port: 22222, watched: true, ready: false, pipelines: [] },
+          { id: 'g3', name: 'SrvC', host: '10.0.0.7', port: 22222, watched: true, ready: false, error: 'unreachable', pipelines: [] },
         ],
       });
       if (u.startsWith('/api/pipeline/remote/embed?server=g1')) return ok({ url: 'http://10.0.0.5:22222/embed', token: 'tok1' });
@@ -972,6 +978,31 @@ describe('CodeStats 代码生成流水线本机嵌入', () => {
     w.unmount();
   });
 
+  it('外层 docs 页签（iframe 容器）刷新时不恢复识别进度弹窗，避免与嵌入页重复', async () => {
+    let statusCalls = 0;
+    const fn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/doc-update')) return ok({ base: { path: 'D:/repo', selected: true } });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/init/status')) return ok({});
+      if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+        statusCalls += 1;
+        return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, result: {} });
+      }
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+    expect(statusCalls).toBe(0);
+    expect(document.body.querySelector('.ai-progress-dlg')).toBeNull();
+    w.unmount();
+  });
+
   it('独立页 /embed 渲染流水线内容本身，不再嵌套 iframe', async () => {
     mockFetch();
     const w = mountC(EmbedPipeline, { global: { plugins: [ElementPlus] } });
@@ -980,5 +1011,22 @@ describe('CodeStats 代码生成流水线本机嵌入', () => {
     expect(w.find('.docgrid').exists()).toBe(true);
     expect(w.find('iframe').exists()).toBe(false);
     w.unmount();
+  });
+
+  it('嵌入页点击任务后切到定时任务队列，并可返回流水线', async () => {
+    mockFetch();
+    requestSchedulerOpen({ taskId: 'auto_docs_update', jobId: 'j1', selectOnly: true });
+    const w = mountC(EmbedPipeline, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.sched').exists()).toBe(true);
+    expect(w.find('.docgrid').exists()).toBe(false);
+    const back = w.find('.embed-back-btn');
+    expect(back.exists()).toBe(true);
+    await back.trigger('click');
+    await flushPromises();
+    expect(w.find('.docgrid').exists()).toBe(true);
+    w.unmount();
+    clearSchedulerOpen();
   });
 });

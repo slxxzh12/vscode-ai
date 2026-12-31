@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { DIR_ICON, fileIcon } from '@devflow/shared/file-icon';
 import { isCsvFile, renderCsvDocument } from '../csv-page.js';
 import { isMarkdownFile, renderMarkdownDocument } from '../markdown-page.js';
@@ -102,9 +103,59 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+let oemEncoding = '';
+function oemDecoderName() {
+  if (oemEncoding) return oemEncoding;
+  oemEncoding = 'gbk';
+  try {
+    const r = spawnSync('cmd', ['/c', 'chcp'], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
+    const m = /(\d{3,5})/.exec(String(r?.stdout || ''));
+    const cp = m ? Number(m[1]) : 0;
+    if (cp === 950) oemEncoding = 'big5';
+    else if (cp === 932) oemEncoding = 'shift_jis';
+    else if (cp === 949) oemEncoding = 'euc-kr';
+    else if (cp === 437 || cp === 850 || cp === 1252) oemEncoding = 'windows-1252';
+    else oemEncoding = 'gbk';
+  } catch { /* keep gbk */ }
+  return oemEncoding;
+}
+
+// Windows 下「隐藏」属性不是文件名字前缀，借 attrib 一次性取回该目录（或整棵子树）里带 H 属性的路径
+function winHiddenPaths(dir, recursive = false) {
+  const hidden = new Set();
+  if (process.platform !== 'win32') return hidden;
+  const absDir = path.resolve(dir);
+  const args = [];
+  if (recursive) args.push('/s', '/d');
+  args.push(path.join(absDir, '*'));
+  let buf = null;
+  try {
+    const r = spawnSync('attrib', args, { windowsHide: true, timeout: recursive ? 15000 : 3000, maxBuffer: 32 * 1024 * 1024 });
+    buf = r?.stdout || null;
+  } catch { return hidden; }
+  if (!buf || !buf.length) return hidden;
+  let text = '';
+  try { text = new TextDecoder(oemDecoderName()).decode(buf); } catch { text = buf.toString('utf8'); }
+  for (const line of text.split(/\r?\n/)) {
+    if (line.length <= 21) continue;
+    if (!line.slice(0, 21).includes('H')) continue;
+    const p = line.slice(21).trim();
+    if (p) hidden.add(path.resolve(p).toLowerCase());
+  }
+  return hidden;
+}
+
+function isHiddenEntry(dir, name, hiddenSet) {
+  if (String(name).startsWith('.')) return true;
+  if (!hiddenSet || !hiddenSet.size) return false;
+  return hiddenSet.has(path.resolve(dir, name).toLowerCase());
+}
+
 function listDirectory(dir, urlDir) {
+  const absDir = path.resolve(dir);
+  const hidden = winHiddenPaths(absDir, false);
   const rows = fs.readdirSync(dir, { withFileTypes: true })
-    .filter((e) => !e.name.startsWith('.'))
+    .filter((e) => !isHiddenEntry(absDir, e.name, hidden))
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
     .map((e) => {
       const name = e.name + (e.isDirectory() ? '/' : '');
@@ -136,19 +187,20 @@ body{margin-left:260px!important}
 @media(max-width:700px){#df-tree{width:200px}body{margin-left:200px!important}}
 `;
 
-function buildTree(rootAbs, base, relDir = '', depth = 0, state = { count: 0 }) {
+function buildTree(rootAbs, base, relDir = '', depth = 0, state = { count: 0 }, hidden = null) {
   if (depth > 10 || state.count > 3000) return '';
+  const absDir = path.join(rootAbs, relDir);
   let entries = [];
-  try { entries = fs.readdirSync(path.join(rootAbs, relDir), { withFileTypes: true }); } catch { return ''; }
+  try { entries = fs.readdirSync(absDir, { withFileTypes: true }); } catch { return ''; }
   entries = entries
-    .filter((e) => !e.name.startsWith('.') && (e.isDirectory() || e.isFile()))
+    .filter((e) => (e.isDirectory() || e.isFile()) && !isHiddenEntry(absDir, e.name, hidden))
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   const rows = [];
   for (const e of entries) {
     if (state.count++ > 3000) break;
     const rel = relDir ? `${relDir}/${e.name}` : e.name;
     if (e.isDirectory()) {
-      const children = buildTree(rootAbs, base, rel, depth + 1, state);
+      const children = buildTree(rootAbs, base, rel, depth + 1, state, hidden);
       rows.push(`<li><details open><summary><span class="df-ic">${DIR_ICON}</span>${escapeHtml(e.name)}</summary>${children}</details></li>`);
     } else {
       const href = `${base}/${rel.split('/').map(encodeURIComponent).join('/')}`;
@@ -160,7 +212,8 @@ function buildTree(rootAbs, base, relDir = '', depth = 0, state = { count: 0 }) 
 
 function treePanel(rootAbs, treeBase) {
   const base = String(treeBase || '').replace(/\/+$/, '');
-  const tree = buildTree(rootAbs, base);
+  const hidden = winHiddenPaths(rootAbs, true);
+  const tree = buildTree(rootAbs, base, '', 0, { count: 0 }, hidden);
   const title = path.basename(rootAbs) || '/';
   return `<style id="df-tree-style">${TREE_CSS}</style><aside id="df-tree"><div class="df-tree-title">${escapeHtml(title)}</div>${tree}</aside>`;
 }

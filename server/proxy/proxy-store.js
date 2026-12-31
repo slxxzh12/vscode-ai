@@ -56,6 +56,10 @@ export function normalizeRule(input, opts = {}) {
     staticDir = path.resolve(staticDir);
     let st = null;
     try { st = fs.statSync(staticDir); } catch { /* missing */ }
+    if (!st || !st.isDirectory()) {
+      try { fs.mkdirSync(staticDir, { recursive: true }); } catch { /* invalid path */ }
+      try { st = fs.statSync(staticDir); } catch { st = null; }
+    }
     if (!st || !st.isDirectory()) throw err('bad-static-dir', 'static dir missing');
   } else if (!defaultStatic) {
     staticDir = '';

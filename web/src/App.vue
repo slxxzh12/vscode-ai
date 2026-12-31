@@ -414,6 +414,20 @@ watch(pendingSchedulerOpen, (v) => {
   rail.value = 'stat';
   statTab.value = 'scheduler';
 });
+function onEmbedSchedulerOpen(ev: MessageEvent) {
+  if (ev.origin !== window.location.origin) return;
+  const d: any = ev.data || {};
+  if (d.type !== 'df-scheduler-open') return;
+  const o = d.intent && typeof d.intent === 'object' ? d.intent : {};
+  const taskId = typeof o.taskId === 'string' ? o.taskId : '';
+  const jobId = typeof o.jobId === 'string' ? o.jobId : '';
+  if (!taskId && !jobId) return;
+  requestSchedulerOpen({
+    ...(taskId ? { taskId } : {}),
+    ...(jobId ? { jobId } : {}),
+    selectOnly: !!o.selectOnly,
+  });
+}
 // 离开「定时任务」页时清掉任务队列的深链筛选参数，避免刷新后又跳回队列。
 watch([rail, statTab], ([r, s]) => {
   if (r === 'stat' && s === 'scheduler') return;
@@ -1373,6 +1387,7 @@ onMounted(async () => {
   window.addEventListener('df-agent-workspace', onAgentWorkspace);
   window.addEventListener('beforeunload', persistFileHistory);
   window.addEventListener('beforeunload', persistWindowState);
+  window.addEventListener('message', onEmbedSchedulerOpen);
   unsubSessionList = terminal.on(S2C.SESSION_LIST, () => {
     sessionListLoaded = true;
     maybeApplyTabOrder();
@@ -1401,6 +1416,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('df-agent-workspace', onAgentWorkspace);
   window.removeEventListener('beforeunload', persistFileHistory);
   window.removeEventListener('beforeunload', persistWindowState);
+  window.removeEventListener('message', onEmbedSchedulerOpen);
   unsubSessionList?.();
   unsubSessionList = null;
   unsubWorkflowAutoRun?.();

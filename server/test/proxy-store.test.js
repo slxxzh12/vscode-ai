@@ -77,7 +77,7 @@ test('normalizeRule：非法 mode / 端口 / 保留前缀报错', () => {
   assert.throws(() => normalizeRule({ ...PATH_RULE, pathPrefix: 'app' }), (e) => e.code === 'bad-request');
 });
 
-test('normalizeRule：静态目录规则不等上游，强制前缀路径且目录必须存在', () => {
+test('normalizeRule：静态目录规则不等上游，强制前缀路径且不存在的目录自动创建', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-static-'));
   const r = normalizeRule({ name: 'static', mode: 'port', listenHost: '127.0.0.1', listenPort: 18081, staticDir: dir, sitePrefix: '/site', enabled: true });
   assert.equal(r.staticDir, dir);
@@ -87,7 +87,9 @@ test('normalizeRule：静态目录规则不等上游，强制前缀路径且目�
   assert.equal(r.listenPort, 0);
   assert.equal(r.target.host, '');
   assert.equal(r.target.port, 0);
-  assert.throws(() => normalizeRule({ ...r, staticDir: path.join(dir, 'missing') }), (e) => e.code === 'bad-static-dir');
+  const missing = path.join(dir, 'missing', 'nested');
+  assert.equal(normalizeRule({ ...r, staticDir: missing }).staticDir, missing);
+  assert.equal(fs.statSync(missing).isDirectory(), true);
   const root = normalizeRule({ name: 'static', mode: 'port', staticDir: dir, enabled: true });
   assert.equal(root.sitePrefix, '');
   assert.equal(root.pathPrefix, '');

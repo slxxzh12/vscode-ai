@@ -55,7 +55,7 @@ watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
 const remoteServers = ref<RemoteServerInfo[]>([]);
-const visibleRemoteServers = computed(() => remoteServers.value.filter((s) => !!s && !!s.id && s.ready === true));
+const visibleRemoteServers = computed(() => remoteServers.value.filter((s) => !!s && !!s.id && (s.ready === true || !s.error)));
 function serverIdOfTab(k: string): string {
   const s = String(k || '');
   return s.startsWith('server:') ? s.slice('server:'.length) : '';
@@ -1486,7 +1486,7 @@ onMounted(async () => {
   } catch { docState.value = normalizeDocState(localRaw, props.projectRoot || ''); }
   if (!serverHas && localRaw) void persistDocState();   // 老的本机选择迁移到服务端，供定时任务使用
   const restoreBase = normalizeDocRoot(docState.value.base.path);
-  if (restoreBase) {
+  if (restoreBase && props.inlineDocs) {
     if (await fillDefaultVerifyPath(restoreBase)) await persistDocState();
     void restoreInit(restoreBase);
     void restoreDocAnalyze(restoreBase);

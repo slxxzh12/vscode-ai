@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { decodePromptBase64, parseSchedulerPromptFromSearch, parseSchedulerEditFromSearch, parseSchedulerOpenFromSearch, schedulerOpenUrl } from './schedulerIntent';
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { decodePromptBase64, parseSchedulerPromptFromSearch, parseSchedulerEditFromSearch, parseSchedulerOpenFromSearch, schedulerOpenUrl, requestSchedulerOpen, pendingSchedulerOpen, clearSchedulerOpen } from './schedulerIntent';
 
 function b64(text: string): string {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -62,5 +63,22 @@ describe('schedulerIntent', () => {
       { taskId: 't1', jobId: 'j1', selectOnly: true },
       'http://localhost:5173/?sessionid=s1#stat/scheduler',
     )).toBe('/?sessionid=s1&schedTaskId=t1&schedJobId=j1&schedSelectOnly=1#stat/scheduler');
+  });
+
+  it('在嵌入 iframe 中请求打开任务队列时向父窗口转发消息', () => {
+    const orig = Object.getOwnPropertyDescriptor(window, 'parent');
+    const postMessage = vi.fn();
+    try {
+      Object.defineProperty(window, 'parent', { value: { postMessage, location: { origin: window.location.origin } }, configurable: true });
+      requestSchedulerOpen({ taskId: 't1', jobId: 'j1', selectOnly: true });
+      expect(postMessage).toHaveBeenCalledWith(
+        { type: 'df-scheduler-open', intent: { taskId: 't1', jobId: 'j1', selectOnly: true } },
+        window.location.origin,
+      );
+      expect(pendingSchedulerOpen.value).toMatchObject({ taskId: 't1', jobId: 'j1', selectOnly: true });
+    } finally {
+      if (orig) Object.defineProperty(window, 'parent', orig);
+      clearSchedulerOpen();
+    }
   });
 });

@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { buildForwardPath, forwardHeaders, matchPrefix, createProxyEngine } from '../proxy/proxy-engine.js';
 
 function mdvConfig(html) {
@@ -728,6 +729,52 @@ test('静态目录 showTree：HTML / Markdown / 目录页注入左侧文件树�
   const assetText = await asset.text();
   assert.equal(assetText, 'hello');
   engine.stop(rule.id);
+});
+
+test('静态目录列表与文件树不展示隐藏文件（点前缀与 Windows 隐藏属性）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-proxy-hidden-'));
+  fs.writeFileSync(path.join(dir, 'visible.txt'), 'v');
+  fs.writeFileSync(path.join(dir, '.dot.txt'), 'd');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'shown.txt'), 's');
+  fs.writeFileSync(path.join(dir, 'sub', '.hidden-dot.txt'), 'x');
+  if (process.platform === 'win32') {
+    const wh = path.join(dir, 'winhidden.txt');
+    fs.writeFileSync(wh, 'w');
+    spawnSync('attrib', ['+h', wh], { windowsHide: true });
+    const subHidden = path.join(dir, 'sub', 'winhidden-sub.txt');
+    fs.writeFileSync(subHidden, 'w');
+    spawnSync('attrib', ['+h', subHidden], { windowsHide: true });
+  }
+  const rule = {
+    id: 'hidden', name: 'hidden', mode: 'port', listenHost: '127.0.0.1', listenPort: 0,
+    pathPrefix: '', stripPrefix: true, staticDir: dir, spaFallback: true, showTree: true,
+    target: { protocol: 'http', host: '', port: 0 },
+    tlsInsecure: true, headers: [], responseHeaders: [], capture: false, enabled: true,
+  };
+  const store = { list: () => [rule], get: () => rule };
+  const engine = createProxyEngine({ store, capture: null, logger: console });
+  await engine.start(rule);
+  const port = engine._instanceServer(rule.id).address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  const treeHtml = await (await fetch(`${base}/`)).text();
+  assert.match(treeHtml, /visible\.txt/);
+  assert.match(treeHtml, /sub\/shown\.txt/);
+  assert.doesNotMatch(treeHtml, /\.dot\.txt/);
+  assert.doesNotMatch(treeHtml, /\.hidden-dot\.txt/);
+  if (process.platform === 'win32') {
+    assert.doesNotMatch(treeHtml, /winhidden\.txt/);
+    assert.doesNotMatch(treeHtml, /winhidden-sub\.txt/);
+  }
+
+  const subHtml = await (await fetch(`${base}/sub/`)).text();
+  assert.match(subHtml, /shown\.txt/);
+  assert.doesNotMatch(subHtml, /\.hidden-dot\.txt/);
+  if (process.platform === 'win32') assert.doesNotMatch(subHtml, /winhidden-sub\.txt/);
+
+  engine.stop(rule.id);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('静态目录网站前缀：根路径跳转、前缀内可访问、前缀外 404', async () => {

@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { isSameOriginParent } from '../embed';
 
 export interface SchedulerPromptIntent {
   prompt: string;
@@ -125,6 +126,12 @@ export function clearSchedulerOpenUrl() {
 
 export function requestSchedulerOpen(intent: SchedulerOpenIntent) {
   pendingSchedulerOpen.value = { ...intent };
+  try {
+    if (typeof window === 'undefined') return;
+    if (window.parent && window.parent !== window && isSameOriginParent()) {
+      window.parent.postMessage({ type: 'df-scheduler-open', intent: { ...intent } }, window.location.origin);
+    }
+  } catch { /* ignore */ }
   try {
     if (typeof window === 'undefined' || !window.location) return;
     const next = schedulerOpenUrl(intent, window.location.href);
