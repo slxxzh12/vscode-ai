@@ -164,7 +164,11 @@ export function createSchedulerMount({ engine, store, queue, logger = console, p
           });
         }
         if (action === 'run' && req.method === 'POST') {
-          const r = await engine.manualRun(id);
+          const body = await readBody(req).catch(() => ({}));
+          const r = await engine.manualRun(id, {
+            force: body?.force === true,
+            fresh: body?.fresh === true,
+          });
           if (r.error === 'not-found') return sendJson(res, 404, { error: 'not-found' });
           if (r.error) return sendJson(res, 409, { error: r.error });
           return sendJson(res, 200, { job: r.job });

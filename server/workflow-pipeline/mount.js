@@ -706,6 +706,7 @@ export function createWorkflowPipelineMount({
           jobId: job.jobId,
           taskId: job.taskId || null,
           status: Number(job.status),
+          lastUpdateTime: Number(job.lastUpdateTime) || Number(job.createTime) || 0,
           result,
         });
       }
@@ -773,6 +774,7 @@ export function createWorkflowPipelineMount({
           jobId: job.jobId,
           taskId: job.taskId || null,
           status: Number(job.status),
+          lastUpdateTime: Number(job.lastUpdateTime) || Number(job.createTime) || 0,
           result,
         });
       }

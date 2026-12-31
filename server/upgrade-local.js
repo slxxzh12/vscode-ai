@@ -1,14 +1,20 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import yauzl from 'yauzl';
 import { dataHome } from './data-home.js';
 
-// 升级检测目录配置：所有端口共享同一份（<数据目录>/upgrade.json），默认留空。
+// 升级检测目录配置：所有端口共享同一份（<数据目录>/upgrade.json），默认当前用户下载目录。
 export function upgradeConfigFile(root = dataHome()) {
   return path.join(root, 'upgrade.json');
 }
 
 const norm = (v) => String(v == null ? '' : v).trim();
+
+// 默认升级检测目录：当前用户下载目录（%userProfile%\Downloads）
+export function defaultUpgradeDir() {
+  return path.join(os.homedir(), 'Downloads');
+}
 
 export function normalizeUpgradeDir(dir) {
   let s = norm(dir);
@@ -21,9 +27,10 @@ export function normalizeUpgradeDir(dir) {
 export function readUpgradeConfig(file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return { dir: normalizeUpgradeDir(data && data.dir) };
+    if (!data || data.dir === undefined || data.dir === null) return { dir: defaultUpgradeDir() };
+    return { dir: normalizeUpgradeDir(data.dir) };
   } catch {
-    return { dir: '' };
+    return { dir: defaultUpgradeDir() };
   }
 }
 

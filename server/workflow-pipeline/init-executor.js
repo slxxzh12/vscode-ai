@@ -8,7 +8,9 @@ import {
   detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, normalizeBranch, extractRepoUrls, fetchCodeRepos, applyCodeRepos, getRepoGitInfo,
 } from '../pipeline/code-repo-fetch.js';
 import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
-import { buildReadmePrompt, buildReposDetectPrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { buildReadmePrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { parseDocAnalyzeJson, validateDocAnalyzeResult } from '../pipeline/doc-analyze-agent.js';
+import { findDocScanWorkflowDir, prepareDocScanWorkflow } from './doc-analyze-executor.js';
 import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
@@ -311,22 +313,81 @@ export function createInitExecutor({
       }
     }
 
-    // 仍无地址且存在已有文档时：复用 AI 文档识别能力从现有文档/结构提取代码仓地址。
+    // 仍无地址且存在已有文档时：复用 code_pipeline_scan 工作流（按 AGENTS.md 描述的文档）识别全部代码仓地址。
     if (!urls.length && hasClueDocs(base, docsDir)) {
       let aiUrls = [];
       let aiError = null;
-      try {
-        const res = await runAgent(buildReposDetectPrompt({ base, docsDir }), { cwd: base, timeoutMs: timeoutFor() });
-        if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
-          aiUrls = dedupeUrls(parseAgentRepoUrls(res.stdout));
-        } else {
-          aiError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
-          if (aiError) warnings.push(`docs-agent: ${aiError}`);
+      const scanSource = findDocScanWorkflowDir({ workflowsDir });
+      if (!scanSource) {
+        aiError = 'no-workflow';
+      } else {
+        const safeJob = String(job?.jobId || 'init').replace(/[^A-Za-z0-9_-]/g, '_');
+        const outFile = path.join(base, `.devflow-doc-analyze-${safeJob}.json`);
+        try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+        try {
+          let scratchRoot = progressDir;
+          if (!scratchRoot) {
+            try { scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'df-init-scan-')); } catch { scratchRoot = ''; }
+          }
+          const wf = prepareDocScanWorkflow({
+            sourceDir: scanSource,
+            destRoot: path.join(scratchRoot, 'scan-workflows'),
+            base,
+            docsDir,
+            outFile,
+          });
+          const stateFile = path.join(scratchRoot, 'scan-state.json');
+          const sessionFile = logPath
+            ? path.join(path.dirname(logPath), `${job?.jobId || 'init'}-scan.session`)
+            : path.join(scratchRoot, `${job?.jobId || 'init'}-scan.session`);
+          const agentCfg = resolveAgentCfg();
+          const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
+          const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
+          const spec = {
+            bin: process.execPath,
+            args: [
+              RUN_WORKFLOW_STEPS,
+              `--dir=${wf.parentDir}`,
+              `--workflow=${wf.name}`,
+              `--cwd=${base}`,
+              `--state=${stateFile}`,
+              `--session-file=${sessionFile}`,
+              `--agent=${agentBin}`,
+              `--agent-args=${argsTpl}`,
+            ],
+            cwd: base,
+            env: {
+              ...AGENT_ENV,
+              ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+              DEVFLOW_AGENT_RESULT_PATH: ctx && ctx.agentResultPath
+                ? String(ctx.agentResultPath)
+                : path.join(scratchRoot, 'scan-agent-result.json'),
+            },
+          };
+          const res = await runner.run({ runId: job?.jobId || 'init', spec, logPath, timeoutMs: timeoutFor() });
+          let raw = null;
+          try {
+            if (fs.existsSync(outFile)) raw = parseDocAnalyzeJson(fs.readFileSync(outFile, 'utf8'));
+          } catch { raw = null; }
+          try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+          if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
+            if (!raw) raw = parseDocAnalyzeJson(res.stdout || '');
+            if (raw) {
+              const validated = validateDocAnalyzeResult(raw, base, { create: false });
+              aiUrls = dedupeUrls(validated.repos.map((r) => r.url));
+              for (const r of validated.repos) {
+                const key = normalizeRemote(r.url);
+                if (key && r.branch && !manualBranches.has(key)) manualBranches.set(key, r.branch);
+              }
+            }
+          } else {
+            aiError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
+          }
+        } catch (e) {
+          aiError = sanitizeErr(e?.message || e);
         }
-      } catch (e) {
-        aiError = sanitizeErr(e?.message || e);
-        warnings.push(`docs-agent: ${aiError}`);
       }
+      if (aiError && !aiUrls.length) warnings.push(`docs-agent: ${aiError}`);
       if (aiUrls.length) {
         urls = aiUrls;
         pushPhase({ id: 'readme', status: 'done', source: 'ai', urls, error: null });

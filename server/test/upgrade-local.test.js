@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildZip } from '../collaboration/zip.js';
 import {
   upgradeConfigFile, normalizeUpgradeDir, readUpgradeConfig, writeUpgradeConfig,
-  checkLocalDir, versionFromName, readZipVersion, listLocalPackages,
+  checkLocalDir, versionFromName, readZipVersion, listLocalPackages, defaultUpgradeDir,
 } from '../upgrade-local.js';
 
 function tmpRoot() {
@@ -28,10 +28,11 @@ test('upgradeConfigFile：跨端口共享配置文件位于数据目录根', () 
   assert.equal(upgradeConfigFile('/data'), path.join('/data', 'upgrade.json'));
 });
 
-test('读写配置：默认空、可保存与清除，保留含引号的粘贴路径', () => {
+test('读写配置：默认用户下载目录、可保存与清除，保留含引号的粘贴路径', () => {
   const root = tmpRoot();
   const file = path.join(root, 'upgrade.json');
-  assert.deepEqual(readUpgradeConfig(file), { dir: '' });
+  assert.equal(defaultUpgradeDir(), path.join(os.homedir(), 'Downloads'));
+  assert.deepEqual(readUpgradeConfig(file), { dir: defaultUpgradeDir() });
   assert.equal(normalizeUpgradeDir('  "D:\\soft\\updates"  '), 'D:\\soft\\updates');
   assert.equal(writeUpgradeConfig(file, { dir: 'D:\\soft\\updates' }).dir, 'D:\\soft\\updates');
   assert.deepEqual(readUpgradeConfig(file), { dir: 'D:\\soft\\updates' });

@@ -417,13 +417,21 @@ function denyRemote(res) {
   res.end(JSON.stringify({ error: 'local-only' }));
 }
 let embedAuthResolver = null;
+function resolveEmbedReq(req) {
+  if (typeof embedAuthResolver === 'function') return embedAuthResolver(req);
+  if (embedAuthResolver && typeof embedAuthResolver.resolve === 'function') return embedAuthResolver.resolve(req);
+  const auth = ws && ws.embedAuth;
+  if (typeof auth === 'function') return auth(req);
+  if (auth && typeof auth.resolve === 'function') return auth.resolve(req);
+  return null;
+}
 function remoteAllowed(req) {
   return remoteActive() && remoteWebAllowedNow() && !!remoteSessionOf(req);
 }
 // 当前请求对应的登录用户（本机返回 null，视为主机本人）
 function remoteUserOf(req) {
   if (isLocalReq(req)) return null;
-  const embed = embedAuthResolver ? embedAuthResolver(req) : null;
+  const embed = resolveEmbedReq(req);
   if (embed && embed.user) return { ...embed.user, via: 'embed' };
   const session = remoteSessionOf(req);
   if (!session?.userId) return null;
@@ -521,7 +529,7 @@ function readJsonBody(req, limit = 1024 * 1024) {
 const requireAuthWs = (req) => {
   if (isLocalReq(req)) return true;
   if (remoteAllowed(req)) return true;
-  const embed = embedAuthResolver ? embedAuthResolver(req) : null;
+  const embed = resolveEmbedReq(req);
   return !!embed;
 };
 
@@ -2138,7 +2146,9 @@ let actualPort = null;       // 实际监听端口
 
 function initWorkspace(paths, port) {
   ws = buildWorkspace({ paths, port });
-  embedAuthResolver = ws.embedAuth && typeof ws.embedAuth.resolve === 'function' ? ws.embedAuth.resolve : null;
+  embedAuthResolver = typeof ws.embedAuth === 'function'
+    ? ws.embedAuth
+    : (ws.embedAuth && typeof ws.embedAuth.resolve === 'function' ? ws.embedAuth.resolve : null);
   actualPort = port;
   llmRelayMount = ws.llmMount;
   void llmRelay.start();
@@ -2247,7 +2257,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
     } else {
-      const embedHit = ws && ws.embedAuth && typeof ws.embedAuth.resolve === 'function' ? ws.embedAuth.resolve(req) : null;
+      const embedHit = resolveEmbedReq(req);
       const shellAllowed = !embedHit && serverModeOn() && isEmbedShellPath(url.pathname);
       if (!embedHit && !shellAllowed) {
         if (!remoteActive()) {

@@ -30,8 +30,10 @@ describe('useJobs', () => {
     await j.reject('j1');
     await j.cancel('j1');
     await j.retry('j1');
+    await j.runNow('j1');
     expect(calls.map((c) => c.url)).toContain('/api/scheduler/jobs/j1/approve');
     expect(calls.map((c) => c.url)).toContain('/api/scheduler/jobs/j1/retry');
+    expect(calls.map((c) => c.url)).toContain('/api/scheduler/jobs/j1/run-now');
   });
   it('按 partition 过滤', async () => {
     const j = useJobs();

@@ -4,7 +4,7 @@ import CodeStats from './components/CodeStats.vue';
 
 <template>
   <div class="embed-pipeline">
-    <CodeStats tab="docs" hide-tabs />
+    <CodeStats tab="docs" hide-tabs inline-docs />
   </div>
 </template>
 

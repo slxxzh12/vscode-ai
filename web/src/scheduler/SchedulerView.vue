@@ -552,7 +552,7 @@ async function onImportAllFile(e: Event) {
 }
 async function runNow(task: TaskView) {
   runPending.value[task.id] = true;
-  try { await sched.runNow(task.id); await sched.refresh(); }
+  try { await sched.runNow(task.id, { force: true, fresh: true }); await sched.refresh(); }
   catch (e: any) { state.error = String(e?.message || e); }
   finally { delete runPending.value[task.id]; }
 }
@@ -1042,8 +1042,8 @@ onBeforeUnmount(() => {
             <button v-if="latestSessionOf(t)" @click.stop="openTaskSession(t)" :title="latestSessionOf(t)?.sessionId">{{ $t('sched.open_session') }}</button>
             <button v-if="t.enabled" @click.stop="toggle(t)">{{ $t('sched.pause') }}</button>
             <button v-else @click.stop="toggle(t)">{{ $t('sched.start') }}</button>
-            <button v-if="!isRunning(t)" @click.stop="runNow(t)">{{ $t('sched.run') }}</button>
-            <button v-else @click.stop="stop(t)">{{ $t('sched.stop') }}</button>
+            <button @click.stop="runNow(t)">{{ $t('sched.run') }}</button>
+            <button v-if="isRunning(t)" @click.stop="stop(t)">{{ $t('sched.stop') }}</button>
             <button @click.stop="openDetail(t)">{{ $t('sched.open_report') }}</button>
             <button @click.stop="openDetail(t)">{{ $t('sched.history') }}</button>
             <button @click.stop="openEdit(t)">{{ $t('sched.edit') }}</button>

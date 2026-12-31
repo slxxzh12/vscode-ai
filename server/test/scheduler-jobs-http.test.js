@@ -33,6 +33,7 @@ function setup(role = 'master', store = null) {
     reject: async () => ({ ok: true }),
     cancel: async () => ({ ok: true }),
     retry: async () => ({ job: { jobId: 'j2' } }),
+    runNow: async (id) => (id === 'bad' ? { error: 'not-active' } : { job: { jobId: 'j_new' } }),
     cleanupFinished: async () => 1,
     cleanupExpired: async () => 2,
     countFinished: async () => 3,
@@ -134,6 +135,14 @@ test('master 审批与重试', async () => {
   const { mount } = setup();
   assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/j1/approve')).status, 200);
   assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/j1/retry')).status, 200);
+});
+
+test('POST /jobs/:id/run-now 立即执行并映射错误', async () => {
+  const { mount } = setup();
+  const ok = await call(mount, 'POST', '/api/scheduler/jobs/j1/run-now');
+  assert.equal(ok.status, 200);
+  assert.equal(JSON.parse(ok.body).job.jobId, 'j_new');
+  assert.equal((await call(mount, 'POST', '/api/scheduler/jobs/bad/run-now')).status, 409);
 });
 
 test('POST /jobs/:id/continue 调用续跑回调并映射错误', async () => {

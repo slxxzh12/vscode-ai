@@ -164,6 +164,21 @@ function openRetry(row: Job) {
   retryOpen.value = true;
   void loadCliAgents();
 }
+const runNowBusy = ref('');
+async function runJobNow(row: Job) {
+  if (!row?.jobId || runNowBusy.value) return;
+  runNowBusy.value = row.jobId;
+  try {
+    await jobs.runNow(row.jobId);
+    await jobs.refresh();
+    syncDetail();
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    alert(msg === 'not-active' ? t('jobs.run_now.not_active') : msg);
+  } finally {
+    runNowBusy.value = '';
+  }
+}
 async function confirmRetry() {
   if (!retryTarget.value || retryBusy.value) return;
   retryBusy.value = true;
@@ -578,11 +593,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
     <section v-if="userJobs.length" class="user-jobs">
       <div class="uj-title">{{ $t('jobs.user.title') }}</div>
       <el-table :data="userJobs" size="small" stripe class="jobs-table" @row-click="openRow">
-        <el-table-column :label="$t('jobs.col.actions')" width="118">
+        <el-table-column :label="$t('jobs.col.actions')" width="150">
           <template #default="{ row }">
             <div class="row-actions">
               <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
               <button v-if="row.status === 2" class="detail-btn retry-btn" data-action="job-retry" @click.stop="openRetry(row)">{{ $t('jobs.action.retry') }}</button>
+              <button v-if="row.status === 3" class="detail-btn retry-btn" data-action="job-run-now" :disabled="runNowBusy === row.jobId" @click.stop="runJobNow(row)">{{ $t('jobs.action.run_now') }}</button>
             </div>
           </template>
         </el-table-column>
@@ -649,11 +665,12 @@ onMounted(() => { void loadPipelineAutoDev(); });
         :empty-text="$t('sched.jobs.empty')"
         @row-click="openRow"
       >
-        <el-table-column :label="$t('jobs.col.actions')" width="118">
+        <el-table-column :label="$t('jobs.col.actions')" width="150">
           <template #default="{ row }">
             <div class="row-actions">
               <button class="detail-btn" data-action="job-detail" @click.stop="openDetail(row)">{{ $t('jobs.action.detail') }}</button>
               <button v-if="row.status === 2" class="detail-btn retry-btn" data-action="job-retry" @click.stop="openRetry(row)">{{ $t('jobs.action.retry') }}</button>
+              <button v-if="row.status === 3" class="detail-btn retry-btn" data-action="job-run-now" :disabled="runNowBusy === row.jobId" @click.stop="runJobNow(row)">{{ $t('jobs.action.run_now') }}</button>
             </div>
           </template>
         </el-table-column>
@@ -794,6 +811,7 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <button v-if="detail.status === 4" @click="jobs.approve(detail.jobId)">{{ $t('jobs.action.approve') }}</button>
           <button v-if="detail.status === 4" @click="jobs.reject(detail.jobId)">{{ $t('jobs.action.reject') }}</button>
           <button v-if="detail.status === 0 || detail.status === 3" @click="jobs.cancel(detail.jobId)">{{ $t('jobs.action.cancel') }}</button>
+          <button v-if="detail.status === 3" :disabled="runNowBusy === detail.jobId" @click="runJobNow(detail)">{{ $t('jobs.action.run_now') }}</button>
           <button v-if="detail.status === 2" @click="openRetry(detail)">{{ $t('jobs.action.retry') }}</button>
           <button class="jm-footer-close" @click="detail = null">{{ $t('common.close') }}</button>
         </footer>

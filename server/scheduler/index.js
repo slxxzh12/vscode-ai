@@ -89,7 +89,8 @@ export function createScheduler({
   }
 
   const engine = createEngine({
-    store, queue, logger, onStop: (id) => consumer?.stopTask(id), createMachineId: machineId,
+    store, queue, logger, onStop: (id) => consumer?.stopTask(id),
+    onStopJob: (jobId) => consumer?.stopJob(jobId), createMachineId: machineId,
     isMasterEnabled: () => masterEnabled,
   });
 

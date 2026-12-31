@@ -67,6 +67,7 @@ Server（Master）
 - 等待父窗口 `postMessage({ type: 'df-embed-auth', token, target? })`：
   - 校验 `event.source === window.parent`；token 只存内存，不写 localStorage/URL/日志。
   - 收到 token 后再挂载 Vue 应用；超时（如 10s）未收到则展示等待授权的提示。
+  - 父窗口与自身同源（本机流水线页签用 iframe 加载本机 `/embed`）时无需 token，直接沿用本机身份挂载。
 - 全局请求拦截：
   - 包装 `window.fetch`：对同源请求自动附加 `X-DF-Token`；
   - 包装 `WebSocket`：握手 URL 附加 `token` 查询参数。
@@ -115,7 +116,7 @@ Server（Master）
 - 选中 Server 页签：
   - 主体区域不再渲染本地文档仓表单，改为 iframe（`src` 为该 Server 的 `/embed`），加载完成后 `postMessage({ type: 'df-embed-auth', token, target: { pipelineId } })`；iframe 加 `allow="clipboard-read; clipboard-write"` 等必要权限，`referrerpolicy="no-referrer"`。
   - iframe 不可达时显示错误占位与重试按钮。
-- 选中本地页签：恢复现有本地文档仓表单与右侧上传/任务区域，行为不变；切换页签不污染本地 `docState`/本地流水线状态。
+- 选中本地页签：同样以 iframe 展示本机独立页 `/embed`（同源免 token），不再内联渲染流水线主体；本机与 client 机器嵌入的是同一个独立页面，页面内嵌对应代码生成流水线内容；切换页签不污染本地流水线状态。
 
 ### 4.2 独立入口「服务器代码生成流水线」
 

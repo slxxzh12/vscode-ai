@@ -84,6 +84,7 @@ export function useJobs() {
   return {
     state, refresh, goPage, setPageSize, loadPeriodStats,
     approve: action('approve'), reject: action('reject'), cancel: action('cancel'),
+    runNow: action('run-now'),
     retry: (id: string, agent?: string, opts: { agentId?: string; fresh?: boolean } = {}) => api('POST', `/api/scheduler/jobs/${encodeURIComponent(id)}/retry`, {
       ...(agent !== undefined ? { agent } : {}),
       ...(opts.agentId !== undefined ? { agentId: opts.agentId } : {}),

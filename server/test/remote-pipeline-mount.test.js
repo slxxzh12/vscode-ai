@@ -54,6 +54,35 @@ test('remote mount：非本机 403；servers 拉取流水线；embed 返回地�
   assert.equal(eres.out.body.token, 'jwt-token');
 });
 
+test('remote mount：配置了路径即 ready，不看 watch/autoDev/初始化', async () => {
+  const fetchFn = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/api/pipeline/pipelines')) {
+      return {
+        ok: true, json: async () => ({
+          activeId: 'p1',
+          pipelines: [{ id: 'p1', name: 'Repo1', solutionDir: 'D:/docs/version', codeDir: 'D:/code', config: { watch: false, autoDev: false } }],
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const mount = createRemotePipelineMount({ engine: fakeEngine(), isLocal: () => true, fetchFn, cacheMs: 0 });
+  const res = mkRes();
+  await mount(mkReq('GET', '/'), res, new URL('http://x/api/pipeline/remote/servers'));
+  assert.equal(res.out.body.servers[0].ready, true);
+
+  const fetchBlank = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/api/pipeline/pipelines')) return { ok: true, json: async () => ({ activeId: 'p1', pipelines: [{ id: 'p1', name: 'Repo1', solutionDir: '', codeDir: '', config: { watch: true, autoDev: true } }] }) };
+    return { ok: true, json: async () => ({}) };
+  };
+  const mount3 = createRemotePipelineMount({ engine: fakeEngine(), isLocal: () => true, fetchFn: fetchBlank, cacheMs: 0 });
+  const res3 = mkRes();
+  await mount3(mkReq('GET', '/'), res3, new URL('http://x/api/pipeline/remote/servers'));
+  assert.equal(res3.out.body.servers[0].ready, false);
+});
+
 test('remote mount：本地同 IP+端口的 Server 也返回，便于本地验证', async () => {
   const fetchFn = async () => ({ ok: true, json: async () => ({ pipelines: [{ id: 'p1', name: 'Self' }] }) });
   const engine = {

@@ -22,6 +22,16 @@ export function createRemotePipelineMount({ engine, isLocal = () => true, logger
     return out;
   }
 
+  function activePipelineOf(d) {
+    const raw = Array.isArray(d && d.pipelines) ? d.pipelines : [];
+    const pipelines = raw
+      .map((p) => ({ id: String((p && p.id) || ''), name: String((p && p.name) || (p && p.id) || '') }))
+      .filter((p) => p.id);
+    const activeId = String((d && d.activeId) || (pipelines[0] && pipelines[0].id) || '');
+    const activeRaw = raw.find((p) => String((p && p.id) || '') === activeId) || raw[0] || null;
+    return { pipelines, activeId, activeRaw };
+  }
+
   async function fetchPipelines(server) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -31,11 +41,9 @@ export function createRemotePipelineMount({ engine, isLocal = () => true, logger
         signal: ctl.signal,
       });
       if (!res.ok) throw new Error(`http-${res.status}`);
-      const d = await res.json();
-      const pipelines = (Array.isArray(d && d.pipelines) ? d.pipelines : [])
-        .map((p) => ({ id: String((p && p.id) || ''), name: String((p && p.name) || (p && p.id) || '') }))
-        .filter((p) => p.id);
-      return { pipelines, activeId: String((d && d.activeId) || (pipelines[0] && pipelines[0].id) || '') };
+      const { pipelines, activeId, activeRaw } = activePipelineOf(await res.json());
+      const ready = !!(activeRaw && (String(activeRaw.solutionDir || '').trim() || String(activeRaw.codeDir || '').trim()));
+      return { pipelines, activeId, ready };
     } finally { clearTimeout(timer); }
   }
 
@@ -50,11 +58,13 @@ export function createRemotePipelineMount({ engine, isLocal = () => true, logger
         const servers = await Promise.all(joinedServers().map(async (s) => {
           try {
             const r = await fetchPipelines(s);
-            return { id: s.id, name: s.name, host: s.host, port: s.port, pipelines: r.pipelines, activeId: r.activeId };
+            return { id: s.id, name: s.name, host: s.host, port: s.port, pipelines: r.pipelines, activeId: r.activeId, ready: r.ready };
           } catch (e) {
+            const prev = prevMap.get(s.id);
             return {
               id: s.id, name: s.name, host: s.host, port: s.port,
-              pipelines: (prevMap.get(s.id) && prevMap.get(s.id).pipelines) || [],
+              pipelines: (prev && prev.pipelines) || [],
+              ready: !!(prev && prev.ready),
               error: String((e && e.message) || e),
             };
           }

@@ -59,6 +59,13 @@ describe('useScheduler', () => {
     expect(calls.map((c) => c.url)).toContain('/api/scheduler/tasks/t1/stop');
   });
 
+  it('runNow 可强制新建会话', async () => {
+    const s = useScheduler();
+    await s.runNow('t1', { force: true, fresh: true });
+    const c = calls.find((x) => x.url === '/api/scheduler/tasks/t1/run');
+    expect(c?.body).toEqual({ force: true, fresh: true });
+  });
+
   it('loadJobs/pickFile 走对应路由', async () => {
     const s = useScheduler();
     expect((await s.loadJobs('t1', 5)).length).toBe(1);

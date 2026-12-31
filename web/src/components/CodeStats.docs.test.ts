@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import ElementPlus, { ElMessageBox } from 'element-plus';
 import { mountC } from '../test-utils';
 import CodeStats from './CodeStats.vue';
+import EmbedPipeline from '../EmbedPipeline.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import { pendingSchedulerOpen, clearSchedulerOpen, requestSchedulerOpen } from '../scheduler/schedulerIntent';
 
@@ -43,7 +44,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe('CodeStats 代码生成流水线', () => {
   it('docs 页签在右侧栏渲染自动提交任务，底部不再有旧列表', async () => {
     mockFetch();
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises();
     await flushPromises();
 
@@ -83,7 +84,7 @@ describe('CodeStats 代码生成流水线', () => {
 
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
 
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises();
     await flushPromises();
 
@@ -134,6 +135,7 @@ describe('CodeStats 代码生成流水线', () => {
               { id: 'generate', status: 'done' },
             ],
             warnings: [], errors: [],
+            workflowPath: 'D:/repo/workflows/init',
             agentSessionId: 'ses_init_agent', agentId: 'opencode',
           },
         });
@@ -148,7 +150,7 @@ describe('CodeStats 代码生成流水线', () => {
     vi.stubGlobal('fetch', fn);
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
     const onOpenSession = vi.fn();
-    const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true, onOpenSession } as any, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const inputs = w.findAll('.docinput');
@@ -192,7 +194,7 @@ describe('CodeStats 代码生成流水线', () => {
     expect(enterBtn).toBeTruthy();
     expect(document.body.textContent).toContain('ses_init_agent');
     enterBtn.click();
-    expect(onOpenSession).toHaveBeenCalledWith('ses_init_agent', 'opencode');
+    expect(onOpenSession).toHaveBeenCalledWith('ses_init_agent', 'opencode', 'D:/repo/workflows/init');
     w.unmount();
   });
 
@@ -223,7 +225,7 @@ describe('CodeStats 代码生成流水线', () => {
     });
     vi.stubGlobal('fetch', fn);
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const initBtn = w.findAll('.bigbtn').find((b) => b.text().includes('Initialize'));
@@ -270,7 +272,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const statusCall = fn.mock.calls.find((c) => String(c[0]).startsWith('/api/pipeline/init/status'));
@@ -320,7 +322,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises();
     await flushPromises();
     const baseInput = w.findAll('.docinput').find((i) => (i.element as HTMLInputElement).value === 'D:/repo');
@@ -378,7 +380,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     await flushPromises();
@@ -413,7 +415,7 @@ describe('CodeStats 代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises();
     await flushPromises();
     const input = w.find('.detect-start-input');
@@ -430,7 +432,7 @@ describe('CodeStats 代码生成流水线', () => {
 
   it('定时任务作为「代码统计」的顶级页签，与代码生成流水线平级，查看任务会自动切到该页签', async () => {
     mockFetch();
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     expect(w.find('.scheduler-pane').exists()).toBe(false);
     const nav = w.findAll('.topnav .topbtn');
@@ -478,7 +480,7 @@ describe('CodeStats 代码生成流水线', () => {
 
   it('手机编程页签排在代码生成流水线、定时任务之后，切换后渲染 ChannelsView', async () => {
     mockFetch();
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     const nav = w.findAll('.topnav .topbtn');
     expect(nav[0].text()).toMatch(/代码生成流水线|Code Generation Pipeline/);
@@ -520,7 +522,7 @@ describe('CodeStats AI 识别目录', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
     const initBtn = w.findAll('.bigbtn').find((b) => b.text().match(/Initialize|初始化/));
@@ -610,7 +612,7 @@ describe('CodeStats AI 识别目录', () => {
     });
     vi.stubGlobal('fetch', fn);
 
-    const w = mountC(CodeStats, { props: { tab: 'docs' }, global: { plugins: [ElementPlus] } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
     await flushPromises();
     await flushPromises();
 
@@ -709,7 +711,7 @@ describe('CodeStats AI 识别目录', () => {
         return ok({});
       });
       vi.stubGlobal('fetch', fn);
-      const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
+      const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true, onOpenSession } as any, global: { plugins: [ElementPlus] } });
       await flushPromises();
       await flushPromises();
 
@@ -798,7 +800,7 @@ describe('CodeStats AI 识别目录', () => {
         return ok({});
       });
       vi.stubGlobal('fetch', fn);
-      const w = mountC(CodeStats, { props: { tab: 'docs', onOpenSession } as any, global: { plugins: [ElementPlus] } });
+      const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true, onOpenSession } as any, global: { plugins: [ElementPlus] } });
       await flushPromises();
       await flushPromises();
 
@@ -844,7 +846,7 @@ describe('CodeStats 服务器代码生成流水线', () => {
     const fn = vi.fn(async (url: string) => {
       const u = String(url);
       if (u.startsWith('/api/pipeline/remote/servers')) return ok({
-        servers: [{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, pipelines: [{ id: 'p1', name: '远端仓A' }, { id: 'p2', name: '远端仓B' }] }],
+        servers: [{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, watched: true, ready: true, pipelines: [{ id: 'p1', name: '远端仓A' }, { id: 'p2', name: '远端仓B' }] }],
       });
       if (u.startsWith('/api/pipeline/remote/embed')) return ok({ url: 'http://10.0.0.5:22222/embed', token: 'tok', server: { id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222 } });
       if (u.startsWith('/api/audit/logs')) return ok({ logs: [], total: 0, page: 1, pageSize: 20 });
@@ -856,21 +858,127 @@ describe('CodeStats 服务器代码生成流水线', () => {
       return ok({});
     });
     vi.stubGlobal('fetch', fn);
-    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
     await flushPromises(); await flushPromises();
     expect(w.findAll('.ptab.remote').length).toBe(0);
     expect(w.findAll('.ptab:not(.remote)').some((t) => t.text().includes('本地仓'))).toBe(true);
     const navBtn = w.findAll('.topnav .topbtn').find((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()));
     expect(navBtn).toBeTruthy();
+    expect(navBtn!.text()).toContain('10.0.0.5:22222');
     w.unmount();
 
-    const w2 = mountC(CodeStats, { props: { tab: 'server' } });
+    const w2 = mountC(CodeStats, { props: { tab: 'server:g1' as any } });
     await flushPromises(); await flushPromises();
     await flushPromises();
+    const info = w2.find('.server-embed-info');
+    expect(info.exists()).toBe(true);
+    expect(info.text()).toContain('Srv');
+    expect(info.text()).toContain('10.0.0.5:22222');
     const frame = w2.find('iframe.remote-embed-frame.standalone');
     expect(frame.exists()).toBe(true);
     expect(frame.attributes('src')).toBe('http://10.0.0.5:22222/embed');
     expect(w2.find('.docgrid').exists()).toBe(false);
     w2.unmount();
+  });
+});
+
+describe('CodeStats 服务器代码生成流水线页签显示', () => {
+  function remoteFetch(servers: unknown) {
+    const fn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/remote/servers')) return ok({ servers });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '本地仓' }] });
+      if (u.startsWith('/api/pipeline/state')) return ok({});
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/doc-update')) return ok({});
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+
+  it('远端流水线配置了路径时在代码生成流水线旁显示「服务器代码生成流水线」', async () => {
+    remoteFetch([{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, watched: false, ready: true, pipelines: [] }]);
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
+    await flushPromises(); await flushPromises();
+    const nav = w.findAll('.topnav .topbtn').map((b) => b.text());
+    expect(nav[0]).toMatch(/代码生成流水线|Code Generation Pipeline/);
+    expect(nav[1]).toMatch(/服务器代码生成流水线|Server Code Generation Pipeline/);
+    expect(nav[1]).toContain('10.0.0.5:22222');
+    w.unmount();
+  });
+
+  it('远端未配置路径时不显示「服务器代码生成流水线」页签', async () => {
+    remoteFetch([]);
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
+    await flushPromises(); await flushPromises();
+    expect(w.findAll('.topnav .topbtn').some((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()))).toBe(false);
+    w.unmount();
+
+    remoteFetch([{ id: 'g1', name: 'Srv', host: '10.0.0.5', port: 22222, watched: true, ready: false, pipelines: [{ id: 'p1', name: '远端仓' }] }]);
+    const w2 = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
+    await flushPromises(); await flushPromises();
+    expect(w2.findAll('.topnav .topbtn').some((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()))).toBe(false);
+    w2.unmount();
+  });
+
+  it('接入多个配置了路径的 Server 时展示多个页签，各自内嵌对应服务器页面', async () => {
+    const fn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/pipeline/remote/servers')) return ok({
+        servers: [
+          { id: 'g1', name: 'SrvA', host: '10.0.0.5', port: 22222, watched: false, ready: true, pipelines: [] },
+          { id: 'g2', name: 'SrvB', host: '10.0.0.6', port: 22222, watched: true, ready: true, pipelines: [] },
+          { id: 'g3', name: 'SrvC', host: '10.0.0.7', port: 22222, watched: true, ready: false, pipelines: [] },
+        ],
+      });
+      if (u.startsWith('/api/pipeline/remote/embed?server=g1')) return ok({ url: 'http://10.0.0.5:22222/embed', token: 'tok1' });
+      if (u.startsWith('/api/pipeline/remote/embed?server=g2')) return ok({ url: 'http://10.0.0.6:22222/embed', token: 'tok2' });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [{ id: 'default', name: '本地仓' }] });
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true } });
+    await flushPromises(); await flushPromises();
+    const buttons = w.findAll('.topnav .topbtn');
+    const serverTabs = buttons.filter((b) => /服务器代码生成流水线|Server Code Generation Pipeline/.test(b.text()));
+    expect(serverTabs.length).toBe(2);
+    expect(serverTabs[0].text()).toContain('10.0.0.5:22222');
+    expect(serverTabs[1].text()).toContain('10.0.0.6:22222');
+    expect(w.findAll('.topnav .topbtn').some((b) => b.text().includes('10.0.0.7:22222'))).toBe(false);
+    expect(w.findAll('.topnav .topbtn')[1].text()).toContain('10.0.0.5:22222');
+
+    await serverTabs[1].trigger('click');
+    expect(w.emitted('update:tab')?.[0]).toEqual(['server:g2']);
+    await w.setProps({ tab: 'server:g2' as any });
+    await flushPromises(); await flushPromises(); await flushPromises();
+    const frame = w.find('iframe.remote-embed-frame.standalone');
+    expect(frame.exists()).toBe(true);
+    expect(frame.attributes('src')).toBe('http://10.0.0.6:22222/embed');
+    w.unmount();
+  });
+});
+
+describe('CodeStats 代码生成流水线本机嵌入', () => {
+  it('本机 docs 页签通过 iframe 加载 /embed，不直接渲染流水线内容', async () => {
+    mockFetch();
+    const w = mountC(CodeStats, { props: { tab: 'docs' } });
+    await flushPromises();
+    const frame = w.find('iframe.remote-embed-frame.local');
+    expect(frame.exists()).toBe(true);
+    expect(frame.attributes('src')).toBe('/embed');
+    expect(w.find('.docgrid').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('独立页 /embed 渲染流水线内容本身，不再嵌套 iframe', async () => {
+    mockFetch();
+    const w = mountC(EmbedPipeline, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    expect(w.find('.docgrid').exists()).toBe(true);
+    expect(w.find('iframe').exists()).toBe(false);
+    w.unmount();
   });
 });

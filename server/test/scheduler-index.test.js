@@ -20,6 +20,8 @@ test('createScheduler 暴露 queue/registry/consumer/start/stop', async () => {
   assert.equal(typeof s.start, 'function');
   await s.start({ startWorkers: false });
   assert.equal(await s.queue.partitionCount(), 16);
+  assert.equal(typeof s.queue.countFinished, 'function');
+  assert.equal(await s.queue.countFinished({ before: Date.now() }), 0);
   await s.stop();
 });
 

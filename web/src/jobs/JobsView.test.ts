@@ -85,6 +85,28 @@ describe('JobsView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s1', undefined);
   });
 
+  it('调度中作业显示立即执行按钮并调用 run-now', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      calls.push(`${init?.method || 'GET'} ${url}`);
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_stuck', status: 3, partitionId: 0, createTime: 10, lastUpdateTime: 10,
+          paramStr: '{"task":{"name":"stuck"}}',
+        }], summary: { queued: 0, running: 1, pending: 0, success: 0, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    const btn = w.find('[data-action="job-run-now"]');
+    expect(btn.exists()).toBe(true);
+    await btn.trigger('click');
+    await flushPromises();
+    expect(calls).toContain('POST /api/scheduler/jobs/j_stuck/run-now');
+  });
+
   it('作业记录了 agent + 会话 ID 时，点击直接在新页签恢复会话', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/scheduler/jobs?')) {

@@ -1,11 +1,13 @@
 import { computeNextRun } from './schedule.js';
+import { jobTaskIdsOf } from './task-job-ids.js';
+import { normalizeTaskWeight, SCHED_URGENT_MIN_WEIGHT } from '@devflow/shared/scheduler';
 
 const TICK_MS = 1000;
 
 // 频率 → 默认保留实例数（任务未单独设 cleanupKeep 时生效）；未列出的单位=0（按保留期清理，不主动删）。
 export const DEFAULT_KEEP_BY_UNIT = { second: 1, minute: 1 };
 
-export function createEngine({ store, queue, logger = console, now = () => Date.now(), tickMs = TICK_MS, onStop = null, createMachineId = null, isMasterEnabled = null } = {}) {
+export function createEngine({ store, queue, logger = console, now = () => Date.now(), tickMs = TICK_MS, onStop = null, onStopJob = null, createMachineId = null, isMasterEnabled = null } = {}) {
   const nextAt = new Map();
   const listeners = new Set();
   let timer = null;
@@ -123,11 +125,55 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
       }
     } finally { ticking = false; }
   }
-  async function manualRun(taskId) {
+  async function stopActiveJobs(task) {
+    let rows = [];
+    try {
+      const ids = jobTaskIdsOf(task);
+      if (typeof queue.listJobs === 'function') {
+        rows = (await queue.listJobs({ taskIds: ids, status: [0, 3, 4], limit: 50 })) || [];
+      }
+    } catch { rows = []; }
+    const stopped = new Set();
+    for (const row of rows) {
+      const jobId = row && row.jobId;
+      if (!jobId || stopped.has(jobId)) continue;
+      try {
+        if (Number(row.status) === 3 && typeof onStopJob === 'function') { stopped.add(jobId); await onStopJob(jobId); }
+        else if (typeof queue.cancel === 'function') await queue.cancel(jobId);
+      } catch { /* ignore */ }
+      try {
+        if (typeof queue.getJob === 'function') {
+          const cur = await queue.getJob(jobId);
+          if (cur && Number(cur.status) === 3 && typeof onStopJob === 'function' && !stopped.has(jobId)) {
+            stopped.add(jobId); await onStopJob(jobId);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  async function manualRun(taskId, { force = false, fresh = false } = {}) {
     const task = store.getTask(taskId);
     if (!task) return { error: 'not-found' };
-    if (await hasActiveJob(taskId)) return { error: 'active-job' };
-    return queue.enqueueTask(task, { trigger: 'manual', createMachineId });
+    if (await hasActiveJob(taskId) && !force) return { error: 'active-job' };
+    if (force) await stopActiveJobs(task);
+    let nextTask = task;
+    if (force || fresh) {
+      nextTask = { ...task };
+      if (nextTask.ai && typeof nextTask.ai === 'object') {
+        const ai = { ...nextTask.ai };
+        delete ai.sessionId;
+        delete ai.workflowStart;
+        nextTask.ai = ai;
+      }
+      if (nextTask.codegen && typeof nextTask.codegen === 'object') {
+        const cg = { ...nextTask.codegen };
+        delete cg.workflowStart;
+        nextTask.codegen = cg;
+      }
+      nextTask.freshSession = true;
+    }
+    if (force) nextTask.weight = Math.max(Number(normalizeTaskWeight(nextTask.weight, nextTask.type)) || 0, SCHED_URGENT_MIN_WEIGHT);
+    return queue.enqueueTask(nextTask, { trigger: 'manual', createMachineId });
   }
   function stop(taskId) { return onStop ? onStop(taskId) : Promise.resolve(false); }
   function start() { refreshAll(); if (!timer) { timer = setInterval(() => { void tick(); }, tickMs); timer.unref?.(); } }

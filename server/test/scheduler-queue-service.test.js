@@ -113,6 +113,40 @@ test('重试可指定 CLI Agent 并清空旧会话（fresh），未指定时保�
   await driver.close();
 });
 
+test('runNow：停止调度中作业并用新会话立即入队（急件权重）', async () => {
+  const { svc, driver } = await setup();
+  const aiTask = { ...task, id: 't_ai_rn', type: 'ai', ai: { source: 'prompt', prompt: 'hi', sessionId: 'old_sid', workflowStart: 2 } };
+  const { job } = await svc.enqueueTask(aiTask, { trigger: 'schedule' });
+  await svc.claim({ partitionId: job.partitionId, worker: { id: 'm1:scheduler.jobs', hostport: 'w:1', machineId: 'm1' } });
+  const stopped = [];
+  const r = await svc.runNow(job.jobId, {
+    createMachineId: 'm1', createIP: 'h:1',
+    stop: async (id) => { stopped.push(id); await svc.complete(id, { status: 2, runtime: null, workIP: 'w:1', result: { error: 'cancelled' } }); },
+  });
+  assert.deepEqual(stopped, [job.jobId]);
+  assert.equal((await svc.get(job.jobId)).status, 2);
+  const snap = JSON.parse(r.job.paramStr);
+  assert.equal(snap.task.freshSession, true);
+  assert.equal(snap.task.ai.sessionId, undefined);
+  assert.equal(snap.task.ai.workflowStart, undefined);
+  assert.ok(r.job.weight >= 800);
+  assert.equal(r.job.status, 0);
+  await driver.close();
+});
+
+test('runNow 取消排队中的旧作业并拒绝非活跃作业', async () => {
+  const { svc, driver } = await setup();
+  const { job } = await svc.enqueueTask(task, { trigger: 'schedule' });
+  const r = await svc.runNow(job.jobId);
+  assert.equal((await svc.get(job.jobId)).status, 2);
+  assert.ok(r.job);
+  assert.equal(r.job.status, 0);
+  assert.equal((await svc.runNow('nope')).error, 'not-found');
+  await svc.complete(r.job.jobId, { status: 1, runtime: 1, workIP: 'w:1', result: {} });
+  assert.equal((await svc.runNow(r.job.jobId)).error, 'not-active');
+  await driver.close();
+});
+
 test('重试服务端下发工作流任务：工作目录切换为任务目录，原项目目录保留', async () => {
   const { svc, driver } = await setup();
   const wfTask = {

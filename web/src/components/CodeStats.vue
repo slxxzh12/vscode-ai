@@ -24,13 +24,16 @@ import PipelineTabs from './PipelineTabs.vue';
 import ChannelsView from '../channels/ChannelsView.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
+import { CollabS2C } from '@devflow/shared/collab';
 
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | 'server';
+type ServerTab = `server:${string}`;
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | ServerTab;
 type CodeTab = 'git' | 'real' | 'scan';
 const props = defineProps<{
   projectRoot?: string;
   tab?: StatTab;
   hideTabs?: boolean;
+  inlineDocs?: boolean;
   terminal?: ReturnType<typeof useTerminal>;
   projectId?: string | null;
   onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void;
@@ -52,13 +55,34 @@ watch(pendingSchedulerOpen, (v) => {
   if (v) tab.value = 'scheduler';
 }, { immediate: true });
 const remoteServers = ref<RemoteServerInfo[]>([]);
-const visibleRemoteServers = computed(() => remoteServers.value.filter((s) => (s.pipelines && s.pipelines.length > 0) || !s.error));
+const visibleRemoteServers = computed(() => remoteServers.value.filter((s) => !!s && !!s.id && s.ready === true));
+function serverIdOfTab(k: string): string {
+  const s = String(k || '');
+  return s.startsWith('server:') ? s.slice('server:'.length) : '';
+}
+function serverTabId(id: string): ServerTab {
+  return `server:${id}`;
+}
 const leftTabs = computed<StatTab[]>(() => {
-  const base: StatTab[] = ['docs', 'scheduler', 'channels'];
-  if (visibleRemoteServers.value.length) base.push('server');
+  const base: StatTab[] = ['docs'];
+  for (const s of visibleRemoteServers.value) base.push(serverTabId(s.id));
+  base.push('scheduler', 'channels');
   return base;
 });
 const rightTabs: StatTab[] = ['docstats', 'code'];
+function tabLabel(k: StatTab): string {
+  const id = serverIdOfTab(k);
+  if (id) {
+    const base = t('codestat.tab.server');
+    const s = visibleRemoteServers.value.find((x) => x.id === id);
+    if (!s) return base;
+    const addr = `${s.host}:${s.port}`;
+    const name = String(s.name || '').trim();
+    return name && name !== addr ? `${base} · ${name} (${addr})` : `${base} · ${addr}`;
+  }
+  return t('codestat.tab.' + k);
+}
+const isServerTab = computed(() => !!serverIdOfTab(tab.value));
 const dirs = ref<string[]>(['']);
 // 代码统计目录默认跟随当前工作目录；用户手动改过后仅当前会话生效，不保存
 const dirsManual = ref(false);
@@ -199,10 +223,12 @@ const initWarnings = ref<string[]>([]);
 const initErrors = ref<string[]>([]);
 const initJobId = ref('');
 const initTaskId = ref('');
+const initUpdatedAt = ref(0);
 const initBasePath = ref('');
 const initAgentDialogOpen = ref(false);
 const initAgentSessionId = ref('');
 const initAgentId = ref('');
+const initWorkflowPath = ref('');
 function initSessionIdOf(res: InitJobResult | null | undefined): string {
   const fromPhase = (res?.phases || []).find((p) => p.id === 'generate' && p.sessionId)?.sessionId || '';
   return String(res?.agentSessionId || fromPhase || '').trim();
@@ -211,7 +237,9 @@ function openInitAgentSession() {
   const sid = initAgentSessionId.value.trim();
   if (!sid) return;
   initAgentDialogOpen.value = false;
-  props.onOpenSession?.(sid, initAgentId.value || undefined);
+  const wp = initWorkflowPath.value.trim();
+  if (wp) props.onOpenSession?.(sid, initAgentId.value || undefined, wp);
+  else props.onOpenSession?.(sid, initAgentId.value || undefined);
 }
 let initGen = 0;
 const INIT_PHASE_IDS: InitPhase['id'][] = ['readme', 'clone', 'init', 'generate'];
@@ -335,12 +363,16 @@ async function autoFillFromBase(root: string) {
   if (filled) docHint.value = t('codestat.docs.autofill_done', { n: filled });
 }
 
-function applyInitSnapshot(s: { taskId?: string | null; result?: InitJobResult }) {
+function applyInitSnapshot(s: { taskId?: string | null; lastUpdateTime?: number; result?: InitJobResult }) {
   if (s.taskId) initTaskId.value = String(s.taskId);
+  const ts = Number(s.lastUpdateTime) || 0;
+  if (ts) initUpdatedAt.value = ts;
   const res = s.result || {};
   if (Array.isArray(res.phases) && res.phases.length) initPhases.value = normalizeInitPhases(res.phases);
   if (Array.isArray(res.warnings)) initWarnings.value = res.warnings;
   if (Array.isArray(res.errors)) initErrors.value = res.errors;
+  const wp = String(res.workflowPath || '').trim();
+  if (wp) initWorkflowPath.value = wp;
   return res;
 }
 async function pollInitJob(jobId: string, gen: number): Promise<InitJobResult | null> {
@@ -375,6 +407,8 @@ async function finalizeInit(final: InitJobResult | null, persist: boolean) {
     initAgentSessionId.value = initSid;
     initAgentId.value = String(final?.agentId || '');
   }
+  const initWp = String(final?.workflowPath || '').trim();
+  if (initWp) initWorkflowPath.value = initWp;
   if (!persist) return;
   await persistDocState();
   try {
@@ -460,6 +494,14 @@ async function runSmartInit(baseInput?: string) {
   if (!root) { codeFetchError.value = t('codestat.docs.defaults_need_root'); return; }
   if (root !== docState.value.base.path) docState.value.base.path = root;
   if (codeFetching.value && initBasePath.value === root && initJobId.value) return;
+  try {
+    const si = await getInitStatus({ base: root });
+    if (si?.jobId && isActiveJobStatus(Number(si.status))) {
+      docHint.value = t('codestat.docs.init_already_running');
+      void restoreInit(root);
+      return;
+    }
+  } catch { /* continue with start */ }
   stopInitPolling();
   const gen = initGen;
   codeFetching.value = true;
@@ -472,6 +514,8 @@ async function runSmartInit(baseInput?: string) {
   initErrors.value = [];
   initJobId.value = '';
   initTaskId.value = '';
+  initUpdatedAt.value = 0;
+  initWorkflowPath.value = '';
   initBasePath.value = root;
   initPhases.value = defaultInitPhases();
   let jobId = '';
@@ -765,11 +809,32 @@ async function continueDocAnalyzeChain(root: string, gen: number, ok: boolean) {
   if (gen !== aiGen) return;
   await triggerSolutionScan();
 }
+function isActiveJobStatus(st: number): boolean {
+  return st === 0 || st === 3 || st === 4;
+}
+async function activeInitOrScan(root: string): Promise<'init' | 'scan' | ''> {
+  try {
+    const si = await getInitStatus({ base: root });
+    if (si?.jobId && isActiveJobStatus(Number(si.status))) return 'init';
+  } catch { /* ignore */ }
+  try {
+    const ss = await getDocAnalyzeStatus({ base: root, mode: 'detect' });
+    if (ss?.jobId && isActiveJobStatus(Number(ss.status))) return 'scan';
+  } catch { /* ignore */ }
+  return '';
+}
 async function runDocAnalyze() {
   const root = normalizeDocRoot(docState.value.base.path.trim());
   if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
   if (aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value) return;
   if (docState.value.base.path !== root) docState.value.base.path = root;
+  const active = await activeInitOrScan(root);
+  if (active) {
+    docHint.value = t('codestat.docs.init_already_running');
+    if (active === 'init') void restoreInit(root);
+    else void restoreDocAnalyze(root);
+    return;
+  }
   aiGen += 1; const gen = aiGen;
   aiAnalyzeRunning.value = true;
   aiProgressOpen.value = true;
@@ -845,6 +910,7 @@ const auditJobId = ref('');
 const auditTaskId = ref('');
 const auditSessionId = ref('');
 const auditAgentId = ref('');
+const auditWorkflowPath = ref('');
 const auditError = ref('');
 const auditHint = ref('');
 const auditReport = ref<DocAuditReport | null>(null);
@@ -873,6 +939,8 @@ async function pollAudit(jobId: string, gen: number): Promise<DocAuditResult | n
     const sid = String(res.agentSessionId || '').trim();
     if (sid) auditSessionId.value = sid;
     if (res.agentId) auditAgentId.value = String(res.agentId);
+    const wp = String(res.workflowPath || '').trim();
+    if (wp) auditWorkflowPath.value = wp;
     const st = Number(s.status);
     if (st !== 0 && st !== 3 && st !== 4) return res;
     await sleep(400);
@@ -881,7 +949,9 @@ async function pollAudit(jobId: string, gen: number): Promise<DocAuditResult | n
 function openAuditSession() {
   const sid = auditSessionId.value.trim();
   if (!sid) return;
-  props.onOpenSession?.(sid, auditAgentId.value || undefined);
+  const wp = auditWorkflowPath.value.trim();
+  if (wp) props.onOpenSession?.(sid, auditAgentId.value || undefined, wp);
+  else props.onOpenSession?.(sid, auditAgentId.value || undefined);
 }
 function openAuditTask() {
   if (!auditJobId.value && !auditTaskId.value) return;
@@ -921,6 +991,7 @@ async function runDocAudit(baseInput?: string, codePathInput?: string) {
   auditTaskId.value = '';
   auditSessionId.value = '';
   auditAgentId.value = '';
+  auditWorkflowPath.value = '';
   auditBase.value = root;
   auditCodePath.value = String(codePathInput || docState.value.code.path || '').trim();
   try {
@@ -967,6 +1038,7 @@ async function confirmAuditWrite() {
   auditTaskId.value = '';
   auditSessionId.value = '';
   auditAgentId.value = '';
+  auditWorkflowPath.value = '';
   try {
     const r = await applyDocAudit(root, auditReport.value, auditCodePath.value || undefined);
     if (r.error) throw new Error(r.error);
@@ -1128,10 +1200,12 @@ async function loadPipelines(migrate = true) {
   } catch { /* 忽略 */ }
 }
 let remoteTimer: ReturnType<typeof setInterval> | undefined;
-const standaloneServerId = ref('');
+const standaloneServerId = computed(() => serverIdOfTab(tab.value));
+const activeRemoteServer = computed(() => visibleRemoteServers.value.find((s) => s.id === standaloneServerId.value) || null);
 const standaloneEmbed = ref<{ url: string; token: string } | null>(null);
 const standaloneError = ref('');
 const standaloneFrame = ref<HTMLIFrameElement | null>(null);
+let standaloneEmbedGen = 0;
 
 async function loadRemoteServers() {
   try {
@@ -1141,15 +1215,18 @@ async function loadRemoteServers() {
 }
 
 async function loadStandaloneEmbed() {
+  const id = standaloneServerId.value;
+  const gen = ++standaloneEmbedGen;
   standaloneError.value = '';
   standaloneEmbed.value = null;
-  const id = standaloneServerId.value;
   if (!id) return;
   try {
     const r = await getRemoteEmbed(id);
+    if (gen !== standaloneEmbedGen) return;
     if (!r?.url || !r?.token) throw new Error('embed-unavailable');
     standaloneEmbed.value = { url: r.url, token: r.token };
   } catch (e: any) {
+    if (gen !== standaloneEmbedGen) return;
     standaloneError.value = t('pipeline.remote_embed.failed', { msg: String(e?.message || e) });
   }
 }
@@ -1161,9 +1238,21 @@ function onStandaloneFrameLoad() {
   standaloneFrame.value.contentWindow.postMessage({ type: 'df-embed-auth', token: standaloneEmbed.value.token, target: { tab: 'docs' } }, origin);
 }
 
-watch([visibleRemoteServers, standaloneServerId], () => {
-  if (!standaloneServerId.value && visibleRemoteServers.value.length) standaloneServerId.value = visibleRemoteServers.value[0].id;
-  void loadStandaloneEmbed();
+watch(standaloneServerId, (id) => {
+  standaloneEmbedGen += 1;
+  standaloneEmbed.value = null;
+  standaloneError.value = '';
+  if (id) void loadStandaloneEmbed();
+});
+watch(visibleRemoteServers, (servers) => {
+  if (standaloneServerId.value && !servers.some((s) => s.id === standaloneServerId.value)) {
+    standaloneEmbedGen += 1;
+    standaloneEmbed.value = null;
+    standaloneError.value = '';
+    tab.value = 'docs';
+    return;
+  }
+  if (standaloneServerId.value && !standaloneEmbed.value && !standaloneError.value) void loadStandaloneEmbed();
 });
 
 async function addPipeline() {
@@ -1335,6 +1424,10 @@ onMounted(() => {
   watchTimer = setInterval(() => { void loadWatch(); }, 5000);
   void loadRemoteServers();
   remoteTimer = setInterval(() => { void loadRemoteServers(); }, 10000);
+  if (props.terminal) {
+    unsubs.push(props.terminal.on(CollabS2C.COLLAB_SYNCED, () => { void loadRemoteServers(); }));
+    unsubs.push(props.terminal.on(CollabS2C.COLLAB_HEARTBEAT, () => { void loadRemoteServers(); }));
+  }
 });
 function hasSpecifiedInitDirs(): boolean {
   return DOC_SLOTS.some((s) => s !== 'verify' && !!String(docState.value[s]?.path || '').trim());
@@ -1481,9 +1574,9 @@ function remember(p: string) {
     <header v-if="!hideTabs" class="bar">
       <span class="ttl">{{ $t('codestat.title') }}</span>
       <nav class="topnav">
-        <button v-for="k in leftTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ $t('codestat.tab.' + k) }}</button>
+        <button v-for="k in leftTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ tabLabel(k) }}</button>
         <span class="topnav-divider" />
-        <button v-for="k in rightTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ $t('codestat.tab.' + k) }}</button>
+        <button v-for="k in rightTabs" :key="k" class="topbtn" :class="{ on: tab === k }" @click="tab = k">{{ tabLabel(k) }}</button>
       </nav>
     </header>
 
@@ -1533,7 +1626,8 @@ function remember(p: string) {
     </el-tabs>
     </div>
 
-    <section v-else-if="tab === 'docs'" class="pane scroll">
+    <section v-else-if="tab === 'docs'" class="pane" :class="inlineDocs ? 'scroll' : 'local-embed-pane'">
+      <template v-if="inlineDocs">
       <div class="docgrid">
       <div class="docmain">
       <div class="docwrap">
@@ -1574,6 +1668,7 @@ function remember(p: string) {
         <div v-if="initPhases.length || initJobId" class="initprogress" role="status" aria-live="polite">
           <div class="initprogress-title">
             <span>{{ $t('codestat.docs.init_progress') }}</span>
+            <span v-if="initUpdatedAt" class="initprogress-time">{{ $t('codestat.docs.init_updated_at', { time: new Date(initUpdatedAt).toLocaleString() }) }}</span>
             <button v-if="initJobId || initTaskId" type="button" class="initprogress-link" @click="openInitTask">
               {{ $t('codestat.docs.view_task') }} →
             </button>
@@ -1802,18 +1897,29 @@ function remember(p: string) {
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
       </div>
+      </template>
+      <iframe
+        v-else
+        class="remote-embed-frame local"
+        src="/embed"
+        :title="$t('codestat.tab.docs')"
+        referrerpolicy="no-referrer"
+        allow="clipboard-read; clipboard-write"
+      />
     </section>
-    <section v-else-if="tab === 'server'" class="pane server-embed-pane">
-      <div class="server-embed-bar">
-        <label class="docchk"><span>{{ $t('pipeline.remote_embed.select_server') }}</span></label>
-        <select v-model="standaloneServerId" class="docinput docselect">
-          <option v-for="s in visibleRemoteServers" :key="s.id" :value="s.id">{{ s.name }} · {{ s.host }}:{{ s.port }}</option>
-        </select>
+    <section v-else-if="isServerTab" class="pane server-embed-pane">
+      <div v-if="activeRemoteServer" class="server-embed-bar server-embed-info">
+        <span class="server-embed-name">{{ activeRemoteServer.name || activeRemoteServer.host }}</span>
+        <span class="server-embed-addr">{{ activeRemoteServer.host }}:{{ activeRemoteServer.port }}</span>
         <button type="button" class="pick" @click="loadStandaloneEmbed">{{ $t('audit.refresh') }}</button>
       </div>
-      <div v-if="standaloneError" class="docerr">{{ standaloneError }}</div>
+      <div v-if="standaloneError" class="server-embed-bar">
+        <span class="docerr">{{ standaloneError }}</span>
+        <button type="button" class="pick" @click="loadStandaloneEmbed">{{ $t('audit.refresh') }}</button>
+      </div>
       <iframe
         v-else-if="standaloneEmbed"
+        :key="standaloneEmbed.url"
         ref="standaloneFrame"
         class="remote-embed-frame standalone"
         :src="standaloneEmbed.url"
@@ -2015,6 +2121,7 @@ function remember(p: string) {
 .initprogress { border: 1px solid var(--bd2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--bg1); }
 .initprogress-title { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tx2); margin-bottom: 6px; }
 .initprogress-link { background: none; border: 0; padding: 0; color: var(--ac2, #3b82f6); cursor: pointer; font: inherit; font-weight: 600; }
+.initprogress-time { font-size: 12px; font-weight: 400; color: var(--tx3, #6b7280); }
 .initprogress-link:hover { text-decoration: underline; }
 .initphase { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.7; color: var(--tx2); }
 .initdot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx3); flex: none; align-self: center; }
@@ -2079,6 +2186,11 @@ function remember(p: string) {
 .docmain-audit { margin: 0 12px 12px; }
 .remote-embed-frame { width: 100%; height: calc(100vh - 140px); min-height: 520px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg1); }
 .remote-embed-frame.standalone { height: calc(100vh - 190px); }
+.remote-embed-frame.local { flex: 1; height: auto; min-height: 0; }
+.local-embed-pane { padding: 10px 12px; }
 .server-embed-pane { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
-.server-embed-bar { display: flex; align-items: center; gap: 8px; }
+.server-embed-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.server-embed-info { padding: 2px 0; }
+.server-embed-name { font-size: 13px; font-weight: 600; color: var(--tx1); }
+.server-embed-addr { font-size: 12px; color: var(--tx3, #6b7280); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 </style>

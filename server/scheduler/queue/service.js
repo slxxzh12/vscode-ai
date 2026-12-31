@@ -288,6 +288,43 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
     });
   }
 
+  async function runNow(jobId, { createIP = null, createMachineId = null, stop = null } = {}) {
+    const job = await repo.getJob(jobId);
+    if (!job) return { error: 'not-found' };
+    if (job.status !== S.RUNNING && job.status !== S.QUEUED) return { error: 'not-active' };
+    let snap;
+    try { snap = JSON.parse(job.paramStr || '{}'); } catch { return { error: 'bad-snapshot' }; }
+    const task = snap && snap.task;
+    if (!task) return { error: 'bad-snapshot' };
+    if (job.status === S.RUNNING) {
+      if (typeof stop === 'function') { try { await stop(jobId); } catch { /* ignore */ } }
+      const cur = await repo.getJob(jobId);
+      if (cur && cur.status === S.RUNNING) {
+        await repo.updateJob(jobId, { status: S.FAILED, activeKey: null, result: failedResult('cancelled'), lastUpdateTime: now() });
+      }
+    } else {
+      await cancel(jobId);
+    }
+    let next = { ...task };
+    if (next.ai && typeof next.ai === 'object') {
+      const ai = { ...next.ai };
+      delete ai.sessionId;
+      delete ai.workflowStart;
+      next.ai = ai;
+    }
+    if (next.codegen && typeof next.codegen === 'object') {
+      const cg = { ...next.codegen };
+      delete cg.workflowStart;
+      next.codegen = cg;
+    }
+    next.freshSession = true;
+    next.weight = Math.max(Number(normalizeTaskWeight(next.weight, next.type)) || 0, SCHED_URGENT_MIN_WEIGHT);
+    return enqueueTask(next, {
+      trigger: 'run-now', createIP, createMachineId,
+      parentJobId: job.jobId, traceId: job.traceId, useUniqueKey: false,
+    });
+  }
+
   async function cleanupFinished({ partitionId = null } = {}) {
     return repo.deleteFinished({ topic, partitionId });
   }
@@ -448,7 +485,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   return {
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, claimUrgent, complete,
-    retry, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning, requeueRunning,
+    retry, runNow, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, failRunningByWorker, recoverRunning, requeueRunning,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,

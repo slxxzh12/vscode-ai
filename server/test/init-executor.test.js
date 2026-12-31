@@ -449,7 +449,14 @@ test('init-executor：README 无地址但已有文档 → AI 从文档识别地�
   fs.mkdirSync(path.join(base, 'docs', 'knowledge'), { recursive: true });
   fs.writeFileSync(path.join(base, 'docs', 'knowledge', 'arch.md'), '代码仓：https://github.com/a/one.git\n', 'utf8');
   const { runner, calls } = runnerWith([
-    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git"]' }),
+    () => {
+      fs.writeFileSync(
+        path.join(base, '.devflow-doc-analyze-j_ai.json'),
+        JSON.stringify({ slots: {}, repos: [{ url: 'https://github.com/a/one.git' }] }),
+        'utf8',
+      );
+      return { exitCode: 0, stdout: '' };
+    },
     () => ({ exitCode: 0, stdout: 'ok' }),
   ]);
   const exec = createInitExecutor({ logger: null, fetchRepos: fakeFetchRepos });
@@ -463,7 +470,7 @@ test('init-executor：README 无地址但已有文档 → AI 从文档识别地�
   assert.deepEqual(readmeP.urls, ['https://github.com/a/one.git']);
   assert.equal(fakeFetchRepos.calls.length, 1);
   assert.deepEqual(fakeFetchRepos.calls[0].urls, ['https://github.com/a/one.git']);
-  assert.equal(calls.filter((s) => !isWorkflowSpec(s)).length, 1, '应先跑一次 AI 文档识别');
+  assert.equal(calls.filter(isWorkflowSpec).length, 2, '应先跑 code_pipeline_scan 识别工作流，再跑生成工作流');
 });
 
 test('init-executor：README 地址与 <base> 根仓同源时直接复用根仓，不再 clone', async () => {

@@ -147,6 +147,7 @@ export interface InitJobResult {
   warnings?: string[];
   errors?: string[];
   gitProvider?: string;
+  workflowPath?: string;
   agentSessionId?: string;
   agentId?: string;
 }
@@ -163,6 +164,7 @@ export interface InitStatusResult {
   jobId?: string;
   taskId?: string | null;
   status?: number;
+  lastUpdateTime?: number;
   result?: InitJobResult;
   error?: string;
 }
@@ -208,6 +210,7 @@ export interface DocAnalyzeDetectResult {
   errors?: string[];
   error?: string | null;
   gitProvider?: string;
+  workflowPath?: string;
   agentSessionId?: string;
   agentId?: string;
 }
@@ -267,6 +270,7 @@ export interface DocAuditResult {
   report?: DocAuditReport;
   summary?: string;
   updatedFiles?: string[];
+  workflowPath?: string;
   agentSessionId?: string;
   agentId?: string;
 }
@@ -275,6 +279,7 @@ export interface DocAnalyzeStatusResult {
   jobId?: string;
   taskId?: string | null;
   status?: number;
+  lastUpdateTime?: number;
   result?: DocAnalyzeDetectResult & DocAnalyzeApplyResult & DocAuditResult;
   error?: string;
 }
@@ -368,7 +373,7 @@ export function startPlanTask(input: {
 
 export interface RemoteServerInfo {
   id: string; name: string; host: string; port: number;
-  pipelines: { id: string; name: string }[]; activeId?: string; error?: string;
+  pipelines: { id: string; name: string }[]; activeId?: string; ready?: boolean; error?: string;
 }
 export function listRemoteServers(): Promise<{ servers: RemoteServerInfo[] }> {
   return api('GET', '/api/pipeline/remote/servers');

@@ -3,8 +3,21 @@ let embedToken = '';
 let embedTarget: EmbedTarget | null = null;
 let patched = false;
 
+export function isEmbedPathname(pathname: string): boolean {
+  return /^\/embed(\/|$)/.test(String(pathname || ''));
+}
+
 export function isEmbedMode(): boolean {
+  try { if (isEmbedPathname(location.pathname)) return true; } catch { /* ignore */ }
   try { return window.self !== window.top; } catch { return true; }
+}
+
+// 同源父窗口（如本机 /embed 内嵌）不需要 token 授权，直接沿用本机身份。
+export function isSameOriginParent(): boolean {
+  try {
+    if (window.parent === window) return false;
+    return window.parent.location.origin === location.origin;
+  } catch { return false; }
 }
 
 export function embedTokenValue(): string { return embedToken; }
@@ -53,6 +66,10 @@ export function installEmbedFetchPatch(): void {
 export function initEmbedMode(timeoutMs = 10000): Promise<{ token: string; target: EmbedTarget | null } | null> {
   if (!isEmbedMode()) return Promise.resolve(null);
   installEmbedFetchPatch();
+  let inFrame = false;
+  try { inFrame = window.self !== window.top; } catch { inFrame = true; }
+  if (!inFrame) return Promise.resolve(null);
+  if (isSameOriginParent()) return Promise.resolve({ token: '', target: null });
   return new Promise((resolve) => {
     const timer = window.setTimeout(() => resolve(null), timeoutMs);
     window.addEventListener('message', (ev) => {

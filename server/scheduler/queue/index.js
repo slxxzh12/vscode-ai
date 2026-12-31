@@ -35,8 +35,8 @@ export function createQueue({ dir, dbFile = null, logger = console, now = () => 
     get driver() { return driver; },
     get repo() { return service?.repo || null; },
   };
-  for (const name of ['partitionCount', 'enqueueTask', 'enqueueExternalJob', 'updateExternalJob', 'approve', 'reject', 'cancel', 'claim', 'claimUrgent', 'complete', 'retry',
-    'cleanupFinished', 'deleteExpired', 'cleanupExpired', 'cleanupByCleanTime', 'getRetentionDays', 'setRetentionDays', 'setJobPriority',
+  for (const name of ['partitionCount', 'enqueueTask', 'enqueueExternalJob', 'updateExternalJob', 'approve', 'reject', 'cancel', 'claim', 'claimUrgent', 'complete', 'retry', 'runNow',
+    'cleanupFinished', 'deleteExpired', 'cleanupExpired', 'cleanupByCleanTime', 'countFinished', 'getRetentionDays', 'setRetentionDays', 'setJobPriority',
     'getRecordRetentionDays', 'setRecordRetentionDays', 'getOnceRetentionDays', 'setOnceRetentionDays',
     'deleteTaskJobs', 'purgeTaskJobs', 'discardQueuedJob', 'failRunningByWorker', 'recoverRunning', 'requeueRunning', 'setPartitionCount', 'rehash', 'applyCallback',
     'getJob', 'listJobs', 'summary', 'partitionStats', 'parseParam',

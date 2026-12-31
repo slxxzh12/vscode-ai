@@ -108,7 +108,12 @@ export function useScheduler(terminal?: TerminalLike) {
     await api('DELETE', `/api/scheduler/tasks/${encodeURIComponent(id)}`);
     await refresh();
   }
-  function runNow(id: string) { return api('POST', `/api/scheduler/tasks/${encodeURIComponent(id)}/run`); }
+  function runNow(id: string, opts?: { force?: boolean; fresh?: boolean }) {
+    const body = opts && (opts.force || opts.fresh)
+      ? { ...(opts.force ? { force: true } : {}), ...(opts.fresh ? { fresh: true } : {}) }
+      : undefined;
+    return api('POST', `/api/scheduler/tasks/${encodeURIComponent(id)}/run`, body);
+  }
   function stopTask(id: string) { return api('POST', `/api/scheduler/tasks/${encodeURIComponent(id)}/stop`); }
   async function loadJobs(taskId: string, limit = 50): Promise<SchedulerJob[]> {
     const d = await api('GET', `/api/scheduler/jobs?taskId=${encodeURIComponent(taskId)}&limit=${limit}`);

@@ -320,7 +320,7 @@ const NEW_WINDOW = (() => {
 const historyTab = ref<HistoryTab>('tree');
 const messageSearchOpen = ref(false);
 const messageSearchTab = ref<'sessions' | 'messages'>('messages');
-type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | 'server';
+type StatTab = 'code' | 'docs' | 'docstats' | 'scheduler' | 'channels' | `server:${string}`;
 const statTab = ref<StatTab>('scheduler');
 
 // —— URL hash 锚点解析/路由组件在 ./routes（页签可刷新直达：#rail 或 #rail/sub）——
@@ -381,7 +381,7 @@ function applyHash() {
   rail.value = (historyAlias ? 'explorer' : r) as typeof rail.value;
   if ((r === 'explorer' || historyAlias) && isSideTab(sub)) historyTab.value = sub;
   // 代码统计内部子页统一落到顶层「代码统计」
-  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' || sub === 'scheduler' || sub === 'channels' ? sub : 'scheduler');
+  if (r === 'stat') statTab.value = (sub === 'docs' || sub === 'docstats' || sub === 'code' || sub === 'scheduler' || sub === 'channels' || String(sub || '').startsWith('server:') ? sub : 'scheduler') as StatTab;
 }
 function currentHash() {
   if (messageSearchOpen.value) return MSGSEARCH_HASH;

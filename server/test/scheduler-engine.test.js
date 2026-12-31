@@ -85,6 +85,25 @@ test('manualRun 遇到活跃作业返回 active-job', async () => {
   assert.equal(q.enq.length, 0);
 });
 
+test('manualRun force：停止活跃作业并用新会话急件入队', async () => {
+  const task = { id: 't1', name: 'a', enabled: true, type: 'ai', ai: { source: 'prompt', prompt: 'p', sessionId: 'old', workflowStart: 1 }, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } };
+  const stopped = [];
+  const enq = [];
+  const q = {
+    async listJobs() { return [{ jobId: 'j0', status: 3 }]; },
+    async getJob() { return { jobId: 'j0', status: 3 }; },
+    async enqueueTask(t, opts) { enq.push({ task: t, opts }); return { job: { jobId: 'j1' } }; },
+  };
+  const e = createEngine({ store: fakeStore([task]), queue: q, now: () => 0, onStopJob: async (id) => { stopped.push(id); } });
+  const r = await e.manualRun('t1', { force: true, fresh: true });
+  assert.equal(r.job.jobId, 'j1');
+  assert.deepEqual(stopped, ['j0']);
+  assert.equal(enq[0].task.freshSession, true);
+  assert.equal(enq[0].task.ai.sessionId, undefined);
+  assert.equal(enq[0].task.ai.workflowStart, undefined);
+  assert.ok(enq[0].task.weight >= 800);
+});
+
 test('到点不直接执行：生成一次性任务（带文件指针）并入队', async () => {
   const tasks = [];
   const store = {

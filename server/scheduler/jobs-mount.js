@@ -216,7 +216,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
         return res.end(fs.readFileSync(file, 'utf8'));
       }
-      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|callback|log|report|priority|continue|prompt))?$/);
+      const m = p.match(/^\/api\/scheduler\/jobs\/([^/]+)(?:\/(approve|reject|cancel|retry|run-now|callback|log|report|priority|continue|prompt))?$/);
       if (m) {
         const id = decodeURIComponent(m[1]);
         const action = m[2];
@@ -273,6 +273,14 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           if (r.error) return sendJson(res, 409, { error: r.error });
           if (r.needsStop && stopJob) await stopJob(id);
           return sendJson(res, 200, { ok: true });
+        }
+        if (action === 'run-now' && req.method === 'POST') {
+          const r = await queue.runNow(id, {
+            createMachineId: machineId, createIP: hostport,
+            stop: stopJob,
+          });
+          if (r.error) return sendJson(res, r.error === 'not-found' ? 404 : 409, { error: r.error });
+          return sendJson(res, 200, r);
         }
         if (action === 'retry') {
           const body = await readBody(req).catch(() => ({}));
