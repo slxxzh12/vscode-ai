@@ -170,7 +170,8 @@ export class GroupRun {
       line = buildMarkerCmd(step.text, this.runId, i, session.pty.shell);
     } else {
       let text = applyStepGuard(step.text, i, step.type);
-      if (i === 0) {
+      const hintIndex = Number.isInteger(this._resumeStartIndex) ? this._resumeStartIndex : 0;
+      if (i === hintIndex) {
         const hint = workflowDirHint(this.workflowDir, this.workDir);
         if (hint && !String(step.text || '').includes(hint)) text = `${hint}\n\n${text}`;
       }

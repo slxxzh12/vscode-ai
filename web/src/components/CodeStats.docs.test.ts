@@ -531,6 +531,54 @@ describe('CodeStats AI 识别目录', () => {
     w.unmount();
   });
 
+  it('上次扫描未完成时进入页面：禁止再次点击并展示上次扫描进度', async () => {
+    let detectPosts = 0;
+    let jobPolls = 0;
+    const fn = vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/doc-update')) {
+        return ok({
+          base: { path: 'D:/repo', selected: true },
+          knowledge: { path: 'D:/repo/docs/knowledge', selected: true },
+        });
+      }
+      if (u.startsWith('/api/pipeline/state')) return ok(PIPE_STATE);
+      if (u.startsWith('/api/pipeline/config')) return ok({ autoDev: false, autoMerge: false, baseBranch: 'master' });
+      if (u.startsWith('/api/pipeline/watch')) return ok({ running: false, pending: 0, lastScanAt: 0 });
+      if (u.startsWith('/api/pipeline/pipelines')) return ok({ activeId: 'default', pipelines: [] });
+      if (u.startsWith('/api/pipeline/init/status')) return ok({});
+      if (u.startsWith('/api/pipeline/doc-analyze/status')) {
+        if (u.includes('mode=apply')) return ok({});
+        if (u.includes('jobId=j_ai')) {
+          jobPolls += 1;
+          if (jobPolls >= 2) return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 1, result: { ok: false, error: 'agent-failed' } });
+        }
+        return ok({ jobId: 'j_ai', taskId: 'ds_doc', status: 3, lastUpdateTime: Date.now(), result: {} });
+      }
+      if (u.startsWith('/api/pipeline/doc-analyze') && init?.method === 'POST') {
+        detectPosts += 1;
+        return ok({ ok: true, jobId: 'j_new', taskId: 'ds_new', deduped: false });
+      }
+      return ok({});
+    });
+    vi.stubGlobal('fetch', fn);
+    const w = mountC(CodeStats, { props: { tab: 'docs', inlineDocs: true }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const initBtn = w.find('.docbigbtns .bigbtn');
+    expect(initBtn.exists()).toBe(true);
+    expect(initBtn.attributes('disabled')).toBeDefined();
+    const text = (w.text() || '') + (document.body.textContent || '');
+    expect(text).toMatch(/上次扫描未完成|Previous scan/);
+    expect(text).toMatch(/扫描中|Scanning/);
+    await initBtn.trigger('click');
+    await flushPromises();
+    expect(detectPosts).toBe(0);
+    await new Promise((r) => setTimeout(r, 500));
+    await flushPromises();
+    w.unmount();
+  });
+
   it('初始化直接调用 AI 识别→自动应用目录并下载代码→初始化→自动梳理并更新文档', async () => {
     const docPosts: any[] = [];
     const applyPosts: any[] = [];

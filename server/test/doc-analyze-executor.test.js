@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   createDocAnalyzeExecutor, findDocScanWorkflowDir, prepareDocScanWorkflow, DOC_SCAN_WF_NAME,
 } from '../workflow-pipeline/doc-analyze-executor.js';
+import { taskTempWorkflowRoot } from '../workflow-local.js';
 
 function tmp(prefix = 'df-docscan-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -19,6 +20,18 @@ function makeWorkflow(root, sub = 'inner') {
   fs.writeFileSync(path.join(dir, '300_输出JSON.md'), 'write {{outFile}}\n', 'utf8');
   return dir;
 }
+
+test('taskTempWorkflowRoot：路径带扫描标题与临时数字，同毫秒也不冲突', () => {
+  const base = tmp();
+  const now = 1767225600123;
+  const a = taskTempWorkflowRoot(base, '文档目录识别', now);
+  const b = taskTempWorkflowRoot(base, '文档目录识别', now);
+  assert.ok(a.startsWith(path.join(base, '.opencode', 'workflows_temp')));
+  assert.match(path.basename(a), /^文档目录识别_\d{17}[0-9a-f]{4}$/);
+  assert.notEqual(a, b, '并发/同毫秒调用必须生成不同目录');
+  const c = taskTempWorkflowRoot(base, 'a:b\\c', now);
+  assert.match(path.basename(c), /^a_b_c_\d{17}[0-9a-f]{4}$/);
+});
 
 test('findDocScanWorkflowDir prefers workflowsDir/inner/code_pipeline_scan and falls back to seed', () => {
   const dir = tmp();
@@ -87,8 +100,11 @@ test('detect: runs workflow via runner, validates JSON output and falls back mis
   assert.equal(r.result.codePath, path.join(base, 'code'));
   assert.equal(r.result.repos.length, 1);
   assert.equal(r.result.repos[0].branch, 'dev');
-  assert.equal(path.resolve(r.result.workflowPath), path.join(base, '.opencode', 'workflows_temp', DOC_SCAN_WF_NAME));
-  assert.ok(seen.spec.args.includes(`--dir=${path.join(base, '.opencode', 'workflows_temp')}`));
+  const wfParent = path.dirname(path.resolve(r.result.workflowPath));
+  assert.equal(path.basename(path.resolve(r.result.workflowPath)), DOC_SCAN_WF_NAME);
+  assert.ok(wfParent.startsWith(path.join(base, '.opencode', 'workflows_temp')));
+  assert.match(path.basename(wfParent), new RegExp(`^${DOC_SCAN_WF_NAME}_\\d{17}[0-9a-f]{4}$`));
+  assert.ok(seen.spec.args.includes(`--dir=${wfParent}`));
   assert.ok(seen.spec.args.includes(`--workflow=${DOC_SCAN_WF_NAME}`));
   assert.equal(fs.existsSync(outFile), false, 'temp output file should be removed after reading');
   const resultFile = path.join(base, 'doc-analyze.json');

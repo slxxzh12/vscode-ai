@@ -15,7 +15,7 @@ import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
-import { tempWorkflowRoot } from '../workflow-local.js';
+import { taskTempWorkflowRoot } from '../workflow-local.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
@@ -298,7 +298,7 @@ export function createDocAnalyzeExecutor({
       try {
         wf = prepareAuditWorkflow({
           sourceDir,
-          destRoot: tempWorkflowRoot(base),
+          destRoot: taskTempWorkflowRoot(base, task?.name || wfName),
           name: wfName,
           vars: {
             base, docsPath, codePath, knowledgePath, agentsFile,
@@ -412,7 +412,7 @@ export function createDocAnalyzeExecutor({
       : path.join(outDir, `${job?.jobId || 'docscan'}.session`);
     let wf;
     try {
-      wf = prepareDocScanWorkflow({ sourceDir, destRoot: tempWorkflowRoot(base), base, docsDir, outFile });
+      wf = prepareDocScanWorkflow({ sourceDir, destRoot: taskTempWorkflowRoot(base, task?.name || DOC_SCAN_WF_NAME), base, docsDir, outFile });
     } catch (e) {
       const err = sanitizeErr(e && e.message ? e.message : e);
       return { ok: false, error: err, result: { ok: false, base, error: err } };

@@ -760,3 +760,70 @@ test('Agent 会话写提示词分两次发送：正文与回车分离', async ()
   assert.ok(pty.writes.some((w) => w === '\r'), '应单独补发回车');
   runner.stopAll();
 });
+
+test('resumeAll 跳过已完成步骤，从第一个未完成步骤继续', async () => {
+  const { session, runner, instances } = await makeAllRunner();
+  const res = runner.resumeAll({
+    workflowId: 'all', sessionId: session.id,
+    doneIds: ['s1#0'], startIndex: 1,
+  });
+  assert.equal(res.ok, true);
+  const snap = res.run.snapshot();
+  assert.equal(snap.status, 'running');
+  assert.equal(snap.currentIndex, 1);
+  assert.deepEqual(snap.steps.map((s) => s.status), ['done', 'running', 'waiting']);
+  assert.ok(instances[0].pty.writes.length === 1);
+  assert.ok(instances[0].pty.writes[0].includes('p-2'), '只发送未完成步骤的提示词');
+  assert.ok(!instances[0].pty.writes[0].includes('p-1'));
+  runner.stopAll();
+});
+
+test('resumeAll 支持步骤子集（分组续跑）并忽略已完成定位下一个', async () => {
+  const { session, runner, instances } = await makeGroupRunner();
+  const res = runner.resumeAll({
+    workflowId: 'gw', sessionId: session.id,
+    stepIds: ['a#0', 'a#1', 'b#0'],
+    doneIds: ['a#0'], startIndex: 1,
+  });
+  assert.equal(res.ok, true);
+  const snap = res.run.snapshot();
+  assert.deepEqual(snap.steps.map((s) => s.id), ['a#0', 'a#1', 'b#0']);
+  assert.equal(snap.currentIndex, 1);
+  assert.deepEqual(snap.steps.map((s) => s.status), ['done', 'running', 'waiting']);
+  assert.ok(instances[0].pty.writes[0].includes('p-a1'));
+  runner.stopAll();
+});
+
+test('resumeAll 全部步骤已完成时直接返回 done 不写入', async () => {
+  const { session, runner, instances } = await makeAllRunner();
+  const res = runner.resumeAll({ workflowId: 'all', sessionId: session.id, doneIds: ['s1#0', 's2#0', 's2#1'] });
+  assert.equal(res.ok, true);
+  assert.equal(res.done, true);
+  assert.equal(instances[0].pty.writes.length, 0);
+});
+
+test('resumeAll 会话已有活动运行时返回 busy', async () => {
+  const { session, runner } = await makeAllRunner();
+  runner.startAll({ workflowId: 'all', sessionId: session.id });
+  const res = runner.resumeAll({ workflowId: 'all', sessionId: session.id, doneIds: [] });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'busy');
+  runner.stopAll();
+});
+
+test('resumeAll 续跑的首个未完成步骤仍前置工作流目录提示', async () => {
+  const W = [{ id: 'rd', label: 'RD', dir: '/wf/100_rd', stages: [
+    { id: 'a', label: 'A', group: '', prompts: ['p0'] },
+    { id: 'b', label: 'B', group: '', prompts: ['p1'] },
+  ] }];
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const session = await sm.create({ name: 'RD' });
+  const runner = new WorkflowRunner({ sessionManager: sm, getWorkflows: () => W, doneMarker: (t) => `DONE>${t}` });
+  const res = runner.resumeAll({ workflowId: 'rd', sessionId: session.id, doneIds: ['a#0'], startIndex: 1 });
+  assert.equal(res.ok, true);
+  const hint = workflowDirHint('/wf/100_rd', session.cwd);
+  assert.ok(instances[0].pty.writes[0].startsWith(hint));
+  assert.ok(instances[0].pty.writes[0].includes('p1'));
+  runner.stopAll();
+});

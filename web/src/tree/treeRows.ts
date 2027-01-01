@@ -5,6 +5,7 @@ export interface TreeRowNode {
   name: string;
   kind: 'dir' | 'item';
   icon?: string;
+  elIcon?: string;
   time?: string;
   status?: 'pass' | 'fail';
   children: TreeRowNode[];

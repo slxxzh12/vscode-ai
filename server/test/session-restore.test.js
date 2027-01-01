@@ -358,3 +358,42 @@ test('restoreAgentSession：账本已有同 agentSessionId 记录时复用其 de
   assert.equal(out.session.id, 's_exist');
   assert.equal(out.resumed, true);
 });
+
+test('恢复：会话挂钩的工作流信息带到恢复后的会话，并在续命令写入后回调 onRestored', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const ledger = makeLedger([rec('s_wf', { workflowDir: '/wf/root', workflowId: '100_demo' })]);
+  const hooks = [];
+  const res = await restoreSessions({
+    ledger, sessionManager: sm, agents: [{ id: 'opencode', cmd: 'opencode' }],
+    resumeDelayMs: 0,
+    onRestored: (info) => hooks.push(info),
+  });
+  assert.equal(res.restored, 1);
+  const session = sm.get('s_wf');
+  assert.equal(session.workflowDir, '/wf/root');
+  assert.equal(session.workflowId, '100_demo');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].session.id, 's_wf');
+  assert.equal(hooks[0].rec.workflowId, '100_demo');
+  assert.ok(instances[0].pty.writes.includes('opencode --session ses_1\r'));
+});
+
+test('restoreSession：显式传入 workflowDir/workflowId 时覆盖到会话与回调', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const ledger = makeLedger([rec('s_job')]);
+  const hooks = [];
+  const out = await restoreSession({
+    ledger, sessionManager: sm, agents: [{ id: 'opencode', cmd: 'opencode' }],
+    id: 's_job', resumeDelayMs: 0, onRestored: (info) => hooks.push(info),
+    workflowDir: '/wf/job-root', workflowId: '100_job',
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.session.workflowDir, '/wf/job-root');
+  assert.equal(out.session.workflowId, '100_job');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].rec.workflowDir, '/wf/job-root');
+});

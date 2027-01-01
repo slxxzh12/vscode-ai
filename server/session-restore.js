@@ -17,7 +17,7 @@ export async function restoreRecord({
   ledger, sessionManager, agents = [], logger = console,
   rec, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
-  isAgentSessionIdTaken = () => false, discover = null, nameFor = null,
+  isAgentSessionIdTaken = () => false, discover = null, nameFor = null, onRestored = null,
 } = {}) {
   if (!rec || !rec.id) throw new Error('bad-record');
   if (rec.kind === 'workflow') throw new Error('workflow-skip');
@@ -41,6 +41,8 @@ export async function restoreRecord({
   });
   sessionManager.markRestored(session.id);
   session.restoredAt = Date.now();
+  if (rec.workflowDir) session.workflowDir = rec.workflowDir;
+  if (rec.workflowId) session.workflowId = rec.workflowId;
   if (named && named !== rec.name) {
     try { ledger.upsert?.({ ...rec, name: named, updatedAt: Date.now() }); } catch { /* ignore */ }
   }
@@ -59,11 +61,20 @@ export async function restoreRecord({
   if (resumeCmd && agentSessionId && isAgentSessionIdTaken(agentSessionId, rec.id)) resumeCmd = null;
   const cmd = resumeCmd || (agent && agent.cmd) || rec.agentCmd || null;
   session.resumed = !!resumeCmd;
+  const notifyRestored = () => {
+    if (typeof onRestored !== 'function') return;
+    Promise.resolve(onRestored({ session, rec, resumed: !!resumeCmd }))
+      .catch((e) => logger?.warn?.('session restored hook failed', (e && e.message) || e));
+  };
   if (cmd) {
-    setTimeout(() => { sessionManager.write(session.id, `${cmd}\r`); }, resumeDelayMs);
+    setTimeout(() => {
+      sessionManager.write(session.id, `${cmd}\r`);
+      notifyRestored();
+    }, resumeDelayMs);
     logger?.info?.(`session restored with command: ${session.id}`);
   } else {
     logger?.info?.(`session restored: ${session.id}`);
+    notifyRestored();
   }
   return { session, resumed: !!resumeCmd };
 }
@@ -74,7 +85,7 @@ export async function restoreSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   isAgentSessionIdTaken = () => false, findOwner = null, discover = null, resolveInfo = null,
-  nameFor = null,
+  nameFor = null, onRestored = null, workflowDir = '', workflowId = '',
   id, name = '', projectId = null, draft = null, rec: providedRec = null,
 } = {}) {
   if (!id) return { ok: false, reason: 'bad-session' };
@@ -82,6 +93,13 @@ export async function restoreSession({
   if (live && live.state === 'running') return { ok: true, session: live, redirected: false, resumed: true };
   const rows = ledger.read().sessions || [];
   let rec = providedRec || rows.find((r) => r.id === id) || (draft ? { ...draft, id } : null);
+  if (rec && (workflowDir || workflowId)) {
+    rec = {
+      ...rec,
+      ...(workflowDir ? { workflowDir: String(workflowDir) } : {}),
+      ...(workflowId ? { workflowId: String(workflowId) } : {}),
+    };
+  }
   // 旧账本记录可能没有 env（历史 normalize 丢弃）；恢复 agent 会话时补上 agent 数据目录等环境，
   // 否则新开 PTY 里 `nga/opencode --session` 会找不到会话。
   if (rec && rec.kind === 'agent' && rec.agentSessionId && typeof resolveInfo === 'function') {
@@ -111,7 +129,7 @@ export async function restoreSession({
   }
   try {
     const { session, resumed } = await restoreRecord({
-      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, mkdir, isAgentSessionIdTaken, discover, nameFor,
+      ledger, sessionManager, agents, logger, rec, resumeDelayMs, exists, mkdir, isAgentSessionIdTaken, discover, nameFor, onRestored,
     });
     return { ok: true, session, redirected: false, resumed };
   } catch (e) {
@@ -124,7 +142,7 @@ export async function restoreSession({
 export async function restoreAgentSession({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
-  isAgentSessionIdTaken = () => false, findOwner = null, discover = null,
+  isAgentSessionIdTaken = () => false, findOwner = null, discover = null, onRestored = null,
   agentId, agentSessionId, name = '', cwd = '', projectId = null,
   resolveInfo = null, restoreById = null, newId = null, now = Date.now,
 } = {}) {
@@ -138,7 +156,7 @@ export async function restoreAgentSession({
     if (typeof restoreById === 'function') return restoreById(existing.id, { name: name || existing.name });
     return restoreSession({
       ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
-      isAgentSessionIdTaken, findOwner, discover, id: existing.id, name: name || existing.name, rec: existing,
+      isAgentSessionIdTaken, findOwner, discover, onRestored, id: existing.id, name: name || existing.name, rec: existing,
     });
   }
   if (typeof findOwner === 'function') {
@@ -167,7 +185,7 @@ export async function restoreAgentSession({
   };
   const r = await restoreSession({
     ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
-    isAgentSessionIdTaken, findOwner, discover, id, name: finalName, draft, projectId: finalProjectId,
+    isAgentSessionIdTaken, findOwner, discover, onRestored, id, name: finalName, draft, projectId: finalProjectId,
   });
   if (!r || !r.ok) {
     try { ledger?.upsert?.({ id, state: 'exited', updatedAt: now() }); } catch { /* best-effort */ }
@@ -186,7 +204,7 @@ export const MAX_AUTO_RESTORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export async function restoreSessions({
   ledger, sessionManager, agents = [], logger = console, resumeDelayMs = 1500, exists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
-  discover = null, resolveInfo = null, nameFor = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
+  discover = null, resolveInfo = null, nameFor = null, onRestored = null, maxRestore = MAX_AUTO_RESTORE, maxAgeMs = MAX_AUTO_RESTORE_AGE_MS,
   projectId = '', now = Date.now,
 } = {}) {
   const raw = ledger.read().sessions || [];
@@ -230,7 +248,7 @@ export async function restoreSessions({
     try {
       const r = await restoreSession({
         ledger, sessionManager, agents, logger, resumeDelayMs, exists, mkdir,
-        isAgentSessionIdTaken, discover, resolveInfo, nameFor, id: rec.id, rec,
+        isAgentSessionIdTaken, discover, resolveInfo, nameFor, onRestored, id: rec.id, rec,
       });
       if (!r.ok) throw new Error(r.reason || 'restore-failed');
       result.restored += 1;

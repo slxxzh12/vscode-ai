@@ -1,24 +1,11 @@
-import crypto from 'node:crypto';
-
-// Navicat 导出文件里的密码算法（与 Navicat 11 系一致）：
-// AES-128-CBC，key/IV 固定，输出大写 hex
-const NAV_KEY = Buffer.from('libcckeylibcckey', 'latin1');
-const NAV_IV = Buffer.from('libcciv libcciv ', 'latin1');
+import { navicatNcxDecrypt, navicatNcxEncrypt } from './crypto.js';
 
 // ConnType 取值 Navicat 未公开，集中在此便于按实测校准
 export const NAVICAT_CONN_TYPE = { mysql: 0, postgres: 1, sqlite: 3, redis: 7 };
 
-export function navicatEncrypt(plain) {
-  const c = crypto.createCipheriv('aes-128-cbc', NAV_KEY, NAV_IV);
-  const ct = Buffer.concat([c.update(Buffer.from(String(plain ?? ''), 'utf8')), c.final()]);
-  return ct.toString('hex').toUpperCase();
-}
-
-export function navicatDecrypt(hex) {
-  const bin = Buffer.from(String(hex ?? '').trim(), 'hex');
-  const d = crypto.createDecipheriv('aes-128-cbc', NAV_KEY, NAV_IV);
-  return Buffer.concat([d.update(bin), d.final()]).toString('utf8');
-}
+// 导出密码算法统一在 server/crypto.js，这里只保留薄封装与对外同名 API
+export const navicatEncrypt = navicatNcxEncrypt;
+export const navicatDecrypt = navicatNcxDecrypt;
 
 function esc(s) {
   return String(s ?? '')

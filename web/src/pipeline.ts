@@ -1,14 +1,33 @@
+const RETRY_DELAYS = [300, 800];
+
 async function api(method: string, path: string, body?: unknown) {
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(path, init);
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
+  let attempt = 0;
+  for (;;) {
+    let res: Response;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      if (attempt < RETRY_DELAYS.length) { await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt++])); continue; }
+      throw e;
+    }
+    const text = await res.text();
+    // 开发环境后端热重启时，Vite 代理会返回空体的 5xx；短延迟重试避免直接报 internal error。
+    if (res.status >= 500 && attempt < RETRY_DELAYS.length && !/^\s*\{/.test(text)) {
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt++]));
+      continue;
+    }
+    let data: any = {};
+    if (text) {
+      try { data = JSON.parse(text); } catch { throw new Error(res.ok ? text : (res.statusText || `HTTP ${res.status}`)); }
+    }
+    if (!res.ok) throw new Error(data.message || data.error || res.statusText || `HTTP ${res.status}`);
+    return data;
+  }
 }
 
 export interface PipelineConfig { autoDev: boolean; autoMerge: boolean; watch?: boolean; baseBranch?: string; gitProvider?: string; detectStartDate?: string; gateCheck?: boolean }

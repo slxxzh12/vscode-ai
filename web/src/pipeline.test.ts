@@ -19,4 +19,22 @@ describe('pipeline api', () => {
     await retryPipelineUs('US000001-2021-A');
     expect(fetch).toHaveBeenCalledWith('/api/pipeline/retry', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('后端热重启时代理返回空体 5xx 会自动重试', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Internal Server Error', text: async () => '' } as any)
+      .mockResolvedValueOnce(ok({ autoDev: true, autoMerge: false }));
+    vi.stubGlobal('fetch', fetchMock);
+    const p = loadPipelineConfig();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await p).toEqual({ autoDev: true, autoMerge: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it('错误响应优先暴露 message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, statusText: 'Internal Server Error', text: async () => JSON.stringify({ error: 'internal', message: 'boom' }) }) as any));
+    await expect(loadPipelineConfig()).rejects.toThrow('boom');
+  });
 });

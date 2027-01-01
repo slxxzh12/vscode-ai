@@ -1,46 +1,43 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
+import { badSecret, deriveKey, loadOrCreateKey, openGcm, sealGcm } from './crypto.js';
 
-const KEY_BYTES = 32;
-
-function b64(buf) { return Buffer.from(buf).toString('base64'); }
-function unb64(s) { return Buffer.from(s, 'base64'); }
-
-// 机器密钥：随机 32B，首次使用时落盘（数据目录内，不进版本库）
-function loadOrCreateKey(keyFile) {
-  try {
-    const raw = fs.readFileSync(keyFile);
-    if (raw.length === KEY_BYTES) return raw;
-  } catch { /* 不存在或损坏，重建 */ }
-  const key = crypto.randomBytes(KEY_BYTES);
-  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
-  fs.writeFileSync(keyFile, key);
-  try { fs.chmodSync(keyFile, 0o600); } catch { /* Windows 上尽力而为 */ }
-  return key;
-}
-
-// 第 1 层加密：本机落盘的密码字段。AES-256-GCM，篡改即解密失败
+// Navicat 加解密统一走 server/crypto.js 的通用原语：
+// - 第 1 层 seal/open：字段级密码，直接用主密钥（兼容旧数据）
+// - 第 2 层 seal2/open2：整份数据落盘再套一层；两层子密钥由同一主密钥 HKDF 派生，不额外落盘密钥文件
 export function createNavicatCrypto({ keyFile }) {
-  let key = null;
-  const getKey = () => (key ??= loadOrCreateKey(keyFile));
+  let keys = null;
+  const get = () => {
+    if (keys) return keys;
+    const master = loadOrCreateKey(keyFile);
+    keys = {
+      field: master,
+      store1: deriveKey(master, 'navicat-store-1'),
+      store2: deriveKey(master, 'navicat-store-2'),
+    };
+    return keys;
+  };
   return {
     seal(plaintext) {
       if (plaintext === undefined || plaintext === null || plaintext === '') return null;
-      const iv = crypto.randomBytes(12);
-      const c = crypto.createCipheriv('aes-256-gcm', getKey(), iv);
-      const ct = Buffer.concat([c.update(Buffer.from(String(plaintext), 'utf8')), c.final()]);
-      return { v: 1, iv: b64(iv), tag: b64(c.getAuthTag()), ct: b64(ct) };
+      return sealGcm(get().field, plaintext);
     },
     open(box) {
       if (!box) return '';
-      const e = new Error('bad secret');
-      e.code = 'bad-secret';
+      return openGcm(get().field, box).toString('utf8');
+    },
+    seal2(plaintext) {
+      if (plaintext === undefined || plaintext === null || plaintext === '') return null;
+      const k = get();
+      const inner = sealGcm(k.store1, String(plaintext));
+      return { v: 2, box: sealGcm(k.store2, JSON.stringify(inner)) };
+    },
+    open2(box) {
+      if (!box) return '';
+      const k = get();
+      let inner;
       try {
-        const d = crypto.createDecipheriv('aes-256-gcm', getKey(), unb64(box.iv));
-        d.setAuthTag(unb64(box.tag));
-        return Buffer.concat([d.update(unb64(box.ct)), d.final()]).toString('utf8');
-      } catch { throw e; }
+        inner = JSON.parse(openGcm(k.store2, box.box).toString('utf8'));
+      } catch { throw badSecret(); }
+      return openGcm(k.store1, inner).toString('utf8');
     },
   };
 }

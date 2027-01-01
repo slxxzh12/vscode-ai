@@ -86,6 +86,26 @@ test('profiles：创建/列表掩码/更新/删除', async (t) => {
   assert.equal((await call(A.port, 'GET', '/api/navicat/profiles')).body.items.length, 0);
 });
 
+test('folders：创建/列表/重命名/移动连接/删除', async (t) => {
+  const A = await start();
+  t.after(() => A.server.close());
+  const created = await call(A.port, 'POST', '/api/navicat/folders', { name: '生产' });
+  assert.equal(created.status, 200);
+  const fid = created.body.item.id;
+  assert.equal((await call(A.port, 'POST', '/api/navicat/folders', { name: '生产' })).status, 400);
+  const list = await call(A.port, 'GET', '/api/navicat/folders');
+  assert.equal(list.body.items.length, 1);
+  const renamed = await call(A.port, 'PATCH', '/api/navicat/folders', { id: fid, name: '生产环境' });
+  assert.equal(renamed.body.item.name, '生产环境');
+  const pid = (await call(A.port, 'POST', '/api/navicat/profiles', PROFILE)).body.item.id;
+  const moved = await call(A.port, 'POST', '/api/navicat/move', { id: pid, folderId: fid });
+  assert.equal(moved.body.item.folderId, fid);
+  const del = await call(A.port, 'DELETE', `/api/navicat/folders?id=${fid}`);
+  assert.equal(del.body.ok, true);
+  const after = await call(A.port, 'GET', '/api/navicat/profiles');
+  assert.equal(after.body.items[0].folderId, '');
+});
+
 test('reveal / connstr：明文只在服务端拼装/按需返回', async (t) => {
   const A = await start();
   t.after(() => A.server.close());

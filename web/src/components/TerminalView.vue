@@ -6,7 +6,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { C2S, S2C } from '@devflow/shared';
 import { promptStepId } from '@devflow/shared/workflow-group';
-import { stepStatusMapFromJobState, workflowPathParamMatches, type WorkflowJobRunState } from './workflowJobState';
+import { pickRestoredWorkflowId, stepStatusMapFromJobState, workflowPathParamMatches, type WorkflowJobRunState } from './workflowJobState';
 import type { useTerminal, SessionSummary } from '../useTerminal';
 import type { useCenter } from '../useCenter';
 import { ElMessageBox } from 'element-plus';
@@ -753,13 +753,6 @@ function createErrorText(e: unknown): string {
   }
   return t('term.create_failed', { msg: err?.message || String(e) });
 }
-function runInWorkspace(cwd: string | undefined, run: () => Promise<void> | void) {
-  // 会话目录与当前目录不一致时先切顶栏目录与左侧文件树；一致时也切到该目录的文件树
-  const path = String(cwd || props.projectRoot || '').trim();
-  if (!path) return run();
-  window.dispatchEvent(new CustomEvent('df-agent-workspace', { detail: { path, run } }));
-  return Promise.resolve();
-}
 function createNew(id: string) {
   const c = newChoices.value.find((x) => x.id === id) || newChoices.value[0];
   // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（手动输入）
@@ -772,7 +765,7 @@ function createNew(id: string) {
   }
   // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
   const finalName = newAgentOnly.value ? withDateSuffix(name) : name;
-  const cwd = isAgent ? (newCwd.value.trim() || undefined) : undefined;
+  const cwd = newCwd.value.trim() || undefined;
   openNewConfirm({ agentOnly: newAgentOnly.value, c, isAgent, finalName, cwd });
 }
 async function doCreateNew(p: PendingCreate) {
@@ -782,37 +775,35 @@ async function doCreateNew(p: PendingCreate) {
   // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
   if (p.agentOnly) {
     if (c && agents.value.some((a) => a.id === c.id)) { agentId.value = c.id; saveCfg(); }
-    await runInWorkspace(cwd, () => startAgent(true, finalName, cwd));
+    await startAgent(true, finalName, cwd || '');
     return;
   }
-  await runInWorkspace(isAgent ? cwd : undefined, async () => {
-    let s: SessionSummary;
-    try {
-      s = await props.terminal.createSession({
-        projectId: props.projectId, cwd, cols: 80, rows: 24,
-        kind: isAgent ? 'agent' : 'shell', agentId: isAgent ? c.id : null, agentCmd: isAgent ? (c.cmd || null) : null,
-      });
-    } catch (e) {
-      alert(createErrorText(e));
-      return;
-    }
-    if (isAgent) markAgent(s.id);
-    const label = isAgent ? `◈ ${c.label}` : c.label;
-    props.center.ensureSession(s.id, finalName || label, s.state || 'running', s.projectId ?? null);
-    if (finalName) {
-      const next = { ...tabNames.value };
-      next[s.id] = finalName;
-      tabNames.value = next;
-      persistTabNames();
-      msgHistory.renameTab(s.id, finalName);
-    }
-    props.terminal.switchTo(s.id);
-    if (c.cmd) setTimeout(() => {
-      // Claude 系服务端会在 summary 里给 launchCommand（带 --session-id）；其余回落原始 cmd
-      props.terminal.input(s.launchCommand || `${c.cmd}`);
-      setTimeout(() => props.terminal.input('\r'), 200);
-    }, 1200);
-  });
+  let s: SessionSummary;
+  try {
+    s = await props.terminal.createSession({
+      projectId: props.projectId, cwd, cols: 80, rows: 24,
+      kind: isAgent ? 'agent' : 'shell', agentId: isAgent ? c.id : null, agentCmd: isAgent ? (c.cmd || null) : null,
+    });
+  } catch (e) {
+    alert(createErrorText(e));
+    return;
+  }
+  if (isAgent) markAgent(s.id);
+  const label = isAgent ? `◈ ${c.label}` : c.label;
+  props.center.ensureSession(s.id, finalName || label, s.state || 'running', s.projectId ?? null);
+  if (finalName) {
+    const next = { ...tabNames.value };
+    next[s.id] = finalName;
+    tabNames.value = next;
+    persistTabNames();
+    msgHistory.renameTab(s.id, finalName);
+  }
+  props.terminal.switchTo(s.id);
+  if (c.cmd) setTimeout(() => {
+    // Claude 系服务端会在 summary 里给 launchCommand（带 --session-id）；其余回落原始 cmd
+    props.terminal.input(s.launchCommand || `${c.cmd}`);
+    setTimeout(() => props.terminal.input('\r'), 200);
+  }, 1200);
 }
 let cfgKey = 'devflow-agent-cfg-none';
 let cfgLoaded = false;
@@ -1602,14 +1593,13 @@ async function loadWorkflows() {
       if (sid && persisted && (!persisted.sessionId || persisted.sessionId === sid)) {
         wfApplyPersistedRun(sid, persisted);
       }
-      const byPath = pathBase
-        ? r.workflows.find((w: WfDef) => w.id === pathBase || w.label === pathBase.replace(/^\d+_/, ''))
-        : null;
-      const temps = r.workflows.filter((w: WfDef) => w.temp);
-      const curIsTemp = temps.some((w: WfDef) => w.id === wfKind.value);
-      if (byPath) wfKind.value = byPath.id;
-      else if (temps.length && !curIsTemp) wfKind.value = temps[0].id;
-      else if (r.workflows.length && !r.workflows.some((w: WfDef) => w.id === wfKind.value)) wfKind.value = r.workflows[0].id as any;
+      const runWfId = String(persisted?.workflowId || (runState as any)?.workflowId || '').trim();
+      const picked = pickRestoredWorkflowId(r.workflows, {
+        runWorkflowId: runWfId,
+        workflowPathBase: pathBase,
+        currentId: String(wfKind.value || ''),
+      });
+      if (picked) wfKind.value = picked as any;
     } else {
       wfDefs.value = buildFallbackWf();
       wfJobStates.value = {};
@@ -2480,7 +2470,7 @@ onBeforeUnmount(() => {
             <span class="ni-cmd">{{ c.cmd || $t('term.default_shell') }}</span>
           </button>
         </div>
-        <div v-if="newSelected !== 'cmd'" class="newdir">
+        <div class="newdir">
           <span class="newdir-label">{{ $t('term.cwd_label') }}</span>
           <div class="newdir-row">
             <input v-model="newCwd" class="newdir-input" :title="newCwd" :placeholder="$t('term.cwd_label')" />

@@ -40,6 +40,30 @@ export function workflowStepIds(wf: WorkflowStagesLike): string[] {
   return ids;
 }
 
+export function pickRestoredWorkflowId(
+  workflows: { id: string; label?: string; temp?: boolean }[],
+  opts: { runWorkflowId?: string; workflowPathBase?: string; currentId?: string } = {},
+): string {
+  const list = Array.isArray(workflows) ? workflows : [];
+  const strip = (s: string) => String(s || '').replace(/^\d+_/, '');
+  const runId = String(opts.runWorkflowId || '').trim();
+  if (runId) {
+    const hit = list.find((w) => w.id === runId || w.label === strip(runId));
+    if (hit) return hit.id;
+  }
+  const base = String(opts.workflowPathBase || '').trim();
+  if (base) {
+    const hit = list.find((w) => w.id === base || w.label === strip(base));
+    if (hit) return hit.id;
+  }
+  const cur = String(opts.currentId || '');
+  const temps = list.filter((w) => w.temp);
+  const curIsTemp = temps.some((w) => w.id === cur);
+  if (temps.length && !curIsTemp) return temps[0].id;
+  if (list.length && !list.some((w) => w.id === cur)) return list[0].id;
+  return cur;
+}
+
 export function stepStatusMapFromJobState(wf: WorkflowStagesLike, state: WorkflowJobRunState | null): Map<string, string> {
   const out = new Map<string, string>();
   if (!state) return out;

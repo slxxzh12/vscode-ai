@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
+import { ElIcon } from 'element-plus';
+import { Clock, Coin, Collection, Document, Folder, FolderOpened, Grid } from '@element-plus/icons-vue';
 import { t } from '../i18n';
 import { copyText } from '../clipboard';
 import { flattenVisible, type TreeRow, type TreeRowNode } from '../tree/treeRows';
@@ -103,6 +105,13 @@ async function toggle(node: Internal) {
 function iconOf(node: Internal): string {
   if (node.icon) return node.icon;
   return node.kind === 'dir' ? '📁' : fileIcon(node.name);
+}
+const EL_ICONS: Record<string, Component> = { Clock, Coin, Collection, Document, Folder, FolderOpened, Grid };
+function elIconOf(row: TreeRow): Component | null {
+  const name = row.node.elIcon;
+  if (!name) return null;
+  const key = name === 'Folder' && row.expanded ? 'FolderOpened' : name;
+  return EL_ICONS[key] || null;
 }
 function isActive(row: TreeRow): boolean {
   return row.node.kind === 'dir' ? row.node.key === props.activeFolder : row.node.key === props.activeKey;
@@ -243,8 +252,13 @@ async function commitEdit(node: Internal) {
   }
 }
 
+function canDrag(node: Internal): boolean {
+  if (!props.source.move) return false;
+  if (node.kind === 'item') return true;
+  return !!props.source.canDrag?.(node);
+}
 function onDragStart(row: TreeRow) {
-  if (row.node.kind === 'item' && props.source.move) dragKey.value = row.node.key;
+  if (canDrag(row.node)) dragKey.value = row.node.key;
 }
 function onDrop(dirKey: string) {
   const key = dragKey.value;
@@ -318,7 +332,7 @@ defineExpose({ refresh });
       <li v-for="row in rows" :key="row.node.key" class="ftrow"
           :class="[row.node.kind, { on: isActive(row) }]"
           :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
-          :draggable="row.node.kind === 'item' && !!source.move ? 'true' : 'false'"
+          :draggable="canDrag(row.node) ? 'true' : 'false'"
           @click="onRowClick(row.node)"
           @dragstart="onDragStart(row)"
           @contextmenu.prevent.stop="openMenu($event, row.node)"
@@ -326,7 +340,10 @@ defineExpose({ refresh });
         <span class="ftchev" :class="{ collapsed: !row.expanded, invisible: row.node.kind !== 'dir' }"
               @click.stop="row.node.kind === 'dir' && toggle(row.node)">▸</span>
         <span class="ftstatus" :class="row.node.status" />
-        <span class="fticon">{{ iconOf(row.node) }}</span>
+        <span class="fticon" :class="{ elicon: !!elIconOf(row) }">
+          <ElIcon v-if="elIconOf(row)" :size="15"><component :is="elIconOf(row)" /></ElIcon>
+          <template v-else>{{ iconOf(row.node) }}</template>
+        </span>
         <template v-if="editing && editing.key === row.node.key">
           <input class="ftedit" v-model="draft"
                  @click.stop @keydown.enter.stop.prevent="commitEdit(row.node)" @keydown.esc.stop.prevent="cancelEdit" />
@@ -364,6 +381,7 @@ defineExpose({ refresh });
 .ftchev.invisible { visibility: hidden; }
 .ftchev.collapsed { transform: rotate(-90deg); }
 .fticon { flex: none; }
+.fticon.elicon { display: inline-flex; align-items: center; color: var(--tx3); }
 .ftstatus { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .ftstatus.pass { background: #2e7d32; }
 .ftstatus.fail { background: #c62828; }

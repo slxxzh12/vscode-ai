@@ -1,26 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { b64, derivePassphraseKey, openGcm, SCRYPT_KDF, sealGcm, unb64 } from './crypto.js';
 
-const KDF = { name: 'scrypt', N: 32768, r: 8, p: 1 };
-const MAXMEM = 64 * 1024 * 1024;
+const KDF = SCRYPT_KDF;
 
-function b64(buf) { return Buffer.from(buf).toString('base64'); }
-function unb64(s) { return Buffer.from(s, 'base64'); }
-function deriveKek(passphrase, salt) {
-  return crypto.scryptSync(Buffer.from(passphrase, 'utf8'), salt, 32, { N: KDF.N, r: KDF.r, p: KDF.p, maxmem: MAXMEM });
-}
-function encrypt(key, plaintext) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ct = Buffer.concat([c.update(plaintext), c.final()]);
-  return { iv: b64(iv), tag: b64(c.getAuthTag()), ct: b64(ct) };
-}
-function decrypt(key, box) {
-  const d = crypto.createDecipheriv('aes-256-gcm', key, unb64(box.iv));
-  d.setAuthTag(unb64(box.tag));
-  return Buffer.concat([d.update(unb64(box.ct)), d.final()]);
-}
+// 加解密统一走 server/crypto.js 的通用原语
+const encrypt = (key, plaintext) => sealGcm(key, plaintext);
+const decrypt = (key, box) => openGcm(key, box);
 function vaultErr(code, message) { const e = new Error(message || code); e.code = code; return e; }
 
 export function createVault({ file }) {
@@ -39,7 +26,7 @@ export function createVault({ file }) {
     init(passphrase) {
       if (read()) throw vaultErr('exists', 'vault already initialized');
       const salt = crypto.randomBytes(16);
-      const kek = deriveKek(passphrase, salt);
+      const kek = derivePassphraseKey(passphrase, salt);
       dek = crypto.randomBytes(32);
       data = { enabled: true };
       const raw = { v: 1, salt: b64(salt), kdf: { ...KDF }, wrappedDek: encrypt(kek, dek), data: null };
@@ -51,7 +38,7 @@ export function createVault({ file }) {
       const raw = read();
       if (!raw) throw vaultErr('not-init', 'vault not initialized');
       let dekBuf;
-      try { dekBuf = decrypt(deriveKek(passphrase, unb64(raw.salt)), raw.wrappedDek); }
+      try { dekBuf = decrypt(derivePassphraseKey(passphrase, unb64(raw.salt)), raw.wrappedDek); }
       catch { throw vaultErr('bad-passphrase', 'bad passphrase'); }
       try { data = JSON.parse(decrypt(dekBuf, raw.data).toString('utf8')); }
       catch { throw vaultErr('bad-passphrase', 'bad passphrase'); }
@@ -71,11 +58,11 @@ export function createVault({ file }) {
       const raw = read();
       if (!raw) throw vaultErr('not-init', 'vault not initialized');
       let dekBuf;
-      try { dekBuf = decrypt(deriveKek(oldP, unb64(raw.salt)), raw.wrappedDek); }
+      try { dekBuf = decrypt(derivePassphraseKey(oldP, unb64(raw.salt)), raw.wrappedDek); }
       catch { throw vaultErr('bad-passphrase', 'bad passphrase'); }
       const salt = crypto.randomBytes(16);
       raw.salt = b64(salt);
-      raw.wrappedDek = encrypt(deriveKek(newP, salt), dekBuf);
+      raw.wrappedDek = encrypt(derivePassphraseKey(newP, salt), dekBuf);
       write(raw);
       if (dek) dek = dekBuf;
       return api.status();

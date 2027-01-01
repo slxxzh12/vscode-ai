@@ -1151,33 +1151,6 @@ async function removeProjectById(id: string) {
     }
   } catch (e) { alert(t('top.remove_folder_failed', { msg: (e as Error).message || String(e) })); }
 }
-async function resolveProjectByRoot(root: string): Promise<ProjectInfo | null> {
-  let proj = findProjectByRoot(root);
-  if (proj) return proj;
-  try { proj = await projectsApi.add(root); }
-  catch (e) {
-    if (((e as Error)?.message || String(e)) !== 'already added') throw e;
-  }
-  await loadProjects();
-  return findProjectByRoot(root) || proj;
-}
-async function onAgentWorkspace(e: Event) {
-  const detail = ((e as CustomEvent).detail || {}) as { path?: string; run?: () => Promise<void> | void };
-  const path = String(detail.path || '').trim();
-  if (!path || typeof detail.run !== 'function') return;
-  try {
-    const proj = await resolveProjectByRoot(path);
-    if (!proj?.id) return;
-    selectProject(proj.id);
-    rail.value = 'explorer';
-    historyTab.value = 'tree';
-    await nextTick();
-    window.dispatchEvent(new CustomEvent('df-refresh-tree'));
-    await detail.run();
-  } catch (err) {
-    alert(t('top.add_folder_failed', { msg: (err as Error)?.message || String(err) }));
-  }
-}
 const addOpen = ref(false);
 const addPath = ref('');
 const noProjectPrompted = ref(false);
@@ -1384,7 +1357,6 @@ onMounted(async () => {
   window.addEventListener('df-settings-closed', onSettingsClosed);
   window.addEventListener('df-add-folder', openAddFolder);
   window.addEventListener('df-add-folder-direct', addFolderDirect);
-  window.addEventListener('df-agent-workspace', onAgentWorkspace);
   window.addEventListener('beforeunload', persistFileHistory);
   window.addEventListener('beforeunload', persistWindowState);
   window.addEventListener('message', onEmbedSchedulerOpen);
@@ -1413,7 +1385,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('df-settings-closed', onSettingsClosed);
   window.removeEventListener('df-add-folder', openAddFolder);
   window.removeEventListener('df-add-folder-direct', addFolderDirect);
-  window.removeEventListener('df-agent-workspace', onAgentWorkspace);
   window.removeEventListener('beforeunload', persistFileHistory);
   window.removeEventListener('beforeunload', persistWindowState);
   window.removeEventListener('message', onEmbedSchedulerOpen);

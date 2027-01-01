@@ -104,35 +104,29 @@ describe('useNavicatWorkbench', () => {
     expect(wb.activeId.value).toBe('9');
   });
 
-  it('importCsv：跳过重复，创建后逐个测试，失败记入 failedIds', async () => {
-    const csv = 'B,mysql://u@h2/db2\nDup,mysql://u@h/d\nbad line\nC,redis://h3:6379/0';
-    const posts: any[] = [];
-    const tests: string[] = [];
-    let seq = 2;
+  it('文件夹：创建/移动连接/删除（删除文件夹时清活动文件夹）', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
+    const calls: any[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
       const s = String(u);
-      if (s === '/api/navicat/profiles' && (!init || !init.method)) return okJson({ items: [P] });
-      if (s === '/api/navicat/profiles' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body));
-        posts.push(body);
-        return okJson({ item: { ...body, id: String(seq++) } });
-      }
-      if (s === '/api/navicat/test') {
-        const body = JSON.parse(String(init?.body || '{}'));
-        tests.push(body.id);
-        if (body.id === '3') return { ok: false, status: 502, json: async () => ({ message: 'boom' }) };
-        return okJson({ ok: true });
-      }
-      return okJson({ items: [P] });
+      calls.push([s, init?.method]);
+      if (s === '/api/navicat/profiles') return okJson({ items: [P] });
+      if (s === '/api/navicat/folders' && (!init || !init.method)) return okJson({ items: [{ id: 'g1', name: '生产', parentId: '' }] });
+      if (s === '/api/navicat/folders' && init?.method === 'POST') return okJson({ ok: true, item: { id: 'g2', name: '测试' } });
+      if (s === '/api/navicat/move') return okJson({ ok: true, item: P });
+      return okJson({ ok: true });
     }));
     const wb = useNavicatWorkbench();
-    wb.failedIds.value.clear();
-    await wb.importCsv({ text: async () => csv } as any);
-    expect(posts.map((p) => p.name)).toEqual(['B', 'C']);
-    expect(tests).toEqual(['2', '3']);
-    expect(wb.failedIds.value.has('3')).toBe(true);
-    expect(wb.importing.value).toBe(false);
-    expect(wb.msg.value).toContain('C: boom');
+    await wb.load();
+    expect(wb.folders.value).toHaveLength(1);
+    await wb.createFolder('测试', '');
+    await wb.moveConnection('1', 'g1');
+    wb.activeFolder.value = 'g:g1';
+    await wb.removeFolder('g1');
+    expect(calls.some(([u, m]) => u === '/api/navicat/folders' && m === 'POST')).toBe(true);
+    expect(calls.some(([u, m]) => u === '/api/navicat/move' && m === 'POST')).toBe(true);
+    expect(calls.some(([u, m]) => u.startsWith('/api/navicat/folders?id=g1') && m === 'DELETE')).toBe(true);
+    expect(wb.activeFolder.value).toBe('');
   });
 
   it('openExport：默认全选连接、N=30、SQL/CSV 都勾选', async () => {

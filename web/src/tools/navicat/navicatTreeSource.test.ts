@@ -29,20 +29,71 @@ describe('navicatTreeSource', () => {
   it('连接为 dir；mysql 展开为库 dir，库展开为表 item；sqlite 直接表', async () => {
     const { src } = make();
     const roots = await src.loadChildren('');
-    expect(roots.map((n) => [n.key, n.kind])).toEqual([['c:1', 'dir'], ['c:2', 'dir']]);
+    expect(roots.map((n) => [n.key, n.kind, n.elIcon])).toEqual([
+      ['c:1', 'dir', 'Coin'], ['c:2', 'dir', 'Coin'],
+    ]);
     expect(await src.loadChildren('c:1')).toEqual([
-      { key: 'h:1', name: t('nv.history'), kind: 'dir' },
-      { key: 'd:1\u0000db1', name: 'db1', kind: 'dir' },
+      { key: 'h:1', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'd:1\u0000db1', name: 'db1', kind: 'dir', elIcon: 'Collection' },
     ]);
     expect(await src.loadChildren('d:1\u0000db1')).toEqual([
-      { key: 't:1\u0000db1\u0000users', name: 'users', kind: 'item' },
-      { key: 't:1\u0000db1\u0000orders', name: 'orders', kind: 'item' },
+      { key: 't:1\u0000db1\u0000users', name: 'users', kind: 'item', elIcon: 'Grid' },
+      { key: 't:1\u0000db1\u0000orders', name: 'orders', kind: 'item', elIcon: 'Grid' },
     ]);
     expect(await src.loadChildren('c:2')).toEqual([
-      { key: 'h:2', name: t('nv.history'), kind: 'dir' },
-      { key: 't:2\u0000f.db\u0000users', name: 'users', kind: 'item' },
-      { key: 't:2\u0000f.db\u0000orders', name: 'orders', kind: 'item' },
+      { key: 'h:2', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 't:2\u0000f.db\u0000users', name: 'users', kind: 'item', elIcon: 'Grid' },
+      { key: 't:2\u0000f.db\u0000orders', name: 'orders', kind: 'item', elIcon: 'Grid' },
     ]);
+  });
+
+  it('文件夹：根节点先列文件夹，文件夹内列子文件夹与该组连接', async () => {
+    const F1 = { id: 'g1', name: '生产', parentId: '' };
+    const F2 = { id: 'g2', name: '只读', parentId: 'g1' };
+    const P1: NavicatProfile = { ...MYSQL, id: '1', folderId: 'g1' };
+    const P2: NavicatProfile = { ...SQLITE, id: '2', folderId: '' };
+    const { src } = make({
+      profiles: () => [P1, P2],
+      profileById: (id: string) => [P1, P2].find((p) => p.id === id) || null,
+      folders: () => [F1, F2],
+    });
+    const roots = await src.loadChildren('');
+    expect(roots.map((n) => [n.key, n.kind, n.elIcon])).toEqual([
+      ['g:g1', 'dir', 'Folder'],
+      ['c:2', 'dir', 'Coin'],
+    ]);
+    const children = await src.loadChildren('g:g1');
+    expect(children.map((n) => [n.key, n.elIcon])).toEqual([
+      ['g:g2', 'Folder'],
+      ['c:1', 'Coin'],
+    ]);
+  });
+
+  it('文件夹：创建/重命名/删除/移动连接', async () => {
+    const created: any[] = [];
+    const renamed: any[] = [];
+    const removed: any[] = [];
+    const moved: any[] = [];
+    const F1 = { id: 'g1', name: '生产', parentId: '' };
+    const { src } = make({
+      folders: () => [F1],
+      createFolder: async (name: string, parentId: string) => { created.push([name, parentId]); },
+      renameFolder: async (id: string, name: string) => { renamed.push([id, name]); },
+      removeFolder: async (id: string) => { removed.push(id); },
+      moveConnection: async (id: string, folderId: string) => { moved.push([id, folderId]); },
+    });
+    await src.createFolder!('', '新分组');
+    await src.createFolder!('g:g1', '子组');
+    await src.rename!({ key: 'g:g1', name: '生产', kind: 'dir' }, '生产环境');
+    await src.remove!({ key: 'g:g1', name: '生产', kind: 'dir' });
+    await src.move!({ key: 'c:1', name: 'Alpha', kind: 'dir' }, 'g:g1');
+    await src.move!({ key: 'c:1', name: 'Alpha', kind: 'dir' }, '');
+    expect(created).toEqual([['新分组', ''], ['子组', 'g1']]);
+    expect(renamed).toEqual([['g1', '生产环境']]);
+    expect(removed).toEqual(['g1']);
+    expect(moved).toEqual([['1', 'g1'], ['1', '']]);
+    expect(src.canDrag!({ key: 'c:1', name: 'Alpha', kind: 'dir' })).toBe(true);
+    expect(src.canDrag!({ key: 'g:g1', name: '生产', kind: 'dir' })).toBe(false);
   });
 
   it('每个连接下都有历史查询文件夹，只列出该连接的查询记录', async () => {
@@ -67,8 +118,8 @@ describe('navicatTreeSource', () => {
     const databases = vi.fn(async () => ['a', 'b']);
     const { src } = make({ profiles: () => [BOUND], profileById: (id: string) => (id === '3' ? BOUND : null), databases });
     expect(await src.loadChildren('c:3')).toEqual([
-      { key: 'h:3', name: t('nv.history'), kind: 'dir' },
-      { key: 'd:3\u0000only', name: 'only', kind: 'dir' },
+      { key: 'h:3', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'd:3\u0000only', name: 'only', kind: 'dir', elIcon: 'Collection' },
     ]);
     expect(databases).not.toHaveBeenCalled();
   });

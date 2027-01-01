@@ -558,6 +558,18 @@ const aiAnalyzeSessionId = ref('');
 const aiAnalyzeAgentId = ref('');
 const aiAnalyzeWorkflowPath = ref('');
 const aiProgressOpen = ref(false);
+const aiScanChecking = ref(false);
+const aiRestoredPrev = ref(false);
+const aiAnalyzePhase = ref<'detect' | 'apply'>('detect');
+const aiAnalyzeStatus = ref(-1);
+const aiAnalyzeUpdatedAt = ref(0);
+const aiScanStatusText = computed(() => {
+  if (aiApplyRunning.value || aiAnalyzePhase.value === 'apply') return t('codestat.docs.ai_analyze_apply_running');
+  if (aiAnalyzeStatus.value === 0) return t('codestat.docs.ai_scan_queued');
+  if (aiAnalyzeStatus.value === 3) return t('codestat.docs.ai_scan_running');
+  if (aiAnalyzeStatus.value === 4) return t('codestat.docs.ai_scan_pending');
+  return t('codestat.docs.ai_analyzing');
+});
 type AiSlotRow = { checked: boolean; path: string; detected: string; current: string; source: 'ai' | 'default'; differs: boolean };
 type AiRepoRow = { enabled: boolean; url: string; branch: string; localPath: string; targetDir: string; name: string };
 const aiDialogOpen = ref(false);
@@ -600,6 +612,8 @@ async function pollDocAnalyze(jobId: string, gen: number): Promise<(DocAnalyzeDe
     const s = await getDocAnalyzeStatus({ jobId });
     if (gen !== aiGen) return null;
     const res = (s.result || {}) as (DocAnalyzeDetectResult & DocAnalyzeApplyResult);
+    aiAnalyzeStatus.value = Number(s.status);
+    if (s.lastUpdateTime) aiAnalyzeUpdatedAt.value = Number(s.lastUpdateTime);
     const sid = String(res.agentSessionId || '').trim();
     if (sid) aiAnalyzeSessionId.value = sid;
     if (res.agentId) aiAnalyzeAgentId.value = String(res.agentId);
@@ -755,6 +769,9 @@ async function confirmAiDialog(replace: boolean) {
     }));
   aiApplyRunning.value = true;
   aiAnalyzeRunning.value = true;
+  aiRestoredPrev.value = false;
+  aiAnalyzePhase.value = 'apply';
+  aiAnalyzeStatus.value = -1;
   docError.value = '';
   docHint.value = '';
   let chain = false;
@@ -818,18 +835,26 @@ async function activeInitOrScan(root: string): Promise<'init' | 'scan' | ''> {
     const si = await getInitStatus({ base: root });
     if (si?.jobId && isActiveJobStatus(Number(si.status))) return 'init';
   } catch { /* ignore */ }
-  try {
-    const ss = await getDocAnalyzeStatus({ base: root, mode: 'detect' });
-    if (ss?.jobId && isActiveJobStatus(Number(ss.status))) return 'scan';
-  } catch { /* ignore */ }
+  for (const mode of ['detect', 'apply'] as const) {
+    try {
+      const ss = await getDocAnalyzeStatus({ base: root, mode });
+      if (ss?.jobId && isActiveJobStatus(Number(ss.status))) return 'scan';
+    } catch { /* ignore */ }
+  }
   return '';
 }
 async function runDocAnalyze() {
   const root = normalizeDocRoot(docState.value.base.path.trim());
   if (!root) { docError.value = t('codestat.docs.defaults_need_root'); return; }
-  if (aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value) return;
+  if (aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value || aiScanChecking.value) return;
   if (docState.value.base.path !== root) docState.value.base.path = root;
-  const active = await activeInitOrScan(root);
+  aiScanChecking.value = true;
+  let active: 'init' | 'scan' | '' = '';
+  try {
+    active = await activeInitOrScan(root);
+  } finally {
+    aiScanChecking.value = false;
+  }
   if (active) {
     docHint.value = t('codestat.docs.init_already_running');
     if (active === 'init') void restoreInit(root);
@@ -837,6 +862,11 @@ async function runDocAnalyze() {
     return;
   }
   aiGen += 1; const gen = aiGen;
+  aiScanChecking.value = false;
+  aiRestoredPrev.value = false;
+  aiAnalyzePhase.value = 'detect';
+  aiAnalyzeStatus.value = -1;
+  aiAnalyzeUpdatedAt.value = 0;
   aiAnalyzeRunning.value = true;
   aiProgressOpen.value = true;
   docError.value = '';
@@ -877,16 +907,28 @@ async function runDocAnalyze() {
 // 第一个扫描工作流结束后展示识别结果与配置差异确认，用户确认后才发起第二个初始化工作流。
 async function restoreDocAnalyze(baseInput?: string) {
   const root = normalizeDocRoot(String(baseInput ?? docState.value.base.path ?? '').trim());
-  if (!root || aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value) return;
-  let s;
-  try { s = await getDocAnalyzeStatus({ base: root, mode: 'detect' }); } catch { return; }
+  if (!root || aiAnalyzeRunning.value || aiApplyRunning.value || docInitRunning.value || aiScanChecking.value) return;
+  let s: any = null;
+  let phase: 'detect' | 'apply' = 'detect';
+  aiScanChecking.value = true;
+  try {
+    const sd = await getDocAnalyzeStatus({ base: root, mode: 'detect' });
+    if (sd?.jobId && isActiveJobStatus(Number(sd.status))) { s = sd; phase = 'detect'; }
+    else {
+      const sa = await getDocAnalyzeStatus({ base: root, mode: 'apply' });
+      if (sa?.jobId && isActiveJobStatus(Number(sa.status))) { s = sa; phase = 'apply'; }
+    }
+  } catch { s = null; } finally { aiScanChecking.value = false; }
   const jobId = String(s?.jobId || '');
   if (!jobId) return;
-  const st = Number(s.status);
-  if (st !== 0 && st !== 3 && st !== 4) return;
   aiGen += 1;
   const gen = aiGen;
+  aiRestoredPrev.value = true;
+  aiAnalyzePhase.value = phase;
+  aiAnalyzeStatus.value = Number(s.status);
+  if (s.lastUpdateTime) aiAnalyzeUpdatedAt.value = Number(s.lastUpdateTime);
   aiAnalyzeRunning.value = true;
+  aiApplyRunning.value = phase === 'apply';
   aiProgressOpen.value = true;
   aiAnalyzeBase.value = root;
   aiAnalyzeJobId.value = jobId;
@@ -895,12 +937,25 @@ async function restoreDocAnalyze(baseInput?: string) {
   aiAnalyzeAgentId.value = String((s.result as any)?.agentId || '');
   aiAnalyzeWorkflowPath.value = String((s.result as any)?.workflowPath || '');
   try {
-    await pollAndShowDocAnalyze(jobId, root, gen);
+    if (phase === 'apply') {
+      const res = await pollDocAnalyze(jobId, gen) as DocAnalyzeApplyResult | null;
+      if (!res || gen !== aiGen) return;
+      aiProgressOpen.value = false;
+      appliedRepos.value = Array.isArray(res.repos) ? res.repos : [];
+      const errs = Array.isArray(res.errors) ? res.errors : [];
+      if (res.ok === false || errs.length) {
+        docError.value = t('codestat.docs.ai_analyze_apply_failed') + (errs[0] || res.error ? ': ' + (errs[0] || res.error) : '');
+      } else {
+        docHint.value = t('codestat.docs.ai_analyze_apply_done');
+      }
+    } else {
+      await pollAndShowDocAnalyze(jobId, root, gen);
+    }
   } catch {
     if (gen !== aiGen) return;
     aiProgressOpen.value = false;
   } finally {
-    if (gen === aiGen) aiAnalyzeRunning.value = false;
+    if (gen === aiGen) { aiAnalyzeRunning.value = false; aiApplyRunning.value = false; }
   }
 }
 
@@ -1493,6 +1548,10 @@ const initButtonText = computed(() => (
   hasSpecifiedInitDirs() ? t('codestat.docs.init_or_update') : t('codestat.docs.init')
 ));
 async function runInitSamples() {
+  if (docInitRunning.value || docRunning.value || aiAnalyzeRunning.value || aiApplyRunning.value || aiScanChecking.value) {
+    docHint.value = t('codestat.docs.init_already_running');
+    return;
+  }
   let base = normalizeDocRoot(docState.value.base.path);
   if (!base) base = normalizeDocRoot(docState.value.code.path.trim() || docState.value.solution.path.trim());
   if (docState.value.base.path !== base) docState.value.base.path = base;
@@ -1739,8 +1798,8 @@ function remember(p: string) {
           <span class="dochint">{{ $t('codestat.docs.defaults_hint') }}</span>
         </div>
         <div class="docbigbtns">
-          <button class="bigbtn" :class="{ running: docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning }" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning" @click="runInitSamples">
-            {{ docInitRunning ? $t('codestat.docs.initializing') : initButtonText }}
+          <button class="bigbtn" :class="{ running: docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning || aiScanChecking }" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning || aiScanChecking" @click="runInitSamples">
+            {{ docInitRunning ? $t('codestat.docs.initializing') : (aiScanChecking ? $t('codestat.docs.ai_scan_checking') : ((aiAnalyzeRunning || aiApplyRunning) ? aiScanStatusText : initButtonText)) }}
           </button>
           <button class="bigbtn" :class="{ watching: watchOn }" :disabled="watchBusy || docInitRunning" @click="toggleWatch">
             {{ watchBusy ? $t('codestat.docs.starting') : (watchOn ? $t('codestat.docs.watch_stop') : $t('codestat.docs.watch_start')) }}
@@ -1766,12 +1825,14 @@ function remember(p: string) {
             <span v-if="initPhaseDetail(p)" class="initphase-detail">{{ initPhaseDetail(p) }}</span>
           </div>
         </div>
-        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiAnalyzeJobId || aiAnalyzeSessionId" class="initprogress" role="status" aria-live="polite">
+        <div v-if="aiAnalyzeRunning || aiApplyRunning || aiScanChecking || aiAnalyzeJobId || aiAnalyzeSessionId" class="initprogress" role="status" aria-live="polite">
           <div class="initprogress-title">
             <span class="ai-progress-label">
               <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
-              {{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}
+              {{ aiScanChecking ? $t('codestat.docs.ai_scan_checking') : (aiAnalyzeRunning || aiApplyRunning ? aiScanStatusText : $t('codestat.docs.ai_analyze')) }}
             </span>
+            <span v-if="aiRestoredPrev && (aiAnalyzeRunning || aiApplyRunning)" class="initprogress-time">{{ $t('codestat.docs.ai_scan_resumed') }}</span>
+            <span v-if="aiAnalyzeUpdatedAt" class="initprogress-time">{{ $t('codestat.docs.ai_scan_updated', { time: new Date(aiAnalyzeUpdatedAt).toLocaleTimeString() }) }}</span>
             <button v-if="aiAnalyzeSessionId" type="button" class="initprogress-link ai-session-link" :title="aiAnalyzeSessionId" @click="openAiAnalyzeSession">
               {{ $t('codestat.docs.ai_analyze_session', { id: aiAnalyzeSessionId }) }}
             </button>
@@ -2036,8 +2097,9 @@ function remember(p: string) {
       <div class="ai-progress-dlg">
         <div class="ai-progress-row">
           <span v-if="aiAnalyzeRunning && !aiApplyRunning" class="ai-spinner" aria-hidden="true"></span>
-          <span>{{ aiApplyRunning ? $t('codestat.docs.ai_analyze_apply_running') : (aiAnalyzeRunning ? $t('codestat.docs.ai_analyzing') : $t('codestat.docs.ai_analyze')) }}</span>
+          <span>{{ aiScanChecking ? $t('codestat.docs.ai_scan_checking') : (aiAnalyzeRunning || aiApplyRunning ? aiScanStatusText : $t('codestat.docs.ai_analyze')) }}</span>
         </div>
+        <div v-if="aiRestoredPrev && (aiAnalyzeRunning || aiApplyRunning)" class="dochint">{{ $t('codestat.docs.ai_scan_resumed') }}<template v-if="aiAnalyzeUpdatedAt"> · {{ $t('codestat.docs.ai_scan_updated', { time: new Date(aiAnalyzeUpdatedAt).toLocaleTimeString() }) }}</template></div>
         <div v-if="docError && !aiAnalyzeRunning" class="docerr">{{ docError }}</div>
         <div v-if="aiAnalyzeTaskId || aiAnalyzeJobId || aiAnalyzeSessionId" class="ai-task-box">
           <button v-if="aiAnalyzeTaskId || aiAnalyzeJobId" type="button" class="ai-task-link" @click="openAiTask(); aiProgressOpen = false">

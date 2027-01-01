@@ -8,11 +8,23 @@ import type { NavicatType } from './useNavicat';
 
 const {
   activeProfile, activeDatabase, sql, result, busy, msg,
-  dlg, dlgTab, dlgMsg, form, saving, testing,
+  dlg, dlgTab, dlgMsg, form, saving, testing, folders,
   load, doSave, doTest, doExec, copyConn, doExport, editActive, onTypeChange, browseFile,
 } = useNavicatWorkbench();
 
 const TYPES: NavicatType[] = ['mysql', 'postgres', 'sqlite', 'redis'];
+
+const folderOptions = computed(() => {
+  const out: { id: string; label: string }[] = [];
+  const walk = (parentId: string, depth: number) => {
+    for (const f of folders.value.filter((x) => String(x.parentId || '') === parentId)) {
+      out.push({ id: f.id, label: `${'　'.repeat(depth)}${f.name}` });
+      walk(f.id, depth + 1);
+    }
+  };
+  walk('', 0);
+  return out;
+});
 
 const isSqlite = computed(() => form.value.type === 'sqlite');
 const isRedis = computed(() => form.value.type === 'redis');
@@ -97,6 +109,13 @@ onMounted(() => { void load(); });
             <label class="nvrow">
               <span class="nvlbl">{{ $t('nv.name') }}</span>
               <el-input v-model="form.name" size="small" class="nv-name-input" />
+            </label>
+            <label class="nvrow">
+              <span class="nvlbl">{{ $t('nv.folder') }}</span>
+              <el-select v-model="form.folderId" size="small" class="nv-folder" :placeholder="$t('nv.folder_root')">
+                <el-option :label="$t('nv.folder_root')" value="" />
+                <el-option v-for="f in folderOptions" :key="f.id" :label="f.label" :value="f.id" />
+              </el-select>
             </label>
             <label class="nvrow">
               <span class="nvlbl">{{ $t('nv.type') }}</span>
@@ -185,6 +204,7 @@ onMounted(() => { void load(); });
 .nvlbl { flex: none; width: 96px; text-align: right; color: var(--tx3); font-size: 13px; }
 .nvrow .el-input { flex: 1; }
 .nv-type { flex: 1; height: 32px; background: var(--bg2); color: var(--tx); border: 1px solid var(--bd); border-radius: 4px; padding: 0 8px; font-size: 13px; }
+.nvrow .nv-folder { flex: 1; }
 .nv-type:focus { outline: none; border-color: var(--ac2); }
 .nvdlg :deep(.el-dialog__footer) { display: flex; align-items: center; }
 .nv-test { margin-right: auto; }

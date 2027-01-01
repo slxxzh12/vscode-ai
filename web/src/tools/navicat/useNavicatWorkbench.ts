@@ -2,15 +2,15 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
-import { quoteIdent, useNavicat, type ExecResult, type NavicatHistoryItem, type NavicatProfile, type NavicatType } from './useNavicat';
+import { quoteIdent, useNavicat, type ExecResult, type NavicatFolder, type NavicatHistoryItem, type NavicatProfile, type NavicatType } from './useNavicat';
 import { navicatTreeSource } from './navicatTreeSource';
 import { uniqueConnName } from './sqliteFile';
-import { buildProfiles, dedupeKey, detectImportMapping, parseCsv, parseCsvProfiles, type CsvParseResult, type ImportField } from './csvImport';
 import type { TreeSource } from '../../tree/treeSource';
 
 // Navicat 工作台：模块级单例，左侧工具条/树与右侧内容、连接弹窗共用同一份状态。
 export interface NavicatWorkbench {
   profiles: Ref<NavicatProfile[]>;
+  folders: Ref<NavicatFolder[]>;
   history: Ref<NavicatHistoryItem[]>;
   activeId: Ref<string>;
   activeFolder: Ref<string>;
@@ -27,15 +27,6 @@ export interface NavicatWorkbench {
   form: Ref<NavicatProfile>;
   saving: Ref<boolean>;
   testing: Ref<boolean>;
-  importing: Ref<boolean>;
-  importOpen: Ref<boolean>;
-  importName: Ref<string>;
-  importRows: Ref<string[][]>;
-  importHasHeader: Ref<boolean>;
-  importMap: Ref<Record<number, ImportField | null>>;
-  importError: Ref<string>;
-  importHostMapped: ComputedRef<boolean>;
-  importPreview(): CsvParseResult;
   failedIds: Ref<Set<string>>;
   connStatus: Ref<Record<string, 'pass' | 'fail'>>;
   exportDlg: Ref<boolean>;
@@ -63,10 +54,10 @@ export interface NavicatWorkbench {
   openEdit(p: NavicatProfile): Promise<void>;
   doSave(): Promise<void>;
   doTest(): Promise<void>;
-  importCsv(file: File): Promise<void>;
-  openImportCsv(file: File): Promise<void>;
-  closeImportCsv(): void;
-  doImportCsv(): Promise<void>;
+  createFolder(name: string, parentId?: string): Promise<void>;
+  renameFolder(id: string, name: string): Promise<void>;
+  removeFolder(id: string): Promise<void>;
+  moveConnection(id: string, folderId: string): Promise<void>;
   openExport(): Promise<void>;
   toggleAllExport(on: boolean): void;
   doExportData(): Promise<void>;
@@ -90,7 +81,7 @@ function persistLastConnStr(text: string) {
 }
 
 function blank(): NavicatProfile {
-  return { name: '', type: 'mysql', host: '127.0.0.1', port: '3306', user: 'root', database: '', password: '', options: { ssl: false } };
+  return { name: '', type: 'mysql', host: '127.0.0.1', port: '3306', user: 'root', database: '', folderId: '', password: '', options: { ssl: false } };
 }
 function defaultPort(type: NavicatType): string {
   return type === 'mysql' ? '3306' : type === 'postgres' ? '5432' : type === 'redis' ? '6379' : '';
@@ -114,13 +105,6 @@ export function useNavicatWorkbench(): NavicatWorkbench {
   const form = ref<NavicatProfile>(blank());
   const saving = ref(false);
   const testing = ref(false);
-  const importing = ref(false);
-  const importOpen = ref(false);
-  const importName = ref('');
-  const importRows = ref<string[][]>([]);
-  const importHasHeader = ref(false);
-  const importMap = ref<Record<number, ImportField | null>>({});
-  const importError = ref('');
   const failedIds = ref<Set<string>>(new Set());
   const connStatus = ref<Record<string, 'pass' | 'fail'>>({});
   const exportDlg = ref(false);
@@ -208,9 +192,16 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     if (form.value.type === 'sqlite') dlgTab.value = 'general';
   }
 
-  function openNew() { form.value = blank(); dlgMsg.value = ''; dlgTab.value = 'general'; dlg.value = true; }
+  function activeFolderId(): string {
+    const key = String(activeFolder.value || '');
+    return key.startsWith('g:') ? key.slice(2) : '';
+  }
+  function openNew() {
+    form.value = { ...blank(), folderId: activeFolderId() };
+    dlgMsg.value = ''; dlgTab.value = 'general'; dlg.value = true;
+  }
   async function openEdit(p: NavicatProfile) {
-    form.value = { ...blank(), ...p, password: '', options: { ssl: false, ...(p.options || {}) } };
+    form.value = { ...blank(), ...p, folderId: p.folderId || '', password: '', options: { ssl: false, ...(p.options || {}) } };
     dlgMsg.value = ''; dlgTab.value = 'general'; dlg.value = true;
     if (p.hasPassword && p.id) { try { form.value.password = await nav.reveal(p.id); } catch { /* ignore */ } }
   }
@@ -265,114 +256,26 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     } finally { testing.value = false; }
   }
 
-  const importHostMapped = computed(() => Object.values(importMap.value).includes('host'));
-
-  function importPreview(): CsvParseResult {
-    return buildProfiles(importRows.value, { hasHeader: importHasHeader.value, map: importMap.value });
-  }
-
-  async function applyProfiles(parsed: CsvParseResult): Promise<void> {
-    await nav.load();
-    const seen = new Set(nav.profiles.value.map(dedupeKey));
-    const fresh: NavicatProfile[] = [];
-    let skipped = 0;
-    for (const p of parsed.profiles) {
-      const key = dedupeKey(p);
-      if (seen.has(key)) { skipped += 1; continue; }
-      seen.add(key);
-      fresh.push(p);
-    }
-
-    const created: NavicatProfile[] = [];
-    const saveFailLines: string[] = [];
-    for (const p of fresh) {
-      try { created.push(await nav.save(p)); }
-      catch (e) { saveFailLines.push(t('nv.import_fail_line', { name: p.name, msg: (e as Error).message })); }
-    }
-
-    let pass = 0;
-    let fail = 0;
-    const testFailLines: string[] = [];
-    for (let i = 0; i < created.length; i += 1) {
-      msg.value = t('nv.import_testing', { i: i + 1, n: created.length });
-      const c = created[i];
-      try {
-        await nav.test({ id: String(c.id || '') });
-        pass += 1;
-        if (c.id) connStatus.value = { ...connStatus.value, [String(c.id)]: 'pass' };
-      } catch (e) {
-        fail += 1;
-        if (c.id) {
-          failedIds.value.add(String(c.id));
-          connStatus.value = { ...connStatus.value, [String(c.id)]: 'fail' };
-        }
-        testFailLines.push(t('nv.import_fail_line', { name: c.name, msg: (e as Error).message }));
-      }
-    }
-
-    let summary = t('nv.import_done', {
-      ok: created.length, dup: skipped, bad: parsed.errors.length, pass, fail,
-    });
-    const details = [...saveFailLines, ...testFailLines];
-    if (details.length) summary += `\n${details.join('\n')}`;
-    msg.value = summary;
+  async function createFolder(name: string, parentId = ''): Promise<void> {
+    const nm = String(name || '').trim();
+    if (!nm) return;
+    await nav.createFolder(nm, parentId);
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
-
-  async function importCsv(file: File): Promise<void> {
-    if (!file) return;
-    importing.value = true;
-    msg.value = '';
-    try {
-      const parsed = parseCsvProfiles(await file.text());
-      if (!parsed.profiles.length) { msg.value = t('nv.import_empty'); return; }
-      await applyProfiles(parsed);
-    } catch (e) {
-      msg.value = (e as Error).message;
-    } finally {
-      importing.value = false;
-    }
+  async function renameFolder(id: string, name: string): Promise<void> {
+    await nav.renameFolder(id, name);
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
-
-  // 选文件后先解析并打开预览：用户可改「列 → 字段」映射，再确认批量导入。
-  async function openImportCsv(file: File): Promise<void> {
-    if (!file) return;
-    msg.value = '';
-    importError.value = '';
-    try {
-      const rows = parseCsv(await file.text());
-      if (!rows.length) { msg.value = t('nv.import_empty'); return; }
-      const mapping = detectImportMapping(rows);
-      importName.value = file.name || '';
-      importRows.value = rows;
-      importHasHeader.value = mapping.hasHeader;
-      importMap.value = mapping.map;
-      importOpen.value = true;
-    } catch (e) {
-      msg.value = (e as Error).message;
-    }
+  async function removeFolder(id: string): Promise<void> {
+    try { await ElMessageBox.confirm(t('nv.delete_folder_confirm'), t('nv.delete'), { type: 'warning' }); }
+    catch { return; }
+    await nav.removeFolder(id);
+    if (activeFolder.value === `g:${id}`) activeFolder.value = '';
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
-
-  function closeImportCsv(): void {
-    if (importing.value) return;
-    importOpen.value = false;
-    importError.value = '';
-  }
-
-  async function doImportCsv(): Promise<void> {
-    const preview = importPreview();
-    if (!preview.profiles.length) { importError.value = t('nv.import_empty'); return; }
-    importing.value = true;
-    importError.value = '';
-    msg.value = '';
-    try {
-      await applyProfiles(preview);
-      importOpen.value = false;
-    } catch (e) {
-      importError.value = (e as Error).message;
-    } finally {
-      importing.value = false;
-    }
+  async function moveConnection(id: string, folderId: string): Promise<void> {
+    await nav.moveProfile(id, folderId);
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
 
   async function openExport(): Promise<void> {
@@ -520,6 +423,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
   const treeSource = navicatTreeSource({
     profiles: () => nav.profiles.value,
     profileById,
+    folders: () => nav.folders.value,
     failedIds: () => failedIds.value,
     statusOf: (id) => connStatus.value[String(id)],
     databases: (id) => nav.listDatabases(id),
@@ -531,15 +435,18 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     openHistory,
     renameConnection: async (id, name) => { await nav.rename(id, name); if (activeId.value === id) msg.value = ''; },
     removeConnection: async (id) => { const p = profileById(id); if (p) await onRemove(p); },
+    createFolder,
+    renameFolder,
+    removeFolder,
+    moveConnection,
   });
 
   cache = {
-    profiles: nav.profiles, history: nav.history, activeId, activeFolder, activeDatabase, activeProfile, lastConnStr, sql, result, busy, msg,
-    dlg, dlgTab, dlgMsg, form, saving, testing, importing, failedIds, connStatus,
-    importOpen, importName, importRows, importHasHeader, importMap, importError, importHostMapped, importPreview,
+    profiles: nav.profiles, folders: nav.folders, history: nav.history, activeId, activeFolder, activeDatabase, activeProfile, lastConnStr, sql, result, busy, msg,
+    dlg, dlgTab, dlgMsg, form, saving, testing, failedIds, connStatus,
     exportDlg, exportIds, exportDbs, exportDbOptions, exportN, exportSample, exportOutDir, exportSql, exportCsv, exporting, exportMsg, treeSource,
-    load: loadAll, onFolder, onTypeChange, pickTable, openHistory, openNew, openEdit, doSave, doTest, importCsv,
-    openImportCsv, closeImportCsv, doImportCsv,
+    load: loadAll, onFolder, onTypeChange, pickTable, openHistory, openNew, openEdit, doSave, doTest,
+    createFolder, renameFolder, removeFolder, moveConnection,
     openExport, ensureExportDbs, pickExportOutDir, exportProgress, cancelExportRun, toggleAllExport, doExportData, onRemove, doExec, copyConn, doExport, editActive, browseFile, openSqliteFile,
   };
   return cache;

@@ -11,7 +11,7 @@
 ## 目标
 
 - 支持四类连接：MySQL/MariaDB、PostgreSQL、SQLite（`node:sqlite`）、Redis。
-- 连接档案扁平列表管理：新建、编辑、重命名、删除、搜索；权限敏感的密码字段加密落盘。
+- 连接档案树形管理（类似 Windows 文件夹分组）：支持新建文件夹、重命名/删除文件夹、拖拽连接归组、搜索；权限敏感的密码字段加密落盘。
 - 在线执行：SQL 数据库执行 SQL，Redis 执行命令；结果以表格/文本展示，最多显示 200 行并可导出 CSV。
 - 测试连接、一键复制标准连接串、导出 `.ncx`。
 - 双层加密：本机落盘一层（机器密钥 AEAD）+ 导出 `.ncx` 时按 Navicat 自身算法加密密码。
@@ -20,7 +20,7 @@
 ## 非目标（YAGNI）
 
 - 不做表结构树、数据可视化编辑、ER 图。
-- 不做多级文件夹分组、拖拽（左栏就是扁平列表）。
+- 不做跨项目/远程同步文件夹（仅本机数据目录内同一份 profiles.json 分组）。
 - 不设主密码/解锁流程。
 - 不做 SSH 隧道、连接池配置面板、事务编排、多语句批量执行。
 - 不直接写 Windows 注册表、不改 Navicat 任何本地数据。
@@ -32,9 +32,11 @@
 
 **第 1 层（本机落盘）** `server/navicat-crypto.js`：
 
-- `createNavicatCrypto({ keyFile })` → `{ seal(plaintext) -> box, open(box) -> string }`。
-- 机器密钥：随机 32 字节，首次用时生成并存 `keyFile`（`<端口数据目录>/tools/navicat/.key`），尽力设 `0600`。
+- `createNavicatCrypto({ keyFile })` → `{ seal(plaintext) -> box, open(box) -> string, seal2(plaintext) -> box, open2(box) -> string }`。
+- 机器密钥：随机 32 字节，首次用时生成并存 `keyFile`（`<端口数据目录>/tools/navicat/.key`），尽力设 `0600`；第二层与字段层所用子密钥统一由这把主密钥经 HKDF 按用途派生（不额外落盘多把密钥文件）。
+- 所有加解密原语（机器密钥加载、HKDF 派生、AES-256-GCM、scrypt、Navicat `.ncx` AES-128-CBC）统一集中在 `server/crypto.js`，`navicat-crypto.js` / `navicat-ncx.js` / `llm-vault.js` 仅做薄封装。
 - 算法 AES-256-GCM：`box = { v: 1, iv: <b64 12B>, tag: <b64>, ct: <b64> }`；`open` 认证失败抛 `bad-secret`。
+- 双层落盘：`profiles.json` 存 `{ v: 2, enc: seal2({ items, folders }) }`，即整份连接（含主机/账号/库名/文件夹结构）先经第 1 层密钥、再经第 2 层独立密钥各做一次 AEAD；每条连接密码自身仍单层 `seal` 存于 `secret`。旧版明文 `{ items }` 兼容读取，下次写入自动升级为双层。
 - 密钥文件缺失/损坏时：`seal` 重新生成；`open` 抛错（对应档案密码显示为不可用，列表仍可打开）。
 
 **第 2 层（导出）** `server/navicat-ncx.js` 的 `navicatEncrypt(plain)`：

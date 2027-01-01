@@ -28,7 +28,7 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
-const STATUS = { 'not-found': 404, 'bad-type': 400, 'bad-request': 400, 'bad-secret': 400, timeout: 504, connect: 502, exec: 502 };
+const STATUS = { 'not-found': 404, 'bad-type': 400, 'bad-request': 400, 'bad-secret': 400, exists: 400, timeout: 504, connect: 502, exec: 502 };
 
 function sendErr(res, code) {
   const c = code && STATUS[code] ? code : 'exec';
@@ -153,6 +153,18 @@ export function createNavicatMount({ store, exec, ncx, history = null, pickFile 
       if (m === 'PATCH') return sendJson(res, 200, { ok: true, item: store.update(String(body.id || ''), body) });
       if (m === 'DELETE') return sendJson(res, 200, { ok: store.remove(String(url.searchParams.get('id') || '')) });
       return sendJson(res, 405, { error: 'method' });
+    }
+
+    if (head === 'folders' && seg.length === 1) {
+      if (m === 'GET') return sendJson(res, 200, { items: store.listFolders() });
+      if (m === 'POST') return sendJson(res, 200, { ok: true, item: store.createFolder(body) });
+      if (m === 'PATCH') return sendJson(res, 200, { ok: true, item: store.updateFolder(String(body.id || ''), body) });
+      if (m === 'DELETE') return sendJson(res, 200, { ok: store.removeFolder(String(url.searchParams.get('id') || '')) });
+      return sendJson(res, 405, { error: 'method' });
+    }
+
+    if (head === 'move' && seg.length === 1 && m === 'POST') {
+      return sendJson(res, 200, { ok: true, item: store.move(String(body.id || ''), String(body.folderId || '')) });
     }
 
     if (head === 'schema' && seg[1] === 'databases' && m === 'GET') {

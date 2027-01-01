@@ -84,3 +84,67 @@ test('rename / remove', () => {
   assert.equal(store.remove(item.id), true);
   assert.equal(store.list().length, 0);
 });
+
+test('落盘为双层加密（v2 + enc），文件中不含明文数据', () => {
+  const { file, store } = makeStore();
+  store.create(INPUT);
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(raw.v, 2);
+  assert.ok(raw.enc && raw.enc.box && raw.enc.box.ct);
+  assert.equal(raw.items, undefined);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.equal(text.includes('127.0.0.1'), false);
+  assert.equal(text.includes('本地库'), false);
+  assert.equal(text.includes('p@ss'), false);
+});
+
+test('兼容读取旧版明文 items 并在下次写入升级为双层加密', () => {
+  const { dir, file } = makeStore();
+  const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
+  const oldItem = { id: 'old1', name: '旧库', type: 'mysql', host: 'h', port: '3306', user: 'u', database: 'd', options: {}, secret: crypto.seal('oldpw') };
+  fs.writeFileSync(file, JSON.stringify({ items: [oldItem] }), 'utf8');
+  const store = createNavicatStore({ file, crypto });
+  assert.equal(store.list()[0].name, '旧库');
+  assert.equal(store.password('old1'), 'oldpw');
+  store.create({ ...INPUT, name: '新库' });
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(raw.v, 2);
+  const again = createNavicatStore({ file, crypto });
+  assert.equal(again.list().length, 2);
+});
+
+test('文件夹：创建/重命名/嵌套/删除（连接与子文件夹回到父级）', () => {
+  const { store } = makeStore();
+  const f1 = store.createFolder({ name: '生产' });
+  assert.ok(f1.id);
+  assert.equal(f1.parentId, '');
+  const f2 = store.createFolder({ name: '只读', parentId: f1.id });
+  assert.equal(f2.parentId, f1.id);
+  assert.equal(store.listFolders().length, 2);
+  assert.throws(() => store.createFolder({ name: '生产' }), (e) => e.code === 'exists');
+  assert.equal(store.renameFolder(f1.id, '生产环境').name, '生产环境');
+  const item = store.create({ ...INPUT, folderId: f2.id });
+  assert.equal(item.folderId, f2.id);
+  assert.equal(store.list()[0].folderId, f2.id);
+  const moved = store.move(item.id, f1.id);
+  assert.equal(moved.folderId, f1.id);
+  assert.equal(store.update(item.id, { name: '改名' }).folderId, f1.id);
+  assert.equal(store.removeFolder(f1.id), true);
+  const rest = store.listFolders();
+  assert.equal(rest.length, 1);
+  assert.equal(rest[0].id, f2.id);
+  assert.equal(rest[0].parentId, '');
+  assert.equal(store.list()[0].folderId, '');
+});
+
+test('文件夹：双层加密落盘后仍可恢复', () => {
+  const { dir, file } = makeStore();
+  const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
+  const a = createNavicatStore({ file, crypto });
+  const f = a.createFolder({ name: '测试组' });
+  const item = a.create({ ...INPUT, folderId: f.id });
+  const b = createNavicatStore({ file, crypto });
+  assert.equal(b.listFolders()[0].name, '测试组');
+  assert.equal(b.list()[0].folderId, f.id);
+  assert.equal(b.password(item.id), 'p@ss');
+});

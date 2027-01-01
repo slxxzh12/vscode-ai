@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { sortWorkflows } from '@devflow/shared/workflow-xml';
 import { readWorkflowsDir, readWorkflowFolder } from './workflow-store.js';
 
@@ -22,6 +23,22 @@ export function localWorkflowDir(baseDir) {
 // 临时工作流写到 agent 运行目录（用户工作目录）下的 .opencode/workflows_temp，随会话工作流栏展示。
 export function tempWorkflowRoot(baseDir) {
   return baseDir ? path.join(baseDir, '.opencode', 'workflows_temp') : '';
+}
+
+// 内部任务（文档扫描/初始化/梳理）的临时工作流根目录：
+// <工作目录>/.opencode/workflows_temp/<任务标题>_<时间数字+随机数>/<工作流名>，
+// 路径里带扫描标题与临时数字，避免同名任务/并发执行互相覆盖。
+export function taskTempWorkflowRoot(baseDir, title, now = Date.now()) {
+  const root = tempWorkflowRoot(baseDir);
+  if (!root) return '';
+  const safeTitle = String(title || 'workflow')
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || 'workflow';
+  const d = new Date(now);
+  const two = (n) => String(n).padStart(2, '0');
+  const num = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}${String(d.getMilliseconds()).padStart(3, '0')}${crypto.randomBytes(2).toString('hex')}`;
+  return path.join(root, `${safeTitle}_${num}`);
 }
 
 // 读取来源：.opencode 优先（打包只带这处），.void 作为历史/本地补充。

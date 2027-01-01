@@ -4,6 +4,7 @@ export interface TreeSourceNode {
   name: string;                      // 显示名
   kind: 'dir' | 'item';
   icon?: string;                     // 可选图标；缺省由 TreeView 按 kind/扩展名给默认图标
+  elIcon?: string;                   // 可选 Element Plus 图标名（Folder/Coin/…）；优先于 icon 渲染
   time?: string;                     // 可选时间（已格式化字符串）
   status?: 'pass' | 'fail';          // 可选状态点（postman 运行结果）
 }
@@ -28,6 +29,7 @@ export interface TreeSource {
   rename?(node: TreeSourceNode, name: string): Promise<void>;
   remove?(node: TreeSourceNode): Promise<void>;
   move?(node: TreeSourceNode, dirKey: string): Promise<void>;
+  canDrag?(node: TreeSourceNode): boolean;   // 额外允许拖拽的节点（默认只有 item 可拖）
   run?(node: TreeSourceNode): void;
   runFolder?(dirKey: string): void;
   reveal?(node: TreeSourceNode): Promise<void>;

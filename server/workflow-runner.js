@@ -216,13 +216,14 @@ export class WorkflowRunner {
   }
   // 新建 Agent 启动可能很慢：首个步骤先等 Agent 出现输入框（就绪）再写入提示词，
   // 避免提示词在 TUI 启动完成前被吞掉。非 Agent 会话或已就绪时同步执行。
-  _runWhenReady(run, session, startFn) {
+  _runWhenReady(run, session, startFn, { ignoreHistory = false } = {}) {
     const w = waitForAgentReady(this.sm, session.id, {
       timeoutMs: this.agentReadyTimeoutMs,
       quietMs: this.agentReadyQuietMs,
       checkMs: this.agentReadyCheckMs,
       settleMs: this.agentReadySettleMs,
       idleMs: this.agentReadyIdleMs,
+      ignoreHistory,
       logger: this.log,
     });
     if (!w.promise) { startFn(); return; }
@@ -326,6 +327,47 @@ export class WorkflowRunner {
     this._sessionRun.set(sessionId, run.runId);
     if (steps.length) this._runWhenReady(run, session, () => run._beginStep(0));
     else run._finishGroup();
+    return { ok: true, run };
+  }
+  // 恢复会话时续跑工作流：跳过已完成步骤，从第一个未完成步骤开始（支持分组快照的子集步骤）。
+  resumeAll({ workflowId, sessionId, stepIds = null, doneIds = [], startIndex = null, finalStatus = 'done' } = {}) {
+    const wfs = this.getWorkflows ? this.getWorkflows(sessionId) : this.workflows;
+    const wf = (wfs || []).find((w) => String(w.id) === String(workflowId));
+    if (!wf) return { ok: false, code: 'not-found', message: 'workflow not found' };
+    const session = this.sm.get(sessionId);
+    if (!session) return { ok: false, code: 'not-found', message: 'session not found' };
+    if (session.state !== 'running') return { ok: false, code: 'session-not-running', message: 'session not running' };
+    if (this._sessionRun.has(sessionId)) return { ok: false, code: 'busy', message: 'session busy with another workflow' };
+    const all = expandAllSteps(wf.stages || []);
+    let picked = all;
+    if (Array.isArray(stepIds) && stepIds.length) {
+      const byId = new Map(all.map((s) => [s.id, s]));
+      picked = stepIds.map((id) => byId.get(String(id))).filter(Boolean);
+    }
+    if (!picked.length) return { ok: false, code: 'not-found', message: 'workflow has no steps' };
+    const doneSet = new Set((Array.isArray(doneIds) ? doneIds : []).map(String));
+    const now = Date.now();
+    const steps = picked.map((s) => {
+      const done = doneSet.has(s.id);
+      return { ...s, status: done ? 'done' : 'waiting', startedAt: null, finishedAt: done ? now : null };
+    });
+    let at = Number.isInteger(startIndex) ? startIndex : steps.findIndex((s) => s.status !== 'done');
+    if (at < 0) return { ok: true, done: true, run: null };
+    if (at < steps.length && steps[at].status === 'done') {
+      const next = steps.findIndex((s, i) => i >= at && s.status !== 'done');
+      if (next < 0) return { ok: true, done: true, run: null };
+      at = next;
+    }
+    if (at >= steps.length) return { ok: true, done: true, run: null };
+    const run = new GroupRun(this, { id: wf.id, label: wf.label || wf.id, dir: wf.dir || '' }, wf.label || wf.id, steps, session, finalStatus);
+    run.currentIndex = at;
+    run._resumeStartIndex = at;
+    this.runs.set(run.runId, run);
+    this._sessionRun.set(sessionId, run.runId);
+    this._runWhenReady(run, session, () => {
+      if (run.status !== 'running') return;
+      run._beginStep(at);
+    }, { ignoreHistory: true });
     return { ok: true, run };
   }
   rollback(runId, stepId) {

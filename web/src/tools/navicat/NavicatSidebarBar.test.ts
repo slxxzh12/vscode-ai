@@ -22,12 +22,26 @@ describe('NavicatSidebarBar', () => {
     expect(useNavicatWorkbench().dlg.value).toBe(true);
   });
 
-  it('点击批量导入 → 触发隐藏文件输入', async () => {
+  it('不再展示批量导入与 CSV 模板按钮', async () => {
     const w = mountC(NavicatSidebarBar);
-    const input = w.find('.nvsb-file').element as HTMLInputElement;
-    const click = vi.spyOn(input, 'click').mockImplementation(() => {});
-    await w.find('.nvsb-import').trigger('click');
-    expect(click).toHaveBeenCalled();
+    expect(w.find('.nvsb-import').exists()).toBe(false);
+    expect(w.find('.nvsb-template').exists()).toBe(false);
+    expect(w.find('.nvsb-file').exists()).toBe(false);
+  });
+
+  it('点击新建文件夹 → 请求 folders 并刷新树', async () => {
+    const prompts = vi.spyOn(window, 'prompt').mockReturnValue('生产');
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      calls.push([String(u), init?.method]);
+      return okJson({ ok: true, item: { id: 'g1', name: '生产' }, items: [] });
+    }));
+    const w = mountC(NavicatSidebarBar);
+    await w.find('.nvsb-folder').trigger('click');
+    await flushPromises();
+    expect(prompts).toHaveBeenCalled();
+    expect(calls.some(([u, m]) => u === '/api/navicat/folders' && m === 'POST')).toBe(true);
+    prompts.mockRestore();
   });
 
   it('展示上次连接的连接串', async () => {

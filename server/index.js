@@ -36,6 +36,7 @@ import { createStartupPrefs } from './startup-prefs.js';
 import { createCurrentProjectStore } from './current-project.js';
 import { createSessionLedger } from './session-ledger.js';
 import { restoreSessions, restoreSession, restoreAgentSession } from './session-restore.js';
+import { resumeSessionWorkflow } from './session-workflow-resume.js';
 import { resolveAgentSessionInfo } from './agent-session-info.js';
 import { createAgentSessionRegistry } from './agent-session-registry.js';
 import { discoverAgentSessionId, isClaudeAgent, isOpencodeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
@@ -1239,7 +1240,7 @@ function buildWorkspace({ paths, port }) {
     } catch { /* best-effort */ }
     return out;
   }
-  async function restoreSessionById(id, { name, draft, agent } = {}) {
+  async function restoreSessionById(id, { name, draft, agent, workflowDir, workflowId } = {}) {
     const agentId = typeof agent === 'string' ? agent.trim() : '';
     if (agentId) {
       const rows = sessionLedger.read().sessions || [];
@@ -1250,6 +1251,7 @@ function buildWorkspace({ paths, port }) {
           agentId, agentSessionId: id, name,
           isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
           resolveInfo: resolveAgentSessionInfoForUrl,
+          onRestored: handleSessionRestored,
         });
       }
     }
@@ -1259,17 +1261,35 @@ function buildWorkspace({ paths, port }) {
       isAgentSessionIdTaken, findOwner: findLiveByAgentSessionId, discover: discoverForRecord,
       resolveInfo: resolveAgentSessionInfoForUrl,
       nameFor: (rec) => { try { return channels?.sessionNameFor?.(rec.id) || String(name || '') || ''; } catch { return String(name || '') || ''; } },
+      onRestored: handleSessionRestored,
+      workflowDir: typeof workflowDir === 'string' ? workflowDir : '',
+      workflowId: typeof workflowId === 'string' ? workflowId : '',
     });
   }
   setInterval(() => sessionLedger.flushAll(), 10000).unref?.();
   const workflowRunStore = createWorkflowRunStore({ file: path.join(paths.dir, 'workflow-runs.json'), logger: log });
   // 交互式工作流对应的任务队列记录：sessionId → { jobId, workflowId, workflowPath, startedAt }
   const interactiveWorkflowJobs = new Map();
+  const workflowCtx = () => ({ workflowStore, workflowExtraDirs, sessionManager, sessionLedger, projects, paths });
   const workflowRunner = new WorkflowRunner({
     sessionManager,
-    getWorkflows: (sessionId) => workflowsForSession({ workflowStore, sessionManager }, sessionId, log),
+    getWorkflows: (sessionId) => workflowsForSession(
+      workflowCtx(), sessionId, log, getLocale(), sessionManager.get(sessionId)?.projectId || '',
+    ),
     doneMarker: (token, { runId, index }) => t('wf.done_marker', { runId, index }),
     runStore: workflowRunStore,
+    logger: log,
+  });
+  // 恢复会话后的统一回调：会话挂钩了工作流且存在未完成进度时，续跑并跳过已完成步骤。
+  const handleSessionRestored = (info = {}) => resumeSessionWorkflow({
+    session: info.session,
+    rec: info.rec,
+    workflowRunner,
+    runStore: workflowRunStore,
+    listWorkflows: (sessionId) => workflowsForSession(
+      workflowCtx(), sessionId, log, getLocale(), info?.session?.projectId || info?.rec?.projectId || '',
+    ),
+    getRunState: (q) => workflowRunStateFor(q),
     logger: log,
   });
 
@@ -1717,7 +1737,10 @@ function buildWorkspace({ paths, port }) {
     }
     const existing = hadSession ? (sessionLedger.read().sessions || []).find((s) => s.agentSessionId === agentSessionId) : null;
     if (existing && existing.id && existing.kind !== 'workflow' && existing.agentId) {
-      const r = await restoreSessionById(existing.id, { name: existing.name });
+      const r = await restoreSessionById(existing.id, {
+        name: existing.name,
+        ...(workflowRoot ? { workflowDir: workflowRoot, ...(workflowId ? { workflowId } : {}) } : {}),
+      });
       if (r && r.ok) {
         if (workflowRoot) {
           try { sessionLedger.upsert({ id: existing.id, workflowDir: workflowRoot, workflowId: workflowId || undefined }); } catch { /* ignore */ }
@@ -2167,7 +2190,7 @@ function buildWorkspace({ paths, port }) {
       } catch { /* ignore */ }
     });
   }
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, pipelineRegistry, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks, embedAuth, auditLog, auditRequest, remotePipelineMount };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, pipelineRegistry, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resumeRestoredSessionWorkflow: handleSessionRestored, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks, embedAuth, auditLog, auditRequest, remotePipelineMount };
 }
 
 // ---- 工作区（端口档案）----
@@ -2205,6 +2228,8 @@ function initWorkspace(paths, port) {
     resolveInfo: (q) => ws.resolveAgentSessionInfoForUrl(q),
     // 消息接入会话按通道生成展示名（如「微信会话 · 群聊名称」）
     nameFor: (rec) => { try { return ws.channels?.sessionNameFor?.(rec.id) || ''; } catch { return ''; } },
+    // 恢复会话后若挂钩了工作流，续跑并跳过已完成步骤
+    onRestored: (info) => ws.resumeRestoredSessionWorkflow?.(info),
   }).then((r) => {
     if (r.restored || r.skipped.length) log.info(`session restore: restored=${r.restored} skipped=${r.skipped.length}`);
   }).catch((e) => log.warn('session restore failed', (e && e.message) || e))

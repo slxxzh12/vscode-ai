@@ -40,13 +40,14 @@ export function waitForAgentReady(sessionManager, sessionId, {
   checkMs = DEFAULT_AGENT_READY_CHECK_MS,
   settleMs = DEFAULT_AGENT_READY_SETTLE_MS,
   idleMs = DEFAULT_AGENT_READY_IDLE_MS,
+  ignoreHistory = false,
   logger = null,
 } = {}) {
   const session = sessionManager?.get?.(sessionId);
   if (!session || session.kind !== 'agent') return { promise: null, cancel() {} };
   const isOpencode = isOpencodeSession(session);
-  let acc = String(session.ring?.content || '').slice(-READY_BUF_MAX);
-  if (agentOutputReady(acc)) return { promise: null, cancel() {} };
+  let acc = ignoreHistory ? '' : String(session.ring?.content || '').slice(-READY_BUF_MAX);
+  if (!ignoreHistory && agentOutputReady(acc)) return { promise: null, cancel() {} };
   let cancelNow = () => {};
   const promise = new Promise((resolve) => {
     let done = false;

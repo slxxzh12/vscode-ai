@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { promptStepId } from '@devflow/shared/workflow-group';
-import { stepStatusMapFromJobState, workflowPathParamMatches, workflowStepIds } from './workflowJobState';
+import { pickRestoredWorkflowId, stepStatusMapFromJobState, workflowPathParamMatches, workflowStepIds } from './workflowJobState';
 
 const wf = {
   stages: [
@@ -39,5 +39,20 @@ describe('stepStatusMapFromJobState', () => {
 
   it('无任务状态时返回空映射', () => {
     expect(stepStatusMapFromJobState(wf, null).size).toBe(0);
+  });
+});
+
+describe('pickRestoredWorkflowId', () => {
+  const list = [
+    { id: '100_a', label: 'a' },
+    { id: '200_b', label: 'b' },
+    { id: '300_temp', label: 'temp', temp: true },
+  ];
+  it('优先恢复运行记录里的工作流，其次按路径，再回退临时/当前/首个', () => {
+    expect(pickRestoredWorkflowId(list, { runWorkflowId: '200_b', workflowPathBase: '100_a', currentId: '300_temp' })).toBe('200_b');
+    expect(pickRestoredWorkflowId(list, { workflowPathBase: '100_a', currentId: '300_temp' })).toBe('100_a');
+    expect(pickRestoredWorkflowId(list, { currentId: '100_a' })).toBe('300_temp');
+    expect(pickRestoredWorkflowId(list, { currentId: '200_b' })).toBe('300_temp');
+    expect(pickRestoredWorkflowId(list, {})).toBe('300_temp');
   });
 });

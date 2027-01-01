@@ -18,7 +18,7 @@ import { discoverAgentSessionId } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, buildAgentRunArgs, agentRunFamily } from '../agent-run-args.js';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
-import { tempWorkflowRoot } from '../workflow-local.js';
+import { taskTempWorkflowRoot } from '../workflow-local.js';
 
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
@@ -332,7 +332,7 @@ export function createInitExecutor({
           }
           const wf = prepareDocScanWorkflow({
             sourceDir: scanSource,
-            destRoot: tempWorkflowRoot(base),
+            destRoot: taskTempWorkflowRoot(base, task?.name || 'init-scan'),
             base,
             docsDir,
             outFile,
@@ -535,7 +535,7 @@ export function createInitExecutor({
         try {
           wf = prepareInitWorkflow({
             sourceDir,
-            destRoot: tempWorkflowRoot(base),
+            destRoot: taskTempWorkflowRoot(base, task?.name || 'init'),
             base,
             docsDir,
             codeDir: effectiveCodeDir,

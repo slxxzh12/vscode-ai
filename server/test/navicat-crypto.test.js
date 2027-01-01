@@ -43,3 +43,26 @@ test('open：换密钥后旧密文抛 bad-secret', () => {
   const b = createNavicatCrypto({ keyFile: tmpKey() });
   assert.throws(() => b.open(box), (e) => e.code === 'bad-secret');
 });
+
+test('seal2/open2：双层加密往返得到原文，且只落盘一把主密钥', () => {
+  const keyFile = tmpKey();
+  const c = createNavicatCrypto({ keyFile });
+  const box = c.seal2('{"items":[]}');
+  assert.equal(box.v, 2);
+  assert.ok(box.box && box.box.ct);
+  assert.equal(c.open2(box), '{"items":[]}');
+  assert.ok(fs.existsSync(keyFile));
+  assert.equal(fs.existsSync(`${keyFile}.2`), false);
+  const d = createNavicatCrypto({ keyFile });
+  assert.equal(d.open2(box), '{"items":[]}');
+});
+
+test('open2：篡改外层/内层或换密钥抛 bad-secret', () => {
+  const keyFile = tmpKey();
+  const a = createNavicatCrypto({ keyFile });
+  const box = a.seal2('hello');
+  const badOuter = { ...box, box: { ...box.box, tag: Buffer.from('x'.repeat(16)).toString('base64') } };
+  assert.throws(() => a.open2(badOuter), (e) => e.code === 'bad-secret');
+  const b = createNavicatCrypto({ keyFile: tmpKey() });
+  assert.throws(() => b.open2(box), (e) => e.code === 'bad-secret');
+});
