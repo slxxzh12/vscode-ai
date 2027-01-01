@@ -12,6 +12,7 @@ afterEach(() => {
   const wb = useNavicatWorkbench();
   wb.dlg.value = false;
   wb.exportDlg.value = false;
+  wb.lastConnStr.value = '';
 });
 
 describe('NavicatSidebarBar', () => {
@@ -27,6 +28,13 @@ describe('NavicatSidebarBar', () => {
     const click = vi.spyOn(input, 'click').mockImplementation(() => {});
     await w.find('.nvsb-import').trigger('click');
     expect(click).toHaveBeenCalled();
+  });
+
+  it('展示上次连接的连接串', async () => {
+    const wb = useNavicatWorkbench();
+    wb.lastConnStr.value = 'mysql://u@h:3306/d';
+    const w = mountC(NavicatSidebarBar);
+    expect(w.find('.nvsb-last-str').text()).toBe('mysql://u@h:3306/d');
   });
 
   it('点击导出 → 打开导出弹窗', async () => {

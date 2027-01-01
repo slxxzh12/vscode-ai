@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { navicatTreeSource } from './navicatTreeSource';
+import { t } from '../../i18n';
 import type { NavicatProfile } from './useNavicat';
 import type { SearchEvent } from '../../tree/treeSource';
 
@@ -29,22 +30,46 @@ describe('navicatTreeSource', () => {
     const { src } = make();
     const roots = await src.loadChildren('');
     expect(roots.map((n) => [n.key, n.kind])).toEqual([['c:1', 'dir'], ['c:2', 'dir']]);
-    expect(await src.loadChildren('c:1')).toEqual([{ key: 'd:1\u0000db1', name: 'db1', kind: 'dir' }]);
+    expect(await src.loadChildren('c:1')).toEqual([
+      { key: 'h:1', name: t('nv.history'), kind: 'dir' },
+      { key: 'd:1\u0000db1', name: 'db1', kind: 'dir' },
+    ]);
     expect(await src.loadChildren('d:1\u0000db1')).toEqual([
       { key: 't:1\u0000db1\u0000users', name: 'users', kind: 'item' },
       { key: 't:1\u0000db1\u0000orders', name: 'orders', kind: 'item' },
     ]);
     expect(await src.loadChildren('c:2')).toEqual([
+      { key: 'h:2', name: t('nv.history'), kind: 'dir' },
       { key: 't:2\u0000f.db\u0000users', name: 'users', kind: 'item' },
       { key: 't:2\u0000f.db\u0000orders', name: 'orders', kind: 'item' },
     ]);
+  });
+
+  it('每个连接下都有历史查询文件夹，只列出该连接的查询记录', async () => {
+    const history = [
+      { id: 'q1', sql: 'SELECT 1', profileId: '1', createdAt: 1767225600000 },
+      { id: 'q2', sql: 'SELECT 2', profileId: '2', createdAt: 1767225660000 },
+      { id: 'q3', sql: 'SELECT 3', profileId: '1', createdAt: 1767225720000 },
+    ];
+    const opened: string[] = [];
+    const { src } = make({ history: () => history, openHistory: (id: string) => opened.push(id) });
+    const roots = await src.loadChildren('');
+    expect(roots.find((n) => n.key === 'c:1')?.kind).toBe('dir');
+    const children = await src.loadChildren('h:1');
+    expect(children.map((n) => n.key)).toEqual(['q:q1', 'q:q3']);
+    src.open(children[0]);
+    expect(opened).toEqual(['q1']);
+    expect((await src.loadChildren('h:2')).map((n) => n.key)).toEqual(['q:q2']);
   });
 
   it('连接指定了数据库时只展示该库，不再查询全部库', async () => {
     const BOUND: NavicatProfile = { id: '3', name: 'Bound', type: 'mysql', host: 'h', port: '3306', user: 'u', database: 'only' };
     const databases = vi.fn(async () => ['a', 'b']);
     const { src } = make({ profiles: () => [BOUND], profileById: (id: string) => (id === '3' ? BOUND : null), databases });
-    expect(await src.loadChildren('c:3')).toEqual([{ key: 'd:3\u0000only', name: 'only', kind: 'dir' }]);
+    expect(await src.loadChildren('c:3')).toEqual([
+      { key: 'h:3', name: t('nv.history'), kind: 'dir' },
+      { key: 'd:3\u0000only', name: 'only', kind: 'dir' },
+    ]);
     expect(databases).not.toHaveBeenCalled();
   });
 

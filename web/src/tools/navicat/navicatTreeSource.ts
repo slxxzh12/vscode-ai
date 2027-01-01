@@ -21,6 +21,7 @@ export interface NavicatTreeDeps {
 
 const HISTORY_KEY = 'h:__history__';
 const cKey = (id: string) => `c:${id}`;
+const hKey = (id: string) => `h:${id}`;
 const dKey = (id: string, db: string) => `d:${id}\u0000${db}`;
 const tKey = (id: string, db: string, table: string) => `t:${id}\u0000${db}\u0000${table}`;
 
@@ -44,6 +45,16 @@ function searchTerms(query: string, caseSensitive: boolean): string[] {
 }
 
 export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
+  const historyFolderNode = (id: string): TreeSourceNode => ({
+    key: hKey(id), name: t('nv.history'), kind: 'dir' as const,
+  });
+
+  function historyNodes(profileId: string): TreeSourceNode[] {
+    return (deps.history?.() || [])
+      .filter((h) => String(h.profileId || '') === String(profileId))
+      .map((h) => ({ key: `q:${h.id}`, name: minuteLabel(h.createdAt), kind: 'item' as const }));
+  }
+
   return {
     async loadChildren(dirKey: string): Promise<TreeSourceNode[]> {
       if (!dirKey) {
@@ -63,17 +74,19 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
       const pl = parse(dirKey);
       const p = deps.profileById(pl.id);
       if (!p) return [];
+      if (pl.kind === 'h') return historyNodes(pl.id);
       if (pl.kind === 'c') {
+        const hist = historyFolderNode(pl.id);
         if (p.type === 'sqlite') {
           const list = await deps.tables(pl.id, p.database || '');
-          return list.map((t) => ({ key: tKey(pl.id, p.database || '', t), name: t, kind: 'item' as const }));
+          return [hist, ...list.map((t) => ({ key: tKey(pl.id, p.database || '', t), name: t, kind: 'item' as const }))];
         }
         // 连接里指定了数据库：只展示该库（展开看表），不再列全部库。
         const fixedDb = String(p.database || '').trim();
-        if (fixedDb) return [{ key: dKey(pl.id, fixedDb), name: fixedDb, kind: p.type === 'redis' ? 'item' as const : 'dir' as const }];
+        if (fixedDb) return [hist, { key: dKey(pl.id, fixedDb), name: fixedDb, kind: p.type === 'redis' ? 'item' as const : 'dir' as const }];
         const list = await deps.databases(pl.id);
-        if (p.type === 'redis') return list.map((db) => ({ key: dKey(pl.id, db), name: db, kind: 'item' as const }));
-        return list.map((db) => ({ key: dKey(pl.id, db), name: db, kind: 'dir' as const }));
+        if (p.type === 'redis') return [hist, ...list.map((db) => ({ key: dKey(pl.id, db), name: db, kind: 'item' as const }))];
+        return [hist, ...list.map((db) => ({ key: dKey(pl.id, db), name: db, kind: 'dir' as const }))];
       }
       if (pl.kind === 'd') {
         const list = await deps.tables(pl.id, pl.db);

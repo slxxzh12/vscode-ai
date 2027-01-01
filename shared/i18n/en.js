@@ -2345,6 +2345,7 @@ export const messages = {
   'b64.decode_fail_with': 'Decode failed: {msg}',
   'b64.encode_fail_with': 'Encode failed: {msg}',
   'nv.history': 'Query history',
+  'nv.last_conn': 'Last connection string',
   'nv.new': 'New connection',
   'nv.import_csv': 'Import CSV',
   'nv.importing': 'Importing…',

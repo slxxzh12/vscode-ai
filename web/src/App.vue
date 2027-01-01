@@ -360,7 +360,7 @@ function applyHash() {
     requestProxyTab('ai');
     return;
   }
-  // 兼容旧协作深链：#contacts/group、#contacts/master → 代理页的 Agent集群 页签
+  // 兼容旧协作深链：#contacts/group、#contacts/master → 代理页的 黑洞配置注册中心 页签
   if (r === 'contacts') {
     rail.value = 'proxy';
     requestProxyTab('master');

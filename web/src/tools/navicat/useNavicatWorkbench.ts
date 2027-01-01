@@ -16,6 +16,7 @@ export interface NavicatWorkbench {
   activeFolder: Ref<string>;
   activeDatabase: Ref<string>;
   activeProfile: ComputedRef<NavicatProfile | null>;
+  lastConnStr: Ref<string>;
   sql: Ref<string>;
   result: Ref<ExecResult | null>;
   busy: Ref<boolean>;
@@ -78,6 +79,16 @@ export interface NavicatWorkbench {
   openSqliteFile(abs: string, name: string): Promise<void>;
 }
 
+const LAST_CONN_KEY = 'devflow-navicat-last-connstr';
+
+function readLastConnStr(): string {
+  try { return typeof localStorage !== 'undefined' ? (localStorage.getItem(LAST_CONN_KEY) || '') : ''; } catch { return ''; }
+}
+
+function persistLastConnStr(text: string) {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(LAST_CONN_KEY, text); } catch { /* ignore */ }
+}
+
 function blank(): NavicatProfile {
   return { name: '', type: 'mysql', host: '127.0.0.1', port: '3306', user: 'root', database: '', password: '', options: { ssl: false } };
 }
@@ -128,12 +139,28 @@ export function useNavicatWorkbench(): NavicatWorkbench {
 
   const activeProfile = computed(() => nav.profiles.value.find((p) => p.id === activeId.value) || null);
   const profileById = (id: string) => nav.profiles.value.find((p) => String(p.id) === id) || null;
+  const lastConnStr = ref(readLastConnStr());
+  let lastConnId = '';
+
+  // 记录用户最近一次连接的连接串（不含密码），刷新后仍可在左侧看到。
+  async function rememberLastConn(id?: string) {
+    const pid = String(id || '');
+    if (!pid || pid === lastConnId) return;
+    lastConnId = pid;
+    try {
+      const text = await nav.connstr(pid, false);
+      if (!text) { lastConnId = ''; return; }
+      lastConnStr.value = text;
+      persistLastConnStr(text);
+    } catch { lastConnId = ''; }
+  }
 
   function selectConn(p: NavicatProfile) {
     activeId.value = p.id || '';
     activeDatabase.value = p.type === 'sqlite' ? '' : (p.database || '');
     result.value = null;
     msg.value = '';
+    void rememberLastConn(p.id);
   }
 
   function onFolder(key: string) {
@@ -145,6 +172,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     if (!p) return;
     if (kind === 'c') selectConn(p);
     else if (kind === 'd') { selectConn(p); activeDatabase.value = parts[1] || ''; }
+    else if (kind === 'h') selectConn(p);
   }
 
   function pickTable(id: string, db: string, table: string) {
@@ -164,7 +192,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     if (p) {
       selectConn(p);
       if (item.database) activeDatabase.value = item.database;
-      activeFolder.value = p.id ? `${item.database && p.type !== 'sqlite' ? `d:${p.id}\u0000${item.database}` : `c:${p.id}`}` : '';
+      activeFolder.value = p.id ? `h:${p.id}` : '';
     }
     sql.value = item.sql;
     result.value = null;
@@ -218,6 +246,8 @@ export function useNavicatWorkbench(): NavicatWorkbench {
       activeId.value = saved.id || '';
       activeDatabase.value = saved.type === 'sqlite' ? '' : (saved.database || '');
       activeFolder.value = saved.id ? `c:${saved.id}` : '';
+      lastConnId = '';
+      void rememberLastConn(saved.id);
       msg.value = t('nv.saved');
     } catch (e) { dlgMsg.value = (e as Error).message; } finally { saving.value = false; }
   }
@@ -441,7 +471,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     try { await ElMessageBox.confirm(t('nv.delete_confirm'), t('nv.delete'), { type: 'warning' }); }
     catch { return; }
     await nav.remove(p.id!);
-    if (p.id) { failedIds.value.delete(p.id); const next = { ...connStatus.value }; delete next[String(p.id)]; connStatus.value = next; }
+    if (p.id) { failedIds.value.delete(p.id); const next = { ...connStatus.value }; delete next[String(p.id)]; connStatus.value = next; if (lastConnId === String(p.id)) lastConnId = ''; }
     if (activeId.value === p.id) { activeId.value = ''; activeDatabase.value = ''; activeFolder.value = ''; result.value = null; }
   }
 
@@ -465,8 +495,12 @@ export function useNavicatWorkbench(): NavicatWorkbench {
 
   async function copyConn(withPassword: boolean) {
     if (!activeId.value) { msg.value = t('nv.save_first'); return; }
-    try { const text = await nav.connstr(activeId.value, withPassword); await navigator.clipboard.writeText(text); msg.value = t('nv.copied'); }
-    catch (e) { msg.value = (e as Error).message; }
+    try {
+      const text = await nav.connstr(activeId.value, withPassword);
+      await navigator.clipboard.writeText(text);
+      if (!withPassword && text) { lastConnStr.value = text; persistLastConnStr(text); }
+      msg.value = t('nv.copied');
+    } catch (e) { msg.value = (e as Error).message; }
   }
 
   async function doExport() {
@@ -500,7 +534,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
   });
 
   cache = {
-    profiles: nav.profiles, history: nav.history, activeId, activeFolder, activeDatabase, activeProfile, sql, result, busy, msg,
+    profiles: nav.profiles, history: nav.history, activeId, activeFolder, activeDatabase, activeProfile, lastConnStr, sql, result, busy, msg,
     dlg, dlgTab, dlgMsg, form, saving, testing, importing, failedIds, connStatus,
     importOpen, importName, importRows, importHasHeader, importMap, importError, importHostMapped, importPreview,
     exportDlg, exportIds, exportDbs, exportDbOptions, exportN, exportSample, exportOutDir, exportSql, exportCsv, exporting, exportMsg, treeSource,

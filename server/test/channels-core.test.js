@@ -235,7 +235,7 @@ test('channels core：插件收消息、白名单、绑定、收到回执并在�
   assert.equal(core.status().channels.custom.running, false);
 });
 
-test('channels core：每条用户消息先在 .opencode/workflows 下创建工作流再执行', async () => {
+test('channels core：每条用户消息先在 .opencode/workflows_temp 下创建临时工作流再执行', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -254,7 +254,7 @@ test('channels core：每条用户消息先在 .opencode/workflows 下创建工�
   });
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '帮我修一个 bug' });
-  const wfRoot = path.join(projectRoot, '.opencode', 'workflows');
+  const wfRoot = path.join(projectRoot, '.opencode', 'workflows_temp');
   const dirs = fs.readdirSync(wfRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   assert.equal(dirs.length, 1);
   const wfDir = path.join(wfRoot, dirs[0]);

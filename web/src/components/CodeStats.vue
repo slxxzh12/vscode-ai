@@ -1424,9 +1424,20 @@ const modeBusy = ref(false);
 const modeError = ref('');
 const modeSaved = ref(false);
 const mysqlForm = ref({ host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '' });
-function openModeModalIfFirst() {
+async function openModeModalIfFirst() {
   try {
     if (localStorage.getItem('devflow-pipeline-mode')) return;
+  } catch { /* ignore */ }
+  // 任务队列已配置好数据库连接（MySQL）时无需再提醒用户选择单机/集群模式。
+  try {
+    const res = await fetch('/api/scheduler/queue/config');
+    if (res.ok) {
+      const cfg: any = await res.json().catch(() => ({}));
+      if (cfg?.backend === 'mysql' && String(cfg?.host || '').trim() && String(cfg?.database || '').trim()) {
+        try { localStorage.setItem('devflow-pipeline-mode', 'mysql'); } catch { /* ignore */ }
+        return;
+      }
+    }
   } catch { /* ignore */ }
   modeModalOpen.value = true;
 }
@@ -1463,7 +1474,7 @@ async function confirmMode() {
 function closeModeModal() { modeModalOpen.value = false; }
 
 onMounted(() => {
-  openModeModalIfFirst();
+  void openModeModalIfFirst();
   void loadAutoDev();
   void loadPipelines();
   void loadWatch();

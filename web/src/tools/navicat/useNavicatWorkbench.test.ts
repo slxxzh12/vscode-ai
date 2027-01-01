@@ -22,6 +22,22 @@ describe('useNavicatWorkbench', () => {
     expect(wb.sql.value).toBe('SELECT 1;\nSELECT * FROM `users`;');
   });
 
+  it('选中连接记录上次连接串并持久化', async () => {
+    localStorage.removeItem('devflow-navicat-last-connstr');
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      if (u === '/api/navicat/profiles') return okJson({ items: [P] });
+      if (u === '/api/navicat/connstr') return okJson({ text: 'mysql://u@h:3306/d' });
+      return okJson({});
+    }));
+    const wb = useNavicatWorkbench();
+    wb.lastConnStr.value = '';
+    await wb.load();
+    wb.onFolder('c:1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(wb.lastConnStr.value).toBe('mysql://u@h:3306/d');
+    expect(localStorage.getItem('devflow-navicat-last-connstr')).toBe('mysql://u@h:3306/d');
+  });
+
   it('onFolder 选库设置 activeDatabase 并高亮', async () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => (u === '/api/navicat/profiles' ? okJson({ items: [P] }) : okJson({}))));
     const wb = useNavicatWorkbench();

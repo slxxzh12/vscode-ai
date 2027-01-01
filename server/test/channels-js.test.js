@@ -89,7 +89,7 @@ test('js 接口：默认用默认 Agent/默认工作目录处理并返回固定 
   assert.ok(session, '应创建默认 Agent 会话');
   assert.equal(session.agentId, 'a1');
   assert.equal(session.cwd, workDir);
-  const wfRoot = path.join(workDir, '.opencode', 'workflows');
+  const wfRoot = path.join(workDir, '.opencode', 'workflows_temp');
   const wfDirs = fs.readdirSync(wfRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   assert.equal(wfDirs.length, 1, 'JS 接入的每条问题应在工作目录下创建工作流');
   const wfPrompt = fs.readFileSync(path.join(wfRoot, wfDirs[0], '100_提示词.md'), 'utf8');
