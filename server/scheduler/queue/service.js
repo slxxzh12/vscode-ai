@@ -472,6 +472,10 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
 
   async function recoverRunning(hostport) { return failRunningByWorker(hostport, 'interrupted'); }
 
+  async function requeueRunningByWorker(hostport) {
+    return repo.requeueRunningByWorker(topic, hostport, now());
+  }
+
   // 启动恢复：把遗留的运行中作业全部退回待运行（不是失败），由在线 worker 重新领取。
   async function requeueRunning() {
     return repo.requeueRunning({ topic, now: now() });
@@ -493,8 +497,13 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
   }
 
   return {
+    getKv: (k) => repo.getKv(k),
+    setKv: (k, v) => repo.setKv(k, v),
+    listKv: (prefix) => repo.listKv(prefix),
+    getChannelConfig: () => repo.getChannelConfig(),
+    setChannelConfig: (v) => repo.setChannelConfig(v),
     topic, repo, partitionCount, enqueueTask, enqueueExternalJob, updateExternalJob, approve, reject, cancel, claim, claimUrgent, complete,
-    retry, runNow, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, updateJobParam, failRunningByWorker, recoverRunning, requeueRunning,
+    retry, runNow, cleanupFinished, deleteTaskJobs, purgeTaskJobs, discardQueuedJob, updateJobParam, failRunningByWorker, recoverRunning, requeueRunning, requeueRunningByWorker,
     getRetentionDays, setRetentionDays, cleanupExpired, setJobPriority,
     cleanupByCleanTime,
     getRecordRetentionDays, setRecordRetentionDays, getOnceRetentionDays, setOnceRetentionDays,

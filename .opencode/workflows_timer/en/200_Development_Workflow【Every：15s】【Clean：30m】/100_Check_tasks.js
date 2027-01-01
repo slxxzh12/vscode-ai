@@ -252,12 +252,13 @@
     return Promise.resolve({ dryRun: true });
   }
 
+  function startScan() {
   // Merge monitor: check merge requests recorded in void.doing for conflicts / merge completion (server-side cooldown).
   var mergeMonitorScan = doEnqueue
     ? post('/api/pipeline/merge-monitor/scan', {}).catch(function () { return null; })
     : Promise.resolve(null);
 
-  fetch(base + '/api/pipeline/pipelines').then(function (r) { return r.json(); }).then(function (d) {
+  return fetch(base + '/api/pipeline/pipelines').then(function (r) { return r.json(); }).then(function (d) {
     var list = (d && d.pipelines) || [];
     return Promise.all(list.map(function (p) {
       var cfg = p.config || {};
@@ -283,6 +284,15 @@
       }));
       return Promise.all(jobs);
     }));
-  }).then(function () { return mergeMonitorScan; }).then(function () { console.log(JSON.stringify({ ok: true })); })
+  }).then(function () { return mergeMonitorScan; }).then(function () { console.log(JSON.stringify({ ok: true })); });
+  }
+
+  fetch(base + '/api/scheduler/leader')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .catch(function () { return null; })
+    .then(function (lead) {
+      if (!lead || lead.isLeader !== true) { console.log(JSON.stringify({ skipped: 'not-leader' })); return null; }
+      return startScan();
+    })
     .catch(function (e) { console.error('E:', (e && e.message) || e); process.exit(1); });
 })();

@@ -374,10 +374,21 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           : await cleanupRecords({ dir: store.dir, before: Date.now() - days * 86400000 });
         return sendJson(res, 200, { days, deleted });
       }
-      if (p === '/api/scheduler/workers' && req.method === 'GET') {
-        const reg = registry();
-        return sendJson(res, 200, { workers: reg ? await reg.list() : [] });
-      }
+    if (p === '/api/scheduler/leader' && req.method === 'GET') {
+      const reg = registry();
+      const leader = reg && typeof reg.getLeader === 'function' ? await reg.getLeader() : null;
+      return sendJson(res, 200, {
+        isLeader: !!(reg && typeof reg.isLeader === 'function' && reg.isLeader()),
+        hostport,
+        leader,
+      });
+    }
+    if (p === '/api/scheduler/workers' && req.method === 'GET') {
+      const reg = registry();
+      const workers = reg ? await reg.list() : [];
+      const leader = reg && typeof reg.getLeader === 'function' ? await reg.getLeader() : null;
+      return sendJson(res, 200, { workers, leader });
+    }
       if (p === '/api/scheduler/agents' && req.method === 'GET') {
         let agents = [];
         try { agents = typeof agentProfiles === 'function' ? (agentProfiles() || []) : []; } catch { agents = []; }
@@ -396,6 +407,17 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const r = queue.config.save(await readBody(req));
         if (r.error) return sendJson(res, 400, r);
         return sendJson(res, 200, r);
+      }
+      if (p === '/api/scheduler/queue/config/init' && req.method === 'POST') {
+        if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });
+        const body = await readBody(req);
+        try {
+          const r = await queue.initialize(body);
+          if (r.error) return sendJson(res, 400, r);
+          return sendJson(res, 200, r);
+        } catch (e) {
+          return sendJson(res, 400, { error: (e && e.code) || 'init-failed', message: (e && e.message) || String(e) });
+        }
       }
       if (p === '/api/scheduler/queue/retention' && req.method === 'PUT') {
         if (!isMaster()) return sendJson(res, 403, { error: 'master-only' });

@@ -84,10 +84,18 @@ export function createNavicatExec({ connectTimeoutMs = 10000, statementTimeoutMs
       password: password || undefined,
       database: profile.database || undefined,
       connectTimeout: connectTimeoutMs,
+      multipleStatements: true,
       ssl: profile.options?.ssl ? {} : undefined,
     });
     try {
-      const [rows, fields] = await conn.query({ sql, timeout: statementTimeoutMs });
+      let [rows, fields] = await conn.query({ sql, timeout: statementTimeoutMs });
+      if (Array.isArray(rows) && rows.length && (Array.isArray(rows[0]) || (rows[0] && typeof rows[0] === 'object' && 'affectedRows' in rows[0]))) {
+        const lastIdx = rows.length - 1;
+        const last = rows[lastIdx];
+        const lastFields = Array.isArray(fields) && Array.isArray(fields[lastIdx]) ? fields[lastIdx] : null;
+        if (Array.isArray(last)) { rows = last; fields = lastFields; }
+        else return { columns: [], rows: [], affected: Number(last?.affectedRows) || 0, truncated: false };
+      }
       if (Array.isArray(rows)) {
         const columns = (fields || []).map((f) => f.name);
         const list = rows.slice(0, limit).map((r) => columns.map((c) => r[c]));

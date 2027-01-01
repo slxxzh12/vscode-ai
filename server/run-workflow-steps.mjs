@@ -407,15 +407,24 @@ if (isMain) {
       if (dir) claudeAddDirs.push(path.resolve(dir));
       if (agentResultPath) claudeAddDirs.push(path.resolve(path.dirname(agentResultPath)));
     }
-    const withClaudeArgs = (args) => {
-      if (!claudeFamily) return args;
-      const out = args.slice();
-      const pre = [];
-      if (!out.includes('--permission-mode')) pre.push('--permission-mode', 'bypassPermissions');
-      for (const d of Array.from(new Set(claudeAddDirs))) {
-        if (!out.includes(d)) pre.push('--add-dir', d);
+    const withFamilyArgs = (args) => {
+      if (claudeFamily) {
+        const out = args.slice();
+        const pre = [];
+        if (!out.includes('--permission-mode')) pre.push('--permission-mode', 'bypassPermissions');
+        for (const d of Array.from(new Set(claudeAddDirs))) {
+          if (!out.includes(d)) pre.push('--add-dir', d);
+        }
+        return pre.length ? [...pre, ...out] : out;
       }
-      return pre.length ? [...pre, ...out] : out;
+      // opencode 系非交互 run：agent-result.json 与运行目录在 cwd 之外，未显式放行时会被自动拒绝；
+      // 加 --auto 放行「未显式拒绝」的权限（与 Claude 的 bypassPermissions 对应）。
+      if (agentFamily === 'codex') return args;
+      const runIdx = args.indexOf('run');
+      if (runIdx < 0 || args.includes('--auto')) return args;
+      const out = args.slice();
+      out.splice(runIdx + 1, 0, '--auto');
+      return out;
     };
     let sessionBuf = '';
     for (let i = start; i < steps.length; i += 1) {
@@ -440,7 +449,7 @@ if (isMain) {
             mapped = withSession(mapped, session, sessionFlag);
           }
         }
-        return withClaudeArgs(mapped);
+        return withFamilyArgs(mapped);
       };
       const onData = (chunk) => {
         if (session) return;

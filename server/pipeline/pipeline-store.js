@@ -1,16 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createUsConfigStore } from './us-config.js';
+import { createUsConfigStore, normalizeUsConfig } from './us-config.js';
 import { t } from '../i18n.js';
 
-// 多流水线（多代码仓）注册表：列表 + 活动流水线，配置文件 <dir>/pipelines.json。
-// 每个流水线各自一份 config/state，按目录分开存：
-//   - 默认流水线（id=default）沿用旧路径 <dir>/config.json + <dir>/us-state.json（迁移兼容）；
-//   - 其余流水线在 <dir>/repos/<id>/config.json + <dir>/us-state.json。
-// 同一时刻只有一个“活动流水线”在跑监控（切页签 = 切活动仓），作业仍走统一任务队列。
-export function createPipelineRegistry({ dir, logger = console } = {}) {
+// 多流水线（多代码仓）注册表：列表 + 活动流水线。
+// 本地文件仍作为兜底/镜像；接入任务队列数据库（kv）后，注册表与各流水线配置以数据库为准并同步到本机文件。
+export function createPipelineRegistry({ dir, logger = console, kv = null } = {}) {
   const registryFile = dir ? path.join(dir, 'pipelines.json') : null;
+  let kvApi = kv;
+  let regCache = null;
+  const cfgCache = new Map();
+  const cfgStores = new Map();
 
   const newId = () => 'repo_' + crypto.randomBytes(4).toString('hex');
   const clean = (v) => String(v ?? '').trim();
@@ -24,12 +25,68 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     return { config: path.join(base, 'config.json'), state: path.join(base, 'us-state.json') };
   }
 
-  const configStores = new Map();
+  function readRegistryFile() {
+    try {
+      if (!registryFile || !fs.existsSync(registryFile)) return normalize({});
+      return normalize(JSON.parse(fs.readFileSync(registryFile, 'utf8')));
+    } catch (e) {
+      logger?.warn?.('pipelines load failed', (e && e.message) || e);
+      return normalize({});
+    }
+  }
+
+  function writeRegistryFile(next) {
+    if (!registryFile) return;
+    try {
+      fs.mkdirSync(path.dirname(registryFile), { recursive: true });
+      const tmp = registryFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+      fs.renameSync(tmp, registryFile);
+    } catch (e) { logger?.warn?.('pipelines save failed', (e && e.message) || e); }
+  }
+
+  function writeConfigFile(id, cfg) {
+    try { createUsConfigStore({ file: storePaths(id).config, logger }).write(cfg); } catch { /* ignore */ }
+  }
+
+  function persistRegistry(next) {
+    if (!kvApi) return;
+    try {
+      const p = kvApi.set('pipeline:registry', JSON.stringify(next));
+      if (p && typeof p.catch === 'function') p.catch((e) => logger?.warn?.('pipeline registry db save failed', (e && e.message) || e));
+    } catch { /* ignore */ }
+  }
+
+  function persistConfig(id, cfg) {
+    if (!kvApi) return;
+    try {
+      const p = kvApi.set(`pipeline:config:${id}`, JSON.stringify(cfg));
+      if (p && typeof p.catch === 'function') p.catch((e) => logger?.warn?.('pipeline config db save failed', (e && e.message) || e));
+    } catch { /* ignore */ }
+  }
+
   function configStore(id) {
-    const p = storePaths(id).config;
-    const key = p || id;
-    if (!configStores.has(key)) configStores.set(key, createUsConfigStore({ file: p, logger }));
-    return configStores.get(key);
+    const key = id;
+    if (!cfgStores.has(key)) {
+      const p = storePaths(id).config;
+      const fileStore = createUsConfigStore({ file: p, logger });
+      cfgStores.set(key, {
+        read() {
+          if (cfgCache.has(key)) return { ...cfgCache.get(key) };
+          const cfg = fileStore.read();
+          cfgCache.set(key, cfg);
+          return { ...cfg };
+        },
+        write(input) {
+          const cfg = normalizeUsConfig(input);
+          cfgCache.set(key, cfg);
+          try { fileStore.write(cfg); } catch { /* ignore */ }
+          persistConfig(key, cfg);
+          return { ...cfg };
+        },
+      });
+    }
+    return cfgStores.get(key);
   }
 
   function normalizeEntry(v) {
@@ -55,24 +112,16 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
   }
 
   function read() {
-    try {
-      if (!registryFile || !fs.existsSync(registryFile)) return normalize({});
-      return normalize(JSON.parse(fs.readFileSync(registryFile, 'utf8')));
-    } catch (e) {
-      logger?.warn?.('pipelines load failed', (e && e.message) || e);
-      return normalize({});
-    }
+    if (!regCache) regCache = readRegistryFile();
+    return normalize(regCache);
   }
 
   function write(data) {
     const next = normalize(data);
-    if (registryFile) {
-      fs.mkdirSync(path.dirname(registryFile), { recursive: true });
-      const tmp = registryFile + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
-      fs.renameSync(tmp, registryFile);
-    }
-    return next;
+    regCache = next;
+    writeRegistryFile(next);
+    persistRegistry(next);
+    return normalize(next);
   }
 
   function list() { return read(); }
@@ -80,7 +129,6 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
   function get(id) {
     return read().pipelines.find((p) => p.id === id) || null;
   }
-  // 按文档仓目录查重（不区分大小写/尾分隔符）；exceptId 用于排除自身。
   function findByDir(dir, exceptId = null) {
     const d = String(dir || '').trim().replace(/[\\/]+$/, '').toLowerCase();
     if (!d) return null;
@@ -122,14 +170,17 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
 
   function remove(id) {
     const data = read();
-    // 任意流水线都可删（含默认仓），但至少要保留一条，不能删空。
     if (data.pipelines.length <= 1) return { ok: false, error: 'last-one' };
     const idx = data.pipelines.findIndex((p) => p.id === id);
     if (idx < 0) return { ok: false, error: 'not-found' };
     data.pipelines.splice(idx, 1);
     if (data.activeId === id) data.activeId = data.pipelines[0].id;
     write(data);
-    // 清掉该仓的独立配置目录（default 的 <dir>/config.json 属旧数据，保留不动）
+    cfgCache.delete(id);
+    cfgStores.delete(id);
+    if (kvApi) {
+      try { const p = kvApi.set(`pipeline:config:${id}`, ''); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+    }
     if (id !== 'default' && dir) {
       try { fs.rmSync(path.join(dir, 'repos', id), { recursive: true, force: true }); } catch { /* ignore */ }
     }
@@ -144,5 +195,51 @@ export function createPipelineRegistry({ dir, logger = console } = {}) {
     return data.activeId;
   }
 
-  return { read, write, list, get, findByDir, active, add, update, remove, setActive, configStore };
+  function attachKv(nextKv) {
+    kvApi = nextKv || null;
+  }
+
+  async function syncFromDb() {
+    if (!kvApi) return false;
+    try {
+      const rawReg = await kvApi.get('pipeline:registry');
+      if (rawReg) {
+        try {
+          const norm = normalize(JSON.parse(rawReg));
+          regCache = norm;
+          writeRegistryFile(norm);
+        } catch { /* keep local */ }
+      } else {
+        const local = read();
+        writeRegistryFile(local);
+        await kvApi.set('pipeline:registry', JSON.stringify(local));
+      }
+      const rows = await kvApi.list('pipeline:config:') || [];
+      const seen = new Set();
+      for (const r of rows) {
+        const id = String(r.k || '').slice('pipeline:config:'.length);
+        const raw = String(r.v || '').trim();
+        if (!id || !raw) continue;
+        try {
+          const cfg = normalizeUsConfig(JSON.parse(raw));
+          cfgCache.set(id, cfg);
+          writeConfigFile(id, cfg);
+          seen.add(id);
+        } catch { /* skip bad row */ }
+      }
+      for (const p of read().pipelines) {
+        if (seen.has(p.id)) continue;
+        const existing = await kvApi.get(`pipeline:config:${p.id}`);
+        if (existing) continue;
+        const cfg = configStore(p.id).read();
+        await kvApi.set(`pipeline:config:${p.id}`, JSON.stringify(cfg));
+      }
+      return true;
+    } catch (e) {
+      logger?.warn?.('pipeline registry db sync failed', (e && e.message) || e);
+      return false;
+    }
+  }
+
+  return { read, write, list, get, findByDir, active, add, update, remove, setActive, configStore, attachKv, syncFromDb };
 }

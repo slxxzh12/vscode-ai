@@ -13,7 +13,7 @@ import {
 import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
-import { resolveAgentRunArgsTemplate } from '../agent-run-args.js';
+import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 import { tempWorkflowRoot } from '../workflow-local.js';
 
@@ -323,18 +323,19 @@ export function createDocAnalyzeExecutor({
           `--cwd=${base}`,
           `--state=${stateFile}`,
           `--session-file=${sessionFile}`,
-          `--agent=${agentBin}`,
-          `--agent-args=${argsTpl}`,
-        ],
-        cwd: base,
-        env: {
-          ...AGENT_ENV,
-          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
-          ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
-          ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
-        },
-      };
-      const launchAt = Date.now();
+      `--agent=${agentBin}`,
+      `--agent-args=${argsTpl}`,
+      ...(agentRunFamily(agentCfg) ? [`--agent-family=${agentRunFamily(agentCfg)}`] : []),
+    ],
+    cwd: base,
+    env: {
+      ...AGENT_ENV,
+      ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+      ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
+      ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
+    },
+  };
+  const launchAt = Date.now();
       const discovery = startSessionDiscovery({ agentCfg, sessionFile, cwd: base, launchAt, name: base, source: 'docscan' });
       let res;
       try {
@@ -428,18 +429,19 @@ export function createDocAnalyzeExecutor({
         `--cwd=${base}`,
         `--state=${stateFile}`,
         `--session-file=${sessionFile}`,
-        `--agent=${agentBin}`,
-        `--agent-args=${argsTpl}`,
-      ],
-      cwd: base,
-      env: {
-        ...AGENT_ENV,
-        ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
-        ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
-        ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
-      },
-    };
-    const launchAt = Date.now();
+          `--agent=${agentBin}`,
+          `--agent-args=${argsTpl}`,
+          ...(agentRunFamily(agentCfg) ? [`--agent-family=${agentRunFamily(agentCfg)}`] : []),
+        ],
+        cwd: base,
+        env: {
+          ...AGENT_ENV,
+          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+          ...(ctx && ctx.outputDir ? { DEVFLOW_CONTINUE_NUDGE_FILE: path.join(outDir, 'continue-nudge.json') } : {}),
+          ...(ctx && ctx.agentResultPath ? { DEVFLOW_AGENT_RESULT_PATH: String(ctx.agentResultPath) } : {}),
+        },
+      };
+      const launchAt = Date.now();
     const discovery = startSessionDiscovery({ agentCfg, sessionFile, cwd: base, launchAt, name: base, source: 'docscan' });
     let res;
     try {

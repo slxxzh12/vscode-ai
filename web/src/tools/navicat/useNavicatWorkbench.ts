@@ -2,7 +2,7 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { t } from '../../i18n';
 import { pickErrorText } from '../../pickFolder';
-import { quoteIdent, useNavicat, type ExecResult, type NavicatProfile, type NavicatType } from './useNavicat';
+import { quoteIdent, useNavicat, type ExecResult, type NavicatHistoryItem, type NavicatProfile, type NavicatType } from './useNavicat';
 import { navicatTreeSource } from './navicatTreeSource';
 import { uniqueConnName } from './sqliteFile';
 import { buildProfiles, dedupeKey, detectImportMapping, parseCsv, parseCsvProfiles, type CsvParseResult, type ImportField } from './csvImport';
@@ -11,6 +11,7 @@ import type { TreeSource } from '../../tree/treeSource';
 // Navicat 工作台：模块级单例，左侧工具条/树与右侧内容、连接弹窗共用同一份状态。
 export interface NavicatWorkbench {
   profiles: Ref<NavicatProfile[]>;
+  history: Ref<NavicatHistoryItem[]>;
   activeId: Ref<string>;
   activeFolder: Ref<string>;
   activeDatabase: Ref<string>;
@@ -56,6 +57,7 @@ export interface NavicatWorkbench {
   onFolder(key: string): void;
   onTypeChange(): void;
   pickTable(id: string, db: string, table: string): void;
+  openHistory(id: string): void;
   openNew(): void;
   openEdit(p: NavicatProfile): Promise<void>;
   doSave(): Promise<void>;
@@ -149,9 +151,28 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     const p = profileById(id);
     if (!p) return;
     if (p.type !== 'sqlite') activeDatabase.value = db;
-    const stmt = `SELECT * FROM ${quoteIdent(p.type, table)}`;
+    const stmt = `SELECT * FROM ${quoteIdent(p.type, table)};`;
     const cur = sql.value.replace(/\s+$/, '');
-    sql.value = cur ? `${cur}\n${stmt}` : stmt;
+    if (!cur) sql.value = stmt;
+    else sql.value = `${cur.endsWith(';') ? cur : `${cur};`}\n${stmt}`;
+  }
+
+  function openHistory(id: string) {
+    const item = nav.history.value.find((x) => String(x.id) === String(id));
+    if (!item) return;
+    const p = item.profileId ? profileById(item.profileId) : null;
+    if (p) {
+      selectConn(p);
+      if (item.database) activeDatabase.value = item.database;
+      activeFolder.value = p.id ? `${item.database && p.type !== 'sqlite' ? `d:${p.id}\u0000${item.database}` : `c:${p.id}`}` : '';
+    }
+    sql.value = item.sql;
+    result.value = null;
+    msg.value = '';
+  }
+
+  async function loadAll() {
+    await Promise.all([nav.load(), nav.loadHistory()]);
   }
 
   function onTypeChange() {
@@ -437,6 +458,8 @@ export function useNavicatWorkbench(): NavicatWorkbench {
         out = await nav.exec(activeId.value, stmt, activeDatabase.value, true);
       }
       result.value = out.result || null;
+      await nav.addHistory(stmt, activeId.value, activeDatabase.value);
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
     } catch (e) { msg.value = (e as Error).message; } finally { busy.value = false; }
   }
 
@@ -470,16 +493,18 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     openConnection: (id) => { const p = profileById(id); if (p) selectConn(p); },
     openDatabase: (id, db) => { const p = profileById(id); if (p) { selectConn(p); activeDatabase.value = db; } },
     pickTable,
+    history: () => nav.history.value,
+    openHistory,
     renameConnection: async (id, name) => { await nav.rename(id, name); if (activeId.value === id) msg.value = ''; },
     removeConnection: async (id) => { const p = profileById(id); if (p) await onRemove(p); },
   });
 
   cache = {
-    profiles: nav.profiles, activeId, activeFolder, activeDatabase, activeProfile, sql, result, busy, msg,
+    profiles: nav.profiles, history: nav.history, activeId, activeFolder, activeDatabase, activeProfile, sql, result, busy, msg,
     dlg, dlgTab, dlgMsg, form, saving, testing, importing, failedIds, connStatus,
     importOpen, importName, importRows, importHasHeader, importMap, importError, importHostMapped, importPreview,
     exportDlg, exportIds, exportDbs, exportDbOptions, exportN, exportSample, exportOutDir, exportSql, exportCsv, exporting, exportMsg, treeSource,
-    load: nav.load, onFolder, onTypeChange, pickTable, openNew, openEdit, doSave, doTest, importCsv,
+    load: loadAll, onFolder, onTypeChange, pickTable, openHistory, openNew, openEdit, doSave, doTest, importCsv,
     openImportCsv, closeImportCsv, doImportCsv,
     openExport, ensureExportDbs, pickExportOutDir, exportProgress, cancelExportRun, toggleAllExport, doExportData, onRemove, doExec, copyConn, doExport, editActive, browseFile, openSqliteFile,
   };

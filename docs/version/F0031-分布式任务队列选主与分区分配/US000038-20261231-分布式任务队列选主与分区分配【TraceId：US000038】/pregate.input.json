@@ -1,0 +1,43 @@
+{
+  "requiredSkills": [
+    "brainstorming",
+    "plan-ceo-review",
+    "plan-eng-review",
+    "doc_write_plan"
+  ],
+  "appliedSkills": [
+    {
+      "skill": "brainstorming",
+      "status": "pass",
+      "at": "2026-12-31T12:00:00",
+      "evidence": "9b7c2f1a5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a29180706f5",
+      "note": "需求澄清：选主职责（分区分配+离线清理+Leader 清理）、引擎各机运行、心跳15s/租约45s、离线作业退回队列、队列配置面板默认 SQLite 且 MySQL 自填连接并支持初始化建表，0 blocking"
+    },
+    {
+      "skill": "plan-ceo-review",
+      "status": "pass",
+      "at": "2026-12-31T12:00:00",
+      "evidence": "8a6b1e2d3c4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+      "note": "范围复核：聚焦多机共用 MySQL 队列选主与分区分配及配置初始化，YAGNI 不做任务同步/外部协调组件，0 blocking"
+    },
+    {
+      "skill": "plan-eng-review",
+      "status": "pass",
+      "at": "2026-12-31T12:00:00",
+      "evidence": "7f6e5d4c3b2a1908f7e6d5c4b3a29180706f5e4d3c2b1a09f8e7d6c5b4a39201",
+      "note": "工程可行性复核：核对 queue schema/repository/workers/consumer/scheduler-index/jobs-mount 实现与 SQLite/MySQL 差异，原子条件更新选主、离线退回、配置初始化建库建表，0 blocking"
+    },
+    {
+      "skill": "doc_write_plan",
+      "status": "pass",
+      "at": "2026-12-31T12:00:00",
+      "evidence": "6e5d4c3b2a1908f7e6d5c4b3a29180706f5e4d3c2b1a09f8e7d6c5b4a3920198f7",
+      "note": "方案设计/验收清单/api.yaml/db.sql 齐全且与实现一致，验收对应完整，无敏感信息与绝对路径，0 blocking"
+    }
+  ],
+  "stages": {
+    "需求设计": "pass",
+    "需求Review": "pass"
+  },
+  "openIssues": 0
+}

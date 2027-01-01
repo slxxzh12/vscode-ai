@@ -192,6 +192,55 @@ test('run-workflow-steps：Claude family 首步用 --session-id，后续步骤�
   }
 });
 
+test('run-workflow-steps：opencode family 非交互 run 自动带 --auto 放行权限', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-opencode-'));
+  const wfDir = path.join(root, '100_demo');
+  fs.mkdirSync(wfDir, { recursive: true });
+  fs.writeFileSync(path.join(wfDir, '100_A.md'), 'STEP_A');
+  const logFile = path.join(root, 'calls.jsonl');
+  const stateFile = path.join(root, 'state.json');
+  const agentScript = path.join(root, 'fake-agent.cjs');
+  fs.writeFileSync(agentScript, `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args }) + '\\n');
+    console.log(JSON.stringify({ type: 'text', sessionID: 'ses_oc', text: 'ok' }));
+  `);
+  const script = new URL('../run-workflow-steps.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const isWin = process.platform === 'win32';
+  const agentBin = path.join(root, isWin ? 'fake-agent.cmd' : 'fake-agent');
+  if (isWin) fs.writeFileSync(agentBin, `@echo off\r\n"${process.execPath}" "${agentScript}" %*`, 'utf8');
+  else {
+    fs.writeFileSync(agentBin, `#!/bin/sh\nexec "${process.execPath}" "${agentScript}" "$@"\n`, 'utf8');
+    fs.chmodSync(agentBin, 0o755);
+  }
+  const childEnv = { ...process.env };
+  delete childEnv.DEVFLOW_CODEGEN_SESSION_FILE;
+  delete childEnv.DEVFLOW_CODEGEN_AGENT_FAMILY;
+  const r = spawnSync(process.execPath, [
+    script, `--dir=${root}`, '--workflow=100_demo', `--cwd=${root}`, `--state=${stateFile}`,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...childEnv,
+      DEVFLOW_CODEGEN_AGENT: agentBin,
+      DEVFLOW_CODEGEN_ARGS: 'run {prompt}',
+      DEVFLOW_CODEGEN_AGENT_FAMILY: 'opencode',
+      DEVFLOW_CODEGEN_IDLE_MS: '60000',
+    },
+  });
+  try {
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    const calls = fs.readFileSync(logFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].args.includes('--auto'), 'opencode run 应自动带 --auto');
+    assert.equal(calls[0].args.filter((a) => a === '--auto').length, 1);
+    assert.ok(!calls[0].args.includes('--permission-mode'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('runAgentStep：从 sessionFile 读取已发现会话 ID 并注入 --session', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-session-'));
   const script = path.join(dir, 'agent.js');

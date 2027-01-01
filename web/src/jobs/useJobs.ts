@@ -114,6 +114,7 @@ export function useJobs() {
       return d;
     },
     saveConfig: (body: unknown) => api('PUT', '/api/scheduler/queue/config', body),
+    initConfig: (body: unknown) => api('POST', '/api/scheduler/queue/config/init', body),
     setPartitions: (count: number) => api('PUT', '/api/scheduler/queue/partitions', { count }),
     saveRetention: async (days: number) => {
       const r = await api('PUT', '/api/scheduler/queue/retention', { days });

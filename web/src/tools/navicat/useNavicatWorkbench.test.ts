@@ -19,7 +19,7 @@ describe('useNavicatWorkbench', () => {
     expect(wb.activeId.value).toBe('1');
     wb.sql.value = 'SELECT 1';
     wb.pickTable('1', 'db1', 'users');
-    expect(wb.sql.value).toBe('SELECT 1\nSELECT * FROM `users`');
+    expect(wb.sql.value).toBe('SELECT 1;\nSELECT * FROM `users`;');
   });
 
   it('onFolder 选库设置 activeDatabase 并高亮', async () => {

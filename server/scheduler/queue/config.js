@@ -41,14 +41,36 @@ export function createQueueConfig({ dir, crypto = null } = {}) {
     };
   }
   function save(input = {}) {
+    const backend = input.backend === 'mysql' ? 'mysql' : input.backend === 'sqlite' ? 'sqlite' : ((String(input.host || '').trim() && String(input.database || '').trim()) ? 'mysql' : 'sqlite');
+    if (backend === 'sqlite') {
+      clear();
+      return { ok: true, config: publicConfig() };
+    }
     const host = String(input.host || '').trim();
     const database = String(input.database || '').trim();
     if (!host || !database) return { error: 'host/database required' };
+    const port = Number(input.port) || 3306;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'bad-port' };
     const prev = get();
     const password = input.password === undefined ? null : String(input.password);
     const secret = password === null ? (prev.mysql?.secret || null) : (password ? box.seal(password) : null);
-    write({ mysql: { host, port: Number(input.port) || 3306, user: String(input.user || ''), database, secret } });
+    write({ mysql: { host, port, user: String(input.user || ''), database, secret } });
     return { ok: true, config: publicConfig() };
+  }
+  function mysqlConnection(input = {}) {
+    const host = String(input.host || '').trim();
+    const database = String(input.database || '').trim();
+    if (!host || !database) return null;
+    const password = input.password !== undefined && input.password !== null && input.password !== ''
+      ? String(input.password)
+      : openPassword();
+    return {
+      host,
+      port: Number(input.port) || 3306,
+      user: String(input.user || ''),
+      database,
+      password,
+    };
   }
   function clear() { try { fs.rmSync(file, { force: true }); } catch { /* ignore */ } }
   function openPassword() {
@@ -63,5 +85,5 @@ export function createQueueConfig({ dir, crypto = null } = {}) {
       database: c.mysql.database, password: openPassword(),
     };
   }
-  return { file, get, publicConfig, save, clear, openPassword, syncConfig };
+  return { file, get, publicConfig, save, clear, openPassword, mysqlConnection, syncConfig };
 }

@@ -28,6 +28,15 @@ export type ExecResult = {
 
 export type ExecOutcome = { needConfirm: boolean; result?: ExecResult };
 
+export type NavicatHistoryItem = {
+  id: string;
+  sql: string;
+  profileId?: string;
+  profileName?: string;
+  database?: string;
+  createdAt: number;
+};
+
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 async function jfetch(url: string, opt: RequestInit = {}): Promise<any> {
@@ -44,7 +53,10 @@ export function quoteIdent(type: NavicatType, name: string): string {
 
 export function useNavicat(): {
   profiles: Ref<NavicatProfile[]>;
+  history: Ref<NavicatHistoryItem[]>;
   load: () => Promise<void>;
+  loadHistory: () => Promise<void>;
+  addHistory: (sql: string, profileId?: string, database?: string) => Promise<NavicatHistoryItem | null>;
   save: (p: NavicatProfile) => Promise<NavicatProfile>;
   remove: (id: string) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
@@ -64,12 +76,33 @@ export function useNavicat(): {
   pickFolder: () => Promise<{ path?: string; cancelled?: boolean; error?: string; message?: string }>;
 } {
   const profiles = ref<NavicatProfile[]>([]);
+  const history = ref<NavicatHistoryItem[]>([]);
 
   async function load(): Promise<void> {
     try {
       const j = await jfetch('/api/navicat/profiles');
       profiles.value = Array.isArray(j.items) ? j.items : [];
-    } catch { /* 列表失败不阻塞 */ }
+    } catch { /* 列表失败不阻�?*/ }
+  }
+
+  async function loadHistory(): Promise<void> {
+    try {
+      const j = await jfetch('/api/navicat/history');
+      history.value = Array.isArray(j.items) ? j.items : [];
+    } catch { /* 历史失败不阻断 */ }
+  }
+
+  async function addHistory(sql: string, profileId = '', database = ''): Promise<NavicatHistoryItem | null> {
+    try {
+      const j = await jfetch('/api/navicat/history', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ sql, profileId, database }),
+      });
+      const item = j?.item ? (j.item as NavicatHistoryItem) : null;
+      if (item) history.value = [item, ...history.value.filter((x) => String(x.id) !== String(item.id))];
+      return item;
+    } catch { return null; }
   }
 
   async function save(p: NavicatProfile): Promise<NavicatProfile> {
@@ -183,5 +216,5 @@ export function useNavicat(): {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { profiles, load, save, remove, rename, test, exec, reveal, connstr, exportNcx, exportData, startExport, exportJob, cancelExport, downloadExport, listDatabases, listTables, pickFile, pickFolder };
+  return { profiles, history, load, loadHistory, addHistory, save, remove, rename, test, exec, reveal, connstr, exportNcx, exportData, startExport, exportJob, cancelExport, downloadExport, listDatabases, listTables, pickFile, pickFolder };
 }

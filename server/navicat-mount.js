@@ -36,8 +36,21 @@ function sendErr(res, code) {
 }
 
 // /api/navicat/*：连接档案 CRUD + 测试/执行 + 连接串/导出
-export function createNavicatMount({ store, exec, ncx, pickFile = pickSqliteFile, exporter, logger = console }) {
+export function createNavicatMount({ store, exec, ncx, history = null, pickFile = pickSqliteFile, exporter, logger = console }) {
   const exp = exporter || createNavicatExport({ exec });
+  const memHistory = [];
+  const hist = history || {
+    list: () => memHistory.slice().sort((a, b) => Number(b.createdAt) - Number(a.createdAt)),
+    add: (input = {}) => {
+      const sql = String(input.sql ?? '').trim();
+      if (!sql) { const e = new Error('sql required'); e.code = 'bad-request'; throw e; }
+      const item = { id: crypto.randomUUID(), sql, profileId: String(input.profileId || ''), profileName: String(input.profileName || ''), database: String(input.database || ''), createdAt: Date.now() };
+      memHistory.push(item);
+      if (memHistory.length > 200) memHistory.splice(0, memHistory.length - 200);
+      return { ...item };
+    },
+    remove: () => false,
+  };
   // 异步导出任务：几十个库 × 每个库几百张表时，同步请求会超时；改为后台跑 + 轮询进度 + 完成后下载。
   const exportJobs = new Map();
 
@@ -115,6 +128,23 @@ export function createNavicatMount({ store, exec, ncx, pickFile = pickSqliteFile
     let body = {};
     if (m === 'POST' || m === 'PATCH') {
       try { body = JSON.parse((await readBody(req)) || '{}'); } catch { body = {}; }
+    }
+
+    if (head === 'history' && seg.length === 1) {
+      if (m === 'GET') return sendJson(res, 200, { items: hist.list() });
+      if (m === 'POST') {
+        let profileName = '';
+        const pid = String(body.profileId || '');
+        if (pid) { try { profileName = store.get(pid).name || ''; } catch { profileName = ''; } }
+        const item = hist.add({ sql: body.sql, profileId: pid, profileName, database: body.database });
+        return sendJson(res, 200, { ok: true, item });
+      }
+      if (m === 'DELETE') {
+        const id = String(url.searchParams.get('id') || '');
+        if (!id) { hist.list(); return sendJson(res, 200, { ok: true }); }
+        return sendJson(res, 200, { ok: hist.remove(id) });
+      }
+      return sendJson(res, 405, { error: 'method' });
     }
 
     if (head === 'profiles' && seg.length === 1) {

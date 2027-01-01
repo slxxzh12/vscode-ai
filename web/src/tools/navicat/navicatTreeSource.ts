@@ -1,6 +1,7 @@
 import { copyText } from '../../clipboard';
+import { t } from '../../i18n';
 import type { TreeSource, TreeSourceNode, SearchEvent, SearchNameHit, SearchLine, SearchHit } from '../../tree/treeSource';
-import type { NavicatProfile } from './useNavicat';
+import type { NavicatHistoryItem, NavicatProfile } from './useNavicat';
 
 export interface NavicatTreeDeps {
   profiles: () => NavicatProfile[];
@@ -12,13 +13,23 @@ export interface NavicatTreeDeps {
   openConnection: (id: string) => void;
   openDatabase: (id: string, db: string) => void;
   pickTable: (id: string, db: string, table: string) => void;
+  openHistory?: (id: string) => void;
+  history?: () => NavicatHistoryItem[];
   renameConnection: (id: string, name: string) => Promise<void>;
   removeConnection: (id: string) => Promise<void>;
 }
 
+const HISTORY_KEY = 'h:__history__';
 const cKey = (id: string) => `c:${id}`;
 const dKey = (id: string, db: string) => `d:${id}\u0000${db}`;
 const tKey = (id: string, db: string, table: string) => `t:${id}\u0000${db}\u0000${table}`;
+
+function minuteLabel(ts: number): string {
+  const d = new Date(Number(ts) || 0);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 function parse(key: string): { kind: string; id: string; db: string; table: string } {
   const parts = key.split('\u0000');
@@ -37,11 +48,17 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
     async loadChildren(dirKey: string): Promise<TreeSourceNode[]> {
       if (!dirKey) {
         const failed = deps.failedIds?.() ?? new Set<string>();
-        return deps.profiles().map((p) => {
+        const roots: TreeSourceNode[] = [];
+        if (deps.history && deps.openHistory) roots.push({ key: HISTORY_KEY, name: t('nv.history'), kind: 'dir' as const });
+        for (const p of deps.profiles()) {
           const id = String(p.id);
           const status = deps.statusOf?.(id) || (failed.has(id) ? 'fail' : undefined);
-          return { key: cKey(id), name: p.name, kind: 'dir' as const, ...(status ? { status } : {}) };
-        });
+          roots.push({ key: cKey(id), name: p.name, kind: 'dir' as const, ...(status ? { status } : {}) });
+        }
+        return roots;
+      }
+      if (dirKey === HISTORY_KEY) {
+        return (deps.history?.() || []).map((h) => ({ key: `q:${h.id}`, name: minuteLabel(h.createdAt), kind: 'item' as const }));
       }
       const pl = parse(dirKey);
       const p = deps.profileById(pl.id);
@@ -68,6 +85,7 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
       const pl = parse(node.key);
       if (pl.kind === 't') deps.pickTable(pl.id, pl.db, pl.table);
       else if (pl.kind === 'd') deps.openDatabase(pl.id, pl.db);
+      else if (pl.kind === 'q') deps.openHistory?.(pl.id);
     },
     async rename(node, name) { const pl = parse(node.key); if (pl.kind === 'c') await deps.renameConnection(pl.id, name); },
     async remove(node) { const pl = parse(node.key); if (pl.kind === 'c') await deps.removeConnection(pl.id); },

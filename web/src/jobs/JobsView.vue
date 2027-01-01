@@ -96,6 +96,7 @@ const userJobs = computed(() => sortedJobs.value.filter((j) => j.groupName === '
 const workers = ref<any[]>([]);
 const isMaster = ref(false);
 const configOpen = ref(false);
+const initBusy = ref(false);
 const config = ref({ backend: 'sqlite', host: '', port: 3306, user: '', database: '', hasPassword: false, password: '', partitionCount: 16, retentionDays: 90 });
 const priorityInput = ref(0);
 const dateRange = ref<[Date, Date] | null>(
@@ -401,6 +402,24 @@ async function saveConfig() {
   configOpen.value = false;
   alert(t('jobs.config.restart_required'));
 }
+async function initQueueDb() {
+  if (initBusy.value) return;
+  if (config.value.backend === 'mysql' && (!String(config.value.host || '').trim() || !String(config.value.database || '').trim())) {
+    alert(t('jobs.config.host_database_required'));
+    return;
+  }
+  initBusy.value = true;
+  try {
+    const body: any = { ...config.value };
+    if (!body.password && body.hasPassword) delete body.password;
+    await jobs.initConfig(body);
+    alert(t('jobs.config.init_ok'));
+  } catch (e: any) {
+    alert(`${t('jobs.config.init_failed')}: ${e?.message || e}`);
+  } finally {
+    initBusy.value = false;
+  }
+}
 async function cleanup() {
   await jobs.cleanup();
   await jobs.refresh();
@@ -567,6 +586,27 @@ onMounted(() => { void loadPipelineAutoDev(); });
 
 <template>
   <div class="jobs-view">
+    <section class="queue-config panel-card" data-section="queue-config">
+      <div class="qc-row">
+        <span class="qc-title">{{ $t('jobs.config.connection_title') }}</span>
+        <el-select v-model="config.backend" size="small" class="qc-backend" :disabled="!isMaster">
+          <el-option value="sqlite" :label="$t('jobs.config.backend_sqlite')" />
+          <el-option value="mysql" :label="$t('jobs.config.backend_mysql')" />
+        </el-select>
+        <template v-if="config.backend === 'mysql'">
+          <el-input v-model="config.host" size="small" class="qc-input" :disabled="!isMaster" :placeholder="$t('jobs.config.host_ip')" />
+          <el-input v-model.number="config.port" size="small" class="qc-port" type="number" :disabled="!isMaster" :placeholder="$t('jobs.config.port')" />
+          <el-input v-model="config.user" size="small" class="qc-input" :disabled="!isMaster" :placeholder="$t('jobs.config.user')" />
+          <el-input v-model="config.password" size="small" class="qc-input" type="password" show-password :disabled="!isMaster" :placeholder="config.hasPassword ? '******' : $t('jobs.config.password')" />
+          <el-input v-model="config.database" size="small" class="qc-input" :disabled="!isMaster" :placeholder="$t('jobs.config.database')" />
+        </template>
+        <div class="qc-actions">
+          <el-button size="small" :disabled="!isMaster || initBusy" :loading="initBusy" @click="initQueueDb()">{{ $t('jobs.config.init') }}</el-button>
+          <el-button size="small" type="primary" :disabled="!isMaster" @click="saveConfig()">{{ $t('sched.save') }}</el-button>
+        </div>
+      </div>
+      <div class="dim hint">{{ $t('jobs.config.connection_hint') }}</div>
+    </section>
     <header class="jobs-head panel-card">
       <div class="head-title">
         <span class="title">{{ $t('jobs.title') }}</span>
@@ -949,6 +989,14 @@ onMounted(() => { void loadPipelineAutoDev(); });
 <style scoped>
 .jobs-view { flex: 1; min-height: 0; width: 100%; min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px; box-sizing: border-box; background: var(--bg1, transparent); }
 .panel-card { border: 1px solid var(--bd, var(--border-color, #333)); border-radius: 10px; background: var(--bg2, transparent); }
+.queue-config { padding: 10px 12px; margin-bottom: 12px; }
+.qc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qc-title { font-size: 13px; font-weight: 600; }
+.qc-backend { width: 150px; }
+.qc-input { width: 140px; }
+.qc-port { width: 90px; }
+.qc-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.queue-config .hint { margin-top: 6px; font-size: 12px; opacity: .65; }
 .jobs-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 12px; }
 .head-title { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
 .jobs-head .title { font-weight: 600; font-size: 15px; }

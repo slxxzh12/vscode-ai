@@ -191,7 +191,7 @@ function atomicWrite(file, data) {
   fs.renameSync(tmp, file);
 }
 
-export function createChannelStore({ dir, root = process.cwd(), logger = console, envFile = '' } = {}) {
+export function createChannelStore({ dir, root = process.cwd(), logger = console, envFile = '', kv = null, sec = null } = {}) {
   const configFile = path.join(dir, 'config.json');
   const originsFile = path.join(dir, 'task-origins.json');
   const sessionsFile = path.join(dir, 'sessions.json');
@@ -205,8 +205,15 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
   let agentSessions = {};
   let messages = [];
 
+  function decodeConfigText(text) {
+    const raw = JSON.parse(text);
+    if (raw && typeof raw === 'object' && raw.encrypted && sec) {
+      return JSON.parse(sec.open(JSON.parse(raw.encrypted)));
+    }
+    return raw;
+  }
   try {
-    if (fs.existsSync(configFile)) cfg = normalizeConfig(JSON.parse(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
+    if (fs.existsSync(configFile)) cfg = normalizeConfig(decodeConfigText(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
   } catch (e) { logger?.warn?.('channels config load failed', (e && e.message) || e); }
   try {
     if (fs.existsSync(originsFile)) {
@@ -230,7 +237,35 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
     }
   } catch (e) { messages = []; logger?.warn?.('channels messages load failed', (e && e.message) || e); }
 
-  function persistConfig() { try { atomicWrite(configFile, cfg); } catch (e) { logger?.warn?.('channels config save failed', (e && e.message) || e); } }
+  function persistConfig() {
+    try {
+      const full = JSON.stringify(cfg);
+      if (kv && typeof kv.setChannelConfig === 'function') {
+        const stored = sec ? JSON.stringify(sec.seal(full)) : full;
+        const p = kv.setChannelConfig(stored);
+        if (p && typeof p.catch === 'function') p.catch((e) => logger?.warn?.('channels config db save failed', (e && e.message) || e));
+      }
+      atomicWrite(configFile, sec ? { encrypted: JSON.stringify(sec.seal(full)) } : cfg);
+    } catch (e) { logger?.warn?.('channels config save failed', (e && e.message) || e); }
+  }
+
+  async function syncFromDb() {
+    if (!kv || typeof kv.getChannelConfig !== 'function') return false;
+    try {
+      const raw = await kv.getChannelConfig();
+      if (raw && String(raw).trim()) {
+        const loaded = sec ? JSON.parse(sec.open(JSON.parse(raw))) : JSON.parse(raw);
+        cfg = normalizeConfig(loaded, channelDefs, defaultChannelId);
+        try { atomicWrite(configFile, sec ? { encrypted: JSON.stringify(sec.seal(JSON.stringify(cfg))) } : cfg); } catch { /* ignore */ }
+      } else {
+        persistConfig();
+      }
+      return true;
+    } catch (e) {
+      logger?.warn?.('channels config db load failed', (e && e.message) || e);
+      return false;
+    }
+  }
   function persistOrigins() { try { atomicWrite(originsFile, origins); } catch (e) { logger?.warn?.('channels origins save failed', (e && e.message) || e); } }
   function persistSessions() { try { atomicWrite(sessionsFile, { sessions: projectSessions, conversations: conversationSessions, agentSessions }); } catch (e) { logger?.warn?.('channels sessions save failed', (e && e.message) || e); } }
   function persistMessages() { try { atomicWrite(messagesFile, { messages }); } catch (e) { logger?.warn?.('channels messages save failed', (e && e.message) || e); } }
@@ -242,7 +277,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
 
   function reloadConfig() {
     try {
-      if (fs.existsSync(configFile)) cfg = normalizeConfig(JSON.parse(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
+      if (fs.existsSync(configFile)) cfg = normalizeConfig(decodeConfigText(fs.readFileSync(configFile, 'utf8')), channelDefs, defaultChannelId);
     } catch (e) { logger?.warn?.('channels config reload failed', (e && e.message) || e); }
     return cfg;
   }
@@ -576,6 +611,7 @@ export function createChannelStore({ dir, root = process.cwd(), logger = console
 
   return {
     raw: () => cfg,
+    syncFromDb,
     channelIds: () => Object.keys(cfg.channels),
     channelDefs: () => channelDefs.map(({ module: _m, ...d }) => ({ ...d, fields: (d.fields || []).map((f) => ({ ...f })) })),
     channelModule: (id) => { const def = defById(id); return def ? def.module || null : null; },

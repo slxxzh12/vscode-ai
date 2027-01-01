@@ -74,22 +74,24 @@ export function buildSpawnSpec(task, { cwd, aiBin = 'opencode', aiPrompt = null,
     // 续接已存在的 agent 会话：opencode / nga 均使用 run --session <id>
     const sid = task.ai && task.ai.sessionId ? String(task.ai.sessionId) : '';
     const sessionArgs = sid ? ['--session', sid] : [];
+    // 非交互 run 需放行「未显式拒绝」的权限：agent-result.json 在运行目录（cwd 之外），否则会被自动拒绝。
+    const autoArgs = ['--auto'];
     if (task.ai && task.ai.source === 'command' && task.ai.commandName) {
       const name = String(task.ai.commandName).replace(/\.md$/i, '');
-      return withContext({ bin: aiBin, args: ['run', '--command', name, ...agentArgs, ...sessionArgs, ...jsonArgs], cwd, env: ocEnv });
+      return withContext({ bin: aiBin, args: ['run', ...autoArgs, '--command', name, ...agentArgs, ...sessionArgs, ...jsonArgs], cwd, env: ocEnv });
     }
     if (task.ai && task.ai.source === 'file' && task.filePath) {
       // 注意：--file 是数组型，会把其后的位置参数也当成文件；消息必须放在 --file 之前
       const msg = String(task.ai.prompt || '').trim();
-      const args = ['run', ...agentArgs, ...sessionArgs];
+      const args = ['run', ...autoArgs, ...agentArgs, ...sessionArgs];
       if (msg) args.push(msg);
       args.push('--file', task.filePath, ...jsonArgs);
       return withContext({ bin: aiBin, args, cwd, env: ocEnv });
     }
     if (task.ai && task.ai.source === 'prompt' && promptFilePath) {
-      return withContext({ bin: aiBin, args: ['run', ...agentArgs, ...sessionArgs, tLang(task.language, 'sched.ai.prompt_file_message'), '--file', promptFilePath, ...jsonArgs], cwd, env: ocEnv });
+      return withContext({ bin: aiBin, args: ['run', ...autoArgs, ...agentArgs, ...sessionArgs, tLang(task.language, 'sched.ai.prompt_file_message'), '--file', promptFilePath, ...jsonArgs], cwd, env: ocEnv });
     }
-    return withContext({ bin: aiBin, args: ['run', ...agentArgs, ...sessionArgs, stripFrontmatter(aiPrompt ?? ''), ...jsonArgs], cwd, env: ocEnv });
+    return withContext({ bin: aiBin, args: ['run', ...autoArgs, ...agentArgs, ...sessionArgs, stripFrontmatter(aiPrompt ?? ''), ...jsonArgs], cwd, env: ocEnv });
   }
   throw Object.assign(new Error('unknown task type'), { code: 'bad-task' });
 }

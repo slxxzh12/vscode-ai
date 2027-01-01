@@ -47,7 +47,7 @@ describe('NavicatTool', () => {
     wb.pickTable('1', 'db1', 'users');
     const w = mount();
     await flushPromises();
-    expect(w.findComponent(CodeEditor).props('modelValue')).toBe('SELECT * FROM `users`');
+    expect(w.findComponent(CodeEditor).props('modelValue')).toBe('SELECT * FROM `users`;');
   });
 
   it('执行查询渲染结果表', async () => {

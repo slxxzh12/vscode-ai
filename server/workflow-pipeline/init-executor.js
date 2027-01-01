@@ -15,7 +15,7 @@ import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
-import { resolveAgentRunArgsTemplate, buildAgentRunArgs } from '../agent-run-args.js';
+import { resolveAgentRunArgsTemplate, buildAgentRunArgs, agentRunFamily } from '../agent-run-args.js';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 import { tempWorkflowRoot } from '../workflow-local.js';
@@ -355,6 +355,7 @@ export function createInitExecutor({
               `--session-file=${sessionFile}`,
               `--agent=${agentBin}`,
               `--agent-args=${argsTpl}`,
+              ...(agentRunFamily(agentCfg) ? [`--agent-family=${agentRunFamily(agentCfg)}`] : []),
             ],
             cwd: base,
             env: {
@@ -616,6 +617,7 @@ export function createInitExecutor({
               `--session-file=${sessionFile}`,
               `--agent=${agentBin}`,
               `--agent-args=${argsTpl}`,
+              ...(agentRunFamily(agentCfg) ? [`--agent-family=${agentRunFamily(agentCfg)}`] : []),
               `--agent-result=${agentResultPath}`,
               ...(task?.language ? [`--language=${task.language}`] : []),
               '--transient-retries=3',

@@ -43,6 +43,22 @@ test('定时任务总开关关闭时 tick 不自动入队，手动运行仍可�
   e.stopAll();
 });
 
+test('非 Leader 时 tick 不自动扫描入队，Leader 时可入队', async () => {
+  const task = { id: 't1', name: 'a', enabled: true, schedule: { mode: 'interval', interval: { every: 1, unit: 'hour' } } };
+  const q = fakeQueue();
+  let leader = false;
+  let t = 0;
+  const e = createEngine({ store: fakeStore([task]), queue: q, now: () => t, isLeader: () => leader });
+  e.start();
+  t = 3600000;
+  await e.tick();
+  assert.equal(q.enq.length, 0);
+  leader = true;
+  await e.tick();
+  assert.equal(q.enq.length, 1);
+  e.stopAll();
+});
+
 test('Timer 任务按延迟作业入队：createTime 为定时时间，到点前不被领取', async () => {
   const timerAt = 3600000;
   const task = { id: 't_timer', name: '提醒【Timer：2026-12-27-09：00】', enabled: true, once: true, timerAt, schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } } };

@@ -71,6 +71,25 @@ const MYSQL = [
     UNIQUE KEY uk_prompt_task_hash (taskId, hash),
     KEY idx_prompt_task (taskId, id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS t_sched_leader (
+    k VARCHAR(64) NOT NULL PRIMARY KEY,
+    leaderId VARCHAR(128) NULL,
+    hostport VARCHAR(128) NULL,
+    epoch BIGINT NOT NULL DEFAULT 0,
+    since BIGINT NULL,
+    lastHeartbeat BIGINT NULL,
+    expireAt BIGINT NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS t_pipeline_kv (
+    k VARCHAR(191) NOT NULL PRIMARY KEY,
+    v LONGTEXT NULL,
+    updatedAt BIGINT NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS t_channel_config (
+    k VARCHAR(64) NOT NULL PRIMARY KEY,
+    v LONGTEXT NULL,
+    updatedAt BIGINT NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
 const SQLITE = [
@@ -106,6 +125,25 @@ const SQLITE = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_prompt_task ON t_sched_prompt(taskId, id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS uk_prompt_task_hash ON t_sched_prompt(taskId, hash)',
+  `CREATE TABLE IF NOT EXISTS t_sched_leader (
+    k TEXT NOT NULL PRIMARY KEY,
+    leaderId TEXT,
+    hostport TEXT,
+    epoch INTEGER NOT NULL DEFAULT 0,
+    since INTEGER,
+    lastHeartbeat INTEGER,
+    expireAt INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS t_pipeline_kv (
+    k TEXT NOT NULL PRIMARY KEY,
+    v TEXT,
+    updatedAt INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS t_channel_config (
+    k TEXT NOT NULL PRIMARY KEY,
+    v TEXT,
+    updatedAt INTEGER NOT NULL DEFAULT 0
+  )`,
 ];
 
 export function ddl(dialect) { return dialect === 'mysql' ? MYSQL : SQLITE; }

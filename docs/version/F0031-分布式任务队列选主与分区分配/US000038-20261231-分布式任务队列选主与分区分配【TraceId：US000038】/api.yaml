@@ -1,0 +1,176 @@
+openapi: 3.0.3
+info:
+  title: DevFlow Scheduler Workers API
+  version: 1.0.0
+  description: 调度任务队列 worker 列表接口（本方案仅补充 leader 字段，workers 结构保持兼容）
+paths:
+  /api/scheduler/workers:
+    get:
+      summary: 列出调度 worker 与当前 Leader
+      responses:
+        '200':
+          description: 在线/已注册 worker 列表与 Leader 信息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workers, leader]
+                properties:
+                  workers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        hostport:
+                          type: string
+                          description: 机器注册的 IP:端口
+                        status:
+                          type: integer
+                          description: 1 活跃
+                        lastUpdateTime:
+                          type: integer
+                        partitionIds:
+                          type: string
+                          nullable: true
+                          description: 分配的 partition 列表 JSON 文本
+                        role:
+                          type: string
+                        version:
+                          type: string
+                          nullable: true
+                        topic:
+                          type: string
+                        online:
+                          type: boolean
+                  leader:
+                    nullable: true
+                    type: object
+                    properties:
+                      leaderId:
+                        type: string
+                      hostport:
+                        type: string
+                      epoch:
+                        type: integer
+                      since:
+                        type: integer
+                        nullable: true
+                      lastHeartbeat:
+                        type: integer
+                        nullable: true
+                      expireAt:
+                        type: integer
+                      isSelf:
+                        type: boolean
+  /api/scheduler/queue/config:
+    get:
+      summary: 读取任务队列配置（默认本地 SQLite）
+      responses:
+        '200':
+          description: 队列存储配置
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  backend:
+                    type: string
+                    enum: [sqlite, mysql]
+                  host:
+                    type: string
+                  port:
+                    type: integer
+                  user:
+                    type: string
+                  database:
+                    type: string
+                  hasPassword:
+                    type: boolean
+                  partitionCount:
+                    type: integer
+                  role:
+                    type: string
+    put:
+      summary: 保存任务队列数据库连接配置（仅 master）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                backend:
+                  type: string
+                  enum: [sqlite, mysql]
+                host:
+                  type: string
+                  description: 数据库 IP
+                port:
+                  type: integer
+                user:
+                  type: string
+                password:
+                  type: string
+                database:
+                  type: string
+      responses:
+        '200':
+          description: 保存成功（sqlite 清除 MySQL 配置；密码不回传）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  config:
+                    type: object
+        '400':
+          description: 参数错误（host/database required、bad-port）
+        '403':
+          description: master-only
+  /api/scheduler/queue/config/init:
+    post:
+      summary: 初始化任务队列数据表（仅 master）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                backend:
+                  type: string
+                  enum: [sqlite, mysql]
+                host:
+                  type: string
+                port:
+                  type: integer
+                user:
+                  type: string
+                password:
+                  type: string
+                database:
+                  type: string
+      responses:
+        '200':
+          description: 建库建表完成
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  backend:
+                    type: string
+                  tables:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          description: 连接失败/必填缺失/非法库名（error、message）
+        '403':
+          description: master-only

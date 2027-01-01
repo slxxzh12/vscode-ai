@@ -8,7 +8,7 @@ import { createJobsMount } from './jobs-mount.js';
 import { createAgentTasksMount } from './agent-tasks.js';
 import { readAiCommand } from './ai-commands.js';
 import { createQueue } from './queue/index.js';
-import { createWorkerRegistry } from './queue/workers.js';
+import { createLeaderElector } from './queue/leader.js';
 import { createConsumer } from './queue/consumer.js';
 import { createHolidayProvider } from './holidays.js';
 import { cleanupRecords } from './cleanup.js';
@@ -23,7 +23,7 @@ export function createScheduler({
   machineId = 'local', hostport = '127.0.0.1:22222', publicBaseUrl = null, role = 'master', version = '',
   dbFile = null, pullQueueConfig = null, onJobEvent = () => {},
   operatorOf = () => ({}), defaultOperator = null, docDirs = () => [], runUsDev = null, runCodegen = null, runInit = null, runDocAnalyze = null,
-  isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null, agentProfiles = () => [],
+  isLocal = () => true, verifyChannelToken = null, onChannelTaskCreated = null, agentProfiles = () => [], onLeaderChange = null,
 }) {
   const holidays = createHolidayProvider({ overrideFile: path.join(dir, '..', 'cn-holidays.json'), logger });
   const queue = createQueue({ dir, dbFile, logger, classify: (ts) => holidays.classify(ts) });
@@ -92,6 +92,7 @@ export function createScheduler({
     store, queue, logger, onStop: (id) => consumer?.stopTask(id),
     onStopJob: (jobId) => consumer?.stopJob(jobId), createMachineId: machineId,
     isMasterEnabled: () => masterEnabled,
+    isLeader: () => !!(registry && registry.isLeader()),
   });
 
   async function continueWorkflowJob(jobId) {
@@ -176,7 +177,7 @@ export function createScheduler({
       logger?.warn?.('cleanup records failed', (e && e.message) || e);
     }
 
-    if (role !== 'master') return;
+    if (!registry || !registry.isLeader()) return;
     // 按每条作业自带的 cleanTime 清理：自定义最长保存时间优先，默认秒级 30m、分钟级 1d、小时级 30d、天级 90d；
     // 到点且已结束（成功/失败）的作业删除，避免历史作业过多拖累调度。每 30 分钟扫描一次。
     try {
@@ -233,10 +234,10 @@ export function createScheduler({
     if (startWorkers) {
       await queue.rehash();
       try {
-        const requeued = await queue.requeueRunning();
+        const requeued = await queue.requeueRunningByWorker(hostport);
         if (requeued) logger?.info?.(`scheduler startup: requeued ${requeued} running job(s)`);
       } catch (e) { logger?.warn?.('scheduler requeue running failed', (e && e.message) || e); }
-      registry = createWorkerRegistry({ repo: queue.repo, topic: queue.topic, count: await queue.partitionCount(), logger });
+      registry = createLeaderElector({ repo: queue.repo, topic: queue.topic, count: await queue.partitionCount(), logger });
       consumer = createConsumer({
         queue, store, runner: runner || createRunner(),
         aiPromptLoader: (name) => readAiCommand(name), worker: { id: `${machineId}:${queue.topic}`, hostport, machineId },
@@ -244,11 +245,17 @@ export function createScheduler({
         tempRoot: tempRootForSchedulerDir(dir),
         onEvent: (evt, payload) => onJobEvent(evt, payload),
       });
+      const count = await queue.partitionCount();
       registry.start({
         self: { id: `${machineId}:${queue.topic}`, hostport, role, version },
         onPartitions: (ids) => consumer.setPartitions(ids),
-        onOffline: (deadHostport) => queue.failRunningByWorker(deadHostport),
-        count: await queue.partitionCount(),
+        onLeader: (isLeader) => {
+          logger?.info?.(`scheduler leader ${isLeader ? 'elected' : 'lost'} (${hostport})`);
+          if (isLeader) void cleanupExpiredOnce();
+          try { onLeaderChange?.(isLeader); } catch (e) { logger?.warn?.('scheduler onLeaderChange failed', (e && e.message) || e); }
+        },
+        onOffline: (w, requeued) => logger?.info?.(`scheduler worker offline ${w && w.hostport} requeued ${requeued || 0} job(s)`),
+        count,
       });
     }
     engine.start();
@@ -286,6 +293,8 @@ export function createScheduler({
     store, engine, queue, mount, agentMount, jobsMount, start, stop, syncQueueConfig,
     getMasterEnabled, setMasterEnabled,
     getRole: () => role,
+    isLeader: () => !!(registry && registry.isLeader()),
+    getLeader: async () => (registry && typeof registry.getLeader === 'function' ? registry.getLeader() : null),
     get registry() { return registry; }, get consumer() { return consumer; },
   };
 }

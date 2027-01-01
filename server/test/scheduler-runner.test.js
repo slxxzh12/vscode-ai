@@ -35,18 +35,18 @@ test('buildSpawnSpec：shell / ai', () => {
 
   const ai = buildSpawnSpec({ type: 'ai' }, { cwd: 'C:/p', aiBin: 'myopencode', aiPrompt: 'do it' });
   assert.equal(ai.bin, 'myopencode');
-  assert.deepEqual(ai.args, ['run', 'do it']);
+  assert.deepEqual(ai.args, ['run', '--auto', 'do it']);
 
   const aiFm = buildSpawnSpec({ type: 'ai' }, { cwd: 'C:/p', aiBin: 'myopencode', aiPrompt: '---\ndescription: x\n---\nHello' });
-  assert.deepEqual(aiFm.args, ['run', 'Hello']);
+  assert.deepEqual(aiFm.args, ['run', '--auto', 'Hello']);
 
   const aiCmd = buildSpawnSpec({ type: 'ai', ai: { source: 'command', commandName: 'review.md' } }, { cwd: 'C:/p', aiBin: 'myopencode' });
-  assert.deepEqual(aiCmd.args, ['run', '--command', 'review']);
+  assert.deepEqual(aiCmd.args, ['run', '--auto', '--command', 'review']);
 
   const aiFile = buildSpawnSpec({ type: 'ai', filePath: 'C:/x/run.md', ai: { source: 'file', prompt: 'go' } }, { cwd: 'C:/p', aiBin: 'myopencode' });
-  assert.deepEqual(aiFile.args, ['run', 'go', '--file', 'C:/x/run.md']);
+  assert.deepEqual(aiFile.args, ['run', '--auto', 'go', '--file', 'C:/x/run.md']);
   const aiFileNoMsg = buildSpawnSpec({ type: 'ai', filePath: 'C:/x/run.md', ai: { source: 'file' } }, { cwd: 'C:/p', aiBin: 'myopencode' });
-  assert.deepEqual(aiFileNoMsg.args, ['run', '--file', 'C:/x/run.md']);
+  assert.deepEqual(aiFileNoMsg.args, ['run', '--auto', '--file', 'C:/x/run.md']);
 
   const aiEnv = buildSpawnSpec({ type: 'ai', ai: { source: 'prompt', prompt: 'x' } }, { cwd: 'C:/p', opencodeDataDir: 'C:/oc-data' });
   assert.deepEqual(aiEnv.env, { OPENCODE_SKIP_SAFE_CHECK: '1', XDG_DATA_HOME: 'C:/oc-data' });
@@ -133,8 +133,9 @@ test('buildSpawnSpec：AI prompt 任务使用临时 prompt.md 启动', () => {
   );
   assert.equal(spec.bin, 'nga.exe');
   assert.equal(spec.args[0], 'run');
-  assert.ok(spec.args[1]);
-  assert.deepEqual(spec.args.slice(2), ['--file', 'C:/data/tasks/t/r/prompt.md']);
+  assert.equal(spec.args[1], '--auto');
+  assert.ok(spec.args[2]);
+  assert.deepEqual(spec.args.slice(3), ['--file', 'C:/data/tasks/t/r/prompt.md']);
 });
 
 test('buildSpawnSpec：Claude 系（claudecode/codeagentcli）用 -p {prompt}，续会话用 --resume，不用 opencode 的 run/--format', () => {
@@ -177,7 +178,7 @@ test('buildSpawnSpec：AI 任务带 sessionId 时追加 --session 续接会话',
     { cwd: 'C:/p', aiBin: 'opencode', aiPrompt: 'hi', promptFilePath: 'C:/d/p.md' },
   );
   assert.equal(spec.args[0], 'run');
-  assert.deepEqual(spec.args.slice(1, 3), ['--session', 'ses_x']);
+  assert.deepEqual(spec.args.slice(1, 4), ['--auto', '--session', 'ses_x']);
 });
 
 test('buildSpawnSpec：AI 任务带 agent 时追加 --agent（代码生成用 developer）', () => {
@@ -186,10 +187,19 @@ test('buildSpawnSpec：AI 任务带 agent 时追加 --agent（代码生成用 de
     { cwd: 'C:/p', aiBin: 'opencode', aiPrompt: 'hi', promptFilePath: 'C:/d/p.md' },
   );
   assert.equal(spec.args[0], 'run');
-  assert.deepEqual(spec.args.slice(1, 5), ['--agent', 'developer', '--session', 'ses_x']);
+  assert.deepEqual(spec.args.slice(1, 6), ['--auto', '--agent', 'developer', '--session', 'ses_x']);
   const cmd = buildSpawnSpec(
     { type: 'ai', ai: { source: 'command', commandName: 'c.md', agent: 'developer' } },
     { cwd: 'C:/p', aiBin: 'opencode' },
   );
   assert.ok(cmd.args.includes('--agent') && cmd.args.includes('developer'));
+});
+
+test('buildSpawnSpec：opencode/nga 非交互 run 默认带 --auto 放行权限', () => {
+  const spec = buildSpawnSpec(
+    { type: 'ai', ai: { source: 'prompt' } },
+    { cwd: 'C:/p', aiBin: 'nga.exe', aiPrompt: 'hi' },
+  );
+  assert.equal(spec.args[0], 'run');
+  assert.ok(spec.args.includes('--auto'));
 });

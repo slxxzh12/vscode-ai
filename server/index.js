@@ -119,6 +119,7 @@ import { readUpgradeConfig, writeUpgradeConfig, checkLocalDir, upgradeConfigFile
 import { createPostmanHistory } from './postman-history.js';
 import { createNavicatCrypto } from './navicat-crypto.js';
 import { createNavicatStore } from './navicat-store.js';
+import { createNavicatHistory } from './navicat-history.js';
 import { createNavicatExec } from './navicat-exec.js';
 import { createNavicatMount } from './navicat-mount.js';
 import { buildNcx, connectionString } from './navicat-ncx.js';
@@ -1436,6 +1437,16 @@ function buildWorkspace({ paths, port }) {
     }),
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     isLocal: isLocalReq,
+    onLeaderChange: (isLeader) => {
+      if (isLeader) {
+        void (async () => {
+          try { await channels?.store?.syncFromDb?.(); } catch { /* ignore */ }
+          await channels?.start?.();
+        })().catch((e) => log.warn?.('channels leader start failed', (e && e.message) || e));
+      } else {
+        void channels?.stop?.().catch((e) => log.warn?.('channels leader stop failed', (e && e.message) || e));
+      }
+    },
     verifyChannelToken: (token) => (channels ? channels.verifyToken(token) : null),
     onChannelTaskCreated: (task, origin, opts) => channels?.recordTaskOrigin(task, origin, opts),
     agentProfiles: () => listAgentProfiles(agentProfileDirs({
@@ -1481,6 +1492,11 @@ function buildWorkspace({ paths, port }) {
       }
     },
   });
+  pipelineRegistry.attachKv({
+    get: (k) => scheduler.queue.getKv(k),
+    set: (k, v) => scheduler.queue.setKv(k, v),
+    list: (prefix) => scheduler.queue.listKv(prefix),
+  });
   const finalizeInteractiveWorkflowJob = async (sessionId, patch) => {
     const key = String(sessionId || '').trim();
     if (!key) return;
@@ -1525,12 +1541,24 @@ function buildWorkspace({ paths, port }) {
     sessionManager.on('exit', failInteractiveJob);
     sessionManager.on('removed', failInteractiveJob);
   } catch { /* ignore */ }
+  const chCrypto1 = createNavicatCrypto({ keyFile: path.join(paths.channelsDir, '.key') });
+  const chCrypto2 = createNavicatCrypto({ keyFile: path.join(paths.channelsDir, '.key2') });
+  const channelsSec = {
+    seal: (text) => chCrypto2.seal(JSON.stringify(chCrypto1.seal(String(text)))),
+    open: (box) => chCrypto1.open(JSON.parse(chCrypto2.open(box))),
+  };
   channels = createChannels({
     dir: paths.channelsDir,
     root: APP_DIR,
     port,
     sessionManager,
     scheduler,
+    kv: {
+      getChannelConfig: () => scheduler.queue.getChannelConfig(),
+      setChannelConfig: (v) => scheduler.queue.setChannelConfig(v),
+    },
+    sec: channelsSec,
+    isLeader: () => { try { return !!scheduler.isLeader?.(); } catch { return false; } },
     projects,
     resolveAgent: () => defaultAgent(),
     listAgents: () => agentList().map((a) => ({
@@ -1894,10 +1922,12 @@ function buildWorkspace({ paths, port }) {
   };
   const navicatCrypto = createNavicatCrypto({ keyFile: path.join(paths.navicatDir, '.key') });
   const navicatStore = createNavicatStore({ file: path.join(paths.navicatDir, 'profiles.json'), crypto: navicatCrypto });
+  const navicatHistory = createNavicatHistory({ file: path.join(paths.navicatDir, 'history.json') });
   const navicatMount = createNavicatMount({
     store: navicatStore,
     exec: createNavicatExec({}),
     ncx: { buildNcx, connectionString },
+    history: navicatHistory,
     pickFile: pickSqliteFile,
     logger: log,
   });
@@ -2137,7 +2167,7 @@ function buildWorkspace({ paths, port }) {
       } catch { /* ignore */ }
     });
   }
-  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks, embedAuth, auditLog, auditRequest, remotePipelineMount };
+  return { projects, saveProjects, workflowStore, workflowExtraDirs, sessionManager, workflowRunner, interactiveWorkflowJobs, engine, collabMount, usageMount, usageReporter, memberHeartbeat, scheduler, channels, channelsMount, agentTaskMonitor, pipelineMount, pipelineRegistry, httpApi, llmMount, translateMount, llmVault, auth, authMount, staticUploadMount, usageStore, inputStats, taskStore, workflowSeedStore, sessionLedger, historyFile: paths.historyFile, paths, restoreSessionById, discoverForRecord, resumeJobSession, workflowRunStateFor, workflowRunSnapshotFor, workflowRunStore, resolveAgentSessionInfoForUrl, navicatMount, proxyStore, proxyEngine, proxyMount, reportMount, aiSite, diskCleanMount, diskCleanStore, opencodeMount, projectDataDirOf, historyFileFor, readHistoryAll, writeHistorySplit, applyHistoryOpsForUser, historyStats, currentProject, prepareAgentCreate, resyncTimerWorkflowTasks, embedAuth, auditLog, auditRequest, remotePipelineMount };
 }
 
 // ---- 工作区（端口档案）----
@@ -2162,7 +2192,9 @@ function initWorkspace(paths, port) {
   }
   void ws.proxyEngine.startEnabled().catch((e) => log.warn('proxy start failed', (e && e.message) || e));
   void ws.aiSite.start().catch((e) => log.warn('ai-site start failed', (e && e.message) || e));
-  void ws.channels.start().catch((e) => log.warn('channels start failed', (e && e.message) || e));
+  const leaderNow = () => { try { return !!ws.scheduler?.isLeader?.(); } catch { return false; } };
+  if (leaderNow()) void ws.channels.start().catch((e) => log.warn('channels start failed', (e && e.message) || e));
+  else log.info('channels skipped on startup: not leader');
   void restoreSessions({
     ledger: ws.sessionLedger,
     sessionManager: ws.sessionManager,
@@ -2217,6 +2249,9 @@ function initWorkspace(paths, port) {
     ws.scheduler.start()
       .then(async () => {
         log.info('scheduler started');
+        try { await ws.pipelineRegistry?.syncFromDb?.(); } catch (e) { log.warn?.('pipeline config db sync failed', (e && e.message) || e); }
+        try { if (await ws.channels?.store?.syncFromDb?.()) await ws.channels.reload?.(); } catch (e) { log.warn?.('channels config db sync failed', (e && e.message) || e); }
+        if (!leaderNow()) return;
         try {
           const r = await ws.pipelineMount?.recoverInterrupted?.();
           if (r && r.retried && r.retried.length) log.info('pipeline interrupted tasks requeued', r.retried.length);
@@ -2225,8 +2260,16 @@ function initWorkspace(paths, port) {
       .catch((e) => log.error('scheduler start failed', e));
   }
   const pipelineRecoverTimer = setInterval(() => {
-    void ws.pipelineMount?.recoverInterrupted?.().catch?.((e) => log.warn?.('pipeline recover failed', (e && e.message) || e));
+    if (!leaderNow()) return;
+    void (async () => {
+      try { await ws.pipelineRegistry?.syncFromDb?.(); } catch { /* ignore */ }
+      await ws.pipelineMount?.recoverInterrupted?.().catch?.((e) => log.warn?.('pipeline recover failed', (e && e.message) || e));
+    })();
   }, 30 * 1000);
+  const pipelineConfigSyncTimer = setInterval(() => {
+    void ws.pipelineRegistry?.syncFromDb?.().catch(() => {});
+  }, 10 * 1000);
+  pipelineConfigSyncTimer.unref?.();
   pipelineRecoverTimer.unref?.();
   try { ws.agentTaskMonitor?.start?.(); } catch (e) { log.warn?.('agent monitor start failed', (e && e.message) || e); }
   const queueCfgTimer = setInterval(() => {
@@ -3388,7 +3431,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ ok: true, ...(out || {}) }));
     return;
   }
-  if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname.startsWith('/api/scheduler/queue')) {
+  if (url.pathname.startsWith('/api/scheduler/jobs') || url.pathname === '/api/scheduler/workers' || url.pathname === '/api/scheduler/leader' || url.pathname.startsWith('/api/scheduler/queue')) {
     await ws.scheduler.jobsMount(req, res); return;
   }
   if (url.pathname.startsWith('/api/monitor')) {

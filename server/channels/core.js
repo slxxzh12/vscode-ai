@@ -67,8 +67,11 @@ export function createChannels({
   agentReadyTimeoutMs = 15000,
   enableChannelGateway = true,
   channelGatewayFactory = createChannelGateway,
+  kv = null,
+  sec = null,
+  isLeader = () => true,
 } = {}) {
-  const store = createChannelStore({ dir, root, logger });
+  const store = createChannelStore({ dir, root, logger, kv, sec });
   const logs = [];
   const adapters = new Map();
   const states = {};
@@ -233,6 +236,10 @@ export function createChannels({
 
   async function startSlot(slot) {
     if (!states[slot]) states[slot] = { running: false, error: null, implemented: null, pluginPath: '' };
+    if (!isLeader()) {
+      states[slot] = { ...states[slot], running: false, error: null };
+      return;
+    }
     const info = slotConfig(slot);
     states[slot] = { ...states[slot], pluginPath: info.pluginPath, error: null };
     const eff = store.effectiveChannel(slot);
@@ -348,6 +355,12 @@ export function createChannels({
   async function reload() {
     stopping = false;
     try { store.reloadConfig(); } catch { /* ignore */ }
+    if (!isLeader()) {
+      await Promise.all(store.channelIds().map((s) => stopSlot(s)));
+      started = false;
+      if (gateway) { try { await gateway.shutdown(); } catch { /* ignore */ } }
+      return;
+    }
     const ids = store.channelIds();
     await Promise.all(ids.map((s) => stopSlot(s)));
     await Promise.all(ids.map((s) => startSlot(s)));
@@ -447,6 +460,10 @@ export function createChannels({
   }
 
   async function start() {
+    if (!isLeader()) {
+      addLog('channels', 'info', 'not leader, skip message scanning/connection');
+      return status();
+    }
     if (started) return status();
     await reload();
     ensureTurnMonitor().start();
@@ -513,7 +530,7 @@ export function createChannels({
     const p = patch && typeof patch === 'object' ? patch : {};
     gatewayDirty = !!(p.channels !== undefined || Object.keys(p).some((k) => !['accessMode', 'whitelist', 'bindings', 'conversations', 'workDir', 'defaultAgent', 'channels'].includes(k)));
     const saved = store.update(patch);
-    if (started) await reload();
+    if (started && isLeader()) await reload();
     return publicConfig();
   }
 

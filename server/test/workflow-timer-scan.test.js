@@ -25,11 +25,12 @@ function prepareScript() {
   return path.join(dir, '100_检查并加任务.js');
 }
 
-function startStub({ pipelines, state }) {
+function startStub({ pipelines, state, isLeader = true }) {
   const calls = [];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     const send = (obj) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'GET' && u.pathname === '/api/scheduler/leader') return send({ isLeader });
     if (req.method === 'GET' && u.pathname === '/api/pipeline/pipelines') return send({ activeId: 'repo_a', pipelines });
     if (req.method === 'GET' && u.pathname === '/api/pipeline/state') return send({ solutionDir: '', items: state[u.searchParams.get('id')] || {} });
     if (req.method === 'POST' && u.pathname === '/api/pipeline/run') {
@@ -97,6 +98,24 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
     // 新检测脚本不传 head，避免继续写 offset 提交
     assert.equal(calls.every((c) => c.head === undefined), true);
     assert.equal(calls.some((c) => c.id === 'repo_off'), false, '未开启监控的流水线不应入队');
+  } finally {
+    server.close();
+    fs.rmSync(docs, { recursive: true, force: true });
+  }
+});
+
+test('15s 检测脚本：非 Leader 直接退出，不做扫描也不入队', async () => {
+  const docs = tmp('wtimer-docs-nonleader-');
+  mkUs(docs, 'US000001-20261216-当天方案');
+  const pipelines = [
+    { id: 'repo_a', name: 'A', solutionDir: docs, codeDir: docs, config: { watch: true, autoDev: true, baseBranch: 'master', detectStartDate: '2026-12-16' } },
+  ];
+  const { server, port, calls } = await startStub({ pipelines, state: {}, isLeader: false });
+  try {
+    const r = await runScript(prepareScript(), port);
+    assert.equal(r.code, 0, r.stderr || r.stdout);
+    assert.match(r.stdout, /not-leader/);
+    assert.deepEqual(calls, []);
   } finally {
     server.close();
     fs.rmSync(docs, { recursive: true, force: true });

@@ -21,6 +21,7 @@ import DocStat from './DocStat.vue';
 import AutoCommitTasks from './AutoCommitTasks.vue';
 import PlanUploadCard from './PlanUploadCard.vue';
 import PipelineTabs from './PipelineTabs.vue';
+import ExecutorList from './ExecutorList.vue';
 import ChannelsView from '../channels/ChannelsView.vue';
 import type { useTerminal } from '../useTerminal';
 import { DOC_SLOTS, DOC_GROUPS, createDocState, normalizeDocState, selectedDocDirs, type DocSlot, type DocState } from '../docUpdate';
@@ -1417,7 +1418,52 @@ async function applyDocDefaults() {
     docError.value = t('top.add_failed', { msg: e?.message || String(e) });
   }
 }
+const modeModalOpen = ref(false);
+const modeChoice = ref<'sqlite' | 'mysql'>('sqlite');
+const modeBusy = ref(false);
+const modeError = ref('');
+const modeSaved = ref(false);
+const mysqlForm = ref({ host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '' });
+function openModeModalIfFirst() {
+  try {
+    if (localStorage.getItem('devflow-pipeline-mode')) return;
+  } catch { /* ignore */ }
+  modeModalOpen.value = true;
+}
+async function confirmMode() {
+  if (modeBusy.value) return;
+  modeError.value = '';
+  modeSaved.value = false;
+  if (modeChoice.value === 'mysql' && (!mysqlForm.value.host.trim() || !mysqlForm.value.database.trim())) {
+    modeError.value = t('pipeline.mode.required');
+    return;
+  }
+  modeBusy.value = true;
+  try {
+    if (modeChoice.value === 'sqlite') {
+      await fetch('/api/scheduler/queue/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ backend: 'sqlite' }) });
+    } else {
+      const body = { backend: 'mysql', ...mysqlForm.value };
+      const r1 = await fetch('/api/scheduler/queue/config/init', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j1: any = await r1.json().catch(() => ({}));
+      if (!r1.ok) throw new Error(j1?.message || j1?.error || 'init-failed');
+      const r2 = await fetch('/api/scheduler/queue/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j2: any = await r2.json().catch(() => ({}));
+      if (!r2.ok) throw new Error(j2?.error || 'save-failed');
+    }
+    try { localStorage.setItem('devflow-pipeline-mode', modeChoice.value); } catch { /* ignore */ }
+    modeSaved.value = true;
+    modeError.value = '';
+  } catch (e: any) {
+    modeError.value = e?.message || String(e);
+  } finally {
+    modeBusy.value = false;
+  }
+}
+function closeModeModal() { modeModalOpen.value = false; }
+
 onMounted(() => {
+  openModeModalIfFirst();
   void loadAutoDev();
   void loadPipelines();
   void loadWatch();
@@ -1571,6 +1617,35 @@ function remember(p: string) {
 
 <template>
   <div class="cs">
+    <div v-if="modeModalOpen" class="mode-modal-mask" data-section="pipeline-mode-modal">
+      <div class="mode-modal" role="dialog" aria-modal="true">
+        <div class="mode-title">{{ $t('pipeline.mode.title') }}</div>
+        <div class="mode-hint">{{ $t('pipeline.mode.hint') }}</div>
+        <div class="mode-cards">
+          <button type="button" class="mode-card" :class="{ on: modeChoice === 'sqlite' }" @click="modeChoice = 'sqlite'">
+            <span class="mode-card-title">{{ $t('pipeline.mode.single') }}</span>
+            <span class="mode-card-desc">{{ $t('pipeline.mode.single_desc') }}</span>
+          </button>
+          <button type="button" class="mode-card" :class="{ on: modeChoice === 'mysql' }" @click="modeChoice = 'mysql'">
+            <span class="mode-card-title">{{ $t('pipeline.mode.cluster') }}</span>
+            <span class="mode-card-desc">{{ $t('pipeline.mode.cluster_desc') }}</span>
+          </button>
+        </div>
+        <div v-if="modeChoice === 'mysql'" class="mode-mysql">
+          <div class="mode-row"><span>{{ $t('jobs.config.host_ip') }}</span><input class="docinput" v-model="mysqlForm.host" placeholder="127.0.0.1" /></div>
+          <div class="mode-row"><span>{{ $t('jobs.config.port') }}</span><input class="docinput" type="number" v-model.number="mysqlForm.port" placeholder="3306" /></div>
+          <div class="mode-row"><span>{{ $t('jobs.config.user') }}</span><input class="docinput" v-model="mysqlForm.user" placeholder="root" /></div>
+          <div class="mode-row"><span>{{ $t('jobs.config.password') }}</span><input class="docinput" type="password" v-model="mysqlForm.password" /></div>
+          <div class="mode-row"><span>{{ $t('jobs.config.database') }}</span><input class="docinput" v-model="mysqlForm.database" placeholder="devflow" /></div>
+        </div>
+        <div v-if="modeError" class="docerr">{{ modeError }}</div>
+        <div v-if="modeSaved" class="docdone">{{ $t('pipeline.mode.saved') }}</div>
+        <div class="mode-actions">
+          <button type="button" class="pick" :disabled="modeBusy" @click="confirmMode">{{ modeBusy ? $t('codestat.docs.starting') : $t('pipeline.mode.confirm') }}</button>
+          <button type="button" class="pick" :disabled="modeBusy" @click="closeModeModal">{{ $t('common.close') }}</button>
+        </div>
+      </div>
+    </div>
     <header v-if="!hideTabs" class="bar">
       <span class="ttl">{{ $t('codestat.title') }}</span>
       <nav class="topnav">
@@ -1893,6 +1968,7 @@ function remember(p: string) {
       <AuditLogPanel class="docmain-audit" />
       </div>
       <aside class="docaside" :aria-label="$t('codestat.docs.auto_tasks')">
+        <ExecutorList />
         <PlanUploadCard :pipeline-id="activePipelineId" />
         <AutoCommitTasks compact :pipelines="pipelines" :pipeline-id="activePipelineId" />
       </aside>
@@ -2193,4 +2269,17 @@ function remember(p: string) {
 .server-embed-info { padding: 2px 0; }
 .server-embed-name { font-size: 13px; font-weight: 600; color: var(--tx1); }
 .server-embed-addr { font-size: 12px; color: var(--tx3, #6b7280); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.mode-modal-mask { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); padding: 16px; }
+.mode-modal { width: 620px; max-width: 100%; max-height: 90vh; overflow: auto; background: var(--bg1, #fff); border: 1px solid var(--bd, #333); border-radius: 12px; padding: 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+.mode-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+.mode-hint { font-size: 12px; opacity: .7; margin-bottom: 14px; }
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mode-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 16px; border: 2px solid var(--bd, #444); border-radius: 10px; background: transparent; cursor: pointer; color: inherit; }
+.mode-card.on { border-color: var(--ac2, #3b82f6); background: color-mix(in srgb, var(--ac2, #3b82f6) 10%, transparent); }
+.mode-card-title { font-size: 14px; font-weight: 700; }
+.mode-card-desc { font-size: 12px; opacity: .75; line-height: 1.5; }
+.mode-mysql { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.mode-row { display: flex; align-items: center; gap: 10px; }
+.mode-row > span { width: 96px; flex: none; font-size: 12px; }
+.mode-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 </style>

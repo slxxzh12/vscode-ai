@@ -258,6 +258,56 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     await driver.run('UPDATE t_work_status SET status=0 WHERE topic=? AND status=1 AND lastUpdateTime<?', [topic, cutoff]);
   }
 
+  async function listStaleWorkers(topic, cutoff) {
+    return driver.query('SELECT * FROM t_work_status WHERE topic=? AND status=1 AND lastUpdateTime<? ORDER BY id', [topic, Number(cutoff)]);
+  }
+
+  async function deleteWorker(id) {
+    const r = await driver.run('DELETE FROM t_work_status WHERE id=?', [id]);
+    return r.changes;
+  }
+
+  async function requeueRunningByWorker(topic, hostport, now = Date.now()) {
+    const r = await driver.run(
+      'UPDATE t_sched_job SET status=0, activeKey=uniqueKey, workIP=NULL, startTime=NULL, lastUpdateTime=? WHERE topic=? AND status=3 AND workIP=?',
+      [Number(now), topic, hostport],
+    );
+    return r.changes;
+  }
+
+  async function getLeader(k) {
+    const rows = await driver.query('SELECT * FROM t_sched_leader WHERE k=?', [k]);
+    return rows[0] || null;
+  }
+
+  async function renewLeader(k, leaderId, hostport, now, expireAt) {
+    const r = await driver.run(
+      'UPDATE t_sched_leader SET hostport=?, lastHeartbeat=?, expireAt=? WHERE k=? AND leaderId=?',
+      [hostport, Number(now), Number(expireAt), k, leaderId],
+    );
+    return r.changes > 0;
+  }
+
+  async function takeoverLeader(k, leaderId, hostport, now, expireAt) {
+    const r = await driver.run(
+      'UPDATE t_sched_leader SET leaderId=?, hostport=?, epoch=epoch+1, since=?, lastHeartbeat=?, expireAt=? WHERE k=? AND expireAt<=?',
+      [leaderId, hostport, Number(now), Number(now), Number(expireAt), k, Number(now)],
+    );
+    if (r.changes > 0) return true;
+    const existing = await getLeader(k);
+    if (existing) return false;
+    try {
+      await driver.run(
+        'INSERT INTO t_sched_leader (k,leaderId,hostport,epoch,since,lastHeartbeat,expireAt) VALUES (?,?,?,1,?,?,?)',
+        [k, leaderId, hostport, Number(now), Number(now), Number(expireAt)],
+      );
+      return true;
+    } catch (e) {
+      if (driver.isDuplicate(e)) return false;
+      throw e;
+    }
+  }
+
   // 启动时把上次进程遗留的「运行中」作业全部退回「待运行」，重新入队由 worker 领取执行。
   async function requeueRunning({ topic, now = Date.now() } = {}) {
     const r = await driver.run(
@@ -265,6 +315,38 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
       [Number(now), topic],
     );
     return r.changes;
+  }
+
+  async function getKv(k) {
+    const rows = await driver.query('SELECT v FROM t_pipeline_kv WHERE k=?', [String(k)]);
+    return rows[0] ? rows[0].v : null;
+  }
+
+  async function setKv(k, v) {
+    const at = Date.now();
+    if (driver.dialect === 'mysql') {
+      await driver.run('INSERT INTO t_pipeline_kv (k,v,updatedAt) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v), updatedAt=VALUES(updatedAt)', [String(k), String(v ?? ''), at]);
+    } else {
+      await driver.run('INSERT INTO t_pipeline_kv (k,v,updatedAt) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updatedAt=excluded.updatedAt', [String(k), String(v ?? ''), at]);
+    }
+  }
+
+  async function listKv(prefix = '') {
+    return driver.query('SELECT k, v FROM t_pipeline_kv WHERE k LIKE ?', [`${String(prefix)}%`]);
+  }
+
+  async function getChannelConfig() {
+    const rows = await driver.query("SELECT v FROM t_channel_config WHERE k='channels'", []);
+    return rows[0] ? rows[0].v : null;
+  }
+
+  async function setChannelConfig(v) {
+    const at = Date.now();
+    if (driver.dialect === 'mysql') {
+      await driver.run("INSERT INTO t_channel_config (k,v,updatedAt) VALUES ('channels',?,?) ON DUPLICATE KEY UPDATE v=VALUES(v), updatedAt=VALUES(updatedAt)", [String(v ?? ''), at]);
+    } else {
+      await driver.run("INSERT INTO t_channel_config (k,v,updatedAt) VALUES ('channels',?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, updatedAt=excluded.updatedAt", [String(v ?? ''), at]);
+    }
   }
 
   async function getConfig(k) {
@@ -428,7 +510,8 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
-    markStaleWorkers, requeueRunning, getConfig, setConfig,
+    markStaleWorkers, listStaleWorkers, deleteWorker, requeueRunningByWorker, getLeader, renewLeader, takeoverLeader,
+    requeueRunning, getKv, setKv, listKv, getChannelConfig, setChannelConfig, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,
   };
 }
