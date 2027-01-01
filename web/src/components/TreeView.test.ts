@@ -44,6 +44,44 @@ describe('TreeView', () => {
     expect(src.open).toHaveBeenCalled();
   });
 
+  it('singleGroup：展开同组目录时自动折叠其它已展开目录', async () => {
+    const src = fakeSource({
+      async loadChildren(dir) {
+        if (dir === '') return [
+          { key: 'c:1', name: 'A', kind: 'dir' },
+          { key: 'c:2', name: 'B', kind: 'dir' },
+        ];
+        return [{ key: `${dir}/x`, name: `${dir}-x`, kind: 'item' }];
+      },
+      singleGroup: (n) => (n.key.startsWith('c:') ? 'conn' : ''),
+    });
+    const w = mountC(TreeView, { props: { source: src } });
+    await flushPromises();
+    await w.findAll('.ftrow')[0].find('.ftname').trigger('click');
+    await flushPromises();
+    expect(w.findAll('.ftrow').length).toBe(3);
+    const bRow = w.findAll('.ftrow').find((r) => r.text().includes('B'))!;
+    await bRow.find('.ftname').trigger('click');
+    await flushPromises();
+    const rows = w.findAll('.ftrow').map((r) => r.text());
+    expect(rows.some((r) => r.includes('A'))).toBe(true);
+    expect(rows.some((r) => r.includes('B'))).toBe(true);
+    expect(rows.some((r) => r.includes('c:1-x'))).toBe(false);
+    expect(rows.some((r) => r.includes('c:2-x'))).toBe(true);
+  });
+
+  it('highlight=green 且为当前激活目录时图标变绿', async () => {
+    const src = fakeSource({
+      async loadChildren(dir) {
+        if (dir) return [];
+        return [{ key: 'c:1', name: 'A', kind: 'dir', elIcon: 'Coin', highlight: 'green' }];
+      },
+    });
+    const w = mountC(TreeView, { props: { source: src, activeFolder: 'c:1' } });
+    await flushPromises();
+    expect(w.find('.fticon').classes()).toContain('icon-green');
+  });
+
   it('点文件行/图标区域也能打开（不限于文件名）', async () => {
     const src = fakeSource();
     const w = mountC(TreeView, { props: { source: src } });

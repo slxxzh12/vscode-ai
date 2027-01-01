@@ -9,6 +9,7 @@ import { createNavicatCrypto } from '../navicat-crypto.js';
 import { createNavicatStore } from '../navicat-store.js';
 import { buildNcx, connectionString } from '../navicat-ncx.js';
 import { createNavicatMount } from '../navicat-mount.js';
+import { createNavicatHistory } from '../navicat-history.js';
 
 function fakeExec() {
   const calls = [];
@@ -27,12 +28,13 @@ function fakeExec() {
 
 async function start(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-nvhttp-'));
-  const store = createNavicatStore({ file: path.join(dir, 'profiles.json'), crypto: createNavicatCrypto({ keyFile: path.join(dir, '.key') }) });
+  const store = createNavicatStore({ file: path.join(dir, 'void.db'), crypto: createNavicatCrypto({ keyFile: path.join(dir, '.key') }) });
   const exec = fakeExec();
   const mount = createNavicatMount({
     store, exec, ncx: { buildNcx, connectionString },
     ...(opts.pickFile ? { pickFile: opts.pickFile } : {}),
     ...(opts.exporter ? { exporter: opts.exporter } : {}),
+    ...(opts.history ? { history: opts.history } : {}),
   });
   const server = http.createServer((req, res) => mount(req, res, new URL(req.url, 'http://localhost')));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -84,6 +86,49 @@ test('profiles：创建/列表掩码/更新/删除', async (t) => {
   const del = await call(A.port, 'DELETE', `/api/navicat/profiles?id=${id}`);
   assert.equal(del.status, 200);
   assert.equal((await call(A.port, 'GET', '/api/navicat/profiles')).body.items.length, 0);
+});
+
+test('folders：磁盘节点 kind=disk 创建/列表/删除', async (t) => {
+  const A = await start();
+  t.after(() => A.server.close());
+  const created = await call(A.port, 'POST', '/api/navicat/folders', { name: '本地磁盘 D:', kind: 'disk' });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.item.kind, 'disk');
+  assert.equal(created.body.item.parentId, '');
+  const plain = await call(A.port, 'POST', '/api/navicat/folders', { name: '普通分组' });
+  assert.equal(plain.body.item.kind, 'folder');
+  const list = await call(A.port, 'GET', '/api/navicat/folders');
+  assert.deepEqual(list.body.items.map((f) => [f.name, f.kind]), [['本地磁盘 D:', 'disk'], ['普通分组', 'folder']]);
+  const id = created.body.item.id;
+  const pid = (await call(A.port, 'POST', '/api/navicat/profiles', PROFILE)).body.item.id;
+  await call(A.port, 'POST', '/api/navicat/move', { id: pid, folderId: id });
+  assert.equal((await call(A.port, 'GET', '/api/navicat/profiles')).body.items[0].folderId, id);
+  assert.equal((await call(A.port, 'DELETE', `/api/navicat/folders?id=${id}`)).body.ok, true);
+  assert.equal((await call(A.port, 'GET', '/api/navicat/profiles')).body.items[0].folderId, '');
+});
+
+test('history：记录/列表/删除/重启（新实例读同一文件）仍在', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-nvhttp-hist-'));
+  const file = path.join(dir, 'void.db');
+  const A = await start({ history: createNavicatHistory({ file }) });
+  t.after(() => A.server.close());
+  const pid = (await call(A.port, 'POST', '/api/navicat/profiles', PROFILE)).body.item.id;
+  const added = await call(A.port, 'POST', '/api/navicat/history', { sql: 'SELECT 1', profileId: pid, database: 'd' });
+  assert.equal(added.status, 200);
+  assert.equal(added.body.item.profileName, 'A');
+  assert.equal((await call(A.port, 'GET', '/api/navicat/history')).body.items.length, 1);
+  const B = await start({ history: createNavicatHistory({ file }) });
+  t.after(() => B.server.close());
+  const rest = await call(B.port, 'GET', '/api/navicat/history');
+  assert.equal(rest.body.items.length, 1);
+  assert.equal(rest.body.items[0].sql, 'SELECT 1');
+  assert.equal(rest.body.items[0].profileId, pid);
+  const hid = rest.body.items[0].id;
+  assert.equal((await call(B.port, 'DELETE', `/api/navicat/history?id=${hid}`)).body.ok, true);
+  assert.equal((await call(B.port, 'GET', '/api/navicat/history')).body.items.length, 0);
+  const C = await start({ history: createNavicatHistory({ file }) });
+  t.after(() => C.server.close());
+  assert.equal((await call(C.port, 'GET', '/api/navicat/history')).body.items.length, 0);
 });
 
 test('folders：创建/列表/重命名/移动连接/删除', async (t) => {

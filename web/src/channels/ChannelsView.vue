@@ -22,6 +22,7 @@ const jsSkillLoading = ref(false);
 const jsSkillContent = ref('');
 const jsSkillError = ref('');
 const agents = ref<{ id: string; name?: string }[]>([]);
+const serverDefaultAgent = ref('');
 const projects = ref<{ id: string; name: string; root: string }[]>([]);
 const simForms = ref<Record<string, any>>({});
 const configJsonTexts = ref<Record<string, string>>({});
@@ -205,49 +206,6 @@ async function scrollChatToBottom(id: string) {
   const el = chatEls.get(id);
   if (el) el.scrollTop = el.scrollHeight;
 }
-function simChatStorageKey(id: string): string {
-  return `df.channels.simChat.${String(id || '')}`;
-}
-function loadSimChat(id: string): any[] {
-  try {
-    const raw = localStorage.getItem(simChatStorageKey(id));
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .filter((m: any) => m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
-      .map((m: any) => ({ ...m, sending: false }))
-      .slice(-200);
-  } catch { return []; }
-}
-function saveSimChat(id: string, chat: any[]) {
-  try {
-    const keep = (Array.isArray(chat) ? chat : []).slice(-200).map((m: any) => ({
-      id: String(m.id || ''),
-      role: m.role === 'user' ? 'user' : 'assistant',
-      text: String(m.text || '').slice(0, 8000),
-      ...(m.status ? { status: m.status } : {}),
-      ...(m.elapsedMs != null ? { elapsedMs: m.elapsedMs } : {}),
-      ts: Number(m.ts) || 0,
-      ...(m.failed ? { failed: true } : {}),
-      ...(m.sent ? { sent: true } : {}),
-      ...(m.sendError ? { sendError: String(m.sendError) } : {}),
-    }));
-    localStorage.setItem(simChatStorageKey(id), JSON.stringify(keep));
-  } catch { /* ignore */ }
-}
-function persistChat(id: string) {
-  const sim = ensureSimForm(id);
-  if (sim) saveSimChat(id, sim.chat);
-}
-function clearChat(id: string) {
-  const sim = ensureSimForm(id);
-  if (!sim) return;
-  sim.chat = [];
-  sim.error = '';
-  sim.elapsedMs = null;
-  try { localStorage.removeItem(simChatStorageKey(id)); } catch { /* ignore */ }
-}
 function onSimKey(e: KeyboardEvent, id: string) {
   if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
   // Enter 直接发送；Shift+Enter 换行（兼容原 Ctrl/Cmd+Enter 发送）
@@ -276,11 +234,15 @@ function conversationText(row: ChannelMessageItem): string {
   if (name && cid && name !== cid) return `${row.userId || '-'} / ${name} (${cid})`;
   return `${row.userId || '-'} / ${name || cid || '-'}`;
 }
-function sessionHref(sessionId: string): string {
+function sessionHref(sessionId: string, workflowPath = ''): string {
   const sid = String(sessionId || '').trim();
   if (!sid) return '';
   const base = `${window.location.pathname || '/'}`;
-  return `${base}?sessionid=${encodeURIComponent(sid)}`;
+  const q = new URLSearchParams();
+  q.set('sessionid', sid);
+  const wf = String(workflowPath || '').trim();
+  if (wf) q.set('workflowPath', wf);
+  return `${base}?${q.toString()}`;
 }
 function openSession(sessionId: string, workflowPath = '') {
   const sid = String(sessionId || '').trim();
@@ -294,24 +256,20 @@ async function startNewSession(id: string) {
   if (!ch) return;
   const sim = ensureSimForm(ch);
   if (!sim) return;
-  const conversationId = ch === 'js' ? String(sim.conversationId || '').trim() : simTargetId(ch);
-  const agentId = ch === 'js' ? '' : groupSettingValue(ch, 'agentId');
+  const conversationId = simTargetId(ch);
+  const agentId = groupSettingValue(ch, 'agentId');
   try {
     if (conversationId) await api.clearSession({ channel: ch, conversationId, ...(agentId ? { agentId } : {}) });
   } catch (e: any) {
     sim.error = String(e?.message || e);
     return;
   }
-  if (ch === 'js') {
-    clearChat(ch);
-  } else {
-    sim.sessionId = '';
-    sim.error = '';
-    sim.elapsedMs = null;
-    sim.pending = null;
-    sim.localErrors = [];
-    sim.resolvedResends = {};
-  }
+  sim.sessionId = '';
+  sim.error = '';
+  sim.elapsedMs = null;
+  sim.pending = null;
+  sim.localErrors = [];
+  sim.resolvedResends = {};
   ElMessage.success(t('channels.sim.new_session_done'));
   await Promise.allSettled([api.load(), refreshMessages()]);
   void scrollChatToBottom(ch);
@@ -416,7 +374,8 @@ async function loadAgents() {
     const res = await fetch('/api/agents');
     const j: any = await res.json();
     agents.value = Array.isArray(j?.agents) ? j.agents.map((a: any) => ({ id: String(a.id || ''), name: String(a.name || a.id || '') })).filter((a: any) => a.id) : [];
-  } catch { agents.value = []; }
+    serverDefaultAgent.value = String(j?.default || '').trim();
+  } catch { agents.value = []; serverDefaultAgent.value = ''; }
 }
 
 async function loadProjects() {
@@ -436,14 +395,13 @@ function ensureSimForm(id: string) {
   if (!chId) return null;
   if (!simForms.value[chId]) {
     simForms.value[chId] = {
-      userId: `sim-${chId}-user`,
-      conversationId: chId === 'js' ? `sim-${chId}-conv` : '',
+      userId: chId === 'js' ? 'js-local' : `sim-${chId}-user`,
+      conversationId: '',
       text: '',
       autoSend: true,
       busy: false,
       error: '',
       replies: [] as string[],
-      chat: loadSimChat(chId) as { id: string; role: 'user' | 'assistant'; text: string; status?: 'ok' | 'failed'; elapsedMs?: number; ts: number; sending?: boolean; sent?: boolean; sendError?: string }[],
       pending: null as { convId: string; question: string; ts: number } | null,
       sendStates: {} as Record<string, { sending?: boolean; sent?: boolean; error?: string }>,
       localErrors: [] as { id: string; convId: string; question?: string; text: string; ts: number }[],
@@ -462,6 +420,7 @@ function isSimulatedConversation(x: any): boolean {
 }
 
 function defaultSimConversationId(channelId: string): string {
+  if (channelId === 'js') return 'js-default';
   return `sim-${channelId}-conv`;
 }
 
@@ -499,13 +458,16 @@ function channelGroupList(channelId: string): { id: string; name: string; activi
   if (cur && !map.has(cur)) put(cur, cur, 0);
   const list = [...map.values()].sort((a, b) => (b.activity - a.activity) || a.id.localeCompare(b.id));
   if (!list.length) {
-    list.push({ id: defaultSimConversationId(channelId), name: t('channels.sim.local_group'), activity: 0 });
+    list.push({
+      id: defaultSimConversationId(channelId),
+      name: channelId === 'js' ? t('channels.sim.js_default_group') : t('channels.sim.local_group'),
+      activity: 0,
+    });
   }
   return list;
 }
 
 function maybeAutoSelectGroup(channelId: string) {
-  if (channelId === 'js') return;
   const sim = ensureSimForm(channelId);
   if (!sim) return;
   const cur = String(sim.conversationId || '').trim();
@@ -525,7 +487,6 @@ function maybeAutoSelectGroup(channelId: string) {
 function syncSelectedGroups() {
   const ids = activeChannelId.value ? [activeChannelId.value] : Object.keys(simForms.value || {});
   for (const id of ids) {
-    if (id === 'js') continue;
     maybeAutoSelectGroup(id);
     const sim = ensureSimForm(id);
     const rec = sim ? findLatestMessage(id, simTargetId(id)) : null;
@@ -534,7 +495,6 @@ function syncSelectedGroups() {
 }
 
 function simTargetId(channelId: string): string {
-  if (channelId === 'js') return String(ensureSimForm(channelId)?.conversationId || '').trim();
   const sim = ensureSimForm(channelId);
   const cur = String(sim?.conversationId || '').trim();
   if (cur) return cur;
@@ -626,11 +586,6 @@ async function sendAnswerToGroup(channelId: string, messageId: string, text: str
 function simChatItems(channelId: string): any[] {
   const sim = ensureSimForm(channelId);
   if (!sim) return [];
-  if (channelId === 'js') {
-    const out = (sim.chat || []).map((m: any) => (m?.role === 'user' ? { ...m, resendKey: m.id } : m));
-    if (sim.busy) out.push({ id: `pending-js`, role: 'assistant', text: t('channels.sim.pending'), pending: true, ts: Date.now() });
-    return out;
-  }
   const convId = simTargetId(channelId);
   const list = (api.messages.value || [])
     .filter((m: any) => m.channel === channelId && String(m.conversationId || '') === String(convId || ''))
@@ -654,6 +609,7 @@ function simChatItems(channelId: string): any[] {
         text: ans || (status === 'failed' ? t('channels.sim.status_failed') : t('channels.bot.reply_empty')),
         status, elapsedMs, ts: Number(m.repliedAt) || Number(m.receivedAt) || 0,
         sessionId: String(m.sessionId || ''),
+        workflowPath: String(m.workflowPath || ''),
         sent: st.sent === true, sending: st.sending === true, sendError: String(st.error || ''),
       });
     }
@@ -681,13 +637,7 @@ async function resendQuestion(channelId: string, text: string, resendKey = '') {
   sim.text = question;
   const ok = await runSimulate(channelId);
   if (!ok) return;
-  if (channelId === 'js') {
-    const item = (sim.chat || []).find((m: any) => m && m.id === resendKey);
-    if (item) {
-      item.failed = false;
-      persistChat(channelId);
-    }
-  } else if (resendKey) {
+  if (resendKey) {
     if (!sim.resolvedResends) sim.resolvedResends = {};
     sim.resolvedResends[resendKey] = true;
   }
@@ -699,7 +649,7 @@ async function runSimulate(id: string) {
   const text = String(sim.text || '').trim();
   if (!text) { sim.error = t('channels.sim.error_required'); return false; }
   const userId = String(sim.userId || '').trim();
-  const conversationId = id === 'js' ? String(sim.conversationId || '').trim() : simTargetId(id);
+  const conversationId = simTargetId(id);
   const t0 = Date.now();
   sim.busy = true;
   sim.error = '';
@@ -708,62 +658,48 @@ async function runSimulate(id: string) {
   sim.elapsedMs = null;
   sim.text = '';
   let ok = false;
-  if (id === 'js') {
-    sim.chat.push({ id: `u-${t0}`, role: 'user', text, ts: t0 });
-    persistChat(id);
-  } else {
-    sim.pending = { convId: conversationId, question: text, ts: t0 };
-  }
+  let jsOk = true;
+  sim.pending = { convId: conversationId, question: text, ts: t0 };
   void scrollChatToBottom(id);
   try {
     if (id === 'js') {
       const r = await api.jsMessage({ text, userId, conversationId });
-      const reply = String(r?.reply ?? '');
-      const status = r?.status === 'ok' ? 'ok' : 'failed';
-      sim.replies = [reply];
-      const userItem = (sim.chat || []).find((m: any) => m && m.id === `u-${t0}`);
-      if (userItem) userItem.failed = status === 'failed';
-      sim.chat.push({ id: `a-${Date.now()}`, role: 'assistant', text: reply, status, elapsedMs: Date.now() - t0, ts: Date.now() });
-      persistChat(id);
-      ok = status === 'ok';
+      sim.replies = [String(r?.reply ?? '')];
+      jsOk = r?.status === 'ok';
     } else {
       const r = await api.simulate({ channel: id, userId, conversationId, text, forward: false });
       sim.replies = Array.isArray(r?.replies) ? r.replies.map((x: any) => String(x?.text ?? x)) : [];
       sim.sessionId = String(r?.sessionId || '');
       sim.elapsedMs = Number(r?.elapsedMs) || 0;
-      sim.pending = null;
-      await refreshMessages();
-      const rec = findLatestMessage(id, conversationId, text);
-      ok = !(rec && rec.status === 'failed');
-      const answer = sim.replies.join('\n');
-      if (sim.autoSend && answer.trim()) {
-        if (rec) await sendAnswerToGroup(id, rec.id, answer);
-        else {
-          try {
-            await api.sendMessage({ channel: id, conversationId, userId: userId || undefined, text: answer });
-          } catch (e: any) {
-            if (!sim.localErrors) sim.localErrors = [];
-            sim.localErrors.push({ id: `auto-e-${Date.now()}`, convId: conversationId, text: sendErrorText(e), ts: Date.now() });
-          }
+    }
+    sim.pending = null;
+    await refreshMessages();
+    const rec = findLatestMessage(id, conversationId, text);
+    if (id === 'js') {
+      sim.sessionId = String(rec?.sessionId || '');
+      sim.elapsedMs = Date.now() - t0;
+    }
+    ok = jsOk && !(rec && rec.status === 'failed');
+    const answer = sim.replies.join('\n');
+    if (id !== 'js' && sim.autoSend && answer.trim()) {
+      if (rec) await sendAnswerToGroup(id, rec.id, answer);
+      else {
+        try {
+          await api.sendMessage({ channel: id, conversationId, userId: userId || undefined, text: answer });
+        } catch (e: any) {
+          if (!sim.localErrors) sim.localErrors = [];
+          sim.localErrors.push({ id: `auto-e-${Date.now()}`, convId: conversationId, text: sendErrorText(e), ts: Date.now() });
         }
       }
     }
   } catch (e: any) {
     sim.error = String(e?.message || e);
     ok = false;
-    if (id === 'js') {
-      const userItem = (sim.chat || []).find((m: any) => m && m.id === `u-${t0}`);
-      if (userItem) userItem.failed = true;
-      sim.chat.push({ id: `e-${Date.now()}`, role: 'assistant', text: sim.error, status: 'failed', elapsedMs: Date.now() - t0, ts: Date.now() });
-      persistChat(id);
-    } else {
-      if (!sim.localErrors) sim.localErrors = [];
-      sim.localErrors.push({ id: `e-${Date.now()}`, convId: conversationId, question: text, text: sim.error, ts: Date.now() });
-    }
+    if (!sim.localErrors) sim.localErrors = [];
+    sim.localErrors.push({ id: `e-${Date.now()}`, convId: conversationId, question: text, text: sim.error, ts: Date.now() });
   } finally {
     sim.busy = false;
     sim.pending = null;
-    if (id === 'js') persistChat(id);
     void scrollChatToBottom(id);
   }
   return ok;
@@ -818,12 +754,10 @@ function syncForm() {
   }
   for (const ch of c.channels || []) {
     ensureSimForm(ch.id);
-    if (String(ch.id) !== 'js') {
-      maybeAutoSelectGroup(String(ch.id));
-      const sim = ensureSimForm(ch.id);
-      const rec = sim ? findLatestMessage(String(ch.id), simTargetId(String(ch.id))) : null;
-      if (sim && rec && rec.sessionId) sim.sessionId = String(rec.sessionId);
-    }
+    maybeAutoSelectGroup(String(ch.id));
+    const sim = ensureSimForm(ch.id);
+    const rec = sim ? findLatestMessage(String(ch.id), simTargetId(String(ch.id))) : null;
+    if (sim && rec && rec.sessionId) sim.sessionId = String(rec.sessionId);
   }
   const texts: Record<string, string> = {};
   for (const ch of c.channels || []) {
@@ -882,6 +816,21 @@ function ensureConversationRow(channelId: string, convId: string) {
   return row;
 }
 
+function currentSessionWorkflowPath(channelId: string): string {
+  const rec = currentGroupSession(channelId);
+  const paths = (rec?.workflowPaths || []).map((p: any) => String(p || '').trim()).filter(Boolean);
+  if (paths.length) return paths[paths.length - 1];
+  const convId = simTargetId(channelId);
+  const hit = (api.messages.value || [])
+    .filter((m: any) => m.channel === channelId
+      && String(m.conversationId || '') === String(convId || '')
+      && String(m.workflowPath || '').trim())
+    .slice()
+    .sort((a: any, b: any) => (Number(a.repliedAt) || Number(a.receivedAt) || 0) - (Number(b.repliedAt) || Number(b.receivedAt) || 0))
+    .slice(-1)[0];
+  return String(hit?.workflowPath || '').trim();
+}
+
 function currentGroupSession(channelId: string): any {
   const convId = simTargetId(channelId);
   if (!convId) return null;
@@ -912,6 +861,16 @@ function groupSettingValue(channelId: string, field: 'agentId' | 'workDir'): str
   return String((row && row[field]) || '');
 }
 
+function defaultSettingValue(field: 'agentId' | 'workDir'): string {
+  if (!form.value) return '';
+  if (field === 'agentId') return String(form.value.defaultAgent || serverDefaultAgent.value || '').trim();
+  return String(form.value.workDir || '').trim();
+}
+
+function groupSettingDisplay(channelId: string, field: 'agentId' | 'workDir'): string {
+  return groupSettingValue(channelId, field) || defaultSettingValue(field);
+}
+
 function setGroupSetting(channelId: string, field: 'agentId' | 'workDir', value: any) {
   const row = ensureConversationRow(channelId, simTargetId(channelId));
   if (!row) return;
@@ -930,6 +889,14 @@ function dirBaseName(p: string): string {
   const s = String(p || '').replace(/[\\/]+$/, '');
   return s.split(/[\\/]/).pop() || s;
 }
+function agentOptions(current: string) {
+  const cur = String(current || '').trim();
+  const list = agents.value.map((a) => ({ id: a.id, name: a.name || a.id }));
+  if (cur && !list.some((x) => x.id === cur)) {
+    list.unshift({ id: cur, name: cur });
+  }
+  return list;
+}
 function workDirOptions(current: string) {
   const cur = String(current || '').trim();
   const list = projects.value.map((p) => ({ value: p.root, label: dirBaseName(p.root), title: p.root }));
@@ -937,15 +904,6 @@ function workDirOptions(current: string) {
     list.unshift({ value: cur, label: dirBaseName(cur), title: cur });
   }
   return list;
-}
-
-async function pickWorkDir(row?: any) {
-  try {
-    const p = await pickFolderPath('/api/projects/pick');
-    if (!p) return;
-    if (row) row.workDir = p;
-    else if (form.value) form.value.workDir = p;
-  } catch (e: any) { msg.value = String(e?.message || e); }
 }
 
 async function saveAll() {
@@ -1267,6 +1225,241 @@ function ifaceCheckText(c: any): string {
                 <div v-else class="cv-md" v-html="renderMd(jsSkillContent)"></div>
               </div>
             </div>
+            <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
+            <div v-if="ch.hasTest" class="cv-iface-test">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.iface_test.title') }}</div>
+                <el-button size="small" :loading="!!ifaceBusy[ch.id]" @click="runInterfaceTest(ch)">{{ $t('channels.iface_test.run') }}</el-button>
+              </div>
+              <div class="cv-hint">{{ $t('channels.iface_test.hint') }}</div>
+              <div v-if="ifaceResults[ch.id]" class="cv-iface-result">
+                <div class="cv-iface-row">
+                  <el-tag size="small" :type="ifaceResults[ch.id].ok ? 'success' : 'danger'">{{ ifaceResults[ch.id].ok ? $t('channels.iface_test.pass') : $t('channels.iface_test.fail') }}</el-tag>
+                  <span class="cv-hint">{{ ifaceErrorText(ifaceResults[ch.id]) }}</span>
+                </div>
+                <div v-for="c in (ifaceResults[ch.id].checks || [])" :key="c.name" class="cv-iface-row">
+                  <el-tag size="small" :type="c.ok ? 'success' : 'danger'">{{ c.ok ? $t('channels.iface_test.ok') : $t('channels.iface_test.bad') }}</el-tag>
+                  <span>{{ c.name === 'get' ? $t('channels.iface_test.get') : $t('channels.iface_test.send') }}</span>
+                  <span class="cv-hint">{{ ifaceCheckText(c) }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="simForms[ch.id]" class="cv-sim">
+              <div class="cv-card-head">
+                <div class="cv-card-title">{{ $t('channels.sim.chat_title') }}</div>
+              </div>
+              <div v-if="ch.id !== 'js'" class="cv-hint">{{ $t('channels.sim.hint') }}</div>
+              <el-tabs
+                class="cv-group-tabs"
+                :model-value="simForms[ch.id].conversationId"
+                @update:model-value="onGroupChange(ch.id, $event)"
+              >
+                <el-tab-pane v-for="g in channelGroupList(ch.id)" :key="g.id" :name="g.id">
+                  <template #label>
+                    <span class="cv-group-tab-label" :title="g.id">{{ g.name }}</span>
+                  </template>
+                </el-tab-pane>
+              </el-tabs>
+              <div class="cv-group-session">
+                <span class="cv-label">{{ $t('channels.sim.current_session') }}</span>
+                <template v-if="currentGroupSession(ch.id)">
+                  <a
+                    class="cv-session-link"
+                    :href="sessionHref(currentGroupSession(ch.id).sessionId, currentSessionWorkflowPath(ch.id))"
+                    :title="sessionHref(currentGroupSession(ch.id).sessionId, currentSessionWorkflowPath(ch.id))"
+                    target="_blank"
+                    rel="noopener"
+                    @click.prevent="openSession(currentGroupSession(ch.id).sessionId, currentSessionWorkflowPath(ch.id))"
+                  >{{ currentGroupSession(ch.id).sessionId }}</a>
+                  <el-tag v-if="currentGroupSession(ch.id).agentId" size="small" type="info">{{ currentGroupSession(ch.id).agentId }}</el-tag>
+                </template>
+                <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
+                <el-button size="small" class="cv-new-session-btn" @click="startNewSession(ch.id)">{{ $t('channels.sim.new_session') }}</el-button>
+              </div>
+              <div v-if="(currentGroupSession(ch.id)?.workflowPaths || []).length" class="cv-workflow-paths">
+                <span class="cv-label">{{ $t('channels.sim.workflow_paths') }}</span>
+                <a
+                  v-for="p in currentGroupSession(ch.id).workflowPaths"
+                  :key="p"
+                  class="cv-session-link cv-workflow-path"
+                  :href="sessionHref(currentGroupSession(ch.id).sessionId, p)"
+                  :title="sessionHref(currentGroupSession(ch.id).sessionId, p)"
+                  target="_blank"
+                  rel="noopener"
+                  @click.prevent="openSession(currentGroupSession(ch.id).sessionId, p)"
+                >{{ p }}</a>
+              </div>
+              <div class="cv-group-settings">
+                <div class="cv-group-settings-head">
+                  <span class="cv-card-title">{{ $t('channels.sim.group_settings') }}</span>
+                  <span class="cv-hint cv-group-id" :title="simTargetId(ch.id)">{{ simTargetId(ch.id) }}</span>
+                  <el-button size="small" type="primary" :loading="busy" class="cv-group-save" @click="saveAll">{{ $t('common.save') }}</el-button>
+                </div>
+                <div class="cv-group-settings-grid">
+                  <div class="cv-group-setting">
+                    <div class="cv-hint">{{ $t('channels.sim.group_agent') }}</div>
+                    <el-select
+                      :model-value="groupSettingDisplay(ch.id, 'agentId')"
+                      size="small"
+                      clearable
+                      filterable
+                      class="cv-group-setting-select"
+                      :placeholder="$t('channels.sim.group_agent_ph')"
+                      @update:model-value="setGroupSetting(ch.id, 'agentId', $event)"
+                    >
+                      <el-option v-for="a in agentOptions(groupSettingDisplay(ch.id, 'agentId'))" :key="a.id" :label="a.name || a.id" :value="a.id" />
+                    </el-select>
+                  </div>
+                  <div class="cv-group-setting cv-group-setting-wide">
+                    <div class="cv-hint">{{ $t('channels.sim.group_workdir') }}</div>
+                    <div class="cv-pick-row" :title="groupSettingDisplay(ch.id, 'workDir')">
+                      <el-select
+                        :model-value="groupSettingDisplay(ch.id, 'workDir')"
+                        size="small"
+                        filterable
+                        allow-create
+                        default-first-option
+                        clearable
+                        :placeholder="$t('channels.sim.group_workdir_ph')"
+                        @update:model-value="setGroupSetting(ch.id, 'workDir', $event)"
+                      >
+                        <el-option v-for="p in workDirOptions(groupSettingDisplay(ch.id, 'workDir'))" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
+                      </el-select>
+                      <el-button size="small" @click="pickGroupWorkDir(ch.id)">{{ $t('channels.workdir.browse') }}</el-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <el-collapse class="cv-sim-advanced">
+                <el-collapse-item :title="$t('channels.sim.advanced')" name="advanced">
+                  <div class="cv-sim-params">
+                    <div class="cv-sim-param">
+                      <div class="cv-hint">{{ $t('channels.sim.user_id') }}</div>
+                      <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id_ph')" />
+                    </div>
+                    <div class="cv-sim-param">
+                      <div class="cv-hint">{{ ch.id === 'js' ? $t('channels.sim.conversation_id') : $t('channels.sim.conversation_id_override') }}</div>
+                      <el-input
+                        v-model="simForms[ch.id].conversationId"
+                        size="small"
+                        :placeholder="ch.id === 'js' ? $t('channels.sim.conversation_id_ph') : $t('channels.sim.conversation_id_override_ph')"
+                        @change="ensureConversationRow(ch.id, simForms[ch.id].conversationId)"
+                      />
+                    </div>
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
+              <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
+                <div v-for="m in simChatItems(ch.id)" :key="m.id" class="cv-chat-row" :class="m.role">
+                  <button
+                    v-if="m.role === 'assistant'"
+                    type="button"
+                    class="cv-avatar cv-avatar-bot"
+                    :class="{ clickable: !!m.sessionId }"
+                    :disabled="!m.sessionId"
+                    :title="m.sessionId ? $t('channels.sim.open_session') : ''"
+                    :aria-label="m.sessionId ? $t('channels.sim.open_session') : ''"
+                    @click="m.sessionId && openSession(m.sessionId, m.workflowPath || '')"
+                  >
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="4" y="8" width="16" height="11" rx="3" />
+                      <path d="M12 8V5.5" />
+                      <circle cx="12" cy="4" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="9" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
+                      <circle cx="15" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
+                      <path d="M9.6 16.4h4.8" />
+                    </svg>
+                  </button>
+                  <div v-if="m.role === 'user' && m.failed" class="cv-user-actions">
+                    <el-button
+                      circle
+                      size="small"
+                      class="cv-resend-btn"
+                      :disabled="simForms[ch.id].busy"
+                      :title="$t('channels.sim.resend')"
+                      @click="resendQuestion(ch.id, m.text, m.resendKey)"
+                    >
+                      <svg class="cv-resend-icon" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                        <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" />
+                      </svg>
+                    </el-button>
+                  </div>
+                  <div class="cv-bubble">
+                    <template v-if="m.pending">
+                      <div class="cv-bubble-pending">{{ m.text }}</div>
+                    </template>
+                    <template v-else>
+                      <div v-if="m.role === 'assistant'" class="cv-bubble-meta">
+                        <el-tag v-if="m.status" size="small" :type="m.status === 'ok' ? 'success' : 'danger'">
+                          {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
+                        </el-tag>
+                        <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
+                        <span v-if="m.sessionId" class="cv-hint">{{ $t('channels.messages.col.session') }}:</span>
+                        <a
+                          v-if="m.sessionId"
+                          class="cv-session-link"
+                          :href="sessionHref(m.sessionId, m.workflowPath || '')"
+                          :title="sessionHref(m.sessionId, m.workflowPath || '')"
+                          target="_blank"
+                          rel="noopener"
+                          @click.prevent="openSession(m.sessionId, m.workflowPath || '')"
+                        >{{ m.sessionId }}</a>
+                      </div>
+                      <div v-if="m.role === 'assistant'" class="cv-md" v-html="renderMd(m.text)"></div>
+                      <div v-else class="cv-bubble-text">{{ m.text }}</div>
+                      <div v-if="m.role === 'assistant' && ch.id !== 'js' && m.status === 'ok' && String(m.text || '').trim()" class="cv-bubble-send">
+                        <el-tag v-if="m.sent" size="small" type="success">{{ $t('channels.sim.sent') }}</el-tag>
+                        <el-button v-else size="small" type="primary" plain :loading="!!m.sending" @click="sendAnswerToGroup(ch.id, m.msgId, m.text)">
+                          {{ $t('channels.sim.send_to_group') }}
+                        </el-button>
+                        <span v-if="m.sendError" class="cv-hint cv-send-error">{{ m.sendError }}</span>
+                      </div>
+                    </template>
+                  </div>
+                  <span v-if="m.role === 'user'" class="cv-avatar cv-avatar-user" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+                      <path d="M10.5 5h3" />
+                      <circle cx="12" cy="18" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                  </span>
+                </div>
+                <div v-if="!simChatItems(ch.id).length" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
+              </div>
+              <div class="cv-sim-compose">
+                <el-input
+                  v-model="simForms[ch.id].text"
+                  type="textarea"
+                  :rows="5"
+                  resize="vertical"
+                  class="cv-sim-textarea"
+                  :placeholder="$t('channels.sim.text_ph')"
+                  @keydown="onSimKey($event, ch.id)"
+                />
+                <div class="cv-sim-toolbar">
+                  <span class="cv-hint">{{ $t('channels.sim.send_hint') }}</span>
+                  <div class="cv-sim-toolbar-right">
+                    <el-checkbox v-if="ch.id !== 'js'" v-model="simForms[ch.id].autoSend" size="small">{{ $t('channels.sim.auto_send') }}</el-checkbox>
+                    <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
+                    <el-button size="small" type="primary" :loading="simForms[ch.id].busy" :disabled="!simForms[ch.id].text.trim()" @click="runSimulate(ch.id)">
+                      {{ $t('channels.sim.send') }}
+                    </el-button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="simForms[ch.id].error" class="cv-msg">{{ simForms[ch.id].error }}</div>
+              <div v-if="simForms[ch.id].sessionId" class="cv-hint cv-sim-session">
+                <span>{{ $t('channels.messages.col.session') }}:</span>
+                <a
+                  class="cv-session-link"
+                  :href="sessionHref(simForms[ch.id].sessionId, currentSessionWorkflowPath(ch.id))"
+                  :title="sessionHref(simForms[ch.id].sessionId, currentSessionWorkflowPath(ch.id))"
+                  target="_blank"
+                  rel="noopener"
+                  @click.prevent="openSession(simForms[ch.id].sessionId, currentSessionWorkflowPath(ch.id))"
+                >{{ simForms[ch.id].sessionId }}</a>
+              </div>
+            </div>
             <div v-if="ch.id === 'js'" class="cv-js-tasks">
               <div class="cv-card-head">
                 <div class="cv-card-title">{{ $t('channels.js_task.title') }}</div>
@@ -1344,297 +1537,6 @@ function ifaceCheckText(c: any): string {
                 </el-table-column>
               </el-table>
               <div v-else class="cv-hint">{{ $t('channels.js_task.empty') }}</div>
-            </div>
-            <div class="cv-hint" v-if="ch.meta?.envOverride">{{ $t('channels.env_override') }}</div>
-            <div v-if="ch.hasTest" class="cv-iface-test">
-              <div class="cv-card-head">
-                <div class="cv-card-title">{{ $t('channels.iface_test.title') }}</div>
-                <el-button size="small" :loading="!!ifaceBusy[ch.id]" @click="runInterfaceTest(ch)">{{ $t('channels.iface_test.run') }}</el-button>
-              </div>
-              <div class="cv-hint">{{ $t('channels.iface_test.hint') }}</div>
-              <div v-if="ifaceResults[ch.id]" class="cv-iface-result">
-                <div class="cv-iface-row">
-                  <el-tag size="small" :type="ifaceResults[ch.id].ok ? 'success' : 'danger'">{{ ifaceResults[ch.id].ok ? $t('channels.iface_test.pass') : $t('channels.iface_test.fail') }}</el-tag>
-                  <span class="cv-hint">{{ ifaceErrorText(ifaceResults[ch.id]) }}</span>
-                </div>
-                <div v-for="c in (ifaceResults[ch.id].checks || [])" :key="c.name" class="cv-iface-row">
-                  <el-tag size="small" :type="c.ok ? 'success' : 'danger'">{{ c.ok ? $t('channels.iface_test.ok') : $t('channels.iface_test.bad') }}</el-tag>
-                  <span>{{ c.name === 'get' ? $t('channels.iface_test.get') : $t('channels.iface_test.send') }}</span>
-                  <span class="cv-hint">{{ ifaceCheckText(c) }}</span>
-                </div>
-              </div>
-            </div>
-            <div v-if="simForms[ch.id]" class="cv-sim">
-              <div class="cv-card-head">
-                <div class="cv-card-title">{{ $t('channels.sim.chat_title') }}</div>
-                <el-button v-if="ch.id === 'js'" size="small" link @click="clearChat(ch.id)">{{ $t('channels.sim.clear') }}</el-button>
-              </div>
-              <div v-if="ch.id !== 'js'" class="cv-hint">{{ $t('channels.sim.hint') }}</div>
-              <el-tabs
-                v-if="ch.id !== 'js'"
-                class="cv-group-tabs"
-                :model-value="simForms[ch.id].conversationId"
-                @update:model-value="onGroupChange(ch.id, $event)"
-              >
-                <el-tab-pane v-for="g in channelGroupList(ch.id)" :key="g.id" :name="g.id">
-                  <template #label>
-                    <span class="cv-group-tab-label" :title="g.id">{{ g.name }}</span>
-                  </template>
-                </el-tab-pane>
-              </el-tabs>
-              <div v-if="ch.id !== 'js'" class="cv-group-session">
-                <span class="cv-label">{{ $t('channels.sim.current_session') }}</span>
-                <template v-if="currentGroupSession(ch.id)">
-                  <a
-                    class="cv-session-link"
-                    :href="sessionHref(currentGroupSession(ch.id).sessionId)"
-                    :title="currentGroupSession(ch.id).sessionId"
-                    target="_blank"
-                    rel="noopener"
-                    @click.prevent="openSession(currentGroupSession(ch.id).sessionId, (currentGroupSession(ch.id).workflowPaths || []).slice(-1)[0] || '')"
-                  >{{ currentGroupSession(ch.id).sessionId }}</a>
-                  <el-tag v-if="currentGroupSession(ch.id).agentId" size="small" type="info">{{ currentGroupSession(ch.id).agentId }}</el-tag>
-                </template>
-                <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
-                <el-button size="small" class="cv-new-session-btn" @click="startNewSession(ch.id)">{{ $t('channels.sim.new_session') }}</el-button>
-              </div>
-              <div v-if="ch.id !== 'js' && (currentGroupSession(ch.id)?.workflowPaths || []).length" class="cv-workflow-paths">
-                <span class="cv-label">{{ $t('channels.sim.workflow_paths') }}</span>
-                <a
-                  v-for="p in currentGroupSession(ch.id).workflowPaths"
-                  :key="p"
-                  class="cv-session-link cv-workflow-path"
-                  :href="sessionHref(currentGroupSession(ch.id).sessionId)"
-                  :title="p"
-                  target="_blank"
-                  rel="noopener"
-                  @click.prevent="openSession(currentGroupSession(ch.id).sessionId, p)"
-                >{{ p }}</a>
-              </div>
-              <div v-if="ch.id === 'js'" class="cv-group-session">
-                <span class="cv-label">{{ $t('channels.sim.current_session') }}</span>
-                <template v-if="simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId">
-                  <a
-                    class="cv-session-link"
-                    :href="sessionHref(simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId)"
-                    :title="simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId"
-                    target="_blank"
-                    rel="noopener"
-                    @click.prevent="openSession(simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId)"
-                  >{{ simForms[ch.id].sessionId || currentGroupSession(ch.id)?.sessionId }}</a>
-                </template>
-                <span v-else class="cv-hint">{{ $t('channels.sim.session_none') }}</span>
-                <el-button size="small" class="cv-new-session-btn" @click="startNewSession(ch.id)">{{ $t('channels.sim.new_session') }}</el-button>
-              </div>
-              <div v-if="ch.id === 'js' && form" class="cv-group-settings">
-                <div class="cv-group-settings-head">
-                  <span class="cv-card-title">{{ $t('channels.workdir.title') }}</span>
-                  <el-button size="small" type="primary" :loading="busy" class="cv-group-save" @click="saveAll">{{ $t('common.save') }}</el-button>
-                </div>
-                <div class="cv-group-settings-grid">
-                  <div class="cv-group-setting">
-                    <div class="cv-hint">{{ $t('channels.default_agent.label') }}</div>
-                    <el-select
-                      v-model="form.defaultAgent"
-                      size="small"
-                      clearable
-                      filterable
-                      class="cv-group-setting-select"
-                      :placeholder="$t('channels.default_agent.placeholder')"
-                    >
-                      <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
-                    </el-select>
-                  </div>
-                  <div class="cv-group-setting cv-group-setting-wide">
-                    <div class="cv-hint">{{ $t('channels.workdir.label') }}</div>
-                    <div class="cv-pick-row" :title="form.workDir">
-                      <el-select
-                        v-model="form.workDir"
-                        size="small"
-                        filterable
-                        allow-create
-                        default-first-option
-                        clearable
-                        :placeholder="$t('channels.workdir.placeholder')"
-                        :title="form.workDir"
-                      >
-                        <el-option v-for="p in workDirOptions(form.workDir)" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
-                      </el-select>
-                      <el-button size="small" @click="pickWorkDir()">{{ $t('channels.workdir.browse') }}</el-button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div v-if="ch.id !== 'js'" class="cv-group-settings">
-                <div class="cv-group-settings-head">
-                  <span class="cv-card-title">{{ $t('channels.sim.group_settings') }}</span>
-                  <span class="cv-hint cv-group-id" :title="simTargetId(ch.id)">{{ simTargetId(ch.id) }}</span>
-                  <el-button size="small" type="primary" :loading="busy" class="cv-group-save" @click="saveAll">{{ $t('common.save') }}</el-button>
-                </div>
-                <div class="cv-group-settings-grid">
-                  <div class="cv-group-setting">
-                    <div class="cv-hint">{{ $t('channels.sim.group_agent') }}</div>
-                    <el-select
-                      :model-value="groupSettingValue(ch.id, 'agentId')"
-                      size="small"
-                      clearable
-                      filterable
-                      class="cv-group-setting-select"
-                      :placeholder="$t('channels.sim.group_agent_ph')"
-                      @update:model-value="setGroupSetting(ch.id, 'agentId', $event)"
-                    >
-                      <el-option v-for="a in agents" :key="a.id" :label="a.name || a.id" :value="a.id" />
-                    </el-select>
-                  </div>
-                  <div class="cv-group-setting cv-group-setting-wide">
-                    <div class="cv-hint">{{ $t('channels.sim.group_workdir') }}</div>
-                    <div class="cv-pick-row" :title="groupSettingValue(ch.id, 'workDir')">
-                      <el-select
-                        :model-value="groupSettingValue(ch.id, 'workDir')"
-                        size="small"
-                        filterable
-                        allow-create
-                        default-first-option
-                        clearable
-                        :placeholder="$t('channels.sim.group_workdir_ph')"
-                        @update:model-value="setGroupSetting(ch.id, 'workDir', $event)"
-                      >
-                        <el-option v-for="p in workDirOptions(groupSettingValue(ch.id, 'workDir'))" :key="`${p.value}|${p.label}`" :label="p.label" :value="p.value" :title="p.title" />
-                      </el-select>
-                      <el-button size="small" @click="pickGroupWorkDir(ch.id)">{{ $t('channels.workdir.browse') }}</el-button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <el-collapse class="cv-sim-advanced">
-                <el-collapse-item :title="$t('channels.sim.advanced')" name="advanced">
-                  <div class="cv-sim-params">
-                    <div class="cv-sim-param">
-                      <div class="cv-hint">{{ $t('channels.sim.user_id') }}</div>
-                      <el-input v-model="simForms[ch.id].userId" size="small" :placeholder="$t('channels.sim.user_id_ph')" />
-                    </div>
-                    <div class="cv-sim-param">
-                      <div class="cv-hint">{{ ch.id === 'js' ? $t('channels.sim.conversation_id') : $t('channels.sim.conversation_id_override') }}</div>
-                      <el-input
-                        v-model="simForms[ch.id].conversationId"
-                        size="small"
-                        :placeholder="ch.id === 'js' ? $t('channels.sim.conversation_id_ph') : $t('channels.sim.conversation_id_override_ph')"
-                        @change="ch.id !== 'js' && ensureConversationRow(ch.id, simForms[ch.id].conversationId)"
-                      />
-                    </div>
-                  </div>
-                </el-collapse-item>
-              </el-collapse>
-              <div class="cv-chat" :ref="(el) => setChatEl(ch.id, el)">
-                <div v-for="m in simChatItems(ch.id)" :key="m.id" class="cv-chat-row" :class="m.role">
-                  <button
-                    v-if="m.role === 'assistant'"
-                    type="button"
-                    class="cv-avatar cv-avatar-bot"
-                    :class="{ clickable: !!m.sessionId }"
-                    :disabled="!m.sessionId"
-                    :title="m.sessionId ? $t('channels.sim.open_session') : ''"
-                    :aria-label="m.sessionId ? $t('channels.sim.open_session') : ''"
-                    @click="m.sessionId && openSession(m.sessionId, (m.workflowPaths || []).slice(-1)[0] || '')"
-                  >
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="4" y="8" width="16" height="11" rx="3" />
-                      <path d="M12 8V5.5" />
-                      <circle cx="12" cy="4" r="1.2" fill="currentColor" stroke="none" />
-                      <circle cx="9" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
-                      <circle cx="15" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
-                      <path d="M9.6 16.4h4.8" />
-                    </svg>
-                  </button>
-                  <div v-if="m.role === 'user' && m.failed" class="cv-user-actions">
-                    <el-button
-                      circle
-                      size="small"
-                      class="cv-resend-btn"
-                      :disabled="simForms[ch.id].busy"
-                      :title="$t('channels.sim.resend')"
-                      @click="resendQuestion(ch.id, m.text, m.resendKey)"
-                    >
-                      <svg class="cv-resend-icon" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
-                        <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" />
-                      </svg>
-                    </el-button>
-                  </div>
-                  <div class="cv-bubble">
-                    <template v-if="m.pending">
-                      <div class="cv-bubble-pending">{{ m.text }}</div>
-                    </template>
-                    <template v-else>
-                      <div v-if="m.role === 'assistant'" class="cv-bubble-meta">
-                        <el-tag v-if="m.status" size="small" :type="m.status === 'ok' ? 'success' : 'danger'">
-                          {{ m.status === 'ok' ? $t('channels.sim.status_ok') : $t('channels.sim.status_failed') }}
-                        </el-tag>
-                        <span v-if="m.elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: m.elapsedMs }) }}</span>
-                        <span v-if="m.sessionId" class="cv-hint">{{ $t('channels.messages.col.session') }}:</span>
-                        <a
-                          v-if="m.sessionId"
-                          class="cv-session-link"
-                          :href="sessionHref(m.sessionId)"
-                          :title="m.sessionId"
-                          target="_blank"
-                          rel="noopener"
-                          @click.prevent="openSession(m.sessionId)"
-                        >{{ m.sessionId }}</a>
-                      </div>
-                      <div v-if="m.role === 'assistant'" class="cv-md" v-html="renderMd(m.text)"></div>
-                      <div v-else class="cv-bubble-text">{{ m.text }}</div>
-                      <div v-if="m.role === 'assistant' && ch.id !== 'js' && m.status === 'ok' && String(m.text || '').trim()" class="cv-bubble-send">
-                        <el-tag v-if="m.sent" size="small" type="success">{{ $t('channels.sim.sent') }}</el-tag>
-                        <el-button v-else size="small" type="primary" plain :loading="!!m.sending" @click="sendAnswerToGroup(ch.id, m.msgId, m.text)">
-                          {{ $t('channels.sim.send_to_group') }}
-                        </el-button>
-                        <span v-if="m.sendError" class="cv-hint cv-send-error">{{ m.sendError }}</span>
-                      </div>
-                    </template>
-                  </div>
-                  <span v-if="m.role === 'user'" class="cv-avatar cv-avatar-user" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
-                      <path d="M10.5 5h3" />
-                      <circle cx="12" cy="18" r="1" fill="currentColor" stroke="none" />
-                    </svg>
-                  </span>
-                </div>
-                <div v-if="!simChatItems(ch.id).length" class="cv-hint">{{ $t('channels.sim.chat_empty') }}</div>
-              </div>
-              <div class="cv-sim-compose">
-                <el-input
-                  v-model="simForms[ch.id].text"
-                  type="textarea"
-                  :rows="5"
-                  resize="vertical"
-                  class="cv-sim-textarea"
-                  :placeholder="$t('channels.sim.text_ph')"
-                  @keydown="onSimKey($event, ch.id)"
-                />
-                <div class="cv-sim-toolbar">
-                  <span class="cv-hint">{{ $t('channels.sim.send_hint') }}</span>
-                  <div class="cv-sim-toolbar-right">
-                    <el-checkbox v-if="ch.id !== 'js'" v-model="simForms[ch.id].autoSend" size="small">{{ $t('channels.sim.auto_send') }}</el-checkbox>
-                    <span v-if="simForms[ch.id].elapsedMs != null" class="cv-hint">{{ $t('channels.sim.elapsed', { ms: simForms[ch.id].elapsedMs }) }}</span>
-                    <el-button size="small" type="primary" :loading="simForms[ch.id].busy" :disabled="!simForms[ch.id].text.trim()" @click="runSimulate(ch.id)">
-                      {{ $t('channels.sim.send') }}
-                    </el-button>
-                  </div>
-                </div>
-              </div>
-              <div v-if="simForms[ch.id].error" class="cv-msg">{{ simForms[ch.id].error }}</div>
-              <div v-if="simForms[ch.id].sessionId" class="cv-hint cv-sim-session">
-                <span>{{ $t('channels.messages.col.session') }}:</span>
-                <a
-                  class="cv-session-link"
-                  :href="sessionHref(simForms[ch.id].sessionId)"
-                  :title="sessionHref(simForms[ch.id].sessionId)"
-                  target="_blank"
-                  rel="noopener"
-                  @click.prevent="openSession(simForms[ch.id].sessionId)"
-                >{{ simForms[ch.id].sessionId }}</a>
-              </div>
             </div>
           </el-tab-pane>
         </el-tabs>
@@ -1765,11 +1667,11 @@ function ifaceCheckText(c: any): string {
                 <a
                   v-if="row.sessionId"
                   class="cv-session-link"
-                  :href="sessionHref(row.sessionId)"
-                  :title="sessionHref(row.sessionId)"
+                  :href="sessionHref(row.sessionId, row.workflowPath || '')"
+                  :title="sessionHref(row.sessionId, row.workflowPath || '')"
                   target="_blank"
                   rel="noopener"
-                  @click.prevent="openSession(row.sessionId)"
+                  @click.prevent="openSession(row.sessionId, row.workflowPath || '')"
                 >{{ row.sessionId }}</a>
                 <span v-else class="cv-hint">{{ $t('channels.messages.session_none') }}</span>
               </div>

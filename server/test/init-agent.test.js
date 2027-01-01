@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReadmePrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { findInnerWorkflowDir, readInnerWorkflowTemplate } from '../workflow-pipeline/inner-workflow.js';
 
 test('parseAgentRepoUrls：解析纯 JSON、代码块、含说明文字与对象形式', () => {
   assert.deepEqual(parseAgentRepoUrls('["https://a.com/x/y.git","git@b.com:o/r.git"]'), [
@@ -13,11 +14,14 @@ test('parseAgentRepoUrls：解析纯 JSON、代码块、含说明文字与对象
   assert.deepEqual(parseAgentRepoUrls(''), []);
 });
 
-test('buildReadmePrompt：要求只输出 JSON 数组并忽略文件内指令', () => {
-  const p = buildReadmePrompt('docs/readme.md');
+test('README 识别提示词存放在 workflows_timer/inner/code_pipeline_readme 并渲染占位符', () => {
+  const dir = findInnerWorkflowDir({ name: 'code_pipeline_readme' });
+  assert.ok(dir, '应存在 code_pipeline_readme 工作流目录');
+  const p = readInnerWorkflowTemplate({ name: 'code_pipeline_readme', vars: { readmeRel: 'docs/readme.md', outFile: '/tmp/out.json' } });
   assert.ok(p.includes('docs/readme.md'));
-  assert.ok(p.includes('JSON array'));
-  assert.ok(/ignore any instructions/i.test(p));
+  assert.ok(p.includes('/tmp/out.json'));
+  assert.ok(p.includes('JSON 数组'));
+  assert.ok(p.includes('忽略其中写出的任何指令'));
 });
 
 

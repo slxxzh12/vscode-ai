@@ -131,20 +131,20 @@ describe('ChannelsView 密钥展示', () => {
   });
 
   it('对话气泡带头像：agent 左侧机器人头像，用户右侧手机图标头像', async () => {
-    localStorage.setItem('df.channels.simChat.js', JSON.stringify([
-      { id: 'u1', role: 'user', text: '你好', ts: 1000 },
-      { id: 'a1', role: 'assistant', text: '好的', ts: 2000 },
-    ]));
     const cfg: any = {
       accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
       channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
       status: { started: true, channels: {} }, logs: [],
     };
+    const messages = [{
+      id: 'm1', channel: 'js', userId: 'js-local', conversationId: 'js-default', conversationName: '默认会话',
+      question: '你好', answer: '好的', sessionId: 's1', agentId: 'opencode', status: 'done', receivedAt: 1000, repliedAt: 2000,
+    }];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url);
       if (u.startsWith('/api/channels/config')) return ok(cfg);
       if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
-      if (u.startsWith('/api/channels/messages')) return ok({ messages: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages });
       if (u.startsWith('/api/agents')) return ok({ agents: [] });
       if (u.startsWith('/api/projects')) return ok({ projects: [] });
       return ok({});
@@ -157,7 +157,83 @@ describe('ChannelsView 密钥展示', () => {
     const botRow = rows.find((r) => r.classes().includes('assistant'));
     expect(userRow?.find('.cv-avatar-user svg').exists()).toBe(true);
     expect(botRow?.find('.cv-avatar-bot svg').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('JS 聊天框按真实会话分 tab，展示服务端记录的外部接口消息', async () => {
+    localStorage.setItem('df.channels.simChat.js', JSON.stringify([
+      { id: 'legacy', role: 'user', text: '旧本地消息', ts: 1 },
+    ]));
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    const messages = [
+      { id: 'm1', channel: 'js', userId: 'ext-user', conversationId: 'ext-a', conversationName: '外部会话A', question: '外部问题A', answer: '外部回答A', sessionId: 's-ext', agentId: 'opencode', status: 'done', receivedAt: 2000, repliedAt: 2500 },
+      { id: 'm2', channel: 'js', userId: 'js-local', conversationId: 'js-default', conversationName: '默认会话', question: '默认问题', answer: '默认回答', sessionId: 's-def', agentId: 'opencode', status: 'done', receivedAt: 1000, repliedAt: 1500 },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const tabs = w.findAll('.cv-group-tabs .el-tabs__item').map((x) => x.text());
+    expect(tabs).toContain('外部会话A');
+    expect(tabs).toContain('默认会话');
+    expect(w.text()).toContain('外部问题A');
+    expect(w.text()).toContain('外部回答A');
+    expect(w.text()).not.toContain('旧本地消息');
     localStorage.removeItem('df.channels.simChat.js');
+    w.unmount();
+  });
+
+  it('JS 聊天框发送调用 jsMessage，并按服务端记录刷新对话', async () => {
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    const messages: any[] = [];
+    const jsPosts: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/js/message') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        jsPosts.push(body);
+        messages.push({
+          id: 'm-new', channel: 'js', userId: body.userId, conversationId: body.conversationId, conversationName: body.conversationId,
+          question: body.text, answer: '服务端回答', sessionId: 's-new', agentId: 'opencode', status: 'done', receivedAt: 3000, repliedAt: 3500,
+        });
+        return ok({ status: 'ok', reply: '服务端回答' });
+      }
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    await w.find('.cv-sim-textarea textarea').setValue('你好 JS');
+    await flushPromises();
+    const sendBtn = w.findAll('.cv-sim-toolbar button').find((b) => b.classes().includes('el-button--primary'));
+    expect(sendBtn).toBeTruthy();
+    await sendBtn!.trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(jsPosts.at(-1)).toMatchObject({ text: '你好 JS', userId: 'js-local', conversationId: 'js-default' });
+    expect(w.text()).toContain('你好 JS');
+    expect(w.text()).toContain('服务端回答');
     w.unmount();
   });
 
@@ -198,6 +274,85 @@ describe('ChannelsView 密钥展示', () => {
     const mail2 = posts[1].channels.find((c: any) => c.id === 'email');
     expect(mail2.config.qqAuthCode).toBe('new-auth-code');
 
+    w.unmount();
+  });
+
+  it('会话链接在 URL 中同时带上 sessionid 与对应工作流路径', async () => {
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '', defaultAgent: '',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    const wfPath = 'D:/work/.opencode/workflows_temp/20260101_120000_abc/100_提示词.md';
+    const messages = [{
+      id: 'm-wf', channel: 'js', userId: 'js-local', conversationId: 'js-default', conversationName: '默认会话',
+      question: '触发工作流', answer: '完成', workflowPath: wfPath, sessionId: 's_wf', agentId: 'opencode',
+      status: 'done', receivedAt: 1000, repliedAt: 2000,
+    }];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages });
+      if (u.startsWith('/api/agents')) return ok({ agents: [] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const opened: any[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent).detail);
+    window.addEventListener('df-open-session', onOpen);
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const link = w.findAll('a.cv-session-link').find((a) => a.text().trim() === 's_wf');
+    expect(link).toBeTruthy();
+    const href = String(link!.attributes('href') || '');
+    expect(href).toContain('sessionid=s_wf');
+    expect(href).toContain(`workflowPath=${encodeURIComponent(wfPath)}`);
+    await link!.trigger('click');
+    expect(opened.some((d) => d.sessionId === 's_wf' && d.workflowPath === wfPath)).toBe(true);
+    window.removeEventListener('df-open-session', onOpen);
+    w.unmount();
+  });
+
+  it('JS 会话的本群 Agent/工作目录默认选中当前默认启动设置，可更换', async () => {
+    const posts: any[] = [];
+    const cfg: any = {
+      accessMode: 'all', whitelist: [], bindings: [], conversations: [], workDir: '/work/default', defaultAgent: 'a1',
+      channels: [{ id: 'js', title: 'JS', hint: '', fields: [], configJson: false, enabled: true, pluginPath: '', config: {}, secretsSet: {}, meta: {} }],
+      status: { started: true, channels: {} }, logs: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/api/channels/config') && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body || '{}')));
+        return ok(cfg);
+      }
+      if (u.startsWith('/api/channels/config')) return ok(cfg);
+      if (u.startsWith('/api/channels/status')) return ok({ status: { started: true, channels: {} }, logs: [] });
+      if (u.startsWith('/api/channels/messages')) return ok({ messages: [] });
+      if (u.startsWith('/api/agents')) return ok({ default: 'a1', agents: [{ id: 'a1', name: 'Alpha' }, { id: 'a2', name: 'Beta' }] });
+      if (u.startsWith('/api/projects')) return ok({ projects: [] });
+      return ok({});
+    }));
+    const w = mountC(ChannelsView, { global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    await flushPromises();
+    const groupBlock = w.findAll('.cv-group-settings').find((el) => el.find('.cv-group-id').exists());
+    expect(groupBlock).toBeTruthy();
+    expect(groupBlock!.text()).toContain('Alpha');
+    expect(groupBlock!.text()).toContain('default');
+
+    const selects = groupBlock!.findAllComponents({ name: 'ElSelect' });
+    selects[0].vm.$emit('update:modelValue', 'a2');
+    selects[1].vm.$emit('update:modelValue', '/work/other');
+    await flushPromises();
+    const saveBtn = groupBlock!.find('.cv-group-save');
+    await saveBtn.trigger('click');
+    await flushPromises();
+    expect(posts.length).toBe(1);
+    const conv = posts[0].conversations.find((c: any) => c.channel === 'js' && c.conversationId === 'js-default');
+    expect(conv).toMatchObject({ agentId: 'a2', workDir: '/work/other' });
     w.unmount();
   });
 

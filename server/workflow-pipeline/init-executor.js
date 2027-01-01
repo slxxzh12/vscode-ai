@@ -8,14 +8,15 @@ import {
   detectReadmeRepoUrl, validateRemoteUrl, normalizeRemote, normalizeBranch, extractRepoUrls, fetchCodeRepos, applyCodeRepos, getRepoGitInfo,
 } from '../pipeline/code-repo-fetch.js';
 import { syncAgentsRules } from '../pipeline/agents-rules-sync.js';
-import { buildReadmePrompt, parseAgentRepoUrls } from '../pipeline/init-agent.js';
+import { parseAgentRepoUrls } from '../pipeline/init-agent.js';
 import { parseDocAnalyzeJson, validateDocAnalyzeResult } from '../pipeline/doc-analyze-agent.js';
 import { findDocScanWorkflowDir, prepareDocScanWorkflow } from './doc-analyze-executor.js';
+import { findInnerWorkflowDir, prepareInnerWorkflow } from './inner-workflow.js';
 import { ensureDocsAgents, ensureLayoutSection } from '../docs-agents.js';
 import { providerFromUrls } from '../pipeline/us-merge.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
 import { discoverAgentSessionId } from '../agent-resume.js';
-import { resolveAgentRunArgsTemplate, buildAgentRunArgs, agentRunFamily } from '../agent-run-args.js';
+import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { resolveLangRoot } from '../workflow-store.js';
 import { writeWorkflowDirHintFile } from '../workflow-guard.js';
 import { taskTempWorkflowRoot } from '../workflow-local.js';
@@ -245,27 +246,48 @@ export function createInitExecutor({
     const resolveAgentCfg = () => {
       try { return typeof resolveAgent === 'function' ? resolveAgent(agentId) : null; } catch { return null; }
     };
-    const runAgent = async (prompt, { cwd, timeoutMs }) => {
-      const agentCfg = resolveAgentCfg();
-      const bin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
-      const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
-      const spec = {
-        bin,
-        args: buildAgentRunArgs(argsTpl, prompt),
-        cwd,
-        env: {
-          ...AGENT_ENV,
-          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
-        },
-      };
-      const duration = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 0;
-      return runner.run({ runId: job?.jobId || 'init', spec, logPath, timeoutMs: duration });
-    };
     const timeoutFor = () => {
       try {
         const v = Number(remaining());
         return Number.isFinite(v) && v > 0 ? v : 0;
       } catch { return 0; }
+    };
+    const runTempWorkflow = async ({ wf, cwd, tag }) => {
+      let scratchRoot = progressDir;
+      if (!scratchRoot) {
+        try { scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), `df-init-${tag}-`)); } catch { scratchRoot = ''; }
+      }
+      const stateFile = path.join(scratchRoot, `${tag}-state.json`);
+      const sessionFile = logPath
+        ? path.join(path.dirname(logPath), `${job?.jobId || 'init'}-${tag}.session`)
+        : path.join(scratchRoot, `${job?.jobId || 'init'}-${tag}.session`);
+      const agentCfg = resolveAgentCfg();
+      const agentBin = String(agentCfg?.bin || agentCfg?.cmd || aiBin || 'opencode').trim();
+      const argsTpl = resolveAgentRunArgsTemplate(agentCfg);
+      const spec = {
+        bin: process.execPath,
+        args: [
+          RUN_WORKFLOW_STEPS,
+          `--dir=${wf.parentDir}`,
+          `--workflow=${wf.name}`,
+          `--cwd=${cwd}`,
+          `--state=${stateFile}`,
+          `--session-file=${sessionFile}`,
+          `--agent=${agentBin}`,
+          `--agent-args=${argsTpl}`,
+          ...(agentRunFamily(agentCfg) ? [`--agent-family=${agentRunFamily(agentCfg)}`] : []),
+        ],
+        cwd,
+        env: {
+          ...AGENT_ENV,
+          ...(opencodeDataDir ? { XDG_DATA_HOME: String(opencodeDataDir) } : {}),
+          DEVFLOW_AGENT_RESULT_PATH: ctx && ctx.agentResultPath
+            ? String(ctx.agentResultPath)
+            : path.join(scratchRoot, `${tag}-agent-result.json`),
+        },
+      };
+      const res = await runner.run({ runId: job?.jobId || 'init', spec, logPath, timeoutMs: timeoutFor() });
+      return res;
     };
 
     const docsDir = detectDocsDir(base);
@@ -286,15 +308,33 @@ export function createInitExecutor({
     } else {
       let agentUrls = [];
       let agentError = null;
+      const readmeWfName = 'code_pipeline_readme';
+      const readmeSource = findInnerWorkflowDir({ workflowsDir, name: readmeWfName });
       try {
         const readmeRel = path.relative(base, readme.file).split(path.sep).join('/');
-        const res = await runAgent(buildReadmePrompt(readmeRel), { cwd: base, timeoutMs: timeoutFor() });
-        if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
-          agentUrls = dedupeUrls(parseAgentRepoUrls(res.stdout));
+        const safeJob = String(job?.jobId || 'init').replace(/[^A-Za-z0-9_-]/g, '_');
+        const outFile = path.join(base, `.devflow-readme-${safeJob}.json`);
+        if (!readmeSource) {
+          agentError = 'no-workflow';
         } else {
-          agentError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
-          if (agentError) warnings.push(`readme-agent: ${agentError}`);
+          try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+          const wf = prepareInnerWorkflow({
+            sourceDir: readmeSource,
+            destRoot: taskTempWorkflowRoot(base, `readme-${safeJob}`),
+            name: readmeWfName,
+            vars: { readmeRel, outFile },
+          });
+          const res = await runTempWorkflow({ wf, cwd: base, tag: 'readme' });
+          let rawText = '';
+          try { if (fs.existsSync(outFile)) rawText = fs.readFileSync(outFile, 'utf8'); } catch { rawText = ''; }
+          try { fs.rmSync(outFile, { force: true }); } catch { /* ignore */ }
+          if (res && !res.spawnError && !res.timedOut && res.exitCode === 0) {
+            agentUrls = dedupeUrls(parseAgentRepoUrls(rawText.trim() ? rawText : (res.stdout || '')));
+          } else {
+            agentError = res?.timedOut ? 'timeout' : sanitizeErr(res?.error || 'agent-failed');
+          }
         }
+        if (agentError) warnings.push(`readme-agent: ${agentError}`);
       } catch (e) {
         agentError = sanitizeErr(e?.message || e);
         warnings.push(`readme-agent: ${agentError}`);

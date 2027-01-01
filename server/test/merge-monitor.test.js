@@ -97,7 +97,11 @@ test('merge monitor：冲突时排队 AI 冲突修复任务，活动任务期间
   assert.equal(h.taskInputs[0].type, 'ai');
   assert.equal(h.taskInputs[0].runCwd, h.codeDir);
   assert.match(h.taskInputs[0].uniqueKey, /^mergefix:p1:/);
-  assert.match(h.taskInputs[0].ai.prompt, /合并冲突/);
+  const fixWfDir = h.taskInputs[0].ai.workflowDir;
+  assert.ok(fixWfDir && fs.existsSync(fixWfDir), '冲突修复应准备 workflows_temp 工作流目录');
+  const fixStep = fs.readFileSync(path.join(fixWfDir, '100_任务提示词.md'), 'utf8');
+  assert.match(fixStep, /合并冲突/);
+  assert.ok(fixStep.includes(h.codeDir.replace(/\\/g, '/')), '提示词应渲染代码仓路径');
   const marker = readDoingMarker(h.usDir);
   assert.equal(marker.conflict, 'true');
   assert.equal(marker.fixJobId, 'j_t_1');

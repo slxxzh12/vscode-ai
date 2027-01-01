@@ -49,7 +49,12 @@ export function createNavicatMount({ store, exec, ncx, history = null, pickFile 
       if (memHistory.length > 200) memHistory.splice(0, memHistory.length - 200);
       return { ...item };
     },
-    remove: () => false,
+    remove: (id) => {
+      const i = memHistory.findIndex((x) => String(x.id) === String(id));
+      if (i < 0) return false;
+      memHistory.splice(i, 1);
+      return true;
+    },
   };
   // 异步导出任务：几十个库 × 每个库几百张表时，同步请求会超时；改为后台跑 + 轮询进度 + 完成后下载。
   const exportJobs = new Map();

@@ -54,10 +54,11 @@ export interface NavicatWorkbench {
   openEdit(p: NavicatProfile): Promise<void>;
   doSave(): Promise<void>;
   doTest(): Promise<void>;
-  createFolder(name: string, parentId?: string): Promise<void>;
+  createFolder(name: string, parentId?: string, kind?: 'folder' | 'disk'): Promise<void>;
   renameFolder(id: string, name: string): Promise<void>;
   removeFolder(id: string): Promise<void>;
   moveConnection(id: string, folderId: string): Promise<void>;
+  removeHistory(id: string): Promise<void>;
   openExport(): Promise<void>;
   toggleAllExport(on: boolean): void;
   doExportData(): Promise<void>;
@@ -183,8 +184,13 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     msg.value = '';
   }
 
+  function refreshTree() {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
+  }
+
   async function loadAll() {
     await Promise.all([nav.load(), nav.loadHistory()]);
+    refreshTree();
   }
 
   function onTypeChange() {
@@ -239,6 +245,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
       activeFolder.value = saved.id ? `c:${saved.id}` : '';
       lastConnId = '';
       void rememberLastConn(saved.id);
+      refreshTree();
       msg.value = t('nv.saved');
     } catch (e) { dlgMsg.value = (e as Error).message; } finally { saving.value = false; }
   }
@@ -256,10 +263,10 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     } finally { testing.value = false; }
   }
 
-  async function createFolder(name: string, parentId = ''): Promise<void> {
+  async function createFolder(name: string, parentId = '', kind: 'folder' | 'disk' = 'folder'): Promise<void> {
     const nm = String(name || '').trim();
     if (!nm) return;
-    await nav.createFolder(nm, parentId);
+    await nav.createFolder(nm, parentId, kind);
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
   async function renameFolder(id: string, name: string): Promise<void> {
@@ -267,7 +274,9 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
   }
   async function removeFolder(id: string): Promise<void> {
-    try { await ElMessageBox.confirm(t('nv.delete_folder_confirm'), t('nv.delete'), { type: 'warning' }); }
+    const f = nav.folders.value.find((x) => String(x.id) === String(id));
+    const key = f?.kind === 'disk' ? 'nv.delete_disk_confirm' : 'nv.delete_folder_confirm';
+    try { await ElMessageBox.confirm(t(key), t('nv.delete'), { type: 'warning' }); }
     catch { return; }
     await nav.removeFolder(id);
     if (activeFolder.value === `g:${id}`) activeFolder.value = '';
@@ -276,6 +285,9 @@ export function useNavicatWorkbench(): NavicatWorkbench {
   async function moveConnection(id: string, folderId: string): Promise<void> {
     await nav.moveProfile(id, folderId);
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('df-refresh-tree'));
+  }
+  async function removeHistory(id: string): Promise<void> {
+    await nav.removeHistory(id);
   }
 
   async function openExport(): Promise<void> {
@@ -376,6 +388,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     await nav.remove(p.id!);
     if (p.id) { failedIds.value.delete(p.id); const next = { ...connStatus.value }; delete next[String(p.id)]; connStatus.value = next; if (lastConnId === String(p.id)) lastConnId = ''; }
     if (activeId.value === p.id) { activeId.value = ''; activeDatabase.value = ''; activeFolder.value = ''; result.value = null; }
+    refreshTree();
   }
 
   async function doExec(sqlText?: string) {
@@ -433,6 +446,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     pickTable,
     history: () => nav.history.value,
     openHistory,
+    removeHistory,
     renameConnection: async (id, name) => { await nav.rename(id, name); if (activeId.value === id) msg.value = ''; },
     removeConnection: async (id) => { const p = profileById(id); if (p) await onRemove(p); },
     createFolder,
@@ -446,7 +460,7 @@ export function useNavicatWorkbench(): NavicatWorkbench {
     dlg, dlgTab, dlgMsg, form, saving, testing, failedIds, connStatus,
     exportDlg, exportIds, exportDbs, exportDbOptions, exportN, exportSample, exportOutDir, exportSql, exportCsv, exporting, exportMsg, treeSource,
     load: loadAll, onFolder, onTypeChange, pickTable, openHistory, openNew, openEdit, doSave, doTest,
-    createFolder, renameFolder, removeFolder, moveConnection,
+    createFolder, renameFolder, removeFolder, moveConnection, removeHistory,
     openExport, ensureExportDbs, pickExportOutDir, exportProgress, cancelExportRun, toggleAllExport, doExportData, onRemove, doExec, copyConn, doExport, editActive, browseFile, openSqliteFile,
   };
   return cache;

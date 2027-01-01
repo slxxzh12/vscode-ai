@@ -6,13 +6,17 @@ import path from 'node:path';
 import { createNavicatCrypto } from '../navicat-crypto.js';
 import { createNavicatStore, NAVICAT_TYPES } from '../navicat-store.js';
 
-function makeStore() {
+function makeStore(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-nvstore-'));
+  const file = path.join(dir, 'void.db');
+  const legacyFile = opts.legacyFile === undefined ? '' : opts.legacyFile;
   return {
     dir,
-    file: path.join(dir, 'profiles.json'),
+    file,
+    legacyFile,
     store: createNavicatStore({
-      file: path.join(dir, 'profiles.json'),
+      file,
+      legacyFile,
       crypto: createNavicatCrypto({ keyFile: path.join(dir, '.key') }),
     }),
   };
@@ -67,7 +71,7 @@ test('bad-type / 空 name / not-found', () => {
   assert.equal(store.remove('nope'), false);
 });
 
-test('落盘后重新加载仍在（新实例读同一文件）', () => {
+test('落盘后重新加载仍在（新实例读同一 SQLite）', () => {
   const { dir, file } = makeStore();
   const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
   const a = createNavicatStore({ file, crypto });
@@ -85,32 +89,45 @@ test('rename / remove', () => {
   assert.equal(store.list().length, 0);
 });
 
-test('落盘为双层加密（v2 + enc），文件中不含明文数据', () => {
+test('落盘到 SQLite：库文件存在且不含明文密码', () => {
   const { file, store } = makeStore();
   store.create(INPUT);
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(raw.v, 2);
-  assert.ok(raw.enc && raw.enc.box && raw.enc.box.ct);
-  assert.equal(raw.items, undefined);
-  const text = fs.readFileSync(file, 'utf8');
-  assert.equal(text.includes('127.0.0.1'), false);
-  assert.equal(text.includes('本地库'), false);
+  const buf = fs.readFileSync(file);
+  assert.equal(buf.subarray(0, 15).toString('utf8'), 'SQLite format 3');
+  const raw = buf.toString('latin1');
+  assert.equal(raw.includes('p@ss'), false);
+  const text = buf.toString('utf8');
   assert.equal(text.includes('p@ss'), false);
 });
 
-test('兼容读取旧版明文 items 并在下次写入升级为双层加密', () => {
+test('兼容迁移旧版明文 profiles.json；迁移后新实例直接读 DB', () => {
   const { dir, file } = makeStore();
   const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
+  const legacyFile = path.join(dir, 'profiles.json');
   const oldItem = { id: 'old1', name: '旧库', type: 'mysql', host: 'h', port: '3306', user: 'u', database: 'd', options: {}, secret: crypto.seal('oldpw') };
-  fs.writeFileSync(file, JSON.stringify({ items: [oldItem] }), 'utf8');
-  const store = createNavicatStore({ file, crypto });
+  const oldFolder = { id: 'gf1', name: '旧分组', parentId: '', kind: 'folder' };
+  oldItem.folderId = 'gf1';
+  fs.writeFileSync(legacyFile, JSON.stringify({ items: [oldItem], folders: [oldFolder] }), 'utf8');
+  const store = createNavicatStore({ file, crypto, legacyFile });
   assert.equal(store.list()[0].name, '旧库');
+  assert.equal(store.list()[0].folderId, 'gf1');
   assert.equal(store.password('old1'), 'oldpw');
-  store.create({ ...INPUT, name: '新库' });
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(raw.v, 2);
+  assert.equal(store.listFolders()[0].name, '旧分组');
   const again = createNavicatStore({ file, crypto });
-  assert.equal(again.list().length, 2);
+  assert.equal(again.list().length, 1);
+  assert.equal(again.list()[0].name, '旧库');
+});
+
+test('兼容迁移旧版 v2 加密 profiles.json', () => {
+  const { dir, file } = makeStore();
+  const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
+  const legacyFile = path.join(dir, 'profiles.json');
+  const item = { id: 'old2', name: '加密旧库', type: 'sqlite', host: '', port: '', user: '', database: 'x.db', folderId: '', options: {}, secret: crypto.seal('pw2') };
+  const enc = crypto.seal2(JSON.stringify({ items: [item], folders: [] }));
+  fs.writeFileSync(legacyFile, JSON.stringify({ v: 2, enc }), 'utf8');
+  const store = createNavicatStore({ file, crypto, legacyFile });
+  assert.equal(store.list()[0].name, '加密旧库');
+  assert.equal(store.password('old2'), 'pw2');
 });
 
 test('文件夹：创建/重命名/嵌套/删除（连接与子文件夹回到父级）', () => {
@@ -118,6 +135,7 @@ test('文件夹：创建/重命名/嵌套/删除（连接与子文件夹回到�
   const f1 = store.createFolder({ name: '生产' });
   assert.ok(f1.id);
   assert.equal(f1.parentId, '');
+  assert.equal(f1.kind, 'folder');
   const f2 = store.createFolder({ name: '只读', parentId: f1.id });
   assert.equal(f2.parentId, f1.id);
   assert.equal(store.listFolders().length, 2);
@@ -137,7 +155,24 @@ test('文件夹：创建/重命名/嵌套/删除（连接与子文件夹回到�
   assert.equal(store.list()[0].folderId, '');
 });
 
-test('文件夹：双层加密落盘后仍可恢复', () => {
+test('磁盘节点：kind=disk、强制顶层、默认 folder、落盘恢复', () => {
+  const { dir, file } = makeStore();
+  const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
+  const a = createNavicatStore({ file, crypto });
+  const disk = a.createFolder({ name: '本地磁盘 D:', kind: 'disk', parentId: 'ignored' });
+  assert.equal(disk.kind, 'disk');
+  assert.equal(disk.parentId, '');
+  const folder = a.createFolder({ name: '普通分组' });
+  assert.equal(folder.kind, 'folder');
+  const b = createNavicatStore({ file, crypto });
+  const list = b.listFolders();
+  assert.equal(list.find((f) => f.id === disk.id).kind, 'disk');
+  assert.equal(list.find((f) => f.id === folder.id).kind, 'folder');
+  assert.equal(b.removeFolder(disk.id), true);
+  assert.equal(b.listFolders().some((f) => f.id === disk.id), false);
+});
+
+test('文件夹：SQLite 落盘后仍可恢复', () => {
   const { dir, file } = makeStore();
   const crypto = createNavicatCrypto({ keyFile: path.join(dir, '.key') });
   const a = createNavicatStore({ file, crypto });

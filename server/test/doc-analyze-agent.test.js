@@ -4,19 +4,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  buildDocAnalyzePrompt, parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos,
+  parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos,
 } from '../pipeline/doc-analyze-agent.js';
 import { normalizeBranch } from '../pipeline/code-repo-fetch.js';
+import { findInnerWorkflowDir, readInnerWorkflowTemplate } from '../workflow-pipeline/inner-workflow.js';
 
 function tmpBase() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-doc-analyze-'));
   return dir;
 }
 
-test('buildDocAnalyzePrompt includes base, outFile and clue docs', () => {
+test('文档识别提示词存放在 workflows_timer/inner/code_pipeline_scan 并渲染 base/outFile/线索文档', () => {
   const dir = tmpBase();
   const out = path.join(dir, 'doc-analyze.json');
-  const p = buildDocAnalyzePrompt({ base: dir, outFile: out });
+  const wfDir = findInnerWorkflowDir({ name: 'code_pipeline_scan' });
+  assert.ok(wfDir, '应存在 code_pipeline_scan 工作流目录');
+  const p = readInnerWorkflowTemplate({ name: 'code_pipeline_scan', file: '100_任务提示词.md', vars: { base: dir, docsPath: `${dir}/docs`, outFile: out } });
   assert.ok(p.includes(dir));
   assert.ok(p.includes(out));
   assert.ok(p.includes('profile.json'));

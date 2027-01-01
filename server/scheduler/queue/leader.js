@@ -61,6 +61,11 @@ export function createLeaderElector({
         }
       }
       try {
+        if (typeof repo.deleteOfflineWorkers === 'function') await repo.deleteOfflineWorkers(topic, at - leaseMs);
+      } catch (e) {
+        logger?.warn?.('scheduler cleanup offline workers failed', (e && e.message) || e);
+      }
+      try {
         const workers = await repo.listWorkers(topic);
         const online = workers.filter((w) => w.status === 1).map((w) => w.id);
         const map = assignPartitions(online, partitionCount);

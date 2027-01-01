@@ -63,6 +63,17 @@ test('离线机器：listStaleWorkers + requeueRunningByWorker + deleteWorker', 
   await driver.close();
 });
 
+test('离线历史执行机：deleteOfflineWorkers 按 topic 与超时时间清理 status=0 行', async () => {
+  const { repo, driver } = await setup();
+  await repo.upsertWorker({ id: 'a', hostport: 'a:1', status: 1, lastUpdateTime: 100, role: 'master', topic: 'scheduler.jobs' });
+  await repo.upsertWorker({ id: 'old', hostport: 'a:1', status: 0, lastUpdateTime: 10, role: 'master', topic: 'scheduler.jobs' });
+  await repo.upsertWorker({ id: 'other', hostport: 'a:1', status: 0, lastUpdateTime: 10, role: 'master', topic: 'other.topic' });
+  assert.equal(await repo.deleteOfflineWorkers('scheduler.jobs', 50), 1);
+  assert.deepEqual((await repo.listWorkers('scheduler.jobs')).map((w) => w.id), ['a']);
+  assert.deepEqual((await repo.listWorkers('other.topic')).map((w) => w.id), ['other']);
+  await driver.close();
+});
+
 test('SQLite 集成：两个选举器竞争只有一个 Leader，Leader 均分分区', async () => {
   const { repo, driver } = await setup();
   const selfA = { id: 'a:scheduler.jobs', hostport: '10.0.0.1:22222', role: 'master', version: 'v' };

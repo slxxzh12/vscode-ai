@@ -25,6 +25,14 @@ function fakeRepo(seedWorkers = [], seedJobs = []) {
         .map((w) => ({ ...w })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
     },
     async deleteWorker(id) { return workers.delete(id) ? 1 : 0; },
+    async deleteOfflineWorkers(topic, cutoff) {
+      let n = 0;
+      for (const [id, w] of [...workers.entries()]) {
+        if (w.topic !== topic || w.status === 1 || Number(w.lastUpdateTime) >= cutoff) continue;
+        workers.delete(id); n += 1;
+      }
+      return n;
+    },
     async requeueRunningByWorker(topic, hostport, now) {
       let n = 0;
       for (const j of jobs.values()) {
@@ -154,6 +162,21 @@ test('踢出离线机器：先退回其 RUNNING 作业再删除行，分区回�
   assert.equal(repo.jobs.get('j_b').workIP, null);
   assert.equal(repo.jobs.get('j_b').activeKey, 'k1');
   assert.equal(repo.jobs.get('j_a').status, 3, '不影响在线机器运行中的作业');
+});
+
+test('Leader 定期清理历史遗留的离线执行机行，保留在线行', async () => {
+  const repo = fakeRepo([
+    { id: 'a', hostport: 'a:1', status: 1, lastUpdateTime: 100, topic: 'scheduler.jobs' },
+    { id: 'old1', hostport: 'a:1', status: 0, lastUpdateTime: 1, topic: 'scheduler.jobs' },
+    { id: 'old2', hostport: 'a:1', status: 0, lastUpdateTime: 1, topic: 'scheduler.jobs' },
+    { id: 'fresh', hostport: 'a:1', status: 0, lastUpdateTime: 95, topic: 'scheduler.jobs' },
+  ]);
+  const reg = createLeaderElector({ repo, topic: 'scheduler.jobs', count: 4, now: () => 100, leaseMs: 30 });
+  await reg.tick({ self: { id: 'a', hostport: 'a:1', role: 'master' } });
+  assert.equal(repo.workers.has('a'), true);
+  assert.equal(repo.workers.has('old1'), false);
+  assert.equal(repo.workers.has('old2'), false);
+  assert.equal(repo.workers.has('fresh'), true, '未过期的离线行暂不删除');
 });
 
 test('失去租约的旧 Leader 当轮不执行 Leader 职责', async () => {

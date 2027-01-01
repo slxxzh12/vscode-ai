@@ -15,6 +15,7 @@ export interface NavicatTreeDeps {
   openDatabase: (id: string, db: string) => void;
   pickTable: (id: string, db: string, table: string) => void;
   openHistory?: (id: string) => void;
+  removeHistory?: (id: string) => Promise<void>;
   history?: () => NavicatHistoryItem[];
   renameConnection: (id: string, name: string) => Promise<void>;
   removeConnection: (id: string) => Promise<void>;
@@ -24,18 +25,34 @@ export interface NavicatTreeDeps {
   moveConnection?: (id: string, folderId: string) => Promise<void>;
 }
 
-const HISTORY_KEY = 'h:__history__';
 const cKey = (id: string) => `c:${id}`;
 const gKey = (id: string) => `g:${id}`;
 const hKey = (id: string) => `h:${id}`;
+const hrKey = (id: string, range: HistoryRange) => `hr:${id}\u0000${range}`;
 const dKey = (id: string, db: string) => `d:${id}\u0000${db}`;
 const tKey = (id: string, db: string, table: string) => `t:${id}\u0000${db}\u0000${table}`;
+
+export type HistoryRange = 'day' | 'week' | 'month' | 'all';
+const RANGE_LABEL: Record<HistoryRange, string> = {
+  day: 'nv.range_day', week: 'nv.range_week', month: 'nv.range_month', all: 'nv.range_all',
+};
+const RANGE_MS: Record<HistoryRange, number | null> = {
+  day: 24 * 60 * 60 * 1000,
+  week: 7 * 24 * 60 * 60 * 1000,
+  month: 30 * 24 * 60 * 60 * 1000,
+  all: null,
+};
 
 function minuteLabel(ts: number): string {
   const d = new Date(Number(ts) || 0);
   if (Number.isNaN(d.getTime())) return '';
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export function sqlLabel(sql: string, max = 80): string {
+  const one = String(sql || '').replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
 }
 
 function parse(key: string): { kind: string; id: string; db: string; table: string } {
@@ -51,14 +68,32 @@ function searchTerms(query: string, caseSensitive: boolean): string[] {
 }
 
 export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
-  const historyFolderNode = (id: string): TreeSourceNode => ({
-    key: hKey(id), name: t('nv.history'), kind: 'dir' as const, elIcon: 'Clock',
-  });
+  const historyItemNode = (h: NavicatHistoryItem): TreeSourceNode => {
+    const db = String(h.database || '').trim();
+    const label = db ? `[${db}] ${sqlLabel(h.sql)}` : sqlLabel(h.sql);
+    return { key: `q:${h.id}`, name: label, kind: 'item' as const, elIcon: 'Document', time: minuteLabel(h.createdAt) };
+  };
+
+  function rangeNodes(profileId: string): TreeSourceNode[] {
+    return (['day', 'week', 'month', 'all'] as HistoryRange[]).map((r) => ({
+      key: hrKey(profileId, r), name: t(RANGE_LABEL[r]), kind: 'dir' as const, elIcon: 'Clock',
+    }));
+  }
+
+  function historyByRange(profileId: string, range: HistoryRange): NavicatHistoryItem[] {
+    const ms = RANGE_MS[range];
+    const since = ms === null ? 0 : Date.now() - ms;
+    return (deps.history?.() || [])
+      .filter((h) => String(h.profileId || '') === String(profileId))
+      .filter((h) => ms === null || Number(h.createdAt) >= since)
+      .slice()
+      .sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+  }
 
   function folderNodes(parentId: string): TreeSourceNode[] {
     return (deps.folders?.() || [])
       .filter((f) => String(f.parentId || '') === parentId)
-      .map((f) => ({ key: gKey(String(f.id)), name: f.name, kind: 'dir' as const, elIcon: 'Folder' }));
+      .map((f) => ({ key: gKey(String(f.id)), name: f.name, kind: 'dir' as const, elIcon: f.kind === 'disk' ? 'HardDisk' : 'Folder' }));
   }
 
   function connNodes(folderId: string): TreeSourceNode[] {
@@ -68,39 +103,30 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
       .map((p) => {
         const id = String(p.id);
         const status = deps.statusOf?.(id) || (failed.has(id) ? 'fail' : undefined);
-        return { key: cKey(id), name: p.name, kind: 'dir' as const, elIcon: 'Coin', ...(status ? { status } : {}) };
+        return { key: cKey(id), name: p.name, kind: 'dir' as const, elIcon: 'Coin', highlight: 'green' as const, ...(status ? { status } : {}) };
       });
   }
 
-  function historyNodes(profileId: string): TreeSourceNode[] {
-    return (deps.history?.() || [])
-      .filter((h) => String(h.profileId || '') === String(profileId))
-      .map((h) => ({ key: `q:${h.id}`, name: minuteLabel(h.createdAt), kind: 'item' as const, elIcon: 'Document' }));
-  }
+
 
   return {
     async loadChildren(dirKey: string): Promise<TreeSourceNode[]> {
       if (!dirKey) {
-        const roots: TreeSourceNode[] = [];
-        if (deps.history && deps.openHistory) {
-          roots.push({ key: HISTORY_KEY, name: t('nv.history'), kind: 'dir' as const, elIcon: 'Clock' });
-        }
-        roots.push(...folderNodes(''));
-        roots.push(...connNodes(''));
-        return roots;
-      }
-      if (dirKey === HISTORY_KEY) {
-        return (deps.history?.() || []).map((h) => ({ key: `q:${h.id}`, name: minuteLabel(h.createdAt), kind: 'item' as const, elIcon: 'Document' }));
+        return [...folderNodes(''), ...connNodes('')];
       }
       const pl = parse(dirKey);
+      if (pl.kind === 'h') return rangeNodes(pl.id);
+      if (pl.kind === 'hr') {
+        const range = (['day', 'week', 'month', 'all'] as HistoryRange[]).includes(pl.db as HistoryRange) ? (pl.db as HistoryRange) : 'all';
+        return historyByRange(pl.id, range).map(historyItemNode);
+      }
       if (pl.kind === 'g') {
         return [...folderNodes(pl.id), ...connNodes(pl.id)];
       }
       const p = deps.profileById(pl.id);
       if (!p) return [];
-      if (pl.kind === 'h') return historyNodes(pl.id);
       if (pl.kind === 'c') {
-        const hist = historyFolderNode(pl.id);
+        const hist: TreeSourceNode = { key: hKey(pl.id), name: t('nv.queries'), kind: 'dir' as const, elIcon: 'Clock' };
         if (p.type === 'sqlite') {
           const list = await deps.tables(pl.id, p.database || '');
           return [hist, ...list.map((tb) => ({ key: tKey(pl.id, p.database || '', tb), name: tb, kind: 'item' as const, elIcon: 'Grid' }))];
@@ -138,6 +164,7 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
       const pl = parse(node.key);
       if (pl.kind === 'c') await deps.removeConnection(pl.id);
       else if (pl.kind === 'g') await deps.removeFolder?.(pl.id);
+      else if (pl.kind === 'q') await deps.removeHistory?.(pl.id);
     },
     async move(node, dirKey) {
       const pl = parse(node.key);
@@ -147,6 +174,9 @@ export function navicatTreeSource(deps: NavicatTreeDeps): TreeSource {
     },
     canDrag(node) {
       return parse(node.key).kind === 'c' && !!deps.moveConnection;
+    },
+    singleGroup(node) {
+      return parse(node.key).kind === 'c' ? 'navicat-connection' : '';
     },
     copyName(node) { void copyText(node.name); },
     copyPath(node) { void copyText(node.key); },

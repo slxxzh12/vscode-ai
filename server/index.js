@@ -890,6 +890,17 @@ function buildWorkspace({ paths, port }) {
     if (byEmp) return String(byEmp.employeeId);
     const byName = members.find((m) => m.username && (key(m.username) === key(n) || (local && key(m.username) === key(local))));
     if (byName && byName.employeeId) return String(byName.employeeId);
+    try {
+      const authUsers = auth && typeof auth.listUsers === 'function' ? auth.listUsers('') : [];
+      const hit = (Array.isArray(authUsers) ? authUsers : []).find((u) => {
+        if (!u || !u.employeeId) return false;
+        return key(u.employeeId) === key(n)
+          || (local && key(u.employeeId) === key(local))
+          || (u.username && (key(u.username) === key(n) || (local && key(u.username) === key(local))))
+          || (u.name && (key(u.name) === key(n) || (local && key(u.name) === key(local))));
+      });
+      if (hit) return String(hit.employeeId);
+    } catch { /* auth not ready */ }
     return n || local;
   };
   const agentSessionRegistry = createAgentSessionRegistry({ file: path.join(paths.dir, 'agent-sessions.json'), logger: log });
@@ -1435,6 +1446,10 @@ function buildWorkspace({ paths, port }) {
   const groups = engine.store.listGroups();
   const isHub = groups.some((g) => g.hubId === engine.pub.machineId);
   let channels = null;
+  const operatorOf = (req) => ({
+    createIP: clientIpOf(req),
+    employeeId: String(remoteUserOf(req)?.employeeId || remoteUserOf(req)?.username || engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || ''),
+  });
   const scheduler = createScheduler({
     dir: paths.schedulerDir,
     manifestRoot: path.join(paths.schedulerDir, 'manifests'),
@@ -1451,10 +1466,7 @@ function buildWorkspace({ paths, port }) {
     version: VERSION,
     dbFile: usageDbFile,
     pullQueueConfig: () => engine.pullQueueConfig?.(),
-    operatorOf: (req) => ({
-      createIP: clientIpOf(req),
-      employeeId: String(remoteUserOf(req)?.employeeId || remoteUserOf(req)?.username || engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || ''),
-    }),
+    operatorOf,
     defaultOperator: { createIP: '127.0.0.1', employeeId: String(engine.pub.employeeId || identity.employeeId || engine.pub.username || identity.username || '') },
     isLocal: isLocalReq,
     onLeaderChange: (isLeader) => {
@@ -1925,6 +1937,7 @@ function buildWorkspace({ paths, port }) {
     stateFor: wpStateFor,
     workflowsDir: paths.workflowsDir,
     resolveBranchUser,
+    operatorOf,
     logger: log,
     runCodegen,
     aiBin: agentBin || agent?.cmd || 'opencode',
@@ -1944,8 +1957,16 @@ function buildWorkspace({ paths, port }) {
     markdown: notepadStore,
   };
   const navicatCrypto = createNavicatCrypto({ keyFile: path.join(paths.navicatDir, '.key') });
-  const navicatStore = createNavicatStore({ file: path.join(paths.navicatDir, 'profiles.json'), crypto: navicatCrypto });
-  const navicatHistory = createNavicatHistory({ file: path.join(paths.navicatDir, 'history.json') });
+  // 连接档案/文件夹/查询历史统一存 void.db（SQLite），旧的 profiles.json / history.json 首次启动自动迁移
+  const navicatStore = createNavicatStore({
+    file: usageDbFile,
+    crypto: navicatCrypto,
+    legacyFile: path.join(paths.navicatDir, 'profiles.json'),
+  });
+  const navicatHistory = createNavicatHistory({
+    file: usageDbFile,
+    legacyFile: path.join(paths.navicatDir, 'history.json'),
+  });
   const navicatMount = createNavicatMount({
     store: navicatStore,
     exec: createNavicatExec({}),

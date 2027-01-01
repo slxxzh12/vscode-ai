@@ -129,6 +129,53 @@ describe('useNavicatWorkbench', () => {
     expect(wb.activeFolder.value).toBe('');
   });
 
+  it('load 完成后派发 df-refresh-tree，让左树展示已加载的磁盘/连接', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => (u === '/api/navicat/profiles' ? okJson({ items: [P] }) : okJson({ items: [] }))));
+    let n = 0;
+    const on = () => { n++; };
+    window.addEventListener('df-refresh-tree', on);
+    const wb = useNavicatWorkbench();
+    await wb.load();
+    window.removeEventListener('df-refresh-tree', on);
+    expect(n).toBeGreaterThanOrEqual(1);
+  });
+
+  it('磁盘配置：createFolder 传 kind=disk，removeFolder 删除磁盘节点', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any);
+    const bodies: any[] = [];
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      const s = String(u);
+      calls.push([s, init?.method]);
+      if (s === '/api/navicat/profiles') return okJson({ items: [P] });
+      if (s === '/api/navicat/folders' && (!init || !init.method)) return okJson({ items: [{ id: 'd1', name: '本地磁盘 D:', parentId: '', kind: 'disk' }] });
+      if (s === '/api/navicat/folders' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)));
+        return okJson({ ok: true, item: { id: 'd2', name: '本地磁盘 E:', kind: 'disk' } });
+      }
+      return okJson({ ok: true });
+    }));
+    const wb = useNavicatWorkbench();
+    await wb.load();
+    await wb.createFolder('本地磁盘 E:', '', 'disk');
+    expect(bodies).toEqual([{ name: '本地磁盘 E:', parentId: '', kind: 'disk' }]);
+    await wb.removeFolder('d1');
+    expect(calls.some(([u, m]) => u === '/api/navicat/folders?id=d1' && m === 'DELETE')).toBe(true);
+  });
+
+  it('removeHistory：DELETE 并从历史列表移除', async () => {
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      calls.push([String(u), init?.method]);
+      return okJson({ ok: true, items: [P] });
+    }));
+    const wb = useNavicatWorkbench();
+    wb.history.value = [{ id: 'h1', sql: 'SELECT 1', createdAt: 1 } as any];
+    await wb.removeHistory('h1');
+    expect(calls).toContainEqual(['/api/navicat/history?id=h1', 'DELETE']);
+    expect(wb.history.value).toEqual([]);
+  });
+
   it('openExport：默认全选连接、N=30、SQL/CSV 都勾选', async () => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => (String(u) === '/api/navicat/profiles' ? okJson({ items: [P] }) : okJson({}))));
     const wb = useNavicatWorkbench();

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import {
-  DEFAULT_REQUIRED_SKILLS, hashDir, validatePregate, writeMarker,
+  DEFAULT_REQUIRED_SKILLS, hashDir, validatePregate, validateUsStructure, writeMarker,
 } from '../pipeline/doc-gate.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -41,6 +41,31 @@ test('doc-gate：必需 skill 全部应用时 write pass 且校验通过', () =>
   assert.equal(marker.status, 'pass');
   assert.deepEqual(marker.requiredSkills, DEFAULT_REQUIRED_SKILLS);
   assert.equal(validatePregate(dir).ok, true);
+});
+
+test('validateUsStructure：要求方案设计/验收清单，涉及数据库时要求 db.sql', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-us-struct-'));
+  assert.equal(validateUsStructure(base).reason, 'plan_doc_missing');
+  fs.writeFileSync(path.join(base, '方案设计.md'), '# 方案设计\n', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'acceptance_missing');
+  fs.writeFileSync(path.join(base, '验收清单.md'), '# 验收清单\n\n- 无条目\n', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'acceptance_empty');
+  fs.writeFileSync(path.join(base, '验收清单.md'), '# 验收清单\n\n- [ ] A1 功能可用\n', 'utf8');
+  assert.equal(validateUsStructure(base).ok, true);
+
+  fs.writeFileSync(path.join(base, '方案设计.md'), '# 方案设计\n\n新增数据库表与 SQL 迁移。\n', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'db_sql_missing');
+  fs.writeFileSync(path.join(base, 'db.sql'), '', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'db_sql_empty');
+  fs.writeFileSync(path.join(base, 'db.sql'), 'CREATE TABLE t (id INT PRIMARY KEY);\n', 'utf8');
+  assert.equal(validateUsStructure(base).ok, true);
+
+  fs.writeFileSync(path.join(base, '方案设计.md'), '# 方案设计\n\n新增 HTTP API 接口。\n', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'api_yaml_missing');
+  fs.writeFileSync(path.join(base, 'api.yaml'), '', 'utf8');
+  assert.equal(validateUsStructure(base).reason, 'api_yaml_empty');
+  fs.writeFileSync(path.join(base, 'api.yaml'), 'openapi: 3.0.0\npaths: {}\n', 'utf8');
+  assert.equal(validateUsStructure(base).ok, true);
 });
 
 test('doc-gate：缺标记 / 坏 JSON', () => {

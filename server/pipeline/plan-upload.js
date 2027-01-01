@@ -50,18 +50,62 @@ function detectUsFromEntries(entries) {
   return '';
 }
 
+function sanitizeUsSlug(s) {
+  return String(s || '')
+    .replace(/\.zip$/i, '')
+    .replace(/^US\d{6}-(?:\d{8}|\d{4})-/i, '')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 80) || 'plan';
+}
+
+function nextUsNumber(root) {
+  let max = 0;
+  const scan = (dir) => {
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        const m = /^US(\d{6})-/i.exec(e.name);
+        if (m) { max = Math.max(max, Number(m[1]) || 0); continue; }
+        if (FEATURE_RE.test(e.name)) scan(path.join(dir, e.name));
+      }
+    } catch { /* ignore */ }
+  };
+  scan(root);
+  return max + 1;
+}
+
+function usFromFilename(root, filename) {
+  const base = String(filename || '').replace(/^.*[\\/]/, '').replace(/\.zip$/i, '').trim();
+  let date = '';
+  let rest = base;
+  const m = /^(\d{4})[-_]?(\d{2})[-_]?(\d{2})[-_\s]+(.+)$/.exec(base);
+  if (m) {
+    date = `${m[1]}${m[2]}${m[3]}`;
+    rest = m[4];
+  } else {
+    const d = new Date();
+    date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  }
+  const num = String(nextUsNumber(root)).padStart(6, '0');
+  return normalizeUsDirName(`US${num}-${date}-${sanitizeUsSlug(rest)}`);
+}
+
 // 把方案 zip 解压到流水线方案目录下：
 //   - 支持平铺 `US.../...` 与两级 `F0002-特性/US.../...`（保留特性目录）；
-//   - us 为空时从 zip 条目自动识别；
+//   - us 为空时从 zip 条目自动识别；识别不到时按 zip 文件名兜底生成 US 目录；
 //   - zip 内若带额外包装目录/同名 US 顶层目录，会按 US 目录定位后去掉多余前缀。
-export async function putPlanZip({ solutionDir, us, zipBuffer }) {
+export async function putPlanZip({ solutionDir, us, zipBuffer, filename = '' }) {
   if (!Buffer.isBuffer(zipBuffer) || !zipBuffer.length) throw err('empty-zip');
   if (zipBuffer.length > PLAN_ZIP_MAX_BYTES) throw err('zip-too-large');
   const root = String(solutionDir || '').trim();
   if (!root) throw err('bad-solution-dir');
   let st = null;
   try { st = fs.statSync(root); } catch { st = null; }
-  if (!st || !st.isDirectory()) throw err('bad-solution-dir');
+  if (st && !st.isDirectory()) throw err('bad-solution-dir');
+  if (!st) fs.mkdirSync(root, { recursive: true });
   const absRoot = path.resolve(root);
 
   const tmp = path.join(os.tmpdir(), `df-plan-${crypto.randomUUID()}.zip`);
@@ -80,7 +124,14 @@ export async function putPlanZip({ solutionDir, us, zipBuffer }) {
   if (!entries.length) throw err('empty-zip');
 
   const rawUs = String(us || '').trim();
-  let usRef = rawUs ? normalizeUsDirName(rawUs) : normalizeUsDirName(detectUsFromEntries(entries));
+  const detectedUs = rawUs ? '' : detectUsFromEntries(entries);
+  let usRef;
+  if (rawUs) usRef = normalizeUsDirName(rawUs);
+  else if (detectedUs) usRef = normalizeUsDirName(detectedUs);
+  else {
+    const fallbackName = String(filename || '').trim() || String(entries[0]?.name || '').replace(/^.*[\\/]/, '');
+    usRef = usFromFilename(absRoot, fallbackName);
+  }
   if (rawUs && !usRef.includes('/')) {
     const detected = detectUsFromEntries(entries);
     if (detected.includes('/') && detected.split('/').pop().toLowerCase() === usRef.toLowerCase()) {
@@ -120,7 +171,8 @@ export function putPlanFiles({ solutionDir, us, files = [] }) {
   if (!root) throw err('bad-solution-dir');
   let st = null;
   try { st = fs.statSync(root); } catch { st = null; }
-  if (!st || !st.isDirectory()) throw err('bad-solution-dir');
+  if (st && !st.isDirectory()) throw err('bad-solution-dir');
+  if (!st) fs.mkdirSync(root, { recursive: true });
   const absRoot = path.resolve(root);
   const usName = normalizeUsDirName(us);
   const dest = path.resolve(absRoot, ...usName.split('/'));

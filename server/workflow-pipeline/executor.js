@@ -4,7 +4,7 @@ import { exec } from 'node:child_process';
 import { runGitRaw } from '../git-log.js';
 import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
-import { validatePregate as defaultValidatePregate } from '../pipeline/doc-gate.js';
+import { validateUsStructure as defaultValidateStructure } from '../pipeline/doc-gate.js';
 import { discoverAgentSessionId, isClaudeAgent } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
@@ -13,6 +13,7 @@ import { docAuthorOf as defaultDocAuthorOf } from './detect.js';
 import { findCodegenWorkflow, safeUs } from './subtask.js';
 import { applySelfVerifySetup, listVerifyDocs, resolveVerifyDir, buildVerifyDocsHint, listVerifyImages, verifyShotsDir } from '../pipeline/self-verify.js';
 import { writeDoingMarker, DOING_FILE } from '../pipeline/merge-monitor.js';
+import { t } from '../i18n.js';
 
 function commitMessageFor(us) {
   const scope = String(us).split(/[-/]/)[0] || 'codegen';
@@ -42,7 +43,7 @@ function writeDoneMarker(docsDir, us, item) {
 // 单 US 执行器：AI 跑 300 工作流前三步 + 确定性 commit/push/PR/合并。
 export function createCodegenExecutor({
   appDir, workflowsDir, stateFor, logger = console, resolveBranchUser = () => '',
-  git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidatePregate,
+  git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidateStructure,
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
   verifyDirFor = () => '', applySelfVerify = applySelfVerifySetup, sendEmailReport = null,
@@ -69,18 +70,31 @@ export function createCodegenExecutor({
     };
     let discoveredSessionId = '';
 
-    // 1) 门禁（可关）
-    if (c.gateCheck) {
+    // 1) 标准 US 结构校验（方案设计/验收清单，涉及接口/数据库时要求 api.yaml/db.sql）；界面可取消勾选跳过
+    if (c.gateCheck !== false) {
       const gate = await validatePregate(path.join(docsDir, us));
       if (!gate.ok) {
+        const reason = `us-structure:${gate.reason || 'gate_failed'}`;
+        const checkedAt = new Date(now()).toISOString();
+        const reportMd = [
+          `# ${t('pipeline.structure_failed_report_title')}`,
+          '',
+          `- ${t('pipeline.structure_failed_report_us')}: ${us}`,
+          `- ${t('pipeline.structure_failed_report_reason')}: ${reason}`,
+          `- ${t('pipeline.structure_failed_report_time')}: ${checkedAt}`,
+          `- ${t('pipeline.structure_failed_report_requirement')}: ${t('pipeline.structure_failed_report_requirement_text')}`,
+          '',
+        ].join('\n');
         try {
-          const f = path.join(docsDir, us, 'doc-gate-failed.json');
-          fs.mkdirSync(path.dirname(f), { recursive: true });
-          fs.writeFileSync(f, JSON.stringify({ us, reason: gate.reason || 'gate_failed', checkedAt: new Date(now()).toISOString() }, null, 2));
-          await runGitRaw(['-C', docsDir, 'add', '--', `${us}/doc-gate-failed.json`], { timeout: 15000 });
-          await runGitRaw(['-C', docsDir, 'commit', '-m', `chore(doc-gate): ${us} generation failed`, '--', `${us}/doc-gate-failed.json`], { timeout: 30000 });
+          const dir = path.join(docsDir, us);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, 'doc-gate-failed.json'), JSON.stringify({ us, reason: gate.reason || 'gate_failed', checkedAt }, null, 2));
+          fs.writeFileSync(path.join(dir, 'doc-gate-failed.md'), reportMd, 'utf8');
+          await runGitRaw(['-C', docsDir, 'add', '--', `${us}/doc-gate-failed.json`, `${us}/doc-gate-failed.md`], { timeout: 15000 });
+          await runGitRaw(['-C', docsDir, 'commit', '-m', `chore(doc-gate): ${us} generation failed`, '--', `${us}/doc-gate-failed.json`, `${us}/doc-gate-failed.md`], { timeout: 30000 });
         } catch { /* best-effort */ }
-        return fail(`doc-gate:${gate.reason || 'gate_failed'}`, { gateBlocked: true });
+        try { if (logPath) fs.writeFileSync(path.join(path.dirname(logPath), 'report.md'), reportMd, 'utf8'); } catch { /* best-effort */ }
+        return fail(reason, { gateBlocked: true });
       }
     }
 

@@ -349,6 +349,8 @@ export async function uploadPlanZip(id: string, us: string, file: Blob): Promise
   const q = new URLSearchParams();
   if (id) q.set('id', id);
   if (us) q.set('us', us);
+  const fname = String((file as any)?.name || '').trim();
+  if (fname) q.set('filename', fname);
   const res = await fetch(`/api/pipeline/upload-plan?${q.toString()}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },

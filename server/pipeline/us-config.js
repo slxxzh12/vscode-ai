@@ -9,7 +9,7 @@ export const DEFAULT_US_CONFIG = {
   autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto',
   detectStartDate: '',
   agent: '', workflow: '开发工作流', deliveryFrom: '提交代码',
-  gateCheck: false,
+  gateCheck: true,
 };
 
 // 检测开始时间归一化：接受 YYYY-MM-DD / YYYYMMDD，或带时分秒的 YYYY-MM-DD HH:mm[:ss]；非法回退空串
@@ -44,8 +44,8 @@ export function normalizeUsConfig(raw) {
   const agent = String(raw?.agent ?? '').trim();
   const workflow = String(raw?.workflow ?? '').trim() || '开发工作流';
   const deliveryFrom = String(raw?.deliveryFrom ?? '').trim() || '提交代码';
-  // 方案门禁（pregate.json 校验）默认关闭；显式设 true 才开启。
-  const gateCheck = raw?.gateCheck === true;
+  // 方案结构校验默认开启；显式传 false 才跳过。
+  const gateCheck = raw?.gateCheck !== false;
   // 方案监控依赖自动编码能力：自动开发关闭时监控也一并关闭。
   return { autoDev, autoMerge: raw?.autoMerge === true, watch: autoDev && raw?.watch === true, baseBranch, gitProvider, detectStartDate, agent, workflow, deliveryFrom, gateCheck };
 }

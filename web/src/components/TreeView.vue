@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
+import { computed, h, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
 import { ElIcon } from 'element-plus';
 import { Clock, Coin, Collection, Document, Folder, FolderOpened, Grid } from '@element-plus/icons-vue';
 import { t } from '../i18n';
@@ -79,10 +79,28 @@ async function refresh() {
   await expand(nodes.value);
 }
 
+function collapseGroupPeers(node: Internal, set: Set<string>) {
+  const grp = props.source.singleGroup?.(node);
+  if (!grp) return;
+  const collapseTree = (n: Internal) => {
+    set.add(n.key);
+    for (const c of n.children) if (c.kind === 'dir') collapseTree(c);
+  };
+  const walk = (list: Internal[]) => {
+    for (const n of list) {
+      if (n.kind !== 'dir') continue;
+      if (n.key !== node.key && props.source.singleGroup?.(n) === grp) { collapseTree(n); continue; }
+      walk(n.children);
+    }
+  };
+  walk(nodes.value);
+}
+
 async function toggle(node: Internal) {
   if (node.kind !== 'dir') return;
   const next = new Set(collapsed.value);
   if (!node.loaded) {
+    collapseGroupPeers(node, next);
     next.delete(node.key);
     collapsed.value = next;
     persistCollapsed();
@@ -91,6 +109,7 @@ async function toggle(node: Internal) {
   }
   if (next.has(node.key)) {
     // 当前折叠 → 展开：实时拉取该目录最新文件，避免用缓存导致不准
+    collapseGroupPeers(node, next);
     next.delete(node.key);
     collapsed.value = next;
     persistCollapsed();
@@ -106,7 +125,19 @@ function iconOf(node: Internal): string {
   if (node.icon) return node.icon;
   return node.kind === 'dir' ? '📁' : fileIcon(node.name);
 }
-const EL_ICONS: Record<string, Component> = { Clock, Coin, Collection, Document, Folder, FolderOpened, Grid };
+// Element Plus 无磁盘图标，用内联 SVG 绘制类似 Windows 驱动器的图标
+const HardDisk: Component = {
+  name: 'HardDisk',
+  render: () => h('svg', { viewBox: '0 0 1024 1024', width: '1em', height: '1em' }, [
+    h('path', {
+      fill: 'currentColor',
+      d: 'M192 256h640c53 0 96 43 96 96v320c0 53-43 96-96 96H192c-53 0-96-43-96-96V352c0-53 43-96 96-96zm0 64c-17.7 0-32 14.3-32 32v320c0 17.7 14.3 32 32 32h640c17.7 0 32-14.3 32-32V352c0-17.7-14.3-32-32-32H192z',
+    }),
+    h('path', { fill: 'currentColor', d: 'M224 416h384v64H224z' }),
+    h('path', { fill: 'currentColor', d: 'M736 640a32 32 0 1 0 64 0 32 32 0 1 0-64 0z' }),
+  ]),
+};
+const EL_ICONS: Record<string, Component> = { Clock, Coin, Collection, Document, Folder, FolderOpened, Grid, HardDisk };
 function elIconOf(row: TreeRow): Component | null {
   const name = row.node.elIcon;
   if (!name) return null;
@@ -340,7 +371,7 @@ defineExpose({ refresh });
         <span class="ftchev" :class="{ collapsed: !row.expanded, invisible: row.node.kind !== 'dir' }"
               @click.stop="row.node.kind === 'dir' && toggle(row.node)">▸</span>
         <span class="ftstatus" :class="row.node.status" />
-        <span class="fticon" :class="{ elicon: !!elIconOf(row) }">
+        <span class="fticon" :class="{ elicon: !!elIconOf(row), 'icon-green': row.node.highlight === 'green' && isActive(row) }">
           <ElIcon v-if="elIconOf(row)" :size="15"><component :is="elIconOf(row)" /></ElIcon>
           <template v-else>{{ iconOf(row.node) }}</template>
         </span>
@@ -382,6 +413,7 @@ defineExpose({ refresh });
 .ftchev.collapsed { transform: rotate(-90deg); }
 .fticon { flex: none; }
 .fticon.elicon { display: inline-flex; align-items: center; color: var(--tx3); }
+.fticon.icon-green { color: #2e7d32; }
 .ftstatus { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .ftstatus.pass { background: #2e7d32; }
 .ftstatus.fail { background: #c62828; }

@@ -539,13 +539,13 @@ async function loadStartupPrefs() {
 }
 function onToggleAutoUpgrade(v: boolean) {
   setAutoCheckUpgrade(v);
-  if (v) void openUpdateCheck();
+  if (v) void openUpdateCheck({ onlyIfUpdate: true });
   else clearUpgrade();
 }
 // 设置面板关闭即视为用户已确认当前勾选状态；确认前不发起任何检测请求。
 function confirmUpgradeChoice() {
   setUpgradeAsked(true);
-  if (autoCheckUpgrade.value) void openUpdateCheck();
+  if (autoCheckUpgrade.value) void openUpdateCheck({ onlyIfUpdate: true });
   else clearUpgrade();
 }
 async function setHideServerBg(v: boolean) {
@@ -631,20 +631,17 @@ function onOpenSettings(e: Event) {
 
 // 新建会话：手动输入会话名（Agent 必填、默认空），选择要执行的命令后点「确定」创建；不自动生成名字、不自动创建
 const newOpen = ref(false);
-const newAgentOnly = ref(false);   // 从「新建 Agent」进入：只列 Agent，创建固定 Agent 会话
+const newAgentOnly = ref(false);   // 从「新建 Agent」进入：默认创建固定 Agent 会话，也保留 cmd 开终端
 const newSelected = ref('cmd');
 const lastNewAgentId = ref('');   // 新建弹框里上次选的（持久化），下次默认勾选它
 const newName = ref('');
 const newNameEl = ref<HTMLInputElement | null>(null);
 const newNameError = ref('');
 const newCwd = ref('');
-const newChoices = computed(() => {
-  const list = [
-    { id: 'cmd', label: t('term.new_cmd'), cmd: '' },
-    ...agents.value.map((a) => ({ id: a.id, label: a.name, cmd: a.cmd })),
-  ];
-  return newAgentOnly.value ? list.filter((c) => c.id !== 'cmd') : list;
-});
+const newChoices = computed(() => [
+  { id: 'cmd', label: t('term.new_cmd'), cmd: '' },
+  ...agents.value.map((a) => ({ id: a.id, label: a.name, cmd: a.cmd })),
+]);
 function pickNew(id: string) {
   newSelected.value = id;
   lastNewAgentId.value = id;
@@ -756,7 +753,7 @@ function createErrorText(e: unknown): string {
 function createNew(id: string) {
   const c = newChoices.value.find((x) => x.id === id) || newChoices.value[0];
   // 「cmd」是 shell，其余都是 Agent；Agent 会话名必填（手动输入）
-  const isAgent = newAgentOnly.value || (c && c.id !== 'cmd');
+  const isAgent = !!(c && c.id !== 'cmd');
   const name = newName.value.trim();
   if (isAgent && !name) {
     newNameError.value = t('term.name_required');
@@ -764,7 +761,7 @@ function createNew(id: string) {
     return;
   }
   // 「新建 Agent」的会话名固定在最前面拼当天日期（YYYYMMDD_名字）；普通新建会话不加
-  const finalName = newAgentOnly.value ? withDateSuffix(name) : name;
+  const finalName = newAgentOnly.value && isAgent ? withDateSuffix(name) : name;
   const cwd = newCwd.value.trim() || undefined;
   openNewConfirm({ agentOnly: newAgentOnly.value, c, isAgent, finalName, cwd });
 }
@@ -772,8 +769,8 @@ async function doCreateNew(p: PendingCreate) {
   const { c, isAgent, finalName, cwd } = p;
   newOpen.value = false;
   newName.value = '';
-  // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联
-  if (p.agentOnly) {
+  // 从「新建 Agent」进入：走固定 Agent 会话创建，只带会话名做本地关联；选 cmd 则开终端
+  if (p.agentOnly && c && c.id !== 'cmd') {
     if (c && agents.value.some((a) => a.id === c.id)) { agentId.value = c.id; saveCfg(); }
     await startAgent(true, finalName, cwd || '');
     return;
@@ -2621,7 +2618,7 @@ onBeforeUnmount(() => {
               <div v-if="upgradeDirErr" class="cfghint warn">{{ upgradeDirErr }}</div>
               <div class="aboutrow"><span class="aboutk">{{ $t('upgrade.check_new_version') }}</span><a class="aboutv link" :href="RELEASES_URL" target="_blank" rel="noopener">{{ RELEASES_URL }}</a></div>
               <div class="aboutrow upgcheckrow">
-                <button class="upgcheckbtn" @click="openUpdateCheck">{{ $t('upgrade.check_now') }}</button>
+                <button class="upgcheckbtn" @click="openUpdateCheck()">{{ $t('upgrade.check_now') }}</button>
               </div>
             </div>
             <div class="setsec">

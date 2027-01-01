@@ -91,13 +91,17 @@ test('15s 检测脚本：按 detectStartDate 过滤、跳过 success 标记与 p
     assert.deepEqual(us, [
       'F0001-特性/US000002-20261216-当天方案',
       'US000003-20261217-直接方案',
-      'US000006-20261216-状态失败达到上限',
       'US000008-20261216-状态成功无标记',
       'US000009-20261216-状态失败可重试',
     ].sort());
     // 新检测脚本不传 head，避免继续写 offset 提交
     assert.equal(calls.every((c) => c.head === undefined), true);
     assert.equal(calls.some((c) => c.id === 'repo_off'), false, '未开启监控的流水线不应入队');
+    const skippedDone = path.join(docs, 'US000004-20261215-早于开始', 'void.done');
+    assert.ok(fs.existsSync(skippedDone), '早于检测开始时间的方案应写 void.done 跳过标记');
+    const skippedTxt = fs.readFileSync(skippedDone, 'utf8');
+    assert.match(skippedTxt, /status=success/);
+    assert.match(skippedTxt, /skipped=true/);
   } finally {
     server.close();
     fs.rmSync(docs, { recursive: true, force: true });

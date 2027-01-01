@@ -12,7 +12,8 @@ import { hashPartition } from '../scheduler/queue/partition.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
 import { getSolutionLatest } from '../pipeline/solution-meta.js';
-import { applySelfVerifySetup, listVerifyDocs, buildSelfVerifyPrompt, resolveVerifyDir, verifyShotsDir } from '../pipeline/self-verify.js';
+import { applySelfVerifySetup, listVerifyDocs, prepareSelfVerifyWorkflow, resolveVerifyDir, verifyShotsDir } from '../pipeline/self-verify.js';
+import { taskTempWorkflowRoot } from '../workflow-local.js';
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { docAuthorOf } from './detect.js';
 import { putPlanZip, putPlanFiles, normalizeUsDirName } from '../pipeline/plan-upload.js';
@@ -168,7 +169,7 @@ function localYmd(d = new Date()) {
 
 export function createWorkflowPipelineMount({
   dir, registry = createPipelineRegistry({ dir }), scheduler, stateFor, workflowsDir,
-  resolveBranchUser = () => '', logger = console, today = () => localYmd(),
+  resolveBranchUser = () => '', operatorOf = () => ({}), logger = console, today = () => localYmd(),
   runCodegen = null, aiBin = 'opencode', resolveAgent = null, opencodeDataDir = null,
   verifyDirFor = null,
 }) {
@@ -488,7 +489,7 @@ export function createWorkflowPipelineMount({
       enabled: true, once: true, type: 'codegen',
       codegen: {
         id, pipelineName, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
-        base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: !!c.gateCheck, agent: c.agent || '',
+        base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: c.gateCheck !== false, agent: c.agent || '',
         provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
         verifyDir: c.verifyDir || '',
@@ -813,7 +814,20 @@ export function createWorkflowPipelineMount({
         if (!codeDir) return sendJson(res, 400, { error: 'bad-code-dir' });
         try {
           const rawUs = String(url.searchParams.get('us') || '').trim();
-          const r = await putPlanZip({ solutionDir, us: rawUs, zipBuffer: buf });
+          const filename = String(url.searchParams.get('filename') || '').trim();
+          const r = await putPlanZip({ solutionDir, us: rawUs, zipBuffer: buf, filename });
+          // 重新上传同一方案时清理旧状态与标记，让扫描重新触发该方案的代码生成。
+          try {
+            for (const name of ['void.done', 'void.doing', 'doc-gate-failed.json']) {
+              fs.rmSync(path.join(r.dir, name), { force: true });
+            }
+            const st = stateFor(entry.id);
+            const cur = st.read();
+            if (cur.items && cur.items[r.us]) {
+              delete cur.items[r.us];
+              st.write(cur);
+            }
+          } catch { /* best-effort */ }
           // 上传成功后返回归档位置与识别到的方案目录（含特性目录时形如 F0002-xxx/US...）。
           return sendJson(res, 200, {
             ok: true, id: entry.id, solutionDir: r.solutionDir, codeDir, verifyDir,
@@ -878,7 +892,11 @@ export function createWorkflowPipelineMount({
         const docsDir = String(entry.solutionDir || '').trim();
         if (!docsDir) return sendJson(res, 400, { error: 'bad-solution-dir' });
         let branchUser = sanitizeBranchUser(body?.branchUser || body?.employeeId || '');
-        if (!branchUser) branchUser = sanitizeBranchUser(await getGitUserName(docsDir).catch(() => ''));
+        if (!branchUser) branchUser = sanitizeBranchUser(String(operatorOf(req)?.employeeId || ''));
+        if (!branchUser) {
+          const gitName = await getGitUserName(docsDir).catch(() => '');
+          branchUser = sanitizeBranchUser(resolveBranchUser(gitName, '') || gitName);
+        }
         if (!branchUser) return sendJson(res, 400, { error: 'bad-branch-user' });
         let us = '';
         try { us = normalizeUsDirName(body?.us || ''); } catch { return sendJson(res, 400, { error: 'bad-us' }); }
@@ -1055,7 +1073,7 @@ export function createWorkflowPipelineMount({
         const startRaw = String(cfg.detectStartDate || '').trim() || today();
         const st = stateFor(id);
         const s = st.read();
-        const targets = selectScanTargets({ solutionDir, startDate: startRaw, stateItems: s.items || {} });
+        const targets = selectScanTargets({ solutionDir, startDate: startRaw, stateItems: s.items || {}, markSkipped: true });
         const enqueued = [];
         for (const us of targets) {
           const r = await enqueueRun({ id, us, head: s.lastScanHead || '' });
@@ -1113,11 +1131,15 @@ export function createWorkflowPipelineMount({
         }
         const docs = listVerifyDocs(verifyDir);
         if (!docs.length) return sendJson(res, 400, { ok: false, error: 'no-verify-docs', setup });
-        const prompt = buildSelfVerifyPrompt({ verifyDir, codeDir, docs, setup });
+        const wf = prepareSelfVerifyWorkflow({
+          destRoot: taskTempWorkflowRoot(codeDir, `self-verify-${Date.now()}`),
+          verifyDir, codeDir, docs, setup,
+        });
+        if (!wf) return sendJson(res, 500, { ok: false, error: 'no-workflow', setup });
         const taskInput = {
           name: t('pipeline.self_verify_task_name'),
           type: 'ai',
-          ai: { source: 'prompt', prompt },
+          ai: { source: 'prompt', prompt: '', workflowDir: wf.dir, workflowProjectCwd: codeDir },
           enabled: false,
           once: true,
           cwd: codeDir,
@@ -1169,7 +1191,7 @@ export function createWorkflowPipelineMount({
         const body = await readBody(req);
         const cfg = config.read();
         const on = body?.enabled !== false;
-        const patch = { ...cfg, watch: on, ...(on ? { autoDev: true } : {}) };
+        const patch = { ...cfg, watch: on, ...(on ? { autoDev: true, autoMerge: true } : {}) };
         if (on && !cfg.detectStartDate) patch.detectStartDate = today();
         const next = config.write(patch);
         const saved = config.read();
@@ -1230,7 +1252,7 @@ export function createWorkflowPipelineMount({
         const body = await readBody(req);
         const id = registry.setActive(String(body?.id || ''));
         if (!id) return sendJson(res, 404, { error: 'not-found' });
-        if (body?.enabled === true) registry.configStore(id).write({ ...registry.configStore(id).read(), autoDev: true, watch: true });
+        if (body?.enabled === true) registry.configStore(id).write({ ...registry.configStore(id).read(), autoDev: true, autoMerge: true, watch: true });
         return sendJson(res, 200, { activeId: id, ...registry.read() });
       }
       return sendJson(res, 404, { error: 'not-found' });

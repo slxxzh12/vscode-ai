@@ -88,6 +88,39 @@ describe('useNavicat', () => {
     expect(urls[0]).toBe('/api/navicat/pick-file');
   });
 
+  it('removeHistory：DELETE history 并从本地列表移除', async () => {
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      calls.push([String(u), init?.method]);
+      if (String(u) === '/api/navicat/history' && (!init || !init.method)) {
+        return okJson({ items: [{ id: 'h1', sql: 'SELECT 1', createdAt: 1 }, { id: 'h2', sql: 'SELECT 2', createdAt: 2 }] });
+      }
+      return okJson({ ok: true });
+    }));
+    const s = useNavicat();
+    await s.loadHistory();
+    await s.removeHistory('h1');
+    expect(calls).toContainEqual(['/api/navicat/history?id=h1', 'DELETE']);
+    expect(s.history.value.map((x) => x.id)).toEqual(['h2']);
+  });
+
+  it('createFolder：透传 kind（磁盘节点）', async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
+      const s = String(u);
+      if (s === '/api/navicat/folders' && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)));
+        return okJson({ ok: true, item: { id: 'g1', name: '本地磁盘 D:', kind: 'disk' } });
+      }
+      return okJson({ items: [] });
+    }));
+    const s = useNavicat();
+    await s.createFolder('本地磁盘 D:', '', 'disk');
+    await s.createFolder('普通分组', '');
+    expect(bodies[0]).toEqual({ name: '本地磁盘 D:', parentId: '', kind: 'disk' });
+    expect(bodies[1]).toEqual({ name: '普通分组', parentId: '', kind: 'folder' });
+  });
+
   it('reveal/connstr/exportNcx 打对应端点', async () => {
     const urls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {

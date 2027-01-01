@@ -98,6 +98,35 @@ test('js 接口：默认用默认 Agent/默认工作目录处理并返回固定 
   await core.stop();
 });
 
+test('js 接口：消息记录到服务端并支持会话名称', async () => {
+  const dir = tmp();
+  const workDir = tmp();
+  globalThis.__jsReply = { status: 'ok', reply: '回答内容' };
+  const sm = new FakeSessionManager();
+  const agents = [{ id: 'a1', name: 'Alpha', cmd: 'agent-one' }];
+  const core = createChannels({
+    dir, root: REPO_ROOT, sessionManager: sm,
+    projects: { listProjects: () => [] },
+    resolveAgent: () => agents[0], listAgents: () => agents,
+    logger: { info() {}, warn() {} }, launchDelayMs: 0, turnIdleMs: 1000, enableChannelGateway: false,
+  });
+  await core.updateConfig({ accessMode: 'all', workDir, defaultAgent: 'a1' });
+  await core.start();
+  const r = await core.jsRequest({ text: '外部问题', conversationId: 'ext-1', conversationName: '外部会话' });
+  assert.equal(r.status, 'ok');
+  const list = core.messages({ channel: 'js' });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].conversationId, 'ext-1');
+  assert.equal(list[0].conversationName, '外部会话');
+  assert.equal(list[0].question, '外部问题');
+  assert.equal(list[0].answer, '回答内容');
+  assert.equal(list[0].status, 'done');
+  assert.ok(list[0].workflowPath, '消息应记录对应工作流路径');
+  assert.ok(list[0].workflowPath.includes('workflows_temp'));
+  assert.ok(fs.existsSync(list[0].workflowPath));
+  await core.stop();
+});
+
 test('js 接口：Agent 返回 failed 时透传 failed 状态与 reply', async () => {
   const dir = tmp();
   const workDir = tmp();

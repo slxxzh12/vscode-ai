@@ -8,6 +8,7 @@ export interface TreeRowNode {
   elIcon?: string;
   time?: string;
   status?: 'pass' | 'fail';
+  highlight?: 'green';
   children: TreeRowNode[];
   loaded: boolean;
   loading: boolean;

@@ -1961,6 +1961,7 @@ export function createChannels({
       conversationId: msg.conversationId,
       conversationName: conversationDisplayName(msg),
       question: text,
+      ...(wf.dir ? { workflowPath: wf.dir } : {}),
       simulated,
       marker,
       receivedAt: Date.now(),
@@ -2290,6 +2291,9 @@ export function createChannels({
       extra: {
         msgId: `js-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         js: true,
+        ...(String(raw.conversationName || raw.name || '').trim()
+          ? { conversationName: String(raw.conversationName || raw.name).trim() }
+          : {}),
         ...(raw.extra && typeof raw.extra === 'object' ? raw.extra : {}),
       },
       _replySink: (replyText, meta) => {

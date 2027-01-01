@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 import { createTaskFromInput as defaultCreateTaskFromInput } from '../scheduler/task-create.js';
 import { parseMergeUrl, resolveProviderToken } from './mr-docs.js';
 import { listSolutionDirs } from '../workflow-pipeline/detect.js';
+import { findInnerWorkflowDir, prepareInnerWorkflow, readInnerWorkflowTemplate } from '../workflow-pipeline/inner-workflow.js';
+import { taskTempWorkflowRoot } from '../workflow-local.js';
 import { t } from '../i18n.js';
 
 export const DOING_FILE = 'void.doing';
@@ -228,37 +230,40 @@ function fixHash(text) {
   return crypto.createHash('sha1').update(String(text || '')).digest('hex').slice(0, 10);
 }
 
-function buildConflictPrompt({ us, codeDir, base, branch, mergeUrl, conflict }) {
-  const lines = [
-    '# 合并冲突修复任务',
-    '',
-    `- 方案：${us}`,
-    `- 代码仓：${String(codeDir || '').replace(/\\/g, '/')}`,
-    `- 目标分支：${base}`,
-    `- 源分支：${branch}`,
-    `- 合并请求：${mergeUrl || '（无）'}`,
-    `- 目标分支最新提交：${String(conflict?.baseSha || '').slice(0, 12)}`,
-    `- 源分支最新提交：${String(conflict?.branchSha || '').slice(0, 12)}`,
-    '',
-    '源分支与目标分支存在合并冲突。请在代码仓中执行：',
-    `1. git fetch origin`,
-    `2. 切到源分支 ${branch}（不存在则 git checkout -b ${branch} origin/${branch}）`,
-    `3. git merge origin/${base} 并解决全部冲突，保留双方合理改动`,
-    `4. 提交并 push 到源分支 ${branch}`,
-    '不要合并合并请求。',
-  ];
+const MERGE_FIX_WF_NAME = 'code_pipeline_merge_fix';
+
+function conflictPromptVars({ us, codeDir, base, branch, mergeUrl, conflict }) {
   const snippet = String(conflict?.output || '').trim();
-  if (snippet) lines.push('', 'merge-tree 输出片段：', '```', snippet.slice(0, 1200), '```');
-  return lines.join('\n');
+  return {
+    us: String(us || ''),
+    codeDir: String(codeDir || '').replace(/\\/g, '/'),
+    base: String(base || ''),
+    branch: String(branch || ''),
+    mergeUrl: String(mergeUrl || '') || '（无）',
+    baseSha: String(conflict?.baseSha || '').slice(0, 12),
+    branchSha: String(conflict?.branchSha || '').slice(0, 12),
+    conflictSnippet: snippet ? snippet.slice(0, 1200) : '（无）',
+  };
+}
+
+function buildConflictPrompt(args) {
+  return readInnerWorkflowTemplate({ name: MERGE_FIX_WF_NAME, vars: conflictPromptVars(args) });
 }
 
 async function enqueueConflictFix({
   id, us, codeDir, base, branch, mergeUrl, conflict,
   scheduler, createTaskFromInput, now = Date.now, logger = console,
 } = {}) {
-  const prompt = buildConflictPrompt({ us, codeDir, base, branch, mergeUrl, conflict });
   const seg = String(us || '').split('/').pop() || us;
   const signature = `${conflict?.branchSha || ''}:${conflict?.baseSha || ''}:${now()}`;
+  const sourceDir = findInnerWorkflowDir({ name: MERGE_FIX_WF_NAME });
+  if (!sourceDir) return { ok: false, error: 'no-workflow' };
+  const wf = prepareInnerWorkflow({
+    sourceDir,
+    destRoot: taskTempWorkflowRoot(codeDir, `mergefix-${fixHash(signature)}`),
+    name: MERGE_FIX_WF_NAME,
+    vars: conflictPromptVars({ us, codeDir, base, branch, mergeUrl, conflict }),
+  });
   const taskInput = {
     name: t('pipeline.mergefix_task_name', { us: seg }),
     type: 'ai',
@@ -266,7 +271,7 @@ async function enqueueConflictFix({
     enabled: true,
     runCwd: codeDir,
     uniqueKey: `mergefix:${id}:${us}:${fixHash(signature)}`,
-    ai: { source: 'prompt', prompt },
+    ai: { source: 'prompt', prompt: '', workflowDir: wf.dir, workflowProjectCwd: codeDir },
     schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
     maxRunMilliSecond: 60 * 60 * 1000,
   };

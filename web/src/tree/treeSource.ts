@@ -7,6 +7,7 @@ export interface TreeSourceNode {
   elIcon?: string;                   // 可选 Element Plus 图标名（Folder/Coin/…）；优先于 icon 渲染
   time?: string;                     // 可选时间（已格式化字符串）
   status?: 'pass' | 'fail';          // 可选状态点（postman 运行结果）
+  highlight?: 'green';               // 可选：选中（当前打开/运行）时图标变绿
 }
 
 export interface SearchNameHit { path: string; name: string; }
@@ -30,6 +31,7 @@ export interface TreeSource {
   remove?(node: TreeSourceNode): Promise<void>;
   move?(node: TreeSourceNode, dirKey: string): Promise<void>;
   canDrag?(node: TreeSourceNode): boolean;   // 额外允许拖拽的节点（默认只有 item 可拖）
+  singleGroup?(node: TreeSourceNode): string; // 返回同一互斥组 id：展开一个时自动折叠同组其它目录（如数据库连接一次只开一个）
   run?(node: TreeSourceNode): void;
   runFolder?(dirKey: string): void;
   reveal?(node: TreeSourceNode): Promise<void>;

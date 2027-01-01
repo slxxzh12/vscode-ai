@@ -40,6 +40,27 @@ test('putPlanZip：解压到 solutionDir/<us>，zip 自带同名 US 顶层目录
   await assert.rejects(() => putPlanZip({ solutionDir, us: 'bad', zipBuffer: z2 }), (e) => e.code === 'bad-us');
 });
 
+test('putPlanZip：solutionDir 不存在时自动创建目录再解压', async () => {
+  const base = tmp('df-plan-newdir-');
+  const solutionDir = path.join(base, 'docs', 'version');
+  assert.ok(!fs.existsSync(solutionDir));
+  const z = zipOf([[`${US}/方案设计.md`, '# 方案']]);
+  const r = await putPlanZip({ solutionDir, us: US, zipBuffer: z });
+  assert.equal(r.dir, path.join(solutionDir, US));
+  assert.equal(fs.readFileSync(path.join(solutionDir, US, '方案设计.md'), 'utf8'), '# 方案');
+});
+
+test('putPlanZip：zip 无 US 目录时按文件名生成 US 目录并写入', async () => {
+  const base = tmp('df-plan-usgen-');
+  const solutionDir = path.join(base, 'docs', 'version');
+  const z = zipOf([['2027-01-01-8y-history-window-design.md', '# 方案']]);
+  const r = await putPlanZip({ solutionDir, zipBuffer: z, filename: '2027-01-01-8y-history-window-design.zip' });
+  assert.equal(r.us, 'US000001-20270101-8y-history-window-design');
+  assert.equal(fs.readFileSync(path.join(solutionDir, r.us, '2027-01-01-8y-history-window-design.md'), 'utf8'), '# 方案');
+  const r2 = await putPlanZip({ solutionDir, zipBuffer: z, filename: '2027-01-02-another.zip' });
+  assert.equal(r2.us, 'US000002-20270102-another');
+});
+
 test('putPlanZip：zip 带特性目录时保留特性目录并支持自动识别 US 目录', async () => {
   const solutionDir = tmp('df-plan-feat-');
   const us2 = 'US000002-20261230-通讯录数据扩展至8年';

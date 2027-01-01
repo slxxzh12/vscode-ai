@@ -108,6 +108,25 @@ test('selectScanTargets：带时分秒的开始时间按方案实际更新时间
   assert.deepEqual(hit2, ['US000001-20261228-早方案', 'US000002-20261201-晚更新方案']);
 });
 
+test('selectScanTargets：markSkipped 时给早于检测开始时间的方案写 void.done 跳过标记', () => {
+  const root = tmp('wp-scan-skip-');
+  const oldUs = 'US000001-20261201-旧方案';
+  const newUs = 'US000002-20261217-新方案';
+  fs.mkdirSync(path.join(root, oldUs), { recursive: true });
+  fs.mkdirSync(path.join(root, newUs), { recursive: true });
+  fs.writeFileSync(path.join(root, oldUs, '方案设计.md'), 'old', 'utf8');
+  fs.writeFileSync(path.join(root, newUs, '方案设计.md'), 'new', 'utf8');
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-16', stateItems: {}, markSkipped: true }), [newUs]);
+  const doneFile = path.join(root, oldUs, 'void.done');
+  assert.ok(fs.existsSync(doneFile), '可跳过的旧方案应写 void.done');
+  const txt = fs.readFileSync(doneFile, 'utf8');
+  assert.match(txt, /status=success/);
+  assert.match(txt, /skipped=true/);
+  assert.match(txt, /reason=before-detect-start/);
+  assert.equal(fs.existsSync(path.join(root, newUs, 'void.done')), false, '新方案不应被标记跳过');
+  assert.deepEqual(selectScanTargets({ solutionDir: root, startDate: '2026-12-16', stateItems: {}, markSkipped: true }), [newUs]);
+});
+
 test('selectScanTargets：已完成方案在方案仓更新后再次成为生成目标', () => {
   const root = tmp('wp-scan-updated-');
   const us = 'US000001-20261217-方案';

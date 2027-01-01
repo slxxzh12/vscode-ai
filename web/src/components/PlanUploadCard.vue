@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { t } from '../i18n';
-import { commitPlan, startPlanTask, uploadPlanZip } from '../pipeline';
-import { requestSchedulerOpen } from '../scheduler/schedulerIntent';
+import { commitPlan, uploadPlanZip } from '../pipeline';
 
 const props = defineProps<{ pipelineId?: string }>();
 
@@ -10,19 +9,12 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const file = ref<File | null>(null);
 const us = ref('');
 const branchUser = ref(loadStored('df-plan-upload-branch-user'));
-const dts = ref('');
-const scheduledAt = ref('');
 const doCommit = ref(true);
 const busy = ref(false);
 const error = ref('');
 const uploadedDir = ref('');
 const commitBranch = ref('');
 const mergeUrl = ref('');
-const taskId = ref('');
-const jobId = ref('');
-const jobStatus = ref<number | null>(null);
-const statusText = ref('');
-let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 function loadStored(key: string): string {
   try { return String(localStorage.getItem(key) || ''); } catch { return ''; }
@@ -33,48 +25,18 @@ function store(key: string, value: string) {
 function errMsg(e: any): string {
   return String(e?.message || e || '');
 }
+onMounted(async () => {
+  if (String(branchUser.value || '').trim()) return;
+  try {
+    const r = await fetch('/api/collab/identity').then((x) => (x.ok ? x.json() : null));
+    const id = String(r?.identity?.employeeId || '').trim();
+    if (id && !String(branchUser.value || '').trim()) branchUser.value = id;
+  } catch { /* ignore */ }
+});
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement;
   file.value = input.files && input.files[0] ? input.files[0] : null;
   error.value = '';
-}
-function statusLabel(st: number): string {
-  if (st === 0) return t('pipeline.plan_upload.status.queued');
-  if (st === 1) return t('pipeline.plan_upload.status.success');
-  if (st === 2) return t('pipeline.plan_upload.status.failed');
-  if (st === 3) return t('pipeline.plan_upload.status.running');
-  if (st === 4) return t('pipeline.plan_upload.status.pending');
-  return '';
-}
-function stopPoll() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-}
-async function refreshJobStatus() {
-  if (!jobId.value) return;
-  try {
-    const res = await fetch(`/api/scheduler/jobs/${encodeURIComponent(jobId.value)}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    const st = Number(data?.job?.status);
-    if (Number.isFinite(st)) {
-      jobStatus.value = st;
-      statusText.value = statusLabel(st);
-      if (st === 1 || st === 2 || st === 4) stopPoll();
-    }
-  } catch { /* ignore */ }
-}
-function startPoll() {
-  stopPoll();
-  void refreshJobStatus();
-  pollTimer = setInterval(() => { void refreshJobStatus(); }, 2000);
-}
-function openTask() {
-  if (!taskId.value && !jobId.value) return;
-  requestSchedulerOpen({
-    selectOnly: true,
-    ...(taskId.value ? { taskId: taskId.value } : {}),
-    ...(jobId.value ? { jobId: jobId.value } : {}),
-  });
 }
 async function submit() {
   if (busy.value) return;
@@ -85,11 +47,6 @@ async function submit() {
   uploadedDir.value = '';
   commitBranch.value = '';
   mergeUrl.value = '';
-  taskId.value = '';
-  jobId.value = '';
-  jobStatus.value = null;
-  statusText.value = '';
-  stopPoll();
   try {
     const up = await uploadPlanZip(props.pipelineId || '', us.value.trim(), f);
     if (up.error || up.ok === false) throw new Error(`${up.error || 'upload-failed'}${up.message ? ': ' + up.message : ''}`);
@@ -107,23 +64,6 @@ async function submit() {
       commitBranch.value = String(cm.branch || '');
       mergeUrl.value = String(cm.mergeUrl || cm.merge?.url || '');
     }
-    const st = await startPlanTask({
-      id: props.pipelineId, us: planUs, dts: dts.value.trim(),
-      ...(user ? { branchUser: user } : {}),
-      ...(scheduledAt.value.trim() ? { scheduledAt: scheduledAt.value.trim() } : {}),
-    });
-    if (st.error || st.ok === false) {
-      throw new Error(t('pipeline.plan_upload.start_failed', { msg: [st.error, st.message].filter(Boolean).join(': ') || 'start-failed' }));
-    }
-    taskId.value = String(st.taskId || '');
-    jobId.value = String(st.jobId || '');
-    if (st.scheduled) {
-      statusText.value = t('pipeline.plan_upload.scheduled', {
-        taskId: taskId.value, time: st.timerAt ? new Date(Number(st.timerAt)).toLocaleString() : '-',
-      });
-    } else if (jobId.value) {
-      startPoll();
-    }
   } catch (e: any) {
     const msg = errMsg(e);
     error.value = msg;
@@ -131,7 +71,6 @@ async function submit() {
     busy.value = false;
   }
 }
-onBeforeUnmount(() => stopPoll());
 </script>
 
 <template>
@@ -149,14 +88,6 @@ onBeforeUnmount(() => stopPoll());
       <label class="pu-label">{{ $t('pipeline.plan_upload.branch_user') }}</label>
       <input v-model="branchUser" class="pu-input" :placeholder="$t('pipeline.plan_upload.branch_user_ph')" />
     </div>
-    <div class="pu-row">
-      <label class="pu-label">{{ $t('pipeline.plan_upload.dts') }}</label>
-      <input v-model="dts" class="pu-input" :placeholder="$t('pipeline.plan_upload.dts_ph')" />
-    </div>
-    <div class="pu-row">
-      <label class="pu-label">{{ $t('pipeline.plan_upload.schedule') }}</label>
-      <input v-model="scheduledAt" class="pu-input" :placeholder="$t('pipeline.plan_upload.schedule_ph')" />
-    </div>
     <label class="pu-check">
       <input v-model="doCommit" type="checkbox" />
       <span>{{ $t('pipeline.plan_upload.commit') }}</span>
@@ -172,10 +103,6 @@ onBeforeUnmount(() => stopPoll());
         <a class="pu-link" :href="mergeUrl" target="_blank" rel="noopener">{{ mergeUrl }}</a>
       </template>
       <template v-else>{{ $t('pipeline.plan_upload.committed_no_url', { branch: commitBranch }) }}</template>
-    </div>
-    <div v-if="taskId || jobId" class="pu-task">
-      <span v-if="statusText" class="pu-status">{{ statusText }}</span>
-      <button type="button" class="pu-view" @click="openTask">{{ $t('pipeline.plan_upload.view_task') }}</button>
     </div>
   </div>
 </template>

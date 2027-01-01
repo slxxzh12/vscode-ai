@@ -22,6 +22,7 @@ export type NavicatFolder = {
   id: string;
   name: string;
   parentId?: string;
+  kind?: 'folder' | 'disk';
   createdAt?: string;
   updatedAt?: string;
 };
@@ -67,11 +68,12 @@ export function useNavicat(): {
   load: () => Promise<void>;
   loadHistory: () => Promise<void>;
   addHistory: (sql: string, profileId?: string, database?: string) => Promise<NavicatHistoryItem | null>;
+  removeHistory: (id: string) => Promise<void>;
   save: (p: NavicatProfile) => Promise<NavicatProfile>;
   remove: (id: string) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   moveProfile: (id: string, folderId: string) => Promise<void>;
-  createFolder: (name: string, parentId?: string) => Promise<NavicatFolder>;
+  createFolder: (name: string, parentId?: string, kind?: 'folder' | 'disk') => Promise<NavicatFolder>;
   renameFolder: (id: string, name: string) => Promise<void>;
   removeFolder: (id: string) => Promise<void>;
   test: (p: { id?: string } | { profile: NavicatProfile }) => Promise<void>;
@@ -124,6 +126,11 @@ export function useNavicat(): {
     } catch { return null; }
   }
 
+  async function removeHistory(id: string): Promise<void> {
+    await jfetch(`/api/navicat/history?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    history.value = history.value.filter((x) => String(x.id) !== String(id));
+  }
+
   async function save(p: NavicatProfile): Promise<NavicatProfile> {
     const j = await jfetch('/api/navicat/profiles', {
       method: p.id ? 'PATCH' : 'POST',
@@ -149,8 +156,8 @@ export function useNavicat(): {
     await load();
   }
 
-  async function createFolder(name: string, parentId = ''): Promise<NavicatFolder> {
-    const j = await jfetch('/api/navicat/folders', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name, parentId }) });
+  async function createFolder(name: string, parentId = '', kind: 'folder' | 'disk' = 'folder'): Promise<NavicatFolder> {
+    const j = await jfetch('/api/navicat/folders', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ name, parentId, kind }) });
     await load();
     return j.item as NavicatFolder;
   }
@@ -256,5 +263,5 @@ export function useNavicat(): {
     return requestPickFolder('/api/projects/pick');
   }
 
-  return { profiles, folders, history, load, loadHistory, addHistory, save, remove, rename, moveProfile, createFolder, renameFolder, removeFolder, test, exec, reveal, connstr, exportNcx, exportData, startExport, exportJob, cancelExport, downloadExport, listDatabases, listTables, pickFile, pickFolder };
+  return { profiles, folders, history, load, loadHistory, addHistory, removeHistory, save, remove, rename, moveProfile, createFolder, renameFolder, removeFolder, test, exec, reveal, connstr, exportNcx, exportData, startExport, exportJob, cancelExport, downloadExport, listDatabases, listTables, pickFile, pickFolder };
 }

@@ -1333,7 +1333,7 @@ onMounted(async () => {
     const needFirstRun = !shown && (pendingAgentChoice.value || pendingFileAssoc.value);
     // 未确认「自动检查升级」前一定要弹一次设置面板，用户确认后才允许联网检测。
     const needUpgradeAsk = !upgradeAsked.value;
-    if (!showOpencodeInstall.value && (needUpgradeAsk || needFirstRun)) {
+    if (!showOpencodeInstall.value && !shown && (needUpgradeAsk || needFirstRun)) {
       try { localStorage.setItem(SETTINGS_AUTO_KEY, '1'); } catch { /* ignore */ }
       openAgentSettings(needFirstRun, null, true);
     }

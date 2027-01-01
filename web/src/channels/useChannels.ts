@@ -13,6 +13,7 @@ export interface ChannelMessageItem {
   conversationName: string;
   question: string;
   answer: string;
+  workflowPath?: string;
   sessionId: string;
   agentId: string;
   status: string;

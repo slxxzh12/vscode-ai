@@ -133,6 +133,29 @@ export function planUpdatedAfterDone(solutionDir, us) {
   return !!(planAt && doneAt && planAt > doneAt);
 }
 
+// 给「早于检测开始时间、可以跳过」的方案写 void.done 标记（已存在或进行中的不覆盖）
+export function writeSkippedDone(usDir, us, startDate = '') {
+  try {
+    if (!usDir) return false;
+    const done = path.join(usDir, 'void.done');
+    if (fs.existsSync(done)) return false;
+    if (hasDoing(usDir)) return false;
+    fs.mkdirSync(usDir, { recursive: true });
+    const lines = [
+      '# void.done - plan progress marker (auto-generated, do not edit)',
+      `us=${String(us || '')}`,
+      'status=success',
+      'error=',
+      'skipped=true',
+      'reason=before-detect-start',
+      `detectStartDate=${String(startDate || '')}`,
+      `updatedAt=${new Date().toISOString()}`,
+    ];
+    fs.writeFileSync(done, lines.join('\n') + '\n', 'utf8');
+    return true;
+  } catch { return false; }
+}
+
 export function listSolutionDirs(solutionDir) {
   let entries;
   try { entries = fs.readdirSync(solutionDir, { withFileTypes: true }); } catch { return []; }
@@ -168,7 +191,7 @@ export function isAutoRetryableFailure(item, now = Date.now()) {
 }
 
 // 按检测开始时间与完成/执行状态筛选需要入队的方案
-export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now = Date.now() } = {}) {
+export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now = Date.now(), markSkipped = false } = {}) {
   const start = startDateDigits(startDate);
   if (!start || !solutionDir) return [];
   const startMs = parseStartTimestampMs(startDate);
@@ -177,11 +200,17 @@ export function selectScanTargets({ solutionDir, startDate, stateItems = {}, now
     if (startMs !== null) {
       // 精确到时分秒：按方案实际最近更新时间过滤（不早于该时间点）
       const updated = planUpdatedAtMs(solutionDir, us);
-      if (!updated || updated < startMs) continue;
+      if (!updated || updated < startMs) {
+        if (markSkipped && updated && updated < startMs) writeSkippedDone(path.join(solutionDir, us), us, startDate);
+        continue;
+      }
     } else {
       // 仅日期：按方案目录名日期过滤（含当天）
       const date = parseUsDate(us);
-      if (!date || date < start) continue;
+      if (!date || date < start) {
+        if (markSkipped && date && date < start) writeSkippedDone(path.join(solutionDir, us), us, startDate);
+        continue;
+      }
     }
     if (hasDoing(path.join(solutionDir, us))) continue;
     if (hasDoneSuccess(path.join(solutionDir, us)) && !planUpdatedAfterDone(solutionDir, us)) continue;
@@ -201,7 +230,7 @@ export async function docHead(dir) {
 
 export async function docAuthorOf(dir, us) {
   try {
-    const out = String(await runGitRaw(['-C', dir, 'log', '-1', '--format=%an%x01%ae', '--', us], { timeout: 15000 }) || '').trim();
+    const out = String(await runGitRaw(['-C', dir, 'log', '--all', '-1', '--format=%an%x01%ae', '--', us], { timeout: 15000 }) || '').trim();
     if (!out) return { name: '', email: '' };
     const [name, email] = out.split('\u0001');
     return { name: String(name || '').trim(), email: String(email || '').trim() };

@@ -11,7 +11,7 @@ setLocale('zh-CN');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = path.join(ROOT, '.opencode', 'workflows');
-const DEV_STAGES = ['基础环境检查', '编码实现', '编译打包', '代码优化', '自验证', 'Push代码到分支', '发起合并'];
+const DEV_STAGES = ['基础环境检查', '编码实现', '编译打包', '代码优化', '自验证', '记录经验', 'Push代码到分支', '发起合并'];
 
 function seedWorkflows() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-wfseed-'));
@@ -24,7 +24,7 @@ test('seed 配置：工作流默认顺序 常用 > 需求 > 开发 > 问题定�
   assert.deepEqual(workflows.map((w) => w.label), ['void常用工作流', '产品-需求工作流', '开发工作流', '开发问题定位', '测试工作流', '架构师Review工作流', 'cmo-文档初始化']);
 });
 
-test('seed 配置：开发工作流覆盖 基础环境检查→编码实现→编译打包→代码优化→自验证→Push代码到分支→发起合并', () => {
+test('seed 配置：开发工作流覆盖 基础环境检查→编码实现→编译打包→代码优化→自验证→记录经验→Push代码到分支→发起合并', () => {
   const w = seedWorkflows().find((x) => x.label === '开发工作流');
   assert.ok(w, '缺少开发工作流');
   assert.deepEqual(w.stages.map((s) => s.label), DEV_STAGES);

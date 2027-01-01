@@ -101,6 +101,63 @@ function checkSkills(marker, extraRequired = []) {
   return { required, missing, notPassed };
 }
 
+const DB_INVOLVED_RE = /\u6570\u636e\u5e93|\u6570\u636e\u8868|\bSQL\b|DDL|\u5efa\u8868|\u8868\u7ed3\u6784|CREATE\s+TABLE|ALTER\s+TABLE|MySQL|PostgreSQL|SQLite|Oracle|\u4e3b\u952e|\u5916\u952e|\u8fc1\u79fb\u811a\u672c|db\.sql/i;
+const API_INVOLVED_RE = /\u63a5\u53e3\u8bbe\u8ba1|\u63a5\u53e3\u6587\u6863|\u63a5\u53e3\u8bf4\u660e|\bAPI\b|OpenAPI|Swagger|\bREST(?:ful)?\b|\bHTTP\b|endpoint|\u8bf7\u6c42\u8def\u5f84|\u8bf7\u6c42\u65b9\u6cd5|\u63a5\u53e3\u5730\u5740|api\.ya?ml/i;
+
+function pickDocFile(files, candidates, re) {
+  for (const name of candidates) {
+    if (files.includes(name)) return name;
+  }
+  return files.find((name) => re.test(name)) || '';
+}
+
+function hasAcceptanceItems(text) {
+  return text.split(/\r?\n/).some((line) => {
+    const s = line.trim();
+    if (!s) return false;
+    if (/^[-*]\s*\[[ xX]\]/.test(s)) return true;
+    if (/^\|.*\|/.test(s) && !/^\|?\s*[-:|\s]+\s*\|?$/.test(s)) return true;
+    if (/^\d+[.)、]\s+\S/.test(s)) return true;
+    return false;
+  });
+}
+
+// 校验标准 US 结构：方案设计.md + 验收清单.md（验收项非空）；涉及数据库时必须有 db.sql。
+export function validateUsStructure(usDir) {
+  const dir = String(usDir || '').trim();
+  let files = [];
+  try {
+    files = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+  } catch { return { ok: false, reason: 'us_dir_missing' }; }
+  const planDoc = pickDocFile(files, ['\u65b9\u6848\u8bbe\u8ba1.md', '02-\u65b9\u6848\u8bbe\u8ba1.md'], /\u65b9\u6848\u8bbe\u8ba1.*\.md$/i);
+  if (!planDoc) return { ok: false, reason: 'plan_doc_missing' };
+  const acceptanceDoc = pickDocFile(files, ['\u9a8c\u6536\u6e05\u5355.md', '04-\u9a8c\u6536\u6e05\u5355.md'], /\u9a8c\u6536\u6e05\u5355.*\.md$/i);
+  if (!acceptanceDoc) return { ok: false, reason: 'acceptance_missing' };
+  let planText = '';
+  let acceptanceText = '';
+  try { planText = fs.readFileSync(path.join(dir, planDoc), 'utf8'); } catch { /* ignore */ }
+  try { acceptanceText = fs.readFileSync(path.join(dir, acceptanceDoc), 'utf8'); } catch { /* ignore */ }
+  if (!acceptanceText.trim() || !hasAcceptanceItems(acceptanceText)) {
+    return { ok: false, reason: 'acceptance_empty' };
+  }
+  const combinedText = `${planText}\n${acceptanceText}`;
+  if (DB_INVOLVED_RE.test(combinedText)) {
+    const dbFile = pickDocFile(files, ['db.sql'], /^db\.sql$/i);
+    if (!dbFile) return { ok: false, reason: 'db_sql_missing' };
+    let dbText = '';
+    try { dbText = fs.readFileSync(path.join(dir, dbFile), 'utf8'); } catch { /* ignore */ }
+    if (!dbText.trim()) return { ok: false, reason: 'db_sql_empty' };
+  }
+  if (API_INVOLVED_RE.test(combinedText)) {
+    const apiFile = pickDocFile(files, ['api.yaml', 'api.yml'], /^api\.ya?ml$/i);
+    if (!apiFile) return { ok: false, reason: 'api_yaml_missing' };
+    let apiText = '';
+    try { apiText = fs.readFileSync(path.join(dir, apiFile), 'utf8'); } catch { /* ignore */ }
+    if (!apiText.trim()) return { ok: false, reason: 'api_yaml_empty' };
+  }
+  return { ok: true, reason: '', planDoc, acceptanceDoc };
+}
+
 // 读取 pregate.json；返回 { ok, reason, marker }。
 export function readPregate(usDir) {
   const file = path.join(usDir, 'pregate.json');

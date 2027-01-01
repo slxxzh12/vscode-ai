@@ -267,6 +267,15 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return r.changes;
   }
 
+  // 清理历史遗留的离线执行机行（status=0 且心跳已过期），在线行不受影响。
+  async function deleteOfflineWorkers(topic, cutoff) {
+    const r = await driver.run(
+      'DELETE FROM t_work_status WHERE topic=? AND status=? AND lastUpdateTime<?',
+      [topic, 0, Number(cutoff)],
+    );
+    return r.changes;
+  }
+
   async function requeueRunningByWorker(topic, hostport, now = Date.now()) {
     const r = await driver.run(
       'UPDATE t_sched_job SET status=0, activeKey=uniqueKey, workIP=NULL, startTime=NULL, lastUpdateTime=? WHERE topic=? AND status=3 AND workIP=?',
@@ -510,7 +519,7 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     periodStats, jobStats, reclassify, backfillCategories,
     deleteFinished, deleteExpired, deleteExpiredByCleanTime, listExpiredRows, listExpiredByCleanTimeRows, purgeTaskJobs, rehash, upsertWorker, listWorkers, setWorkerPartitions,
     countFinished,
-    markStaleWorkers, listStaleWorkers, deleteWorker, requeueRunningByWorker, getLeader, renewLeader, takeoverLeader,
+    markStaleWorkers, listStaleWorkers, deleteWorker, deleteOfflineWorkers, requeueRunningByWorker, getLeader, renewLeader, takeoverLeader,
     requeueRunning, getKv, setKv, listKv, getChannelConfig, setChannelConfig, getConfig, setConfig,
     getLatestPrompt, listPrompts, insertPrompt, getPromptByHash, deleteTaskPrompts, driver,
   };

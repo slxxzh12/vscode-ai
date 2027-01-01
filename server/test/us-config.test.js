@@ -12,16 +12,16 @@ function tmpFile() {
 
 test('us-config：文件不存在时默认关闭自动开发与监控、默认自动合并', () => {
   const store = createUsConfigStore({ file: tmpFile() });
-  assert.deepEqual(store.read(), { autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: false });
+  assert.deepEqual(store.read(), { autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: true });
 });
 
 test('us-config：写配置按布尔值', () => {
   const file = tmpFile();
   const store = createUsConfigStore({ file });
   store.write({ autoDev: true, autoMerge: true, watch: true });
-  assert.deepEqual(store.read(), { autoDev: true, autoMerge: true, watch: true, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: false });
+  assert.deepEqual(store.read(), { autoDev: true, autoMerge: true, watch: true, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: true });
   store.write({ autoDev: 'yes', autoMerge: 1 });
-  assert.deepEqual(store.read(), { autoDev: false, autoMerge: false, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: false });
+  assert.deepEqual(store.read(), { autoDev: false, autoMerge: false, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: true });
 });
 
 test('us-config：目标分支默认 master，可自定义且去空白', () => {
@@ -85,5 +85,5 @@ test('us-config：损坏文件回退默认值', () => {
   const file = tmpFile();
   fs.writeFileSync(file, '{bad', 'utf8');
   const store = createUsConfigStore({ file, logger: { warn() {} } });
-  assert.deepEqual(store.read(), { autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: false });
+  assert.deepEqual(store.read(), { autoDev: false, autoMerge: true, watch: false, baseBranch: 'master', gitProvider: 'auto', detectStartDate: '', agent: '', workflow: '开发工作流', deliveryFrom: '提交代码', gateCheck: true });
 });

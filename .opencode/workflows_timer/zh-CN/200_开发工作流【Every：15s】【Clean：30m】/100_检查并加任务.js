@@ -67,9 +67,10 @@
       return false;
     }
     try {
-      var dirty = !!git(dir, ['status', '--porcelain']);
+      // 只 stash 已跟踪文件的改动，保留未跟踪的新方案目录（上传后等待检测生成）
+      var dirty = !!git(dir, ['status', '--porcelain', '--untracked-files=no']);
       if (dirty) {
-        try { git(dir, ['stash', 'push', '-u', '-m', 'devflow-auto-pull ' + new Date().toISOString()]); } catch (e) { /* 仍继续，下面强制对齐 */ }
+        try { git(dir, ['stash', 'push', '-m', 'devflow-auto-pull ' + new Date().toISOString()]); } catch (e) { /* 仍继续，下面强制对齐 */ }
       }
       var head = git(dir, ['rev-parse', 'HEAD']);
       var fetched = git(dir, ['rev-parse', 'FETCH_HEAD']);
@@ -90,6 +91,67 @@
       restoreDoing();
       return false;
     }
+  }
+  // 把远端个人分支上的新方案（尚未合入监控分支）拉到本地方案目录，供后续扫描生成。
+  function pullBranchPlans(dir, baseBranch, startRaw) {
+    try {
+      git(dir, ['fetch', 'origin', '+refs/heads/*:refs/remotes/origin/*']);
+    } catch (e) { return; }
+    var repoRoot = '';
+    try { repoRoot = git(dir, ['rev-parse', '--show-toplevel']); } catch (e) { repoRoot = ''; }
+    if (!repoRoot) return;
+    var rel = path.relative(path.resolve(repoRoot), path.resolve(dir)).replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!rel || rel.indexOf('..') === 0) return;
+    var prefix = rel + '/';
+    var refs = '';
+    try { refs = git(dir, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin']); } catch (e) { refs = ''; }
+    var start = startDigits(startRaw) || startDigits(localYmd());
+    var startMs = startTimestampMs(startRaw);
+    var branches = String(refs || '').split(/\r?\n/).map(function (s) { return s.trim(); })
+      .filter(function (b) { return b && b.indexOf('origin/') === 0 && b !== 'origin/HEAD' && b !== 'origin/' + baseBranch; });
+    branches.forEach(function (ref) {
+      var files = [];
+      try {
+        var raw = execFileSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', ref, '--', rel], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+        files = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      } catch (e) { return; }
+      var groups = {};
+      files.forEach(function (fp) {
+        if (fp.indexOf(prefix) !== 0) return;
+        var segs = fp.slice(prefix.length).split('/');
+        var us = '';
+        if (US_RE.test(segs[0])) us = segs[0];
+        else if (F_RE.test(segs[0]) && segs[1] && US_RE.test(segs[1])) us = segs[0] + '/' + segs[1];
+        if (!us) return;
+        var rest = segs.slice(us.split('/').length).join('/');
+        if (!rest) return;
+        (groups[us] = groups[us] || []).push({ repoPath: fp, relPath: rest });
+      });
+      Object.keys(groups).forEach(function (us) {
+        var commitSec = 0;
+        try { commitSec = Number(String(git(dir, ['log', '-1', '--format=%ct', ref, '--', prefix + us])).trim()) || 0; } catch (e) { commitSec = 0; }
+        if (startMs !== null) {
+          if (!commitSec || commitSec * 1000 < startMs) return;
+        } else {
+          var date = parseUsDate(us);
+          if (!date || date < start) return;
+        }
+        groups[us].forEach(function (it) {
+          if (/(^|\/)(void\.done|void\.doing|doc-gate-failed\.json|doc-gate-failed\.md)$/i.test(it.relPath)) return;
+          var data;
+          try { data = execFileSync('git', ['-C', dir, 'show', ref + ':' + it.repoPath], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 }); } catch (e) { return; }
+          var outPath = path.join(dir, us, it.relPath);
+          try {
+            if (fs.existsSync(outPath)) {
+              var prev = fs.readFileSync(outPath);
+              if (prev.equals(data)) return;
+            }
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, data);
+          } catch (e) { /* ignore */ }
+        });
+      });
+    });
   }
   function localYmd(d) {
     d = d || new Date();
@@ -207,9 +269,33 @@
     var planAt = planUpdatedAtMs(docsDir, us);
     return !!(planAt && doneAt && planAt > doneAt);
   }
+  function writeSkippedDone(docsDir, us, startRaw) {
+    var usDir = path.join(docsDir, us);
+    try {
+      if (fs.existsSync(path.join(usDir, 'void.done'))) return false;
+      if (hasDoing(usDir)) return false;
+      fs.mkdirSync(usDir, { recursive: true });
+      var lines = [
+        '# void.done - plan progress marker (auto-generated, do not edit)',
+        'us=' + us,
+        'status=success',
+        'error=',
+        'skipped=true',
+        'reason=before-detect-start',
+        'detectStartDate=' + String(startRaw || ''),
+        'updatedAt=' + new Date().toISOString(),
+      ];
+      fs.writeFileSync(path.join(usDir, 'void.done'), lines.join('\n') + '\n', 'utf8');
+      return true;
+    } catch (e) { return false; }
+  }
   var RETRY_COOLDOWN_MS = 60 * 1000;
+  var MAX_AUTO_ATTEMPTS = 3;
   function isCoolingDown(it, now) {
     if (!it || it.status !== 'failed') return false;
+    if (it.gateBlocked === true) return true;
+    if (/^doc-gate:/i.test(String(it.error || ''))) return true;
+    if ((Number(it.attempts) || 0) >= MAX_AUTO_ATTEMPTS) return true;
     var last = Number(it.finishedAt || it.lastRunAt || 0);
     return !!(last && now - last < RETRY_COOLDOWN_MS);
   }
@@ -222,10 +308,16 @@
     listUsDirs(docsDir).forEach(function (us) {
       if (startMs !== null) {
         var updated = planUpdatedAtMs(docsDir, us);
-        if (!updated || updated < startMs) return;
+        if (!updated || updated < startMs) {
+          if (updated && updated < startMs) writeSkippedDone(docsDir, us, startRaw);
+          return;
+        }
       } else {
         var date = parseUsDate(us);
-        if (!date || date < start) return;
+        if (!date || date < start) {
+          if (date && date < start) writeSkippedDone(docsDir, us, startRaw);
+          return;
+        }
       }
       if (hasDoing(path.join(docsDir, us))) return;
       if (hasDoneSuccess(path.join(docsDir, us)) && !planUpdatedAfterDone(docsDir, us)) return;
@@ -277,7 +369,10 @@
           return it && (it.status === 'running' || isCoolingDown(it, now));
         });
         // 有作业运行中或即将自动重试失败项时不要 stash/reset，保留 Agent 现场供续接修复。
-        if (doPull && !busy) pullLatest(docsDir, branch);
+        if (doPull && !busy) {
+          pullLatest(docsDir, branch);
+          pullBranchPlans(docsDir, branch, startRaw);
+        }
         var targets = scanTargets(docsDir, startRaw, items);
         return targets.reduce(function (chain, us) {
           return chain.then(function () { return run({ id: p.id, us: us }); });

@@ -379,7 +379,11 @@ test('POST /api/pipeline/self-verify/run：按配置设置代码仓并创建执�
   assert.equal(fs.readFileSync(path.join(codeDir, 'config', 'test.json'), 'utf8'), '{"mode":"test"}');
   assert.equal(createdTasks[0].type, 'ai');
   assert.equal(createdTasks[0].cwd, codeDir);
-  assert.ok(createdTasks[0].ai.prompt.includes('01-验证.md'));
+  const svWfDir = createdTasks[0].ai.workflowDir;
+  assert.ok(svWfDir && fs.existsSync(svWfDir), '自验证应准备 workflows_temp 工作流目录');
+  const svStep = fs.readFileSync(path.join(svWfDir, '100_任务提示词.md'), 'utf8');
+  assert.ok(svStep.includes('01-验证.md'));
+  assert.ok(svStep.includes(verifyDir.replace(/\\/g, '/')));
   assert.deepEqual(runs, ['t_sv1']);
 
   const bad = fakeRes();

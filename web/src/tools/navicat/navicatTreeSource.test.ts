@@ -33,7 +33,7 @@ describe('navicatTreeSource', () => {
       ['c:1', 'dir', 'Coin'], ['c:2', 'dir', 'Coin'],
     ]);
     expect(await src.loadChildren('c:1')).toEqual([
-      { key: 'h:1', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'h:1', name: t('nv.queries'), kind: 'dir', elIcon: 'Clock' },
       { key: 'd:1\u0000db1', name: 'db1', kind: 'dir', elIcon: 'Collection' },
     ]);
     expect(await src.loadChildren('d:1\u0000db1')).toEqual([
@@ -41,7 +41,7 @@ describe('navicatTreeSource', () => {
       { key: 't:1\u0000db1\u0000orders', name: 'orders', kind: 'item', elIcon: 'Grid' },
     ]);
     expect(await src.loadChildren('c:2')).toEqual([
-      { key: 'h:2', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'h:2', name: t('nv.queries'), kind: 'dir', elIcon: 'Clock' },
       { key: 't:2\u0000f.db\u0000users', name: 'users', kind: 'item', elIcon: 'Grid' },
       { key: 't:2\u0000f.db\u0000orders', name: 'orders', kind: 'item', elIcon: 'Grid' },
     ]);
@@ -96,21 +96,69 @@ describe('navicatTreeSource', () => {
     expect(src.canDrag!({ key: 'g:g1', name: '生产', kind: 'dir' })).toBe(false);
   });
 
-  it('每个连接下都有历史查询文件夹，只列出该连接的查询记录', async () => {
+  it('每个连接下都有「查询语句」目录（最近一天/一周/一月/全部），按连接过滤且可删除', async () => {
+    const now = Date.now();
+    const H = (id: string, sql: string, agoMs: number, profileId: string, extra: Record<string, unknown> = {}) => ({ id, sql, profileId, createdAt: now - agoMs, ...extra });
     const history = [
-      { id: 'q1', sql: 'SELECT 1', profileId: '1', createdAt: 1767225600000 },
-      { id: 'q2', sql: 'SELECT 2', profileId: '2', createdAt: 1767225660000 },
-      { id: 'q3', sql: 'SELECT 3', profileId: '1', createdAt: 1767225720000 },
+      H('q1', 'SELECT 1', 60 * 60 * 1000, '1', { profileName: 'Alpha', database: 'db1' }),
+      H('q2', 'SELECT 2', 3 * 24 * 60 * 60 * 1000, '1', { profileName: 'Alpha' }),
+      H('q3', '  SELECT\n  *  FROM t  ', 10 * 24 * 60 * 60 * 1000, '2', { profileName: 'Sqlite', database: 'app' }),
+      H('q4', 'SELECT 4', 40 * 24 * 60 * 60 * 1000, '1', { profileName: 'Alpha' }),
     ];
     const opened: string[] = [];
-    const { src } = make({ history: () => history, openHistory: (id: string) => opened.push(id) });
+    const removed: string[] = [];
+    const { src } = make({
+      history: () => history,
+      openHistory: (id: string) => opened.push(id),
+      removeHistory: async (id: string) => { removed.push(id); },
+    });
     const roots = await src.loadChildren('');
-    expect(roots.find((n) => n.key === 'c:1')?.kind).toBe('dir');
-    const children = await src.loadChildren('h:1');
-    expect(children.map((n) => n.key)).toEqual(['q:q1', 'q:q3']);
-    src.open(children[0]);
+    expect(roots.map((n) => [n.key, n.name])).toEqual([['c:1', 'Alpha'], ['c:2', 'Sqlite']]);
+    expect(roots[0].highlight).toBe('green');
+    const conn1 = await src.loadChildren('c:1');
+    expect(conn1[0]).toEqual({ key: 'h:1', name: t('nv.queries'), kind: 'dir', elIcon: 'Clock' });
+    expect(await src.loadChildren('h:1')).toEqual([
+      { key: 'hr:1\u0000day', name: t('nv.range_day'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'hr:1\u0000week', name: t('nv.range_week'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'hr:1\u0000month', name: t('nv.range_month'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'hr:1\u0000all', name: t('nv.range_all'), kind: 'dir', elIcon: 'Clock' },
+    ]);
+    expect((await src.loadChildren('hr:1\u0000day')).map((n) => n.key)).toEqual(['q:q1']);
+    expect((await src.loadChildren('hr:1\u0000week')).map((n) => n.key)).toEqual(['q:q1', 'q:q2']);
+    const month = await src.loadChildren('hr:1\u0000month');
+    expect(month.map((n) => [n.key, n.name])).toEqual([
+      ['q:q1', '[db1] SELECT 1'],
+      ['q:q2', 'SELECT 2'],
+    ]);
+    expect(month[0].time).toBeTruthy();
+    expect((await src.loadChildren('hr:1\u0000all')).map((n) => n.key)).toEqual(['q:q1', 'q:q2', 'q:q4']);
+    expect((await src.loadChildren('hr:2\u0000all')).map((n) => [n.key, n.name])).toEqual([
+      ['q:q3', '[app] SELECT * FROM t'],
+    ]);
+    src.open(month[0]);
     expect(opened).toEqual(['q1']);
-    expect((await src.loadChildren('h:2')).map((n) => n.key)).toEqual(['q:q2']);
+    await src.remove!({ key: 'q:q1', name: '[db1] SELECT 1', kind: 'item' });
+    expect(removed).toEqual(['q1']);
+    expect(src.singleGroup!({ key: 'c:1', name: 'Alpha', kind: 'dir' })).toBe('navicat-connection');
+    expect(src.singleGroup!({ key: 'h:1', name: 'x', kind: 'dir' })).toBe('');
+  });
+
+  it('磁盘节点：kind=disk 用 HardDisk 图标，其下可列连接', async () => {
+    const D = { id: 'd1', name: '本地磁盘 D:', parentId: '', kind: 'disk' as const };
+    const F = { id: 'g1', name: '普通分组', parentId: '' };
+    const P1: NavicatProfile = { ...MYSQL, id: '1', folderId: 'd1' };
+    const { src } = make({
+      profiles: () => [P1],
+      profileById: (id: string) => (id === '1' ? P1 : null),
+      folders: () => [D, F],
+    });
+    const roots = await src.loadChildren('');
+    expect(roots.map((n) => [n.key, n.name, n.elIcon])).toEqual([
+      ['g:d1', '本地磁盘 D:', 'HardDisk'],
+      ['g:g1', '普通分组', 'Folder'],
+    ]);
+    const children = await src.loadChildren('g:d1');
+    expect(children.map((n) => [n.key, n.elIcon])).toEqual([['c:1', 'Coin']]);
   });
 
   it('连接指定了数据库时只展示该库，不再查询全部库', async () => {
@@ -118,7 +166,7 @@ describe('navicatTreeSource', () => {
     const databases = vi.fn(async () => ['a', 'b']);
     const { src } = make({ profiles: () => [BOUND], profileById: (id: string) => (id === '3' ? BOUND : null), databases });
     expect(await src.loadChildren('c:3')).toEqual([
-      { key: 'h:3', name: t('nv.history'), kind: 'dir', elIcon: 'Clock' },
+      { key: 'h:3', name: t('nv.queries'), kind: 'dir', elIcon: 'Clock' },
       { key: 'd:3\u0000only', name: 'only', kind: 'dir', elIcon: 'Collection' },
     ]);
     expect(databases).not.toHaveBeenCalled();

@@ -33,6 +33,15 @@ function fakeFetchRepos(base, urls) {
 }
 fakeFetchRepos.calls = [];
 
+function writeReadmeOut(base, jobId, value) {
+  const safeJob = String(jobId || 'init').replace(/[^A-Za-z0-9_-]/g, '_');
+  fs.writeFileSync(path.join(base, `.devflow-readme-${safeJob}.json`), JSON.stringify(value), 'utf8');
+}
+
+function initWorkflowSpec(calls) {
+  return calls.find((s) => isWorkflowSpec(s) && argOf(s, 'workflow') === INIT_WF_NAME);
+}
+
 function readTaskPrompt(wfDir) {
   const name = fs.readdirSync(wfDir).find((n) => /^100_.*\.md$/i.test(n));
   assert.ok(name, '缺少 100_ 任务提示词');
@@ -69,7 +78,11 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   const base = tmpBase();
   const outDir = path.join(base, 'run-out');
   const { runner, calls } = runnerWith([
-    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git","bad-url","git@github.com:a/two.git","https://github.com/a/one"]' }),
+    (_p, spec) => {
+      assert.equal(argOf(spec, 'workflow'), 'code_pipeline_readme', 'README 提取应走 workflows_timer 工作流');
+      writeReadmeOut(base, 'j_1', ['https://github.com/a/one.git', 'bad-url', 'git@github.com:a/two.git', 'https://github.com/a/one']);
+      return { exitCode: 0, stdout: '' };
+    },
     (_p, spec) => {
       const state = argOf(spec, 'state');
       fs.mkdirSync(path.dirname(state), { recursive: true });
@@ -99,7 +112,8 @@ test('init-executor：agent 读 README → 多仓 clone → 初始化目录（�
   assert.ok(fs.existsSync(path.join(base, 'AGENTS.md')));
   const doneTxt = fs.readFileSync(path.join(base, 'void.done'), 'utf8');
   assert.ok(doneTxt.includes('status=success'), '初始化成功后应在根目录写入 void.done 完成标记');
-  const wfSpec = calls.find(isWorkflowSpec);
+  assert.equal(calls.filter(isWorkflowSpec).length, 2, 'README 提取 + 生成各跑一个工作流');
+  const wfSpec = initWorkflowSpec(calls);
   assert.ok(wfSpec, '生成阶段应走 run-workflow-steps');
   const wfParent = path.resolve(argOf(wfSpec, 'dir'));
   assert.ok(wfParent.startsWith(path.join(base, '.opencode', 'workflows_temp')));
@@ -185,7 +199,7 @@ test('init-executor：README 无地址且 <base> 本身是 git 仓库 → 同仓
   assert.equal(cloneP.repos[0].path, base);
   assert.equal(r.result.phases.find((p) => p.id === 'generate').status, 'done');
   assert.equal(calls.filter(isWorkflowSpec).length, 1, '应执行生成工作流');
-  const wfSpec = calls.find(isWorkflowSpec);
+  const wfSpec = initWorkflowSpec(calls);
   const wfDir = path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME);
   assert.ok(readTaskPrompt(wfDir).includes(base));
 });
@@ -211,7 +225,7 @@ test('init-executor：README 无地址但 <base>/code 已有代码 → 复用该
   assert.equal(cloneP.codeDir, codeDir);
   assert.equal(cloneP.repos[0].action, 'exists');
   assert.equal(r.result.phases.find((p) => p.id === 'generate').status, 'done');
-  const wfSpec = calls.find(isWorkflowSpec);
+  const wfSpec = initWorkflowSpec(calls);
   assert.ok(readTaskPrompt(path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME)).includes(codeDir));
 });
 
@@ -227,16 +241,16 @@ test('init-executor：默认 agent 为 claude 系时工作流传入 -p 参数模
   const runner = {
     async run({ spec }) {
       calls.push(spec);
+      if (argOf(spec, 'workflow') === 'code_pipeline_readme') writeReadmeOut(base, 'j_cc', ['https://github.com/a/one.git']);
       return { exitCode: 0, stdout: isWorkflowSpec(spec) ? '' : '["https://github.com/a/one.git"]' };
     },
   };
   const r = await exec({ task: { init: { base } }, job: { jobId: 'j_cc' }, runner, remaining: () => 60000 });
   assert.equal(r.ok, true);
   assert.equal(calls.length, 2, 'readme + generate 各一次');
-  assert.equal(calls[0].bin, 'claudecode');
-  assert.equal(calls[0].args[0], '-p');
-  assert.ok(calls[0].args[1].includes('README'));
-  const wfSpec = calls.find(isWorkflowSpec);
+  assert.equal(argOf(calls[0], 'agent'), 'claudecode');
+  assert.equal(argOf(calls[0], 'agent-args'), '-p {prompt}');
+  const wfSpec = initWorkflowSpec(calls);
   assert.equal(argOf(wfSpec, 'agent'), 'claudecode');
   assert.equal(argOf(wfSpec, 'agent-args'), '-p {prompt}');
 });
@@ -253,16 +267,15 @@ test('init-executor：agent 配置 runArgs 可覆盖非交互参数模板', asyn
   const runner = {
     async run({ spec }) {
       calls.push(spec);
+      if (argOf(spec, 'workflow') === 'code_pipeline_readme') writeReadmeOut(base, 'j_custom', []);
       return { exitCode: 0, stdout: '[]' };
     },
   };
   const r = await exec({ task: { init: { base } }, job: { jobId: 'j_custom' }, runner, remaining: () => 60000 });
   assert.equal(r.ok, true);
-  assert.equal(calls[0].bin, 'codeagentcli');
-  assert.equal(calls[0].args[0], '--print');
-  assert.equal(calls[0].args[calls[0].args.length - 1], '--yes');
-  assert.ok(calls[0].args[1].includes('README'));
-  const wfSpec = calls.find(isWorkflowSpec);
+  assert.equal(argOf(calls[0], 'agent'), 'codeagentcli');
+  assert.equal(argOf(calls[0], 'agent-args'), '--print {prompt} --yes');
+  const wfSpec = initWorkflowSpec(calls);
   assert.equal(argOf(wfSpec, 'agent'), 'codeagentcli');
   assert.equal(argOf(wfSpec, 'agent-args'), '--print {prompt} --yes');
 });
@@ -271,7 +284,10 @@ test('init-executor：生成失败保留 clone/init 结果并报错', async () =
   fakeFetchRepos.calls = [];
   const base = tmpBase();
   const { runner } = runnerWith([
-    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git"]' }),
+    (_p, spec) => {
+      if (argOf(spec, 'workflow') === 'code_pipeline_readme') writeReadmeOut(base, 'j_4', ['https://github.com/a/one.git']);
+      return { exitCode: 0, stdout: 'ok' };
+    },
     () => ({ exitCode: 1, error: 'gen-boom', stdout: '' }),
   ]);
   const exec = createInitExecutor({ logger: null, fetchRepos: fakeFetchRepos });
@@ -319,7 +335,10 @@ test('init-executor：发现 agent 会话后写入 log 目录的 session 文件�
   const attachCalls = [];
   const discoverCalls = [];
   const { runner } = runnerWith([
-    () => ({ exitCode: 0, stdout: '["https://github.com/a/one.git"]' }),
+    (_p, spec) => {
+      if (argOf(spec, 'workflow') === 'code_pipeline_readme') writeReadmeOut(base, 'j_disc', ['https://github.com/a/one.git']);
+      return { exitCode: 0, stdout: 'ok' };
+    },
     () => ({ exitCode: 0, stdout: 'ok' }),
   ]);
   const exec = createInitExecutor({
@@ -485,7 +504,10 @@ test('init-executor：README 地址与 <base> 根仓同源时直接复用根仓�
   const inspected = [];
   const credOrigin = 'https' + '://' + 'user' + ':' + 'pass' + '@gitee.com/wglj/victoria.git';
   const { runner, calls } = runnerWith([
-    () => ({ exitCode: 0, stdout: '["https://gitee.com/wglj/victoria.git"]' }),
+    (_p, spec) => {
+      if (argOf(spec, 'workflow') === 'code_pipeline_readme') writeReadmeOut(base, 'j_rootrepo', ['https://gitee.com/wglj/victoria.git']);
+      return { exitCode: 0, stdout: 'ok' };
+    },
     () => ({ exitCode: 0, stdout: 'ok' }),
   ]);
   const exec = createInitExecutor({
@@ -510,7 +532,7 @@ test('init-executor：README 地址与 <base> 根仓同源时直接复用根仓�
   assert.equal(cloneP.repos[0].path, path.resolve(base));
   assert.equal(cloneP.repos[0].branch, 'master');
   assert.equal(r.result.phases.find((p) => p.id === 'generate').status, 'done');
-  const wfSpec = calls.find(isWorkflowSpec);
+  const wfSpec = initWorkflowSpec(calls);
   assert.ok(wfSpec, '应执行生成工作流');
   assert.ok(wfSpec.args.includes('--transient-retries=3'), '生成阶段应启用连接中断重试');
   assert.ok(readTaskPrompt(path.join(argOf(wfSpec, 'dir'), INIT_WF_NAME)).includes(path.resolve(base)));

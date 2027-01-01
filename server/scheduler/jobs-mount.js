@@ -51,7 +51,7 @@ function readPromptDetail({ job, store }) {
       provider: task.codegen?.provider || '',
       deliveryFrom: task.codegen?.deliveryFrom || '',
       autoMerge: task.codegen?.autoMerge !== false,
-      gateCheck: !!task.codegen?.gateCheck,
+      gateCheck: task.codegen?.gateCheck !== false,
     },
   };
   if (task.ai && typeof task.ai.prompt === 'string' && task.ai.prompt.trim()) out.prompt = task.ai.prompt;

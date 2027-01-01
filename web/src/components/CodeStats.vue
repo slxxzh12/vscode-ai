@@ -183,7 +183,7 @@ const docRunning = ref(false);
 const docError = ref('');
 const autoDev = ref(false);
 const autoMerge = ref(false);
-const gateCheck = ref(false);
+const gateCheck = ref(true);
 const watchOn = ref(false);
 const watchBusy = ref(false);
 const watchPending = ref(0);
@@ -219,6 +219,7 @@ const docResults = ref<DocResult[]>([]);
 const docHint = ref('');
 const docInitRunning = ref(false);
 const docInitHint = ref('');
+const docUpdateDoneAt = ref(0);
 const initPhases = ref<InitPhase[]>([]);
 const initWarnings = ref<string[]>([]);
 const initErrors = ref<string[]>([]);
@@ -653,7 +654,7 @@ async function enableWatchAfterAnalyze() {
     watchLastScan.value = Number(j.lastScanAt || 0);
     if (j.config) {
       autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge;
-      gateCheck.value = j.config.gateCheck === true; gitProvider.value = j.config.gitProvider || 'auto';
+      gateCheck.value = j.config.gateCheck !== false; gitProvider.value = j.config.gitProvider || 'auto';
       detectStartDate.value = j.config.detectStartDate || '';
       lastDetectStartDate = detectStartDate.value;
     }
@@ -826,6 +827,7 @@ async function continueDocAnalyzeChain(root: string, gen: number, ok: boolean) {
   await runDocAudit(root, docState.value.code.path || '');
   if (gen !== aiGen) return;
   await triggerSolutionScan();
+  if (gen === aiGen && !docError.value && !auditError.value) docUpdateDoneAt.value = Date.now();
 }
 function isActiveJobStatus(st: number): boolean {
   return st === 0 || st === 3 || st === 4;
@@ -1156,7 +1158,7 @@ async function loadAutoDev() {
     const cfg = await loadPipelineConfig();
     autoDev.value = cfg.autoDev;
     autoMerge.value = cfg.autoMerge;
-    gateCheck.value = cfg.gateCheck === true;
+    gateCheck.value = cfg.gateCheck !== false;
     baseBranch.value = cfg.baseBranch || 'master';
     gitProvider.value = cfg.gitProvider || 'auto';
     detectStartDate.value = cfg.detectStartDate || '';
@@ -1164,7 +1166,7 @@ async function loadAutoDev() {
   } catch {
     autoDev.value = false;
     autoMerge.value = false;
-    gateCheck.value = false;
+    gateCheck.value = true;
     gitProvider.value = 'auto';
     detectStartDate.value = '';
     lastDetectStartDate = '';
@@ -1177,11 +1179,20 @@ async function saveBaseBranch() {
   const v = String(baseBranch.value || '').trim() || 'master';
   baseBranch.value = v;
   try {
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, baseBranch: v, gitProvider: gitProvider.value, detectStartDate: detectStartDate.value });
+    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: autoMerge.value, baseBranch: v, gitProvider: gitProvider.value, detectStartDate: detectStartDate.value, gateCheck: gateCheck.value });
     baseBranch.value = cfg.baseBranch || v;
     if (cfg.gitProvider) gitProvider.value = cfg.gitProvider;
     if (cfg.detectStartDate !== undefined) { detectStartDate.value = cfg.detectStartDate || ''; lastDetectStartDate = detectStartDate.value; }
   } catch {
+    docError.value = t('pipeline.config_failed');
+  }
+}
+async function saveGateCheck() {
+  try {
+    const cfg = await savePipelineConfig({ gateCheck: gateCheck.value });
+    if (cfg.gateCheck !== undefined) gateCheck.value = cfg.gateCheck !== false;
+  } catch {
+    gateCheck.value = !gateCheck.value;
     docError.value = t('pipeline.config_failed');
   }
 }
@@ -1225,11 +1236,6 @@ async function loadWatch() {
     watchPending.value = Number(r.pending || 0);
     watchLastScan.value = Number(r.lastScanAt || 0);
   } catch { /* ignore */ }
-}
-async function onCodegenMonitorChange(e: Event) {
-  const target = e.target as HTMLInputElement;
-  await toggleWatch();
-  target.checked = watchOn.value;
 }
 // —— 多流水线（多代码仓）页签：加载 / 新建 / 切换 / 删除 ——
 async function loadPipelines(migrate = true) {
@@ -1407,7 +1413,7 @@ async function toggleWatch() {
     watchLastScan.value = Number(j.lastScanAt || 0);
     if (j.config) {
       autoDev.value = !!j.config.autoDev; autoMerge.value = !!j.config.autoMerge;
-      gateCheck.value = j.config.gateCheck === true; gitProvider.value = j.config.gitProvider || 'auto';
+      gateCheck.value = j.config.gateCheck !== false; gitProvider.value = j.config.gitProvider || 'auto';
       detectStartDate.value = j.config.detectStartDate || '';
       lastDetectStartDate = detectStartDate.value;
     }
@@ -1417,33 +1423,6 @@ async function toggleWatch() {
   } finally {
     watchBusy.value = false;
   }
-}
-async function toggleAutoDev(v: boolean) {
-  try {
-    const cfg = await savePipelineConfig({ autoDev: v, autoMerge: autoMerge.value });
-    autoDev.value = cfg.autoDev;
-    autoMerge.value = cfg.autoMerge;
-    await loadWatch();
-  } catch {
-    autoDev.value = !v;
-    docError.value = t('pipeline.config_failed');
-  }
-}
-async function toggleAutoMerge(v: boolean) {
-  try {
-    const cfg = await savePipelineConfig({ autoDev: autoDev.value, autoMerge: v });
-    autoDev.value = cfg.autoDev;
-    autoMerge.value = cfg.autoMerge;
-  } catch {
-    autoMerge.value = !v;
-    docError.value = t('pipeline.config_failed');
-  }
-}
-function onAutoDevChange(e: Event) {
-  void toggleAutoDev((e.target as HTMLInputElement).checked);
-}
-function onAutoMergeChange(e: Event) {
-  void toggleAutoMerge((e.target as HTMLInputElement).checked);
 }
 function agentsHint(r: any): string {
   const a = r?.agents;
@@ -1561,6 +1540,7 @@ async function runInitSamples() {
   docState.value.base.selected = true;
   docHint.value = '';
   docError.value = '';
+  docUpdateDoneAt.value = 0;
   await runDocAnalyze();
 }
 async function runDocUpdate() {
@@ -1801,6 +1781,10 @@ function remember(p: string) {
           <button class="bigbtn" :class="{ running: docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning || aiScanChecking }" :disabled="docInitRunning || docRunning || aiAnalyzeRunning || aiApplyRunning || aiScanChecking" @click="runInitSamples">
             {{ docInitRunning ? $t('codestat.docs.initializing') : (aiScanChecking ? $t('codestat.docs.ai_scan_checking') : ((aiAnalyzeRunning || aiApplyRunning) ? aiScanStatusText : initButtonText)) }}
           </button>
+          <span v-if="docUpdateDoneAt && !docInitRunning && !aiAnalyzeRunning && !aiApplyRunning && !aiScanChecking && !auditRunning && !auditWriteRunning" class="initdone">
+            <span class="initdone-check" aria-hidden="true">✓</span>
+            <span>{{ $t('codestat.docs.init_done_at', { time: new Date(docUpdateDoneAt).toLocaleString() }) }}</span>
+          </span>
           <button class="bigbtn" :class="{ watching: watchOn }" :disabled="watchBusy || docInitRunning" @click="toggleWatch">
             {{ watchBusy ? $t('codestat.docs.starting') : (watchOn ? $t('codestat.docs.watch_stop') : $t('codestat.docs.watch_start')) }}
           </button>
@@ -1905,6 +1889,13 @@ function remember(p: string) {
                 <input class="docinput detect-start-input" type="text" v-model="detectStartDate" :placeholder="$t('pipeline.detect_start_placeholder')" @change="saveDetectStartDate" />
               </div>
               <div class="dochint">{{ $t('pipeline.detect_start_hint') }}</div>
+              <div class="docrow branchrow">
+                <label class="docchk">
+                  <input type="checkbox" v-model="gateCheck" @change="saveGateCheck" />
+                  <span>{{ $t('pipeline.gate_check') }}</span>
+                </label>
+              </div>
+              <div class="dochint">{{ gateCheck ? $t('pipeline.gate_check_hint') : $t('pipeline.gate_check_off_hint') }}</div>
               <div class="dochint solutionlatest">
                 {{ $t('pipeline.solution_latest') }}：{{ solutionLatestText }}
               </div>
@@ -1989,35 +1980,6 @@ function remember(p: string) {
           <div v-if="verifyError" class="docerr">{{ verifyError }}</div>
         </div>
         <div class="docgroup">
-          <div class="docgroup-title">{{ $t('pipeline.monitors_title') }}</div>
-          <div class="monitorgrid">
-            <div class="monitorcard" :class="{ on: watchOn }">
-              <label class="docchk autodev">
-                <input type="checkbox" :checked="watchOn" :disabled="watchBusy || docInitRunning" @change="onCodegenMonitorChange" />
-                <span>{{ $t('pipeline.monitor_codegen') }}</span>
-              </label>
-              <div class="dochint">{{ $t('pipeline.monitor_codegen_hint') }}</div>
-              <div class="monitorstatus">
-                <span class="monitorstate" :class="{ on: watchOn }">{{ watchOn ? $t('pipeline.monitor_running') : $t('pipeline.monitor_stopped') }}</span>
-                <span v-if="watchPending"> · {{ $t('pipeline.monitor_pending', { count: watchPending }) }}</span>
-                <span v-if="watchLastScan"> · {{ $t('pipeline.monitor_last_scan', { time: new Date(watchLastScan).toLocaleTimeString() }) }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="docgroup">
-          <div class="docrow">
-            <label class="docchk autodev">
-              <input type="checkbox" :checked="autoDev" @change="onAutoDevChange" />
-              <span>{{ $t('codestat.docs.auto_dev') }}</span>
-            </label>
-            <label class="docchk autodev" :class="{ dim: !autoDev }">
-              <input type="checkbox" :checked="autoMerge" :disabled="!autoDev" @change="onAutoMergeChange" />
-              <span>{{ $t('codestat.docs.auto_merge') }}</span>
-            </label>
-          </div>
-          <div class="dochint">{{ $t('pipeline.auto_dev_hint') }}</div>
-          <div v-if="autoMerge" class="dochint">{{ $t('pipeline.auto_merge_hint') }}</div>
           <div class="docrow branchrow">
             <label class="docchk"><span>{{ $t('pipeline.target_branch') }}</span></label>
             <input class="docinput" v-model="baseBranch" :placeholder="$t('pipeline.target_branch_ph')" @change="saveBaseBranch" />
@@ -2237,13 +2199,6 @@ function remember(p: string) {
 .docrow { display: flex; align-items: center; gap: 10px; }
 .docgroup { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg2); }
 .docgroup-title { font-size: 12px; font-weight: 700; color: var(--tx1); }
-.monitorgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-.monitorcard { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg1); }
-.monitorcard.on { border-color: var(--ac); }
-.monitorstatus { font-size: 12px; color: var(--tx3); }
-.monitorstate::before { content: '●'; margin-right: 4px; color: var(--tx3); }
-.monitorstate.on { color: var(--ac); }
-.monitorstate.on::before { color: var(--ac); }
 .docselect { flex: 0 0 auto; min-width: 140px; }
 .coderow .docchk { min-width: 90px; }
 .repourlsrow { align-items: flex-start; }
@@ -2263,6 +2218,8 @@ function remember(p: string) {
 .bigbtn.running:hover:not(:disabled) { border-color: #1d4ed8; color: #fff; }
 .bigbtn.watching { background: #16a34a; border-color: #16a34a; color: #fff; }
 .bigbtn.watching:hover:not(:disabled) { border-color: #15803d; color: #fff; }
+.initdone { display: inline-flex; align-items: center; gap: 6px; align-self: center; font-size: 12px; font-weight: 600; color: #16a34a; }
+.initdone-check { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 11px; line-height: 1; }
 .branchrow .docchk { min-width: 90px; }
 .docdone { color: var(--tx3); font-size: 12px; line-height: 1.6; }
 .solutionlatest { color: var(--tx2); font-weight: 600; }

@@ -5,8 +5,9 @@ import { exec } from 'node:child_process';
 import { detectDocsDir } from '../pipeline/doc-defaults.js';
 import { applyCodeRepos } from '../pipeline/code-repo-fetch.js';
 import {
-  buildDocAnalyzePrompt, parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos, stripAnsi, docAnalyzeOutFile,
+  parseDocAnalyzeJson, validateDocAnalyzeResult, enrichDetectedRepos, stripAnsi, docAnalyzeOutFile,
 } from '../pipeline/doc-analyze-agent.js';
+import { findInnerWorkflowDir, prepareInnerWorkflow } from './inner-workflow.js';
 import {
   DOC_AUDIT_WF_NAME, DOC_AUDIT_WRITE_WF_NAME, parseAuditReport, parseAuditWriteResult,
 } from '../pipeline/doc-audit-agent.js';
@@ -20,105 +21,39 @@ import { taskTempWorkflowRoot } from '../workflow-local.js';
 const SERVER_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN_WORKFLOW_STEPS = path.join(SERVER_DIR, 'run-workflow-steps.mjs');
 export const DOC_SCAN_WF_NAME = 'code_pipeline_scan';
-const PACKAGE_ROOT = path.dirname(SERVER_DIR);
-const WF_SEED_ROOTS = [
-  path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', 'inner', DOC_SCAN_WF_NAME),
-  path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', DOC_SCAN_WF_NAME),
-];
+
+// 查找默认识别工作流：优先数据目录 workflows_timer/inner 下的内部工作流，
+// 兼容旧的 workflows_timer 根目录或语言子目录；最后回退包内种子目录。
+export function findDocScanWorkflowDir({ workflowsDir = '' } = {}) {
+  return findInnerWorkflowDir({ workflowsDir, name: DOC_SCAN_WF_NAME });
+}
+
+// 查找文档梳理工作流（report / write）：优先数据目录 workflows_timer/inner，再回退包内种子目录。
+export function findAuditWorkflowDir({ workflowsDir = '', name = DOC_AUDIT_WF_NAME } = {}) {
+  return findInnerWorkflowDir({ workflowsDir, name });
+}
+
+export function prepareDocScanWorkflow({ sourceDir, destRoot, base, docsDir, outFile } = {}) {
+  return prepareInnerWorkflow({
+    sourceDir,
+    destRoot,
+    name: DOC_SCAN_WF_NAME,
+    vars: {
+      base,
+      docsPath: `${String(base || '').replace(/[\\/]+$/, '')}/${docsDir || 'docs'}`,
+      outFile,
+    },
+  });
+}
 
 function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-function hasMd(dir) {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true }).some((e) => e.isFile() && e.name.toLowerCase().endsWith('.md'));
-  } catch { return false; }
-}
-
-// 查找默认识别工作流：优先数据目录 workflows_timer/inner 下的内部工作流，
-// 兼容旧的 workflows_timer 根目录或语言子目录；最后回退包内种子目录。
-export function findDocScanWorkflowDir({ workflowsDir = '' } = {}) {
-  const roots = [];
-  if (workflowsDir) {
-    roots.push(path.join(workflowsDir, 'inner', DOC_SCAN_WF_NAME));
-    roots.push(path.join(workflowsDir, DOC_SCAN_WF_NAME));
-    roots.push(path.join(workflowsDir, 'zh-CN', DOC_SCAN_WF_NAME));
-    roots.push(path.join(workflowsDir, 'en', DOC_SCAN_WF_NAME));
-  }
-  roots.push(...WF_SEED_ROOTS);
-  for (const dir of roots) {
-    if (isDir(dir) && hasMd(dir)) return dir;
-  }
-  return '';
-}
-
-// 查找文档梳理工作流（report / write）：优先数据目录 workflows_timer/inner，再回退包内种子目录。
-export function findAuditWorkflowDir({ workflowsDir = '', name = DOC_AUDIT_WF_NAME } = {}) {
-  const roots = [];
-  if (workflowsDir) {
-    roots.push(path.join(workflowsDir, 'inner', name));
-    roots.push(path.join(workflowsDir, name));
-    roots.push(path.join(workflowsDir, 'zh-CN', name));
-    roots.push(path.join(workflowsDir, 'en', name));
-  }
-  roots.push(path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', 'inner', name));
-  roots.push(path.join(PACKAGE_ROOT, '.opencode', 'workflows_timer', name));
-  for (const dir of roots) {
-    if (isDir(dir) && hasMd(dir)) return dir;
-  }
-  return '';
-}
-
-function copyTree(from, to) {
-  fs.mkdirSync(to, { recursive: true });
-  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-    const src = path.join(from, entry.name);
-    const dest = path.join(to, entry.name);
-    if (entry.isDirectory()) copyTree(src, dest);
-    else if (entry.isFile()) fs.copyFileSync(src, dest);
-  }
-}
-
-function renderTemplate(text, vars) {
-  return String(text || '').replace(/\{\{(\w+)\}\}/g, (all, key) => (
-    Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : all
-  ));
-}
-
-export function prepareDocScanWorkflow({ sourceDir, destRoot, base, docsDir, outFile } = {}) {
-  const wfDir = path.join(destRoot, DOC_SCAN_WF_NAME);
-  copyTree(sourceDir, wfDir);
-  const vars = {
-    base,
-    docsPath: `${String(base || '').replace(/[\\/]+$/, '')}/${docsDir || 'docs'}`,
-    outFile,
-  };
-  for (const name of fs.readdirSync(wfDir)) {
-    if (!name.toLowerCase().endsWith('.md')) continue;
-    const file = path.join(wfDir, name);
-    if (/^100_.*\.md$/i.test(name)) {
-      fs.writeFileSync(file, renderTemplate(buildDocAnalyzePrompt({ base, docsDir, outFile }), vars), 'utf8');
-      continue;
-    }
-    const text = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, renderTemplate(text, vars), 'utf8');
-  }
-  return { dir: wfDir, parentDir: destRoot, name: DOC_SCAN_WF_NAME };
-}
-
 export function prepareAuditWorkflow({
   sourceDir, destRoot, name = DOC_AUDIT_WF_NAME, vars = {},
 } = {}) {
-  const wfDir = path.join(destRoot, name);
-  copyTree(sourceDir, wfDir);
-  for (const fileName of fs.readdirSync(wfDir)) {
-    if (!fileName.toLowerCase().endsWith('.md')) continue;
-    const file = path.join(wfDir, fileName);
-    const text = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, renderTemplate(text, vars), 'utf8');
-  }
-  return { dir: wfDir, parentDir: destRoot, name };
+  return prepareInnerWorkflow({ sourceDir, destRoot, name, vars });
 }
 
 function readSessionId({ stateFile, sessionFile, stdout } = {}) {
