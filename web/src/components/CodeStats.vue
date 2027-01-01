@@ -5,7 +5,7 @@ import { useProjects } from '../useProjects';
 import { useCodePrefs } from '../codePrefs';
 import { useCodeGroups } from '../codeGroups';
 import { t } from '../i18n';
-import { ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { loadPipelineConfig, savePipelineConfig, startInit, getInitStatus, startDocAnalyze, applyDocAnalyze, startDocAudit, applyDocAudit, getDocAnalyzeStatus, getSolutionLatest, runSelfVerify, listPipelines, createPipeline, removePipeline, setActivePipeline, updatePipeline, scanPipelineSolutions, listRemoteServers, getRemoteEmbed, type RemoteServerInfo, type InitPhase, type InitJobResult, type DocAnalyzeDetectResult, type DocAnalyzeApplyResult, type DocAnalyzeAppliedRepo, type DocAuditReport, type DocAuditResult } from '../pipeline';
 import AuditLogPanel from './AuditLogPanel.vue';
 import { embedTargetValue, isEmbedMode } from '../embed';
@@ -1456,7 +1456,6 @@ const modeModalOpen = ref(false);
 const modeChoice = ref<'sqlite' | 'mysql'>('sqlite');
 const modeBusy = ref(false);
 const modeError = ref('');
-const modeSaved = ref(false);
 const mysqlForm = ref({ host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '' });
 async function openModeModalIfFirst() {
   try {
@@ -1478,7 +1477,6 @@ async function openModeModalIfFirst() {
 async function confirmMode() {
   if (modeBusy.value) return;
   modeError.value = '';
-  modeSaved.value = false;
   if (modeChoice.value === 'mysql' && (!mysqlForm.value.host.trim() || !mysqlForm.value.database.trim())) {
     modeError.value = t('pipeline.mode.required');
     return;
@@ -1497,8 +1495,9 @@ async function confirmMode() {
       if (!r2.ok) throw new Error(j2?.error || 'save-failed');
     }
     try { localStorage.setItem('devflow-pipeline-mode', modeChoice.value); } catch { /* ignore */ }
-    modeSaved.value = true;
     modeError.value = '';
+    closeModeModal();
+    ElMessage.success(t('pipeline.mode.saved'));
   } catch (e: any) {
     modeError.value = e?.message || String(e);
   } finally {
@@ -1689,7 +1688,6 @@ function remember(p: string) {
           <div class="mode-row"><span>{{ $t('jobs.config.database') }}</span><input class="docinput" v-model="mysqlForm.database" placeholder="devflow" /></div>
         </div>
         <div v-if="modeError" class="docerr">{{ modeError }}</div>
-        <div v-if="modeSaved" class="docdone">{{ $t('pipeline.mode.saved') }}</div>
         <div class="mode-actions">
           <button type="button" class="pick" :disabled="modeBusy" @click="confirmMode">{{ modeBusy ? $t('codestat.docs.starting') : $t('pipeline.mode.confirm') }}</button>
           <button type="button" class="pick" :disabled="modeBusy" @click="closeModeModal">{{ $t('common.close') }}</button>
