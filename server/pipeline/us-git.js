@@ -139,9 +139,19 @@ export async function pushToUserBranch(cwd, fromBranch, user) {
   const src = String(fromBranch || '').trim();
   if (!src) return { error: 'bad-args' };
   // 用户分支是目标分支的镜像，允许强更（覆盖旧的分叉/残留），但仍用 lease 防止误删他人新提交。
-  const pushed = await run(cwd, ['push', '--force-with-lease', 'origin', `${src}:${target}`]);
-  if (pushed.code !== 0) return { error: 'push-rejected', message: pushed.stderr.trim() };
-  return { ok: true, target };
+  // 大仓/含构建产物时 push 可能超过 2 分钟，给足超时避免远端已更新但本地超时误判失败。
+  const pushed = await run(cwd, ['push', '--force-with-lease', 'origin', `${src}:${target}`], { timeoutMs: 600000 });
+  if (pushed.code === 0) return { ok: true, target };
+  // 超时/异常后核对远端是否已指向本次提交；已更新则按成功处理，避免后续 merge 被误跳过。
+  try {
+    const local = await run(cwd, ['rev-parse', 'HEAD'], { timeoutMs: 15000 });
+    const remote = await run(cwd, ['ls-remote', 'origin', `refs/heads/${target}`], { timeoutMs: 30000 });
+    const remoteSha = String(remote.stdout || '').trim().split(/\s+/)[0] || '';
+    if (local.code === 0 && remote.code === 0 && remoteSha && remoteSha === local.stdout.trim()) {
+      return { ok: true, target, verified: true };
+    }
+  } catch { /* fall through */ }
+  return { error: 'push-rejected', message: pushed.stderr.trim() };
 }
 
 // 相对 base 的改动文件：受控文件（diff）+ 未跟踪文件（ls-files --others），用于自验证报告。

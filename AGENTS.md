@@ -129,7 +129,9 @@
 - 本仓库运行时**必须用 Node，不能用 bun**：node-pty 原生插件（已实测 bun 编译成 exe 时 `conpty.node` 无法加载；bun 运行时下 pty 交互流不可用）。
 - 本机 dev 数据目录通过 `DEVFLOW_DATA_HOME=D:\root\victoria\env`（已写入用户环境变量）；`ports/33333` 存放通道/邮箱等开发配置，启动 dev 时必须保留该环境变量。
 - **opencode 可执行文件**：本机为绿色包 `D:\soft\void-ai-windows-x64-<日期>-opencode\opencode\opencode.exe`（`soft/` 出包时打进包内 `opencode/`）。它**不在用户/系统 PATH**，只有 opencode 会话进程的 PATH 才有。dev 下若启动 `npm run dev` 的终端没有它，用量采集会 `spawn opencode ENOENT`、机器用量显示为空。解析顺序（`server/collaboration/agent-stats.js` 的 `resolveAgentBin`）：`DEVFLOW_OPENCODE` 环境变量 → PATH → 应用根下 `opencode/`、`env/`；命中后 `ensureAgentOnPath` 把其目录插到 PATH 最前（终端与采集共用）。所以要 dev 下能看到本机用量：用带 opencode 的终端起 dev，或设 `DEVFLOW_OPENCODE=<opencode 可执行文件路径>`（`scripts/dev.js` 启动时会探测并提示）。
-- **界面测试/验证用 agent-browser（headed 模式）**：本机全局装有 `agent-browser`（v0.31.1，PowerShell 用 `agent-browser.cmd`）；做页面/UI 测试与验证时必须用 **headed 模式**打开（加 `--headed`，浏览器窗口可见），例如：`agent-browser.cmd --headed --session nv open http://localhost:5173/#tools/navicat`。常用：`snapshot -i -c`（取交互元素 refs）、`click '@eX'`（PowerShell 里 ref 必须加单引号，避免 `@` 被当数组语法）、`fill`/`wait`/`screenshot <路径>`/`reload`。dev 前端为 `http://localhost:5173`（代理后端 33333），`22222` 是旧绿色包不会自动更新。若页面被设置弹窗等遮罩盖住导致点不到元素，先关闭遮罩（如点「确定」或按 Escape）。
+- **界面测试/验证用 agent-browser（必须 headed 模式，浏览器窗口可见）**：本机全局装有 `agent-browser`（v0.31.1，PowerShell 用 `agent-browser.cmd`）；做页面/UI 测试与验证时 **`open` 必须显式加 `--headed`**（headed 模式浏览器窗口可见，用户能看到；**不加 `--headed` 是无头模式、页面看不到，等于没按要求验证，必须关闭后重新用 `--headed` 打开**）。**禁止在工具里直接调用 `agent-browser.cmd`（Chrome 子进程会继承 stdout 句柄导致工具一直卡住）**，一律走包装脚本 `node scripts/ab.js <session> <command> [args...]`（WMI 脱离进程执行、输出落文件、强制最多等待 20s 后返回）。例如：`node scripts/ab.js nv open "http://localhost:5173/#tools/navicat" --headed`、`node scripts/ab.js nv open "http://127.0.0.1:34444" --headed`。常用：`snapshot -i -c`（取交互元素 refs）、`click '@eX'`（PowerShell 里 ref 必须加单引号，避免 `@` 被当数组语法）、`fill`/`wait`/`screenshot <路径>`/`reload`。dev 前端为 `http://localhost:5173`（代理后端 33333），`22222` 是旧绿色包不会自动更新。若页面被设置弹窗等遮罩盖住导致点不到元素，先关闭遮罩（如点「确定」或按 Escape）。
+  - **防卡住/最多等待 20 秒**：每次调用都必须通过 `node scripts/ab.js`（内部设 `AGENT_BROWSER_DEFAULT_TIMEOUT=20000`），工具调用 timeout 也不得超过 20000ms，等待一律用显式 `wait <sel|ms>` 且不得超过 20000ms；同一 session 禁止并发命令，启动命令返回后再 `snapshot`/`get`/`eval`。
+  - 用完必须 `node scripts/ab.js <session> close` 关闭；若超时或卡住，直接 `close --all` / 结束残留 daemon/chrome 进程后换新 `--session` 重试，不要在坏连接的 session 上反复重试。
 - Git 远端：Gitee `origin`（`https://gitee.com/wglj/devflow.git`）。默认分支 `master`。
 - **所有敏感信息（令牌、口令/密码、密钥、私钥、任何带凭据的 URL 等）一律只放 `env/` 目录**（如 `env/gitee-release.ini`、`env/github.ini`、`env/git-credentials`）；`env/` 已在 `.gitignore`，**禁止 `git add`/提交**。
 - **流水线自动发 PR/MR 的 Gitee 令牌**：`server/pipeline/us-merge.js` 按 `DEVFLOW_ENV_DIR/env/gitee-release.ini` → 进程 cwd → 服务包根 `env/gitee-release.ini` 的顺序查找；绿色包需手动把 `env/gitee-release.ini` 放到包根 `env/`（不随包发布）。Gitee API v5 不接受账号密码，只有 git 凭据口令时会报 `gitee-token-invalid`。
@@ -153,8 +155,9 @@
 ## 服务启动规范（严格遵守，违规即返工）
 
 - **所有常驻进程必须异步（非阻塞）启动**，严禁前台阻塞式命令。
+- **单次命令/等待最多 20 秒（强制）**：任何工具调用的 timeout 不得超过 20000ms，命令里的 `Start-Sleep` / `sleep` / `wait` 等等待也不得超过 20 秒；需要等待更久（服务启动、任务运行）一律用「短等待（≤20s）+ 多次轮询」的方式，禁止一次阻塞超过 20 秒（包括 `Start-Sleep -Seconds 50` 这类长等待）。
 - **启动开发环境（`npm.cmd run dev` / `dev:server` / `dev:web`）严禁同步/阻塞方式**：禁止直接前台运行并等待、禁止 `-Wait`、禁止在启动命令里 `Start-Sleep` 等待启动完成；也必须避免只靠 `Start-Process` 从工具调用拉起——opencode 工具会等待其子进程/句柄结束，表现为命令卡住超时。
-- **固定启动方式（已验证不会卡住）**：只用 `node scripts/dev-bg.js` 启动，命令立即返回；重启用 `node scripts/dev-bg.js --restart`；查询端口状态另起 `node scripts/dev-bg.js --status` 轮询。禁止用 `Start-Process` 直接拉起、禁止前台等待、禁止在启动命令里 `Start-Sleep` 等待启动完成。
+- **固定启动方式（已验证不会卡住）**：只用 `node scripts/dev-bg.js` 启动，命令立即返回；重启用 `node scripts/dev-bg.js --restart`；查询端口状态另起 `node scripts/dev-bg.js --status` 轮询。禁止用 `Start-Process` 直接拉起、禁止前台等待、禁止在启动命令里 `Start-Sleep` 等待启动完成。**启动/重启/等待就绪的任意单次命令也不得超过 20 秒**：启动命令必须立即返回，未就绪就每 ≤20s 短轮询一次状态（`--status`/HTTP 探测/日志尾部），禁止一次阻塞等待 30 秒以上。
 - 实现原理：Windows 下 `dev-bg.js` 通过 WMI `Win32_Process.Create` 启动独立 `cmd`（经 `logs/dev-bg-launch.cmd` 显式写入 `DEVFLOW_DATA_HOME`/`DEVFLOW_PORT` 等环境变量，因为 WMI 不继承调用方环境），完全脱离当前工具调用/进程树；非 Windows 回落 `spawn(..., { detached: true, stdio: 'ignore', windowsHide: true }).unref()`。日志仍由 `scripts/dev.js` 写入 `logs/`（`dev-server.log` / `dev-web.log`），不要依赖父进程重定向句柄。
 - 另：`demo_plugins/` 不在 dev 后端 `--watch` 路径里，改通道插件后需 `node scripts/dev-bg.js --restart` 重启生效。
 - 通用异步启动：同理必须完全脱离（WMI 或 `detached:true` + `stdio:'ignore'` + `unref()`），启动后另起查询，不能等待子进程退出。

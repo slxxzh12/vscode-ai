@@ -55,7 +55,15 @@ describe('schedulerIntent', () => {
     expect(parseSchedulerOpenFromSearch('?schedJobId=j2&schedSelectOnly=true'))
       .toEqual({ taskId: '', jobId: 'j2', selectOnly: true });
     expect(parseSchedulerOpenFromSearch('?schedTaskId=t3')).toEqual({ taskId: 't3', jobId: '', selectOnly: false });
+    expect(parseSchedulerOpenFromSearch('?schedType=codegen')).toEqual({ taskId: '', jobId: '', selectOnly: false, type: 'codegen' });
     expect(parseSchedulerOpenFromSearch('?foo=bar')).toBeNull();
+  });
+
+  it('生成任务队列类型深链：写入 schedType', () => {
+    expect(schedulerOpenUrl(
+      { type: 'codegen' },
+      'http://localhost:5173/?sessionid=s1#stat/scheduler',
+    )).toBe('/?sessionid=s1&schedType=codegen#stat/scheduler');
   });
 
   it('生成任务队列深链：写入参数并保留原有 query 与 hash', () => {

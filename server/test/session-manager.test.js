@@ -218,3 +218,28 @@ test('create 把 env 透传给 ptyFactory', async () => {
   await sm.create({ env: { DEVFLOW_RUN_CONTEXT: 'C:/ctx.json' } });
   assert.deepEqual(seen[0].env, { DEVFLOW_RUN_CONTEXT: 'C:/ctx.json' });
 });
+
+test('replaySnapshot 返回完整屏幕快照：ring 被局部 diff 挤掉后仍能还原画面', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }), ringMaxBytes: 64 });
+  const s = await sm.create({ cols: 40, rows: 4 });
+  instances[0].pty.__emitData('\x1b[2J\x1b[2;1HHEADER-LINE\x1b[3;1Hbody');
+  for (let i = 0; i < 30; i += 1) instances[0].pty.__emitData(`\x1b[4;${(i % 10) + 1}H*`);
+  assert.equal(s.ring.content.includes('HEADER-LINE'), false);
+  const snap = await sm.replaySnapshot(s.id);
+  assert.ok(snap.includes('HEADER-LINE'));
+  assert.ok(snap.includes('body'));
+});
+
+test('replaySnapshot：未知会话返回空串', async () => {
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePty() });
+  assert.equal(await sm.replaySnapshot('ghost'), '');
+});
+
+test('kill 释放屏幕快照资源后 replaySnapshot 返回空串', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
+  const s = await sm.create({});
+  assert.equal(sm.kill(s.id), true);
+  assert.equal(await sm.replaySnapshot(s.id), '');
+});

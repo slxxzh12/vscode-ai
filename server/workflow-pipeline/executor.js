@@ -384,6 +384,30 @@ export function createCodegenExecutor({
     }
     const committed = await git.commitAll(codeDir, commitMessageFor(us));
     if (committed.error) return fail(committed.error);
+    // 方案对应的代码已存在于基准分支（重复执行/续跑已完成后半段）时无新提交，按成功处理，不创建空 PR。
+    if (!committed.commit) {
+      const fin = state.read();
+      let head = '';
+      if (typeof git.headCommit === 'function') { try { head = await git.headCommit(codeDir); } catch { head = ''; } }
+      const done = {
+        ...(fin.items[us] || item),
+        status: 'success',
+        commit: head || null,
+        branch: null,
+        prUrl: null,
+        mergeStatus: 'no-changes',
+        mergeProvider: provider || null,
+        error: null,
+        finishedAt: now(),
+      };
+      fin.items[us] = done;
+      state.write(fin);
+      writeDoneMarker(docsDir, us, done);
+      return {
+        ok: true,
+        result: { commit: done.commit, branch: null, prUrl: null, mergeStatus: 'no-changes', delivery: 'no-changes' },
+      };
+    }
     const user = branchUser || (git.getGitUserName ? await git.getGitUserName(codeDir) : '') || '';
     if (!user) return fail('missing-user-name');
     const pushed = await git.pushToUserBranch(codeDir, prep.workBranch, user);

@@ -40,20 +40,31 @@ watch(() => props.pipelineId, (id) => {
 });
 watch(() => props.pipelines, () => { void load(); }, { deep: true });
 
+const DISPLAY_LIMIT = 20;
+const STATUS_KEYS: Record<string, string> = {
+  pending: 'codestat.docs.task_status.pending',
+  running: 'codestat.docs.task_status.running',
+  success: 'codestat.docs.task_status.success',
+  failed: 'codestat.docs.task_status.failed',
+};
+function statusLabel(status: string): string {
+  const key = STATUS_KEYS[status];
+  return key ? t(key) : String(status || '');
+}
 const tasks = computed(() => {
   const from = rangeFrom.value;
   const to = rangeTo.value;
   const rows: {
     us: string; commit: string; branch: string; author: string; at: number; atText: string;
-    jobId: string; pipelineId: string; pipelineName: string;
+    jobId: string; status: string; error: string; mergeStatus: string;
+    pipelineId: string; pipelineName: string;
   }[] = [];
   const src = states.value.length
     ? states.value
     : (state.value ? [{ pipelineId: String(props.pipelineId || ''), pipelineName: String(props.pipelines?.find((p) => p.id === props.pipelineId)?.name || ''), stateObj: state.value }] : []);
   for (const entry of src) {
     for (const [us, it] of Object.entries(entry.stateObj.items || {})) {
-      if (!it.commit) continue;
-      const at = Number(it.lastRunAt) || 0;
+      const at = Number(it.lastRunAt) || Number(it.queuedAt) || Number(it.finishedAt) || 0;
       rows.push({
         us,
         commit: String(it.commit || ''),
@@ -62,6 +73,9 @@ const tasks = computed(() => {
         at,
         atText: at ? new Date(at).toLocaleString() : '',
         jobId: String(it.lastJobId || ''),
+        status: String(it.status || 'pending'),
+        error: String(it.error || ''),
+        mergeStatus: String(it.mergeStatus || ''),
         pipelineId: entry.pipelineId,
         pipelineName: entry.pipelineName,
       });
@@ -72,6 +86,9 @@ const tasks = computed(() => {
     .filter((it) => (from == null || it.at >= from) && (to == null || it.at <= to))
     .sort((a, b) => b.at - a.at);
 });
+const visibleTasks = computed(() => tasks.value.slice(0, DISPLAY_LIMIT));
+const hasMoreTasks = computed(() => tasks.value.length > DISPLAY_LIMIT);
+const committedTasks = computed(() => tasks.value.filter((it) => !!it.commit));
 
 // 按触发人（方案目录最近提交作者 docAuthor）分组统计
 interface AuthorRow {
@@ -82,7 +99,7 @@ interface AuthorRow {
 }
 const authorRows = computed<AuthorRow[]>(() => {
   const map = new Map<string, AuthorRow>();
-  for (const it of tasks.value) {
+  for (const it of committedTasks.value) {
     const key = it.author || '';
     let row = map.get(key);
     if (!row) { row = { author: key, count: 0, lastAt: 0, us: [] }; map.set(key, row); }
@@ -164,7 +181,10 @@ async function load() {
 }
 
 function open(jobId: string) {
-  if (jobId) requestSchedulerOpen({ taskId: 'auto_docs_update', jobId });
+  if (jobId) requestSchedulerOpen({ jobId });
+}
+function openCodegenJobs() {
+  requestSchedulerOpen({ type: 'codegen' });
 }
 
 function onResize() { chart?.resize(); }
@@ -242,17 +262,21 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="act-list" data-testid="auto-task-list">
-        <button v-for="it in tasks" :key="it.pipelineId + ':' + it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
+        <button v-for="it in visibleTasks" :key="it.pipelineId + ':' + it.us" class="act-item" :disabled="!it.jobId" @click="open(it.jobId)">
           <span class="at-main">
             <span class="at-us" :title="it.us">{{ it.us }}</span>
             <span v-if="it.pipelineName" class="at-pipe" :title="$t('codestat.docs.auto_tasks_pipeline') + ': ' + it.pipelineName">{{ it.pipelineName }}</span>
+            <span class="at-status" :class="'st-' + it.status" :title="it.error || ''">{{ statusLabel(it.status) }}</span>
           </span>
-          <span class="at-commit" :title="it.commit">{{ it.commit.slice(0, 8) }}</span>
+          <span class="at-commit" :title="it.commit">{{ it.commit ? it.commit.slice(0, 8) : '' }}</span>
           <span class="at-branch" :title="it.branch">{{ it.branch }}</span>
           <span class="at-time">{{ it.atText }}</span>
           <span class="at-go">{{ $t('codestat.docs.view_task') }} →</span>
         </button>
       </div>
+      <button v-if="hasMoreTasks" type="button" class="act-more" data-testid="auto-task-more" @click="openCodegenJobs">
+        {{ $t('codestat.docs.auto_tasks_more', { n: tasks.length }) }} →
+      </button>
     </template>
   </div>
 </template>
@@ -289,6 +313,13 @@ onBeforeUnmount(() => {
 .act-item:disabled { opacity: .6; cursor: default; }
 .at-main { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
 .at-us { color: var(--tx1); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-status { flex: none; font-size: 10px; line-height: 16px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--bd); color: var(--tx3); background: var(--bg4); white-space: nowrap; }
+.at-status.st-pending { color: var(--tx3); border-color: var(--bd); }
+.at-status.st-running { color: var(--ac2); border-color: var(--ac2); }
+.at-status.st-success { color: var(--ok, #3fb950); border-color: var(--ok, #3fb950); }
+.at-status.st-failed { color: var(--err); border-color: var(--err); }
+.act-more { align-self: flex-start; background: var(--bg4); border: 1px solid var(--bd); color: var(--ac2); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }
+.act-more:hover { border-color: var(--ac2); }
 .at-pipe { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--bd); border-radius: 999px; padding: 0 6px; font-size: 10px; line-height: 16px; color: var(--ac2); background: var(--bg4); }
 .at-commit { font-family: ui-monospace, Consolas, monospace; color: var(--ac2); }
 .at-branch { color: var(--tx3); min-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -87,11 +87,13 @@ const mainTab = ref<'tasks' | 'jobs' | 'stats'>('jobs');
 const navTaskId = ref('');
 const navJobId = ref('');
 const navSelectOnly = ref(false);
+const navType = ref('');
 watch(pendingSchedulerOpen, (v) => {
   if (!v) return;
   navTaskId.value = v.taskId || '';
   navJobId.value = v.jobId || '';
   navSelectOnly.value = !!v.selectOnly;
+  navType.value = v.type || '';
   mainTab.value = 'jobs';
   clearSchedulerOpen();
 }, { immediate: true });
@@ -1058,7 +1060,7 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-      <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" :select-only="navSelectOnly" />
+      <JobsView v-else-if="mainTab === 'jobs'" :terminal="props.terminal" :on-open-session="props.onOpenSession" :initial-task-id="navTaskId" :initial-job-id="navJobId" :select-only="navSelectOnly" :initial-type="navType" />
       <JobsStatsView v-else />
 
       <div v-if="infoTask" class="overlay task-info-overlay" data-section="task-info-modal" @click.self="closeTaskInfo">

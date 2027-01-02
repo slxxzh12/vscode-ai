@@ -6,6 +6,8 @@
   "main": "index.js",
   "dependencies": {
     "@devflow/markdown-viewer": "*",
+    "@xterm/addon-serialize": "^0.13.0",
+    "@xterm/headless": "^5.5.0",
     "dingtalk-stream": "^2.1.6-beta.1",
     "esbuild": "^0.21.5",
     "highlight.js": "^11.10.0",

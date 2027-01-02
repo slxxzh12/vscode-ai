@@ -83,23 +83,26 @@ export interface SchedulerOpenIntent {
   taskId?: string;
   jobId?: string;
   selectOnly?: boolean;
+  type?: string;
 }
 
 // 从其它页面跳回「定时任务 → 任务队列」并定位到某作业（如流水线自动提交的 US）。
 export const pendingSchedulerOpen = ref<SchedulerOpenIntent | null>(null);
 
-export const SCHEDULER_OPEN_PARAMS = ['schedTaskId', 'schedJobId', 'schedSelectOnly'];
+export const SCHEDULER_OPEN_PARAMS = ['schedTaskId', 'schedJobId', 'schedSelectOnly', 'schedType'];
 
 export function parseSchedulerOpenFromSearch(search: string): SchedulerOpenIntent | null {
   const sp = new URLSearchParams(search);
   const taskId = (sp.get('schedTaskId') || '').trim();
   const jobId = (sp.get('schedJobId') || '').trim();
-  if (!taskId && !jobId) return null;
+  const type = (sp.get('schedType') || '').trim();
+  if (!taskId && !jobId && !type) return null;
   const sel = (sp.get('schedSelectOnly') || '').toLowerCase();
   return {
     taskId,
     jobId,
     selectOnly: sel === '1' || sel === 'true' || sel === 'yes',
+    ...(type ? { type } : {}),
   };
 }
 
@@ -109,6 +112,7 @@ export function schedulerOpenUrl(intent: SchedulerOpenIntent, href: string): str
   if (intent.taskId) u.searchParams.set('schedTaskId', String(intent.taskId));
   if (intent.jobId) u.searchParams.set('schedJobId', String(intent.jobId));
   if (intent.selectOnly) u.searchParams.set('schedSelectOnly', '1');
+  if (intent.type) u.searchParams.set('schedType', String(intent.type));
   return `${u.pathname}${u.search}${u.hash}`;
 }
 

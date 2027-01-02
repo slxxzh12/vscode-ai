@@ -133,6 +133,10 @@ export function fallbackMarkdown({ task, run, result = {}, logText = '' }) {
     `- ${t('sched.report.exit')}: ${exitCode == null ? '—' : exitCode}`,
     `- ${t('sched.report.error')}: ${error || '—'}`,
   ];
+  if (result.commit) lines.push(`- ${t('sched.report.commit')}: ${result.commit}`);
+  if (result.branch) lines.push(`- ${t('sched.report.branch')}: ${result.branch}`);
+  if (result.prUrl) lines.push(`- ${t('sched.report.pr')}: ${result.prUrl}`);
+  if (result.mergeStatus) lines.push(`- ${t('sched.report.merge_status')}: ${result.mergeStatus}`);
   if (result.agentResult && typeof result.agentResult === 'object') {
     lines.push('', `## ${t('sched.report.agent_result')}`, '', '```json', JSON.stringify(result.agentResult, null, 2), '```');
   }

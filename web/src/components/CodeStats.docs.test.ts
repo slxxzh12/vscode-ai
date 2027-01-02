@@ -56,7 +56,8 @@ describe('CodeStats 代码生成流水线', () => {
     const list = aside.find('[data-testid="auto-task-list"]');
     expect(list.exists()).toBe(true);
     expect(list.text()).toContain('US000001');
-    expect(list.text()).not.toContain('US000002');
+    expect(list.text()).toContain('US000002');
+    expect(list.find('.at-status.st-running').exists()).toBe(true);
 
     expect(w.find('.autotasks').exists()).toBe(false);
 

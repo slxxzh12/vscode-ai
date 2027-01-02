@@ -1921,7 +1921,14 @@ function init() {
   window.addEventListener('mouseup', onSelectionMouseUp);
   props.terminal.bindIO({
     output: (d) => { term?.write(d, () => scheduleOutputRepaint()); },
-    replay: (d) => { term?.clear(); term?.write(d); requestAnimationFrame(() => { onResize(); scheduleRepaint(60); }); },
+    // REPLAY 是服务端序列化的完整屏幕快照：先退出备用屏幕并清空滚动区/屏幕再写入，
+    // 避免旧会话（可能停留在备用屏幕）残留或把新画面写进错误的缓冲区。
+    replay: (d) => {
+      if (!term) return;
+      term.write('\x1b[?1049l\x1b[3J');
+      term.write(d);
+      requestAnimationFrame(() => { onResize(); scheduleRepaint(60); });
+    },
   });
   // 中心区用 v-if 切换（如从任务队列/定时任务返回终端）会重建终端并重新绑定 IO；
   // 切走期间已发过的 START/REPLAY 会丢失，重新绑定后必须再请求一次当前会话回放。

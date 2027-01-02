@@ -217,8 +217,11 @@ export function createWorkflowPipelineMount({
       fs.mkdirSync(path.dirname(file), { recursive: true });
       let text = '';
       try { text = fs.readFileSync(file, 'utf8'); } catch { text = ''; }
-      if (!/^\s*\.devflow\/workflows\/?\s*$/m.test(text)) {
-        fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n.devflow/workflows/\n`.replace(/^\n/, ''), 'utf8');
+      const markers = ['.devflow/workflows/', '.devflow-offset', '**/void.done', '**/void.doing', '**/doc-gate-failed.json', '**/doc-gate-failed.md'];
+      const missing = markers.filter((m) => !new RegExp(`^\\s*${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(text));
+      if (missing.length) {
+        const add = missing.join('\n');
+        fs.writeFileSync(file, `${text.replace(/\s+$/, '')}\n${add}\n`.replace(/^\n/, ''), 'utf8');
       }
     } catch { /* ignore */ }
   };
@@ -342,7 +345,7 @@ export function createWorkflowPipelineMount({
       try {
         const st = stateFor(id);
         const cur = st.read();
-        cur.items[us] = { ...(cur.items[us] || {}), status: 'pending', error: null, lastJobId: jobId };
+        cur.items[us] = { ...(cur.items[us] || {}), status: 'pending', error: null, queuedAt: Date.now(), lastJobId: jobId };
         st.write(cur);
       } catch { /* best-effort */ }
       if (!deduped) wakeConsumer(partitionId);
@@ -546,7 +549,8 @@ export function createWorkflowPipelineMount({
       for (const us of targets) {
         const r = await enqueueRun({ id: p.id, us, head: '' });
         if (r && (r.ok || r.deduped)) {
-          if (r.job?.jobId) { s.items[us].lastJobId = r.job.jobId; enqueuedAny = true; }
+          const jid = r.jobId || r.job?.jobId || (typeof r.job === 'string' ? r.job : '');
+          if (jid) { s.items[us].lastJobId = jid; enqueuedAny = true; }
           out.retried.push({ id: p.id, us, job: r.job || null, deduped: !!r.deduped });
         } else out.skipped.push({ id: p.id, us, reason: (r && r.error) || 'enqueue-failed' });
       }
@@ -625,6 +629,7 @@ export function createWorkflowPipelineMount({
         ...prev,
         status: 'pending',
         error: prev.error || null,
+        queuedAt: prev.status === 'pending' && prev.queuedAt ? prev.queuedAt : Date.now(),
         lastJobId: (enq && enq.job && enq.job.jobId) || prev.lastJobId || null,
       };
       st.write(s);
@@ -639,7 +644,7 @@ export function createWorkflowPipelineMount({
     }
     try { pruneSubtasks({ subtaskRoot: subtaskRootFor(codeDir) }); } catch (e) { logger?.warn?.('subtask prune failed', (e && e.message) || e); }
     return {
-      ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId,
+      ok: true, deduped, job: enq && enq.job ? enq.job.jobId : null, jobId: enq && enq.job ? enq.job.jobId : null, subtask: sub.workflowId,
       ...(delayed ? { delayed: true, timerAt } : {}),
     };
   }
@@ -1078,7 +1083,7 @@ export function createWorkflowPipelineMount({
         for (const us of targets) {
           const r = await enqueueRun({ id, us, head: s.lastScanHead || '' });
           if (r && (r.ok || r.deduped)) {
-            enqueued.push({ us, jobId: (r.job && r.job.jobId) || r.jobId || '', deduped: !!r.deduped });
+            enqueued.push({ us, jobId: r.jobId || (typeof r.job === 'string' ? r.job : '') || (r.job && r.job.jobId) || '', deduped: !!r.deduped });
           } else {
             enqueued.push({ us, error: (r && r.error) || 'enqueue-failed' });
           }
