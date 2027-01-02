@@ -566,6 +566,14 @@ const detailReportUrl = computed(() => {
   if (!detail.value) return '';
   try { return String(JSON.parse(detail.value.result || '{}').reportUrl || ''); } catch { return ''; }
 });
+function detailResultOf(): Record<string, any> {
+  if (!detail.value) return {};
+  try { const r = JSON.parse(detail.value.result || '{}'); return r && typeof r === 'object' ? r : {}; } catch { return {}; }
+}
+const detailCommit = computed(() => String(detailResultOf().commit || ''));
+const detailBranch = computed(() => String(detailResultOf().branch || ''));
+const detailPrUrl = computed(() => String(detailResultOf().prUrl || ''));
+const detailMergeStatus = computed(() => String(detailResultOf().mergeStatus || ''));
 interface UsDevItem {
   us: string; status: string; branch?: string | null; commit?: string | null;
   error?: string | null; logFiles?: string[]; commands?: Record<string, { exitCode?: number | null }>;
@@ -875,6 +883,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
               </span>
             </div>
             <div v-if="sessionUrlOf(detail)" class="jm-row jm-span"><span class="jm-label">URL</span><span class="jm-value session-url"><a :href="sessionUrlOf(detail)" target="_blank" rel="noopener">{{ sessionUrlOf(detail) }}</a></span></div>
+            <div v-if="detailCommit" class="jm-row"><span class="jm-label">{{ $t('jobs.detail.commit') }}</span><span class="jm-value jid">{{ detailCommit }}</span></div>
+            <div v-if="detailBranch" class="jm-row"><span class="jm-label">{{ $t('jobs.detail.branch') }}</span><span class="jm-value">{{ detailBranch }}</span></div>
+            <div v-if="detailPrUrl" class="jm-row jm-span"><span class="jm-label">{{ $t('jobs.detail.pr') }}</span><span class="jm-value report-url"><a :href="detailPrUrl" target="_blank" rel="noopener">{{ detailPrUrl }}</a></span></div>
+            <div v-if="detailMergeStatus" class="jm-row"><span class="jm-label">{{ $t('jobs.detail.merge_status') }}</span><span class="jm-value">{{ detailMergeStatus }}</span></div>
             <div class="jm-row"><span class="jm-label">{{ $t('jobs.col.ip') }}</span><span class="jm-value">{{ detail.workIP || detail.createIP || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">parentJobId</span><span class="jm-value">{{ detail.parentJobId || '—' }}</span></div>
             <div class="jm-row"><span class="jm-label">traceId</span><span class="jm-value">{{ detail.traceId || '—' }}</span></div>

@@ -181,7 +181,7 @@ async function load() {
 }
 
 function open(jobId: string) {
-  if (jobId) requestSchedulerOpen({ jobId });
+  if (jobId) requestSchedulerOpen({ jobId, selectOnly: true });
 }
 function openCodegenJobs() {
   requestSchedulerOpen({ type: 'codegen' });

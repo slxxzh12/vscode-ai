@@ -116,8 +116,11 @@ export function writeRunResult({ store, task, run, data = {} }) {
   return file;
 }
 
+const STATUS_WORD = { 0: 'queued', 1: 'success', 2: 'failed', 3: 'running', 4: 'paused' };
+
 export function fallbackMarkdown({ task, run, result = {}, logText = '' }) {
-  const status = result.status || run.status || 'failed';
+  const rawStatus = result.status ?? run.status ?? 'failed';
+  const status = STATUS_WORD[Number(rawStatus)] || String(rawStatus || 'failed');
   const label = t(`sched.status.${status}`);
   const started = new Date(run.startedAt || Date.now()).toLocaleString();
   const duration = result.durationMs ?? run.durationMs;
