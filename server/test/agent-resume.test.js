@@ -96,10 +96,10 @@ test('isClaudeAgent：claudecode/codeagentcli 内建同一套，resume="claude" 
   assert.equal(isClaudeAgent(null), false);
 });
 
-test('buildResumeCommand：Claude 系（含 codeagentcli）用 --resume <id>', () => {
+test('buildResumeCommand：Claude 系用 --resume <id>，codeagentcli 用 claude 命令', () => {
   const agent = { id: 'claudecode', cmd: 'claudecode', resume: 'claude' };
   assert.equal(buildResumeCommand({ agent, agentSessionId: 'u1' }), 'claudecode --resume u1');
-  assert.equal(buildResumeCommand({ agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, agentSessionId: 'u2' }), 'codeagentcli --resume u2');
+  assert.equal(buildResumeCommand({ agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, agentSessionId: 'u2' }), 'claude --resume u2');
   assert.equal(buildResumeCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: 'u3' }), 'claudecode --resume u3');
   assert.equal(buildResumeCommand({ agent, agentSessionId: null }), null);
 });
@@ -112,11 +112,12 @@ test('newAgentSessionId：返回 UUID v4 且唯一', () => {
   assert.notEqual(a, b);
 });
 
-test('buildLaunchCommand：Claude 系启动带 --session-id，其余原样 cmd', () => {
+test('buildLaunchCommand：Claude 系带 --session-id（codeagentcli 用 claude），opencode 系带 --auto', () => {
   assert.equal(buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: '20261211-1131-00-333' }), 'claudecode --session-id 20261211-1131-00-333');
-  assert.equal(buildLaunchCommand({ agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, agentSessionId: 'x' }), 'codeagentcli --session-id x');
+  assert.equal(buildLaunchCommand({ agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, agentSessionId: 'x' }), 'claude --session-id x');
   assert.equal(buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: '' }), 'claudecode');
-  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x' }), 'opencode');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x' }), 'opencode --auto');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode --auto' }, agentSessionId: 'x' }), 'opencode --auto');
   assert.equal(buildLaunchCommand({ agent: null, agentSessionId: 'x' }), null);
 });
 
@@ -130,12 +131,12 @@ test('初始提示词参数：opencode 用 --prompt、Claude 用位置参数并�
   assert.equal(promptArgFor(nga, 'hi', 'linux'), " --prompt 'hi'");
   assert.equal(promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', 'linux'), " 'hi'");
   assert.equal(promptArgFor({ id: 'x', cmd: 'x' }, 'hi', 'linux'), '');
-  assert.equal(buildLaunchCommand({ agent: nga, prompt: 'hi' }), `nga${promptArgFor(nga, 'hi', process.platform)}`);
+  assert.equal(buildLaunchCommand({ agent: nga, prompt: 'hi' }), `nga --auto${promptArgFor(nga, 'hi', process.platform)}`);
   assert.equal(
     buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: 's1', prompt: 'hi' }),
     `claudecode --session-id s1${promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', process.platform)}`,
   );
-  assert.equal(buildLaunchCommand({ agent: nga }), 'nga');
+  assert.equal(buildLaunchCommand({ agent: nga }), 'nga --auto');
 });
 
 test('pickClaudeSession：按时间窗取最接近 since', () => {

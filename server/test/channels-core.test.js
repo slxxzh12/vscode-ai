@@ -269,7 +269,7 @@ test('channels core：每条用户消息先在 .opencode/workflows_temp 下创�
   await core.stop();
 });
 
-test('channels core：Claude 系 Agent（codeagentcli）启动命令带 --session-id（与 claudecode 一致）', async () => {
+test('channels core：Claude 系 Agent（codeagentcli）用 claude 命令启动并带 --session-id', async () => {
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();
@@ -298,9 +298,9 @@ test('channels core：Claude 系 Agent（codeagentcli）启动命令带 --sessio
   });
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好' });
-  const launch = sm.writes.find((w) => String(w.data).startsWith('codeagentcli'));
-  assert.ok(launch, '应使用 codeagentcli 启动会话');
-  assert.ok(launch.data.includes('codeagentcli --session-id 11111111-1111-4111-8111-111111111111'), '启动命令带 --session-id');
+  const launch = sm.writes.find((w) => String(w.data).startsWith('claude'));
+  assert.ok(launch, 'codeagentcli 应用 claude 命令启动会话');
+  assert.ok(launch.data.includes('claude --session-id 11111111-1111-4111-8111-111111111111'), '启动命令带 --session-id');
   await core.stop();
 });
 
@@ -681,7 +681,7 @@ test('channels core：新建 opencode 系会话通过 --prompt 首轮投递，�
   await core.start();
   await globalThis.__chOnMessage({ userId: 'u1', conversationId: 'c1', text: '你好钉钉' });
   assert.equal(sm.writes.length, 1);
-  assert.ok(sm.writes[0].data.includes('nga --prompt '));
+  assert.ok(sm.writes[0].data.includes('nga --auto --prompt '));
   assert.ok(sm.writes[0].data.includes('你好钉钉'));
   assert.ok(sm.writes[0].data.endsWith('\r'));
   assert.ok(globalThis.__chSent.some((m) => m.text.includes('最终答案内容')));

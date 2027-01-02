@@ -1164,14 +1164,17 @@ function buildWorkspace({ paths, port }) {
       sessionProjects.record(s.id, s.projectId);
       if (s.kind === 'workflow') return;
       // Claude 系（claudecode/codeagentcli）在创建时就定下 agent 会话 id 并拼好启动命令，
-      // 立即落账本 → 恢复时 --resume 一定带得上 id；随后前端按 launchCommand 启动。
+      // 立即落账本 → 恢复时 --resume 一定带得上 id；opencode 系（opencode/nga）启动命令带 --auto。
+      // 随后前端按 launchCommand 启动。
       let agentSessionId = null;
       if (s.kind === 'agent') {
         const agent = agentList().find((a) => a.id === s.agentId) || null;
         if (agent && isClaudeAgent(agent) && !s.agentSessionId) {
           agentSessionId = newAgentSessionId();
           s.agentSessionId = agentSessionId;
-          s.launchCommand = buildLaunchCommand({ agent, agentSessionId });
+        }
+        if (agent && (isClaudeAgent(agent) || isOpencodeAgent(agent))) {
+          s.launchCommand = buildLaunchCommand({ agent, agentSessionId: agentSessionId || s.agentSessionId || '' });
         }
       }
       sessionLedger.upsert({

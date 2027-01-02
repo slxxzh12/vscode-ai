@@ -254,7 +254,7 @@ test('恢复：指定 projectId 时只恢复该目录的会话，其它目录不
   assert.equal(sm.get('s_p2_a'), null);
 });
 
-test('restoreSession：任务队列 draft 走统一恢复，codeagentcli 与 claudecode 同样 --resume', async () => {
+test('restoreSession：任务队列 draft 走统一恢复，codeagentcli 用 claude --resume', async () => {
   const instances = [];
   const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }) });
   const upserts = [];
@@ -272,7 +272,7 @@ test('restoreSession：任务队列 draft 走统一恢复，codeagentcli 与 cla
   assert.equal(out.resumed, true);
   assert.equal(upserts.some((u) => u.id === 's_job' && u.agentSessionId === 'u9'), true);
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(instances[0].pty.writes.includes('codeagentcli --resume u9\r'), true);
+  assert.equal(instances[0].pty.writes.includes('claude --resume u9\r'), true);
 });
 
 test('restoreAgentSession：按 agent+外部会话 ID 查信息并续接恢复（无账本记录）', async () => {

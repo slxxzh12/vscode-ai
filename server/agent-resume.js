@@ -34,8 +34,11 @@ export function isClaudeAgent(agent) {
   return CLAUDE_IDS.has(String(agent.id || '').toLowerCase()) || CLAUDE_CMDS.has(baseName(agent.cmd));
 }
 
+// codeagentcli 是内置别名（本机通常没有这个可执行文件），启动/续接时改用 claude 命令。
 function claudeBin(agent) {
-  return (typeof agent.cmd === 'string' && agent.cmd.trim()) || 'claudecode';
+  const raw = (typeof agent.cmd === 'string' && agent.cmd.trim()) || '';
+  if (!raw) return String(agent.id || '').toLowerCase() === 'codeagentcli' ? 'claude' : 'claudecode';
+  return baseName(raw) === 'codeagentcli' ? 'claude' : raw;
 }
 
 // 内建 Pi 适配器（resume="pi"，或 id/cmd 本身就是 pi）：会话文件在
@@ -258,14 +261,21 @@ export function promptArgFor(agent, prompt, platform = process.platform) {
   return '';
 }
 
-// 新建 Agent 会话时注入终端的启动命令：Claude 系带 `--session-id <id>`（id 用于后续 --resume），
-// 其余 agent 原样返回 cmd（opencode/pi 仍走各自的会话发现，不受影响）；
+// 新建 Agent 会话时注入终端的启动命令：
+// - Claude 系带 `--session-id <id>`（id 用于后续 --resume；codeagentcli 用 claude 命令）；
+// - opencode 系（opencode/nga）带 `--auto` 自动批准未显式拒绝的权限，避免交互会话逐条确认；
+// - 其余 agent 原样返回 cmd（pi 等仍走各自的会话发现，不受影响）。
 // 传入 prompt 时对支持初始提示词的 Agent 一并带上（TUI 启动就绪后自动提交，避免启动期丢输入）。
 export function buildLaunchCommand({ agent, agentSessionId, prompt } = {}) {
   if (!agent) return null;
   const cmd = (typeof agent.cmd === 'string' && agent.cmd.trim()) || '';
   const id = typeof agentSessionId === 'string' ? agentSessionId : '';
-  const base = (isClaudeAgent(agent) && id) ? `${claudeBin(agent)} --session-id ${id}` : cmd;
+  let base = cmd;
+  if (isClaudeAgent(agent) && id) {
+    base = `${claudeBin(agent)} --session-id ${id}`;
+  } else if (isOpencodeAgent(agent)) {
+    base = cmd ? `${cmd}${/\s--auto(\s|$)/.test(cmd) ? '' : ' --auto'}` : '';
+  }
   if (!base) return null;
   return `${base}${promptArgFor(agent, prompt)}`;
 }
