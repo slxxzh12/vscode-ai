@@ -18,6 +18,7 @@ function normalizeItem(v) {
     error: typeof it.error === 'string' ? it.error : null,
     gateBlocked: it.gateBlocked === true,
     lastRunAt: Number.isFinite(it.lastRunAt) ? it.lastRunAt : null,
+    queuedAt: Number.isFinite(it.queuedAt) ? it.queuedAt : null,
     finishedAt: Number.isFinite(it.finishedAt) ? it.finishedAt : null,
     prUrl: typeof it.prUrl === 'string' ? it.prUrl : null,
     mergeStatus: typeof it.mergeStatus === 'string' ? it.mergeStatus : null,
@@ -50,7 +51,7 @@ export function createStateStore({ file, logger = console } = {}) {
   function read() {
     try {
       if (!file || !fs.existsSync(file)) return emptyState();
-      return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8')));
+      return normalizeState(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')));
     } catch (e) {
       logger?.warn?.('workflow-pipeline state load failed', (e && e.message) || e);
       return emptyState();

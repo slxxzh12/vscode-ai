@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { RingBuffer } from './ring-buffer.js';
 import { createPty } from './pty-runner.js';
+import { createTerminalScreen } from './terminal-screen.js';
 import { t, getLocale } from './i18n.js';
 
 const shortId = () => 's_' + crypto.randomBytes(4).toString('hex');
@@ -33,10 +34,11 @@ export class SessionManager extends EventEmitter {
       throw e;
     }
     const pty = await this.ptyFactory({ cwd: workdir, cols, rows, env });
+    const screen = createTerminalScreen({ cols, rows });
     const session = {
       id: id || shortId(), name: name || (projectId ? `${projectId} · ${timeLabel()}` : `${t('session.default')} · ${timeLabel()}`),
       projectId, cwd: workdir, pty, alive: true,
-      ring: new RingBuffer(this.ringMaxBytes), clients: new Set(),
+      ring: new RingBuffer(this.ringMaxBytes), screen, clients: new Set(),
       cols, rows, state: 'running', exitCode: null,
       createdAt: createdAt || Date.now(), seq: ++this._seq, ptyExited: false,
       lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : (createdAt || Date.now()),
@@ -44,7 +46,10 @@ export class SessionManager extends EventEmitter {
       agentSessionId: agentSessionId || null,
       background: !!background,
     };
-    if (typeof replay === 'string' && replay) session.ring.push(replay);
+    if (typeof replay === 'string' && replay) {
+      session.ring.push(replay);
+      screen.write(replay);
+    }
     pty.onData((chunk) => this._onData(session, chunk));
     pty.onExit((code) => this._onExit(session, code));
     this.sessions.set(session.id, session);
@@ -53,6 +58,7 @@ export class SessionManager extends EventEmitter {
   }
   _onData(session, chunk) {
     session.ring.push(chunk);
+    session.screen?.write(chunk);
     this.emit('data', session, chunk);
   }
   _onExit(session, code) {
@@ -90,7 +96,21 @@ export class SessionManager extends EventEmitter {
     const r = Math.max(1, rows | 0) || 24;
     if (!s || !s.alive || !s.pty) return false;
     try { s.pty.resize(c, r); } catch { return false; }
-    s.cols = c; s.rows = r; return true;
+    s.cols = c; s.rows = r;
+    s.screen?.resize(c, r);
+    return true;
+  }
+  // 会话完整屏幕快照（REPLAY 用）；无屏幕/序列化失败时回退到环形缓冲区尾部原文。
+  async replaySnapshot(id) {
+    const s = this.get(id);
+    if (!s) return '';
+    if (s.screen) {
+      try {
+        const snap = await s.screen.snapshot();
+        if (snap) return snap;
+      } catch { /* fall through */ }
+    }
+    return s.ring.content;
   }
   attach(id, conn) {
     const s = this.get(id);
@@ -126,6 +146,8 @@ export class SessionManager extends EventEmitter {
     s.state = 'exited';
     for (const c of s.clients) c.sessionId = null;
     s.clients.clear();
+    s.screen?.dispose();
+    s.screen = null;
     this.sessions.delete(id);
     if (s.pty && !s.ptyExited) { try { s.pty.kill(); } catch { /* 第三层兜底 */ } }
     this.emit('removed', id);

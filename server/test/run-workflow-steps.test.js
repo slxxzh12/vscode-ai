@@ -19,6 +19,18 @@ test('buildSteps：按 until 截止并注入 context', () => {
   assert.equal(steps[0].stage, 'A');
 });
 
+test('buildSteps：until=提交代码 也截止在 Push代码到分支 步骤之前', () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rws-push-')), '100_wf');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '100_实现.md'), 'IMPL');
+  fs.writeFileSync(path.join(dir, '400_Push代码到分支.md'), 'PUSH');
+  fs.writeFileSync(path.join(dir, '600_打开合并请求.md'), 'MR');
+  const steps = buildSteps(path.dirname(dir), '100_wf', { until: '提交代码' });
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].stage, '实现');
+  assert.equal(steps[0].prompt, 'IMPL');
+});
+
 test('buildSteps：工作流内文件夹的 SKILL.md 也按顺序纳入执行', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rws-skillfolder-'));
   const wfDir = path.join(root, '000_常用工作流');

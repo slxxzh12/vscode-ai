@@ -421,10 +421,12 @@ function onEmbedSchedulerOpen(ev: MessageEvent) {
   const o = d.intent && typeof d.intent === 'object' ? d.intent : {};
   const taskId = typeof o.taskId === 'string' ? o.taskId : '';
   const jobId = typeof o.jobId === 'string' ? o.jobId : '';
-  if (!taskId && !jobId) return;
+  const type = typeof o.type === 'string' ? o.type : '';
+  if (!taskId && !jobId && !type) return;
   requestSchedulerOpen({
     ...(taskId ? { taskId } : {}),
     ...(jobId ? { jobId } : {}),
+    ...(type ? { type } : {}),
     selectOnly: !!o.selectOnly,
   });
 }

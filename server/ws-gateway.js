@@ -7,6 +7,7 @@ class Conn {
   constructor(ws) {
     this.ws = ws;
     this.alive = true;
+    this.startToken = 0;              // 最近一次 START 的序号：快速连点时只生效最后一个
     // ws.data.sessionId 与 conn.sessionId 双向同步（spec §4 / §15.3）
     ws.data = ws.data || { sessionId: null };
   }
@@ -65,8 +66,14 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
     ws.on('error', () => { conn.alive = false; });
   });
 
-  function replay(conn, session) {
-    conn.send({ type: S2C.REPLAY, sessionId: session.id, data: REPLAY_RESET + session.ring.content });
+  function replay(conn, session, data = session.ring.content) {
+    conn.send({ type: S2C.REPLAY, sessionId: session.id, data: REPLAY_RESET + (data || '') });
+  }
+
+  // 取会话完整屏幕快照（TUI 只输出局部 diff，环形缓冲区尾部无法还原画面）；失败回退空串由调用方兜底。
+  async function screenSnapshot(session) {
+    if (!session || typeof sessionManager.replaySnapshot !== 'function') return '';
+    try { return await sessionManager.replaySnapshot(session.id); } catch { return ''; }
   }
 
   // 刷新/重连后客户端重新 START 会话：若有正在运行/暂停中的工作流，把连接重新绑定到该 run
@@ -106,8 +113,22 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
         const session = sessionManager.get(msg.sessionId);
         if (!session) { conn.send({ type: S2C.ERROR, code: 'not-found', message: 'session not found' }); break; }
         if (session.state === 'exited') { conn.send({ type: S2C.ERROR, code: 'exited', message: 'session has exited' }); break; }
+        // 同一连接快速连点页签：只让最后一个 START 生效，避免慢的旧快照回放过期会话
+        conn.startToken += 1;
+        const token = conn.startToken;
+        const prevSid = conn.sessionId;
+        conn.sessionId = session.id;   // 等待快照期间输入即路由到新会话（此时还未加入 clients，输出暂不转发）
+        // 快照在 setActive 之前取：等待期间目标会话的输出不会转发给本连接，回放与实时输出不会交错丢失/重复
+        const data = await screenSnapshot(session);
+        if (conn.startToken !== token) break;
+        const cur = sessionManager.get(session.id);
+        if (!cur || cur.state === 'exited') {
+          if (conn.sessionId === session.id) conn.sessionId = prevSid;
+          conn.send({ type: S2C.ERROR, code: cur ? 'exited' : 'not-found', message: cur ? 'session has exited' : 'session not found' });
+          break;
+        }
         sessionManager.setActive(session.id, conn);
-        replay(conn, session);
+        replay(conn, session, data);
         resumeWorkflow(conn, session.id);
         break;
       }
@@ -133,11 +154,12 @@ export function createGateway({ httpServer, sessionManager, workflowRunner = nul
           conn.send({ type: S2C.ERROR, code: 'restore-failed', message: (r && r.reason) || 'not-found', ...(requestId ? { requestId } : {}) });
           break;
         }
+        const data = await screenSnapshot(r.session);
         sessionManager.setActive(r.session.id, conn);
         const summary = sessionManager.summary(r.session);
         if (r.recreated) summary.recreated = true;
         conn.send({ type: S2C.SESSION_CREATED, session: summary, ...(requestId ? { requestId } : {}) });
-        replay(conn, r.session);
+        replay(conn, r.session, data);
         resumeWorkflow(conn, r.session.id);
         break;
       }

@@ -100,8 +100,11 @@ export function buildSteps(dir, workflow, { until = '', context = '', language =
     untilLabels.add(until);
     untilLabels.add(until.toLowerCase());
     if (until === '\u63d0\u4ea4\u4ee3\u7801') {
-      untilLabels.add('commit code');
-      untilLabels.add('400_commit_code.md');
+      for (const x of [
+        'commit code', '400_commit_code.md',
+        'push\u4ee3\u7801\u5230\u5206\u652f', '400_push\u4ee3\u7801\u5230\u5206\u652f.md',
+        'push code to branch', '400_push_code_to_branch.md',
+      ]) untilLabels.add(x.toLowerCase());
     }
   }
   const raw = [];

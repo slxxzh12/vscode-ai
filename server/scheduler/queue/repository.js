@@ -11,12 +11,13 @@ function pick(obj, fields) {
   return out;
 }
 
-function buildJobWhere({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null } = {}) {
+function buildJobWhere({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null } = {}) {
   const where = [];
   const params = [];
   if (topic) { where.push('topic=?'); params.push(topic); }
   if (jobId) { where.push('jobId=?'); params.push(String(jobId)); }
   if (groupName) { where.push('groupName=?'); params.push(groupName); }
+  if (methodName) { where.push('methodName=?'); params.push(String(methodName)); }
   if (traceId) { where.push('traceId=?'); params.push(traceId); }
   if (category) { where.push('category=?'); params.push(category); }
   if (from !== null && from !== undefined) { where.push('createTime>=?'); params.push(Number(from)); }
@@ -72,8 +73,8 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return r.changes ? { ok: true } : { error: 'not-found' };
   }
 
-  async function listJobs({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, limit = 500, offset = 0 } = {}) {
-    const { where, params } = buildJobWhere({ topic, jobId, taskIds, status, partitionId, groupName, traceId, category, from, to });
+  async function listJobs({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null, limit = 500, offset = 0 } = {}) {
+    const { where, params } = buildJobWhere({ topic, jobId, taskIds, status, partitionId, groupName, traceId, category, from, to, methodName });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ? OFFSET ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
     return driver.query(sql, params);

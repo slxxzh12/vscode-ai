@@ -16,7 +16,7 @@ import { copyText } from '../clipboard';
 import { requestWorkflowRun } from '../uiIntents';
 
 const jobs = useJobs();
-const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void; initialTaskId?: string; initialJobId?: string; selectOnly?: boolean }>();
+const props = defineProps<{ terminal?: any; onOpenSession?: (sessionId: string, agent?: string, workflowPath?: string) => void; initialTaskId?: string; initialJobId?: string; selectOnly?: boolean; initialType?: string }>();
 const resuming = ref(false);
 let timer: ReturnType<typeof setInterval> | null = null;
 const jobsTableRef = ref<any>(null);
@@ -29,6 +29,7 @@ function resetFiltersForSelect() {
   jobs.state.partition = null;
   jobs.state.taskId = '';
   jobs.state.jobId = '';
+  jobs.state.type = '';
   jobs.state.page = 1;
 }
 function rowClass({ row }: { row: Job }) {
@@ -49,14 +50,18 @@ async function selectJobById(jobId: string) {
   const rowEl = jobsTableRef.value?.$el?.querySelector?.('.job-selected, .current-row');
   rowEl?.scrollIntoView?.({ block: 'center' });
 }
-function applySelectFilters(tid?: string, jid?: string) {
+function applySelectFilters(tid?: string, jid?: string, type?: string) {
   resetFiltersForSelect();
+  if (type) jobs.state.type = String(type).trim();
   if (jid) jobs.state.jobId = String(jid).trim();
   else if (tid) jobs.state.taskId = String(tid).trim();
 }
 onMounted(async () => {
-  if (props.selectOnly) applySelectFilters(props.initialTaskId, props.initialJobId);
-  else if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
+  if (props.selectOnly) applySelectFilters(props.initialTaskId, props.initialJobId, props.initialType);
+  else {
+    if (props.initialTaskId) jobs.state.taskId = props.initialTaskId;
+    if (props.initialType) jobs.state.type = String(props.initialType).trim();
+  }
   await jobs.refresh();
   void jobs.loadPeriodStats();
   void loadWorkers();
@@ -77,14 +82,16 @@ function openJobById(jobId: string) {
   const hit = findJob(jobId);
   if (hit) openRow(hit);
 }
-watch([() => props.initialTaskId, () => props.initialJobId, () => props.selectOnly], async ([tid, jid, sel]) => {
+watch([() => props.initialTaskId, () => props.initialJobId, () => props.selectOnly, () => props.initialType], async ([tid, jid, sel, typ]) => {
   if (sel) {
-    applySelectFilters(tid, jid);
+    applySelectFilters(tid, jid, typ);
     await jobs.refresh();
     if (jid) await selectJobById(jid);
     return;
   }
-  if (tid) { jobs.state.taskId = tid; await jobs.refresh(); }
+  if (tid) jobs.state.taskId = tid;
+  if (typ) jobs.state.type = String(typ).trim();
+  if (tid || typ) await jobs.refresh();
   if (jid) openJobById(jid);
 });
 onUnmounted(() => { if (timer) clearInterval(timer); });
@@ -106,6 +113,11 @@ const statusFilter = computed({
   get: () => (jobs.state.status === null ? 'all' : String(jobs.state.status)),
   set: (v: string) => { jobs.state.status = v === 'all' ? null : Number(v); },
 });
+const typeFilter = computed({
+  get: () => (jobs.state.type ? jobs.state.type : 'all'),
+  set: (v: string) => { jobs.state.type = v === 'all' ? '' : String(v || '').trim(); },
+});
+const TYPE_FILTER_OPTIONS = ['codegen', 'ai', 'shell', 'docs', 'init', 'docscan'];
 const offPeakRatioText = computed(() => `${((Number(jobs.state.periodStats.offPeakRatio) || 0) * 100).toFixed(1)}%`);
 async function reclassify() {
   if (!window.confirm(t('jobs.stats.reclassify_confirm'))) return;
@@ -620,6 +632,10 @@ onMounted(() => { void loadPipelineAutoDev(); });
           <el-option value="4" :label="$t('jobs.status.pending')" />
           <el-option value="1" :label="$t('jobs.status.success')" />
           <el-option value="2" :label="$t('jobs.status.failed')" />
+        </el-select>
+        <el-select v-model="typeFilter" size="small" class="f-select" :placeholder="$t('jobs.filter.type')" @change="applyFilters()">
+          <el-option value="all" :label="$t('jobs.filter.type_all')" />
+          <el-option v-for="tp in TYPE_FILTER_OPTIONS" :key="tp" :value="tp" :label="taskTypeLabel(tp)" />
         </el-select>
         <el-select v-model="jobs.state.category" size="small" class="f-select" :placeholder="$t('jobs.filter.period')" @change="applyFilters()">
           <el-option value="all" :label="$t('jobs.filter.period_all')" />

@@ -229,6 +229,26 @@ describe('JobsView', () => {
     expect(w.find('.job-drawer').exists()).toBe(false);
   }, 60000);
 
+  it('initialType 按任务类型筛选（codegen）', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(String(url));
+      if (String(url).startsWith('/api/scheduler/jobs?')) {
+        return ok({ jobs: [{
+          jobId: 'j_cg', status: 1, partitionId: 0, createTime: 50, lastUpdateTime: 50,
+          methodName: 'codegen',
+          paramStr: JSON.stringify({ task: { name: '代码生成：x', type: 'codegen' } }),
+        }], summary: { queued: 0, running: 0, pending: 0, success: 1, failed: 0, total: 1 }, partitions: [], partitionCount: 16 });
+      }
+      if (url === '/api/scheduler/queue/config') return ok({ role: 'master', retentionDays: 90 });
+      return ok({ workers: [] });
+    }));
+    const w = mountC(JobsView, { props: { initialType: 'codegen' }, global: { plugins: [ElementPlus] } });
+    await flushPromises();
+    expect(calls.some((u) => u.startsWith('/api/scheduler/jobs?') && u.includes('type=codegen'))).toBe(true);
+    w.unmount();
+  }, 60000);
+
   it('selectOnly 按作业 ID 筛选并选中，不弹出右侧详情', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

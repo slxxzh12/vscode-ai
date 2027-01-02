@@ -13,6 +13,7 @@ vi.mock('echarts/components', () => ({ GridComponent: {}, TooltipComponent: {} }
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }));
 
 import AutoCommitTasks from './AutoCommitTasks.vue';
+import { pendingSchedulerOpen } from '../scheduler/schedulerIntent';
 
 const PIPE_STATE = {
   solutionDir: 'D:/sol',
@@ -53,12 +54,40 @@ describe('AutoCommitTasks 统计', () => {
     expect(rows[1].text()).toContain('1');
     expect(rows[1].text()).toContain('US000003');
 
-    // 明细列表仍然只列有 commit 的任务
+    // 明细列表展示扫描到的全部任务（含运行中）及其状态
     const list = w.find('[data-testid="auto-task-list"]');
     expect(list.text()).toContain('US000001');
     expect(list.text()).toContain('US000003');
-    expect(list.text()).not.toContain('US000004');
+    expect(list.text()).toContain('US000004');
+    expect(list.find('.at-status.st-running').exists()).toBe(true);
+    expect(list.find('.at-status.st-success').exists()).toBe(true);
 
+    w.unmount();
+  });
+
+  it('默认只展示前 20 条，超出时「查看更多」跳任务队列并按 codegen 筛选', async () => {
+    const items: Record<string, any> = {};
+    for (let i = 1; i <= 25; i += 1) {
+      const us = `US${String(i).padStart(6, '0')}`;
+      items[us] = { status: 'success', attempts: 1, lastJobId: `j${i}`, branch: `feat/${i}`, commit: `c${i}`, error: null, lastRunAt: i, prUrl: null, mergeStatus: 'merged', docAuthor: 'alice' };
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/pipeline/state')) return ok({ solutionDir: 'D:/sol', revs: {}, baseline: [], items });
+      return ok({});
+    }));
+    const w = mountC(AutoCommitTasks);
+    await flushPromises();
+    await flushPromises();
+
+    const list = w.find('[data-testid="auto-task-list"]');
+    expect(list.findAll('.act-item').length).toBe(20);
+    const more = w.find('[data-testid="auto-task-more"]');
+    expect(more.exists()).toBe(true);
+    expect(more.text()).toContain('25');
+    pendingSchedulerOpen.value = null;
+    await more.trigger('click');
+    expect(pendingSchedulerOpen.value).toEqual({ type: 'codegen' });
+    pendingSchedulerOpen.value = null;
     w.unmount();
   });
 

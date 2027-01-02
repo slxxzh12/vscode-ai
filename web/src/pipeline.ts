@@ -87,7 +87,8 @@ export function retryPipelineUs(us: string): Promise<{ ok: boolean }> {
 export interface PipelineUsItem {
   status: string; attempts: number; lastJobId: string | null; branch: string | null; commit: string | null;
   error: string | null; lastRunAt: number | null; prUrl: string | null; mergeStatus: string | null;
-  docAuthor?: string | null;
+  docAuthor?: string | null; queuedAt?: number | null; finishedAt?: number | null; gateBlocked?: boolean;
+  mergeProvider?: string | null; docRev?: string | null;
 }
 export interface PipelineState {
   solutionDir: string;

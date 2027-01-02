@@ -249,6 +249,53 @@ test('restore：未注入 restoreSessionById 时回 error', async () => {
   }
 });
 
+test('start 重放完整屏幕快照：TUI 局部 diff 挤出 ring 后仍能看到原画面', async () => {
+  const instances = [];
+  const sm = new SessionManager({ ptyFactory: async () => makeFakePtyFactory(instances)({ cwd: process.cwd() }), ringMaxBytes: 64 });
+  const t = await startTestServer({ sessionManager: sm });
+  try {
+    const c = await t.connect();
+    c.send(C2S.CREATE, { cols: 40, rows: 4 });
+    const created = await c.wait((m) => m.type === S2C.SESSION_CREATED);
+    await c.wait((m) => m.type === S2C.REPLAY && m.sessionId === created.session.id);
+    instances[0].pty.__emitData('\x1b[2J\x1b[2;1HHEADER-LINE\x1b[3;1Hbody');
+    for (let i = 0; i < 30; i += 1) instances[0].pty.__emitData(`\x1b[4;${(i % 10) + 1}H*`);
+    const s = sm.get(created.session.id);
+    assert.equal(s.ring.content.includes('HEADER-LINE'), false);
+    c.send(C2S.START, { sessionId: s.id });
+    const replay = await c.wait((m) => m.type === S2C.REPLAY && m.sessionId === s.id);
+    assert.ok(replay.data.includes('HEADER-LINE'));
+    assert.ok(replay.data.includes('body'));
+  } finally {
+    await t.stop();
+  }
+});
+
+test('快速连续 START 只生效最后一个：旧快照不覆盖新会话', async () => {
+  const { sm, t } = await makeHarness();
+  try {
+    const a = await sm.create({ cols: 20, rows: 3 });
+    const b = await sm.create({ cols: 20, rows: 3 });
+    const origSnap = sm.replaySnapshot.bind(sm);
+    sm.replaySnapshot = async (id) => {
+      if (id === a.id) await new Promise((r) => setTimeout(r, 60));
+      return origSnap(id);
+    };
+    const c = await t.connect();
+    c.send(C2S.START, { sessionId: a.id });
+    c.send(C2S.START, { sessionId: b.id });
+    const replayB = await c.wait((m) => m.type === S2C.REPLAY && m.sessionId === b.id);
+    assert.ok(replayB);
+    await new Promise((r) => setTimeout(r, 120));
+    const conn = [...t.gateway.conns][0];
+    assert.equal(conn.sessionId, b.id);
+    assert.equal(b.clients.has(conn), true);
+    assert.equal(a.clients.has(conn), false);
+  } finally {
+    await t.stop();
+  }
+});
+
 test('三次防崩溃：pty 写抛异常被吞、服务存活新连接正常', async () => {
   const instances = [];
   const sm = new SessionManager({ ptyFactory: async () => {
