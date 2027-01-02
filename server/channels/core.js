@@ -9,7 +9,7 @@ import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageTex
 import { createTaskFromInput } from '../scheduler/task-create.js';
 import { stripAnsi } from '../workflow-marker.js';
 import { workflowDirHint } from '../workflow-guard.js';
-import { buildLaunchCommand, agentSupportsPromptArg, isClaudeAgent } from '../agent-resume.js';
+import { buildLaunchCommand, agentSupportsPromptArg, isClaudeAgent, isOpencodeAgent, probeOpencodeAutoSupport } from '../agent-resume.js';
 import { pickUsableAgent } from '../agent-availability.js';
 import { createTurnMonitor } from './turn-monitor.js';
 import { createMessageWorkflow } from './message-workflow.js';
@@ -1096,7 +1096,8 @@ export function createChannels({
     // Claude 系：创建会话时服务端已生成 agentSessionId（与 claudecode/codeagentcli 同一套），
     // 启动命令必须带上 `--session-id <id>`，后续才能 `--resume <id>` 恢复。
     const agentSessionId = String(session?.agentSessionId || '').trim();
-    const launch = buildLaunchCommand({ agent: baseAgent, agentSessionId, prompt: initialPrompt || '' }) || baseAgent.cmd;
+    const autoFlag = isOpencodeAgent(baseAgent) ? await probeOpencodeAutoSupport(baseAgent.cmd) : undefined;
+    const launch = buildLaunchCommand({ agent: baseAgent, agentSessionId, prompt: initialPrompt || '', autoFlag }) || baseAgent.cmd;
     readyAtBySession.set(session.id, Date.now() + 100 + launchDelayMs);
     setTimeout(() => {
       try { sessionManager.write(session.id, `${launch}\r`); } catch { /* ignore */ }

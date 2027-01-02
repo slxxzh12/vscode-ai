@@ -39,7 +39,7 @@ import { restoreSessions, restoreSession, restoreAgentSession } from './session-
 import { resumeSessionWorkflow } from './session-workflow-resume.js';
 import { resolveAgentSessionInfo } from './agent-session-info.js';
 import { createAgentSessionRegistry } from './agent-session-registry.js';
-import { discoverAgentSessionId, isClaudeAgent, isOpencodeAgent, newAgentSessionId, buildLaunchCommand } from './agent-resume.js';
+import { discoverAgentSessionId, isClaudeAgent, isOpencodeAgent, newAgentSessionId, buildLaunchCommand, warmOpencodeAutoSupport, probeOpencodeAutoSupport } from './agent-resume.js';
 import { createAgentStartupGuard } from './agent-startup-guard.js';
 import { claimedAgentSessionIds, findClaimOwner } from './session-claims.js';
 import { CollabStore } from './collaboration/store.js';
@@ -73,7 +73,7 @@ import { CollabS2C } from '@devflow/shared/collab';
 import { SchedulerS2C } from '@devflow/shared/scheduler';
 import { S2C, resolveDefaultPorts } from '@devflow/shared';
 import { createScheduler } from './scheduler/index.js';
-import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent } from './devflow-config.js';
+import { resolveActiveConfigFile, loadDevflowConfig, ensureConfigFile, updateServerAttrs, parseDevflowConfig, setDefaultAgent, updateAgents } from './devflow-config.js';
 import { createWorkflowSeedStore } from './workflow-seed.js';
 import { createWorkflowStore, readWorkflowsDir, safeName } from './workflow-store.js';
 import { backupWorkflowDir, canMigrateFromVersion, restoreNonOfficial } from './workflow-upgrade.js';
@@ -176,6 +176,7 @@ const WORKFLOW_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows');
 // 定时工作流库的种子目录（与 workflows 并列，同样 2 级结构）
 const WORKFLOW_TIMER_SEED_DIR = path.join(__dirname, '..', '.opencode', 'workflows_timer');
 let BOOT_CFG = loadDevflowConfig(configFile);
+warmOpencodeAutoSupport(BOOT_CFG.agents.list || []);
 const BOOT_PATHS = portPaths(resolvePort());
 const HOST = resolveBindHost({
   masterOn: loadServerMode(BOOT_PATHS.serverModeFile) || isRemoteEnabled(loadRemoteAccess(BOOT_PATHS.remoteFile)),
@@ -1126,7 +1127,11 @@ function buildWorkspace({ paths, port }) {
     }
     return out;
   }
-  const agentList = () => loadDevflowConfig(configFile).agents.list || [];
+  const agentList = () => {
+    const list = loadDevflowConfig(configFile).agents.list || [];
+    warmOpencodeAutoSupport(list);
+    return list;
+  };
   let discoveryQueue = Promise.resolve();
   function runDiscovery(session, { requireAlive = true } = {}) {
     // 串行化：避免同批会话并发读到同一份旧「已认领」集合而错配
@@ -2821,8 +2826,35 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/agents' && req.method === 'GET') {
     const c = loadDevflowConfig(configFile);
+    const list = await Promise.all((c.agents.list || []).map(async (a) => ({
+      ...a,
+      autoFlag: isOpencodeAgent(a) ? await probeOpencodeAutoSupport(a.cmd) : '',
+    })));
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ default: c.agents.default, agents: c.agents.list, chosen: !!c.agents.chosen }));
+    res.end(JSON.stringify({ default: c.agents.default, agents: list, chosen: !!c.agents.chosen }));
+    return;
+  }
+  if (url.pathname === '/api/agents' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', async () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+      try {
+        const r = updateAgents(configFile, body.agents);
+        const list = await Promise.all((r.list || []).map(async (a) => ({
+          ...a,
+          autoFlag: isOpencodeAgent(a) ? await probeOpencodeAutoSupport(a.cmd) : '',
+        })));
+        warmOpencodeAutoSupport(list);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, default: r.default, agents: list }));
+      } catch (e) {
+        const code = (e && e.code === 'bad-agents') ? 400 : 500;
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: (e && e.code) || 'error', message: String((e && e.message) || e) }));
+      }
+    });
     return;
   }
   if (url.pathname === '/api/agents/default' && req.method === 'POST') {

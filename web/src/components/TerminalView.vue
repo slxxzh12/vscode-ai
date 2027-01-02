@@ -317,7 +317,7 @@ function viewportLines(): string[] {
   return out;
 }
 // —— 固定 Agent 首标签：交互式 Agent（列表可配置）+ 工作流（跑 opencode 自定义命令）——
-interface AgentDef { id: string; name: string; cmd: string; resume?: string; }
+interface AgentDef { id: string; name: string; cmd: string; resume?: string; launchArgs?: string; autoFlag?: string; }
 // Agent 设置列表按名称字母序（同 id 兜底），加载/新增后排序一次，编辑时不跳动
 function sortAgents(list: AgentDef[]): AgentDef[] {
   return list.slice().sort((a, b) => {
@@ -340,7 +340,12 @@ async function loadAgents(preserveSelection = false) {
       ? r.agents.filter((a: any) => a && typeof a.id === 'string' && typeof a.cmd === 'string' && !isRetiredAgent(a.id))
       : [];
     if (!list.length) return;
-    defaultAgents.value = sortAgents(list.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd, ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}) })));
+    defaultAgents.value = sortAgents(list.map((a: any) => ({
+      id: a.id, name: a.name || a.id, cmd: a.cmd,
+      ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}),
+      ...(typeof a.launchArgs === 'string' && a.launchArgs ? { launchArgs: a.launchArgs } : {}),
+      ...(typeof a.autoFlag === 'string' && a.autoFlag ? { autoFlag: a.autoFlag } : {}),
+    })));
     defaultAgentId.value = (typeof r.default === 'string' && defaultAgents.value.some((a) => a.id === r.default))
       ? r.default : defaultAgents.value[0].id;
     agents.value = defaultAgents.value.map((a) => ({ ...a }));
@@ -812,13 +817,19 @@ function loadCfg() {
     if (Array.isArray(c.agents) && c.agents.length) {
       const ok = c.agents.filter((a: any) => a && typeof a.id === 'string' && typeof a.cmd === 'string' && !isRetiredAgent(a.id));
       if (ok.length) {
-        const merged: AgentDef[] = ok.map((a: any) => ({ id: a.id, name: a.name || a.id, cmd: a.cmd, ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}) }));
+        const merged: AgentDef[] = ok.map((a: any) => ({
+          id: a.id, name: a.name || a.id, cmd: a.cmd,
+          ...(typeof a.resume === 'string' && a.resume ? { resume: a.resume } : {}),
+          ...(typeof a.launchArgs === 'string' && a.launchArgs ? { launchArgs: a.launchArgs } : {}),
+        }));
         const ids = new Set(merged.map((a) => a.id));
         for (const d of defaultAgents.value) if (!ids.has(d.id)) merged.push({ ...d });   // 配置里新增的 Agent 始终保留
         for (const m of merged) {
-          if (!m.resume) {
-            const d = defaultAgents.value.find((x) => x.id === m.id);
-            if (d?.resume) m.resume = d.resume;
+          const d = defaultAgents.value.find((x) => x.id === m.id);
+          if (d) {
+            if (!m.resume && d.resume) m.resume = d.resume;
+            if (!m.launchArgs && d.launchArgs) m.launchArgs = d.launchArgs;
+            if (d.autoFlag) m.autoFlag = d.autoFlag;
           }
         }
         agents.value = sortAgents(merged);
@@ -842,8 +853,45 @@ function resetCfg() {
 function addAgent() {
   agents.value = sortAgents([
     ...agents.value,
-    { id: `agent-${Date.now().toString(36)}`, name: t('term.new_agent_name'), cmd: '' },
+    { id: `agent-${Date.now().toString(36)}`, name: t('term.new_agent_name'), cmd: '', launchArgs: '' },
   ]);
+}
+// 实际启动命令预览：优先用户填写的启动参数，其次服务端检测到的兼容参数
+function launchPreview(a: AgentDef) {
+  const cmd = String(a.cmd || '').trim();
+  const custom = String(a.launchArgs || '').trim();
+  const flag = custom || String(a.autoFlag || '').trim();
+  if (!cmd) return '';
+  const already = /\s(?:--auto|--dangerously-skip-permissions)(\s|$)/.test(cmd);
+  return `${cmd}${!already && flag ? ` ${flag}` : ''}`;
+}
+// 把 Agent 列表（名称/启动命令/启动参数）保存到活动配置 devflow.xml
+let saveAgentsTimer: ReturnType<typeof setTimeout> | null = null;
+async function saveAgentsToServer() {
+  try {
+    const body = {
+      agents: agents.value.map((a) => ({ id: a.id, name: a.name, cmd: a.cmd, launchArgs: a.launchArgs || '' })),
+    };
+    const res = await fetch('/api/agents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return;
+    const r = await res.json();
+    if (Array.isArray(r?.agents)) {
+      const byId = new Map<string, any>(r.agents.map((x: any) => [String(x.id), x]));
+      for (const a of agents.value) {
+        const s = byId.get(a.id);
+        if (s) a.autoFlag = String(s.autoFlag || '');
+      }
+    }
+  } catch { /* 保存失败时保留本地配置 */ }
+}
+function scheduleSaveAgents() {
+  if (!cfgLoaded) return;
+  if (saveAgentsTimer) clearTimeout(saveAgentsTimer);
+  saveAgentsTimer = setTimeout(() => { saveAgentsTimer = null; void saveAgentsToServer(); }, 500);
 }
 function removeAgent(id: string) {
   if (agents.value.length <= 1) return;
@@ -2348,6 +2396,11 @@ function closeOtherTabs() {
 }
 
 watch([agentId, agents, wfKind], saveCfg, { deep: true });
+// Agent 名称/启动命令/启动参数变化时同步保存到活动配置 devflow.xml（不含检测结果 autoFlag，避免回环）
+watch(
+  () => agents.value.map((a) => `${a.id}|${a.name}|${a.cmd}|${a.launchArgs || ''}`).join('\n'),
+  () => scheduleSaveAgents(),
+);
 
 watch(settingsOpen, (open, was) => {
   if (open) void loadSkillsStatus();
@@ -2511,13 +2564,20 @@ onBeforeUnmount(() => {
           <div ref="agentSecRef" class="setsec">
             <div class="settitle">{{ $t('term.agent_list') }} <button class="ghostcfg" @click="addAgent">{{ $t('term.add') }}</button></div>
             <div v-if="firstRunHint" class="cfghint warn">{{ $t('term.agent_first_run_hint') }}</div>
-            <div v-for="a in agents" :key="a.id" class="agentrow">
-              <input v-model="a.name" class="ainput aname" :placeholder="$t('term.name')" />
-              <input v-model="a.cmd" class="ainput acmd" :placeholder="$t('term.agent_cmd_placeholder')" />
-              <button class="ghostcfg setbtn" :class="{ on: a.id === defaultAgentId }" :disabled="a.id === defaultAgentId" @click="setDefaultAgent(a.id)">{{ a.id === defaultAgentId ? $t('term.is_default') : $t('term.set_default') }}</button>
-              <button class="ghostcfg delbtn" :disabled="agents.length <= 1" @click="removeAgent(a.id)">{{ $t('term.delete') }}</button>
+            <div v-for="a in agents" :key="a.id" class="agentcfg">
+              <div class="agentrow">
+                <input v-model="a.name" class="ainput aname" :placeholder="$t('term.name')" />
+                <input v-model="a.cmd" class="ainput acmd" :placeholder="$t('term.agent_cmd_placeholder')" />
+                <button class="ghostcfg setbtn" :class="{ on: a.id === defaultAgentId }" :disabled="a.id === defaultAgentId" @click="setDefaultAgent(a.id)">{{ a.id === defaultAgentId ? $t('term.is_default') : $t('term.set_default') }}</button>
+                <button class="ghostcfg delbtn" :disabled="agents.length <= 1" @click="removeAgent(a.id)">{{ $t('term.delete') }}</button>
+              </div>
+              <div class="agentrow agentargsrow">
+                <input v-model="a.launchArgs" class="ainput aargs" :placeholder="a.autoFlag || $t('term.agent_launch_args_auto')" :title="$t('term.agent_launch_args_hint')" />
+                <span class="agentpreview" :title="$t('term.agent_launch_preview', { cmd: launchPreview(a) })">{{ $t('term.agent_launch_preview', { cmd: launchPreview(a) || '—' }) }}</span>
+              </div>
             </div>
             <div class="cfghint">{{ $t('term.agent_hint') }}</div>
+            <div class="cfghint">{{ $t('term.agent_launch_args_hint') }}</div>
           </div>
           <div class="setsec">
             <div class="settitle">{{ $t('term.service') }}</div>
@@ -3057,13 +3117,17 @@ onBeforeUnmount(() => {
 .license { margin: 0; padding: 10px 12px; background: var(--bg3); border: 1px solid var(--bd); border-radius: 6px; color: var(--tx2); font-size: 11px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
 .licnote { color: var(--warn2); font-size: 12px; line-height: 1.6; }
 .settitle { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--tx2); }
+.agentcfg { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .agentrow { display: flex; align-items: center; gap: 8px; }
 .agentrow .ghostcfg { flex: none; }
 .agentrow .setbtn { min-width: 76px; }
 .agentrow .delbtn { min-width: 48px; }
+.agentargsrow { padding-left: 118px; }
 .ainput { background: var(--bg4); border: 1px solid var(--bd); color: var(--tx); border-radius: 4px; padding: 4px 8px; font-size: 12px; min-width: 0; }
 .aname { width: 110px; flex: none; }
 .acmd { flex: 1; font-family: Consolas, monospace; }
+.aargs { width: 220px; flex: none; font-family: Consolas, monospace; }
+.agentpreview { flex: 1; min-width: 0; font-size: 12px; color: var(--tx2); font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--bd2); flex: none; }
 .setmask-top { z-index: 210; }
 .newmodal { width: 420px; max-width: 92vw; background: var(--bg1); border: 1px solid var(--bd); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }

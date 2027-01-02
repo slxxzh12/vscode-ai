@@ -1,9 +1,10 @@
-import { exec } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { withAgentEnv } from './agent-env.js';
+import { wrapCmdBin } from './win-spawn.js';
 
 // 按 agent 的续会话适配器：opencode 内建（含 resume="opencode" 的改名 opencode）；其它 agent 通过 XML resumeCmd/resumeDiscover 配置。
 const DEFAULT_DISCOVER_MS = 20000;
@@ -261,21 +262,125 @@ export function promptArgFor(agent, prompt, platform = process.platform) {
   return '';
 }
 
+// opencode / nga 的权限自动批准参数随版本变化：
+// - v1.17.12 起支持 `--auto`（公开参数，`--dangerously-skip-permissions` 仅作隐藏兼容别名）；
+// - 更早版本不支持 `--auto`，使用 `--dangerously-skip-permissions`。
+// 通过 `<cmd> --version` 判断版本并缓存结果（解析不出时退回 help 文本探测）。
+const AUTO_FLAG_MIN_VERSION = [1, 17, 12];
+const opencodeAutoSupport = new Map(); // cmd -> '' | '--auto' | '--dangerously-skip-permissions'
+const opencodeAutoProbes = new Map(); // cmd -> Promise<string>
+
+export function autoFlagForVersion(text) {
+  const m = String(text || '').match(/\b(\d+)\.(\d+)\.(\d+)\b/);
+  if (!m) return '';
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i += 1) {
+    if (v[i] > AUTO_FLAG_MIN_VERSION[i]) return '--auto';
+    if (v[i] < AUTO_FLAG_MIN_VERSION[i]) return '--dangerously-skip-permissions';
+  }
+  return '--auto';
+}
+
+function runHelpCommand(cmd, args) {
+  return new Promise((resolve) => {
+    const { bin, args: wrapped } = wrapCmdBin(cmd, args);
+    try {
+      execFile(bin, wrapped, { encoding: 'utf8', timeout: 4000, windowsHide: true, maxBuffer: 2 * 1024 * 1024, env: withAgentEnv() }, (err, stdout, stderr) => {
+        resolve(`${stdout || ''}\n${stderr || ''}`);
+      });
+    } catch { resolve(''); }
+  });
+}
+
+function pickAutoFlagFromHelp(text) {
+  const t = String(text || '');
+  if (/(?:^|\s)--auto(?=\s|$|,|\[)/.test(t)) return '--auto';
+  if (/--dangerously-skip-permissions\b/.test(t)) return '--dangerously-skip-permissions';
+  return '';
+}
+
+async function probeOpencodeAutoFlag(cmd) {
+  // 优先按 --version 判断；解析不到版本号时退回 help 文本探测（--help 与 run --help）。
+  const verText = await runHelpCommand(cmd, ['--version']);
+  const byVersion = autoFlagForVersion(verText);
+  if (byVersion) {
+    // 版本过老但仍可能没有旧参数（极旧版本）：用 help 文本确认一次；确认不到就保持版本推断。
+    return byVersion;
+  }
+  const help = await runHelpCommand(cmd, ['--help']);
+  const fromHelp = pickAutoFlagFromHelp(help);
+  if (fromHelp) return fromHelp;
+  const runHelp = await runHelpCommand(cmd, ['run', '--help']);
+  return pickAutoFlagFromHelp(runHelp);
+}
+
+export function setOpencodeAutoSupport(cmd, flag) {
+  const key = String(cmd || '').trim();
+  if (!key) return;
+  if (flag === true) opencodeAutoSupport.set(key, '--auto');
+  else if (flag === false || flag == null) opencodeAutoSupport.set(key, '');
+  else opencodeAutoSupport.set(key, String(flag));
+}
+
+export function getOpencodeAutoSupport(cmd) {
+  const key = String(cmd || '').trim();
+  return opencodeAutoSupport.get(key) || '';
+}
+
+export function probeOpencodeAutoSupport(cmd, { run = probeOpencodeAutoFlag } = {}) {
+  const key = String(cmd || '').trim();
+  if (!key) return Promise.resolve('');
+  if (opencodeAutoSupport.has(key)) return Promise.resolve(opencodeAutoSupport.get(key));
+  if (opencodeAutoProbes.has(key)) return opencodeAutoProbes.get(key);
+  const p = Promise.resolve()
+    .then(() => run(key))
+    .then((flag) => {
+      const v = typeof flag === 'string' ? flag : (flag === true ? '--auto' : '');
+      opencodeAutoSupport.set(key, v);
+      return v;
+    })
+    .catch(() => { opencodeAutoSupport.set(key, ''); return ''; })
+    .finally(() => opencodeAutoProbes.delete(key));
+  opencodeAutoProbes.set(key, p);
+  return p;
+}
+
+// 异步预热（不阻塞调用方）：为已配置的 opencode 系 agent 探测权限参数。
+export function warmOpencodeAutoSupport(agents = [], opts) {
+  for (const a of Array.isArray(agents) ? agents : []) {
+    if (!a || !isOpencodeAgent(a)) continue;
+    const cmd = opencodeBin(a);
+    if (!cmd || opencodeAutoSupport.has(cmd) || opencodeAutoProbes.has(cmd)) continue;
+    void probeOpencodeAutoSupport(cmd, opts);
+  }
+}
+
+export function resetOpencodeAutoSupport() {
+  opencodeAutoSupport.clear();
+  opencodeAutoProbes.clear();
+}
+
 // 新建 Agent 会话时注入终端的启动命令：
 // - Claude 系带 `--session-id <id>`（id 用于后续 --resume；codeagentcli 用 claude 命令）；
-// - opencode 系（opencode/nga）带 `--auto` 自动批准未显式拒绝的权限，避免交互会话逐条确认；
+// - opencode 系（opencode/nga）按版本带权限自动批准参数（新版本 `--auto`，旧版本 `--dangerously-skip-permissions`）；
 // - 其余 agent 原样返回 cmd（pi 等仍走各自的会话发现，不受影响）。
 // 传入 prompt 时对支持初始提示词的 Agent 一并带上（TUI 启动就绪后自动提交，避免启动期丢输入）。
-export function buildLaunchCommand({ agent, agentSessionId, prompt } = {}) {
+export function buildLaunchCommand({ agent, agentSessionId, prompt, autoFlag } = {}) {
   if (!agent) return null;
   const cmd = (typeof agent.cmd === 'string' && agent.cmd.trim()) || '';
   const id = typeof agentSessionId === 'string' ? agentSessionId : '';
+  const customArgs = typeof agent.launchArgs === 'string' ? agent.launchArgs.trim() : '';
   let base = cmd;
   if (isClaudeAgent(agent) && id) {
     base = `${claudeBin(agent)} --session-id ${id}`;
   } else if (isOpencodeAgent(agent)) {
-    base = cmd ? `${cmd}${/\s--auto(\s|$)/.test(cmd) ? '' : ' --auto'}` : '';
+    const detected = typeof autoFlag === 'string' ? autoFlag : getOpencodeAutoSupport(cmd);
+    const flag = customArgs || detected;
+    const already = /\s(?:--auto|--dangerously-skip-permissions)(\s|$)/.test(cmd);
+    base = cmd ? `${cmd}${!already && flag ? ` ${flag}` : ''}` : '';
   }
+  // 非 opencode 系自定义启动参数（opencode 系已在上面用 customArgs 覆盖自动检测结果）
+  if (base && customArgs && !isOpencodeAgent(agent)) base = `${base} ${customArgs}`;
   if (!base) return null;
   return `${base}${promptArgFor(agent, prompt)}`;
 }

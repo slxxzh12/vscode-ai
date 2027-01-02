@@ -76,12 +76,14 @@ export function parseDevflowConfig(xml) {
         const statsCmd = decode(attr(m[1], 'statsCmd'));
         const skillsDir = decode(attr(m[1], 'skillsDir'));
         const runArgs = decode(attr(m[1], 'runArgs'));
+        const launchArgs = decode(attr(m[1], 'launchArgs'));
         if (resumeCmd) agent.resumeCmd = resumeCmd;
         if (resumeDiscover) agent.resumeDiscover = resumeDiscover;
         if (resume) agent.resume = resume;
         if (statsCmd) agent.statsCmd = statsCmd;
         if (skillsDir) agent.skillsDir = skillsDir;
         if (runArgs) agent.runArgs = runArgs;
+        if (launchArgs) agent.launchArgs = launchArgs;
         found.push(agent);
       }
     }
@@ -108,6 +110,7 @@ function agentTag(a) {
   if (a.statsCmd) attrs.push(`statsCmd="${escXml(a.statsCmd)}"`);
   if (a.skillsDir) attrs.push(`skillsDir="${escXml(a.skillsDir)}"`);
   if (a.runArgs) attrs.push(`runArgs="${escXml(a.runArgs)}"`);
+  if (a.launchArgs) attrs.push(`launchArgs="${escXml(a.launchArgs)}"`);
   return `<agent ${attrs.join(' ')} />`;
 }
 
@@ -250,6 +253,41 @@ export function updateAgentsDefault(file, id) {
   if (m) xml = xml.slice(0, m.index) + tag + xml.slice(m.index + m[0].length);
   fs.writeFileSync(file, xml, 'utf8');
   return { default: String(id), chosen: true };
+}
+
+// 更新活动配置的 <agents> 列表（设置面板保存）：更新 id/name/cmd/launchArgs，
+// 同 id 已有的其它属性（resume/statsCmd/runArgs 等）原样保留；重新序列化 <agents> 块，其它内容不动。
+export function updateAgents(file, agents = []) {
+  const cur = loadDevflowConfig(file);
+  const prevById = new Map((cur.agents.list || []).map((a) => [a.id, a]));
+  const list = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(agents) ? agents : []) {
+    const id = String((raw && raw.id) || '').trim();
+    const cmd = String((raw && raw.cmd) || '').trim();
+    if (!id || !cmd || seen.has(id)) continue;
+    seen.add(id);
+    const prev = prevById.get(id) || {};
+    const next = { ...prev, id, name: String((raw && raw.name) || '').trim() || id, cmd };
+    const launchArgs = raw && raw.launchArgs != null ? String(raw.launchArgs).trim() : '';
+    if (launchArgs) next.launchArgs = launchArgs;
+    else delete next.launchArgs;
+    list.push(next);
+  }
+  if (!list.length) {
+    const e = new Error('bad-agents');
+    e.code = 'bad-agents';
+    throw e;
+  }
+  const def = list.some((a) => a.id === cur.agents.default) ? cur.agents.default : list[0].id;
+  ensureConfigFile(file);
+  const tag = `<agents default="${escXml(def)}"${cur.agents.chosen ? ' chosen="1"' : ''}>\n${list.map((a) => `    ${agentTag(a)}`).join('\n')}\n  </agents>`;
+  let xml = fs.readFileSync(file, 'utf8');
+  const block = xml.match(/<agents\b[^>]*>[\s\S]*?<\/agents>/i);
+  if (block) xml = xml.slice(0, block.index) + tag + xml.slice(block.index + block[0].length);
+  else xml = xml.replace(/<\/devflow>/i, `  ${tag}\n</devflow>`);
+  fs.writeFileSync(file, xml, 'utf8');
+  return { default: def, list };
 }
 
 // 校验 id 存在于当前 agent 列表后写盘；未知 id 抛 code='bad-agent'

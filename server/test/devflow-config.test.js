@@ -7,7 +7,7 @@ import {
   parseDevflowConfig, serializeDevflowConfig,
   loadDevflowConfig, ensureConfigFile, updateServerAttrs, buildDefaultConfig,
   validateWorkflows, updateWorkflows, resolveActiveConfigFile, ensureBuiltinAgents,
-  removeRetiredAgents, updateAgentsDefault, setDefaultAgent, DEFAULT_AGENTS,
+  removeRetiredAgents, updateAgentsDefault, setDefaultAgent, updateAgents, DEFAULT_AGENTS,
 } from '../devflow-config.js';
 import { createWorkflowSeedStore } from '../workflow-seed.js';
 
@@ -57,6 +57,37 @@ test('serialize → parse 往返一致', () => {
   const back = parseDevflowConfig(xml);
   assert.deepEqual(back.agents.list.map((a) => a.id), cfg.agents.list.map((a) => a.id));
   assert.equal(back.workflows[0].id, cfg.workflows[0].id);
+});
+
+test('launchArgs 解析/序列化与 updateAgents 保存（保留其它属性）', () => {
+  const f = tmpFile();
+  fs.writeFileSync(f, `<?xml version="1.0" encoding="UTF-8"?>
+<devflow>
+  <server language="zh-CN" host="0.0.0.0" />
+  <agents default="nga">
+    <agent id="nga" name="nga" cmd="nga" resume="opencode" launchArgs="--auto" statsCmd="nga stats --days {days}" />
+    <agent id="opencode" name="OpenCode" cmd="opencode" />
+  </agents>
+</devflow>`, 'utf8');
+  const c = parseDevflowConfig(fs.readFileSync(f, 'utf8'));
+  assert.equal(c.agents.list[0].launchArgs, '--auto');
+  assert.match(serializeDevflowConfig(c), /launchArgs="--auto"/);
+
+  const r = updateAgents(f, [
+    { id: 'nga', name: 'nga2', cmd: 'nga', launchArgs: '--dangerously-skip-permissions' },
+    { id: 'opencode', name: 'OpenCode', cmd: 'opencode' },
+    { id: 'new', name: 'New', cmd: 'newcmd', launchArgs: '' },
+  ]);
+  assert.equal(r.default, 'nga');
+  assert.deepEqual(r.list.map((a) => a.id), ['nga', 'opencode', 'new']);
+  const back = loadDevflowConfig(f);
+  const nga = back.agents.list.find((a) => a.id === 'nga');
+  assert.equal(nga.name, 'nga2');
+  assert.equal(nga.launchArgs, '--dangerously-skip-permissions');
+  assert.equal(nga.resume, 'opencode', '保留已有属性');
+  assert.equal(nga.statsCmd, 'nga stats --days {days}');
+  assert.equal(back.agents.list.find((a) => a.id === 'new').launchArgs, undefined);
+  assert.throws(() => updateAgents(f, []), (e) => e.code === 'bad-agents');
 });
 
 test('opencode downloadUrl 走配置（缺省回退内置默认值）', () => {

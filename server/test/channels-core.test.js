@@ -10,6 +10,7 @@ import { parseSlashCommand, parseCronSpec, parseWorkflowCommand, splitMessageTex
 import { SchedulerStore } from '../scheduler/store.js';
 import { createEngine } from '../scheduler/engine.js';
 import { setLocale } from '../i18n.js';
+import { setOpencodeAutoSupport } from '../agent-resume.js';
 
 setLocale('zh-CN');
 process.env.DEVFLOW_DINGTALK_CONFIG_FILE = path.join(os.tmpdir(), `df-no-dingtalk-${process.pid}.ini`);
@@ -660,6 +661,7 @@ test('channels core：未实现通道不会启动并显示 not-implemented', asy
 });
 
 test('channels core：新建 opencode 系会话通过 --prompt 首轮投递，避免启动期丢消息', async () => {
+  setOpencodeAutoSupport('nga', '--auto');
   const dir = tmp();
   const root = tmp();
   const projectRoot = tmp();

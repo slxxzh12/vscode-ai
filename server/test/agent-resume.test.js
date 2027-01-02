@@ -9,6 +9,7 @@ import {
   isPiAgent, piSessionDirName, pickPiSession, discoverPiSessionId,
   isCodexAgent, discoverCodexSessionId,
   newAgentSessionId, buildLaunchCommand, quoteShellArg, agentSupportsPromptArg, promptArgFor,
+  autoFlagForVersion, setOpencodeAutoSupport, getOpencodeAutoSupport, probeOpencodeAutoSupport, resetOpencodeAutoSupport,
 } from '../agent-resume.js';
 
 const ITEMS = JSON.stringify([
@@ -112,13 +113,40 @@ test('newAgentSessionId：返回 UUID v4 且唯一', () => {
   assert.notEqual(a, b);
 });
 
-test('buildLaunchCommand：Claude 系带 --session-id（codeagentcli 用 claude），opencode 系带 --auto', () => {
+test('buildLaunchCommand：Claude 系带 --session-id（codeagentcli 用 claude），opencode 系按检测/配置追加权限参数', () => {
   assert.equal(buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: '20261211-1131-00-333' }), 'claudecode --session-id 20261211-1131-00-333');
   assert.equal(buildLaunchCommand({ agent: { id: 'codeagentcli', cmd: 'codeagentcli', resume: 'claude' }, agentSessionId: 'x' }), 'claude --session-id x');
   assert.equal(buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: '' }), 'claudecode');
-  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x' }), 'opencode --auto');
-  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode --auto' }, agentSessionId: 'x' }), 'opencode --auto');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x', autoFlag: '--auto' }), 'opencode --auto');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x', autoFlag: '--dangerously-skip-permissions' }), 'opencode --dangerously-skip-permissions');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode' }, agentSessionId: 'x', autoFlag: '' }), 'opencode');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode', launchArgs: '--auto --agent dev' }, agentSessionId: 'x', autoFlag: '--dangerously-skip-permissions' }), 'opencode --auto --agent dev');
+  assert.equal(buildLaunchCommand({ agent: { id: 'opencode', cmd: 'opencode --auto' }, agentSessionId: 'x', autoFlag: '--auto' }), 'opencode --auto');
   assert.equal(buildLaunchCommand({ agent: null, agentSessionId: 'x' }), null);
+});
+
+test('autoFlagForVersion：1.17.12 起用 --auto，旧版本用 --dangerously-skip-permissions', () => {
+  assert.equal(autoFlagForVersion('1.17.12'), '--auto');
+  assert.equal(autoFlagForVersion('opencode 1.19.0'), '--auto');
+  assert.equal(autoFlagForVersion('1.17.11'), '--dangerously-skip-permissions');
+  assert.equal(autoFlagForVersion('1.16.9-beta'), '--dangerously-skip-permissions');
+  assert.equal(autoFlagForVersion('2.0.0'), '--auto');
+  assert.equal(autoFlagForVersion(''), '');
+});
+
+test('probeOpencodeAutoSupport：探测并缓存；未探测时不追加参数', async () => {
+  resetOpencodeAutoSupport();
+  assert.equal(getOpencodeAutoSupport('probe-x'), '');
+  let calls = 0;
+  const run = async () => { calls += 1; return '--dangerously-skip-permissions'; };
+  assert.equal(await probeOpencodeAutoSupport('probe-x', { run }), '--dangerously-skip-permissions');
+  assert.equal(await probeOpencodeAutoSupport('probe-x', { run }), '--dangerously-skip-permissions');
+  assert.equal(calls, 1, '结果应缓存');
+  assert.equal(getOpencodeAutoSupport('probe-x'), '--dangerously-skip-permissions');
+  assert.equal(buildLaunchCommand({ agent: { id: 'nga', cmd: 'probe-x', resume: 'opencode' } }), 'probe-x --dangerously-skip-permissions');
+  setOpencodeAutoSupport('probe-x', '--auto');
+  assert.equal(buildLaunchCommand({ agent: { id: 'nga', cmd: 'probe-x', resume: 'opencode' } }), 'probe-x --auto');
+  resetOpencodeAutoSupport();
 });
 
 test('初始提示词参数：opencode 用 --prompt、Claude 用位置参数并按平台转义', () => {
@@ -131,12 +159,12 @@ test('初始提示词参数：opencode 用 --prompt、Claude 用位置参数并�
   assert.equal(promptArgFor(nga, 'hi', 'linux'), " --prompt 'hi'");
   assert.equal(promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', 'linux'), " 'hi'");
   assert.equal(promptArgFor({ id: 'x', cmd: 'x' }, 'hi', 'linux'), '');
-  assert.equal(buildLaunchCommand({ agent: nga, prompt: 'hi' }), `nga --auto${promptArgFor(nga, 'hi', process.platform)}`);
+  assert.equal(buildLaunchCommand({ agent: nga, prompt: 'hi', autoFlag: '--auto' }), `nga --auto${promptArgFor(nga, 'hi', process.platform)}`);
   assert.equal(
     buildLaunchCommand({ agent: { id: 'claudecode', cmd: 'claudecode' }, agentSessionId: 's1', prompt: 'hi' }),
     `claudecode --session-id s1${promptArgFor({ id: 'claudecode', cmd: 'claudecode' }, 'hi', process.platform)}`,
   );
-  assert.equal(buildLaunchCommand({ agent: nga }), 'nga --auto');
+  assert.equal(buildLaunchCommand({ agent: nga, autoFlag: '--auto' }), 'nga --auto');
 });
 
 test('pickClaudeSession：按时间窗取最接近 since', () => {
