@@ -89,10 +89,17 @@ export function readTimerWorkflows(dir, logger = null, { markedOnly = false, lan
     } catch { /* ignore */ }
     const meta = readWorkflowMeta(wfDir);
     const agent = String(meta.agent || '').trim().replace(/[【】\s]/g, '');
+    let groupName = String(meta.groupName || '').trim();
+    if (!groupName && bundledScripts.length) {
+      try {
+        const src = bundledScripts.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+        if (/\/api\/pipeline\/run/.test(src)) groupName = 'pipeline';
+      } catch { /* ignore */ }
+    }
     return {
       ...w,
       resolvedLanguage: normLang(w.language) || requested,
-      traceId, timerAt, bundledScripts, agent,
+      traceId, timerAt, bundledScripts, agent, groupName,
       retentionMs: parseRetention(label),
       interval: parseEvery(label), daily: parseDaily(label), weekly: parseWeekly(label), monthly: parseMonthly(label),
     };

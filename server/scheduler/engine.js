@@ -56,7 +56,7 @@ export function createEngine({ store, queue, logger = console, now = () => Date.
       retentionMs: task.retentionMs || null,
       uniqueKey: `timer:${task.id}`, partitionId: task.partitionId,
       weight: task.weight,
-      maxRunMilliSecond: task.maxRunMilliSecond, groupName: task.groupName,
+      maxRunMilliSecond: task.maxRunMilliSecond, maxRunPerServer: task.maxRunPerServer, groupName: task.groupName,
       timerTaskId: task.id,
     };
     const r = store.createTask(input, {});

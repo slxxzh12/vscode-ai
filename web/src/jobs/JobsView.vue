@@ -117,7 +117,7 @@ const typeFilter = computed({
   get: () => (jobs.state.type ? jobs.state.type : 'all'),
   set: (v: string) => { jobs.state.type = v === 'all' ? '' : String(v || '').trim(); },
 });
-const TYPE_FILTER_OPTIONS = ['codegen', 'ai', 'shell', 'docs', 'init', 'docscan'];
+const TYPE_FILTER_OPTIONS = ['pipeline', 'codegen', 'ai', 'shell', 'docs', 'init', 'docscan'];
 const offPeakRatioText = computed(() => `${((Number(jobs.state.periodStats.offPeakRatio) || 0) * 100).toFixed(1)}%`);
 async function reclassify() {
   if (!window.confirm(t('jobs.stats.reclassify_confirm'))) return;

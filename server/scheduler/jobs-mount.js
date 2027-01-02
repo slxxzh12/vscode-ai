@@ -127,7 +127,9 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const jobId = url.searchParams.get('jobId');
         const taskId = url.searchParams.get('taskId');
         const groupName = url.searchParams.get('groupName');
-        const methodName = String(url.searchParams.get('type') || '').trim() || null;
+        const typeRaw = String(url.searchParams.get('type') || '').trim();
+        const pipeline = typeRaw === 'pipeline';
+        const methodName = typeRaw && !pipeline ? typeRaw : null;
         const categoryRaw = url.searchParams.get('category');
         const category = categoryRaw === 'peak' || categoryRaw === 'offPeak' ? categoryRaw : null;
         const fromRaw = Number(url.searchParams.get('from'));
@@ -146,6 +148,7 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
           taskIds: taskIdsOf(taskId),
           groupName: groupName || null,
           methodName,
+          ...(pipeline ? { pipeline: true } : {}),
           category,
           from,
           to,
@@ -206,9 +209,19 @@ export function createJobsMount({ queue, registry = () => null, role = 'master',
         const wantMd = !!vr[2];
         if (!JOB_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad-job-id' });
         if (!store || typeof store.runDirFor !== 'function') return sendJson(res, 404, { error: 'not-found' });
-        const runDir = path.resolve(store.runDirFor('auto_docs_update', id));
+        let jobTaskId = 'auto_docs_update';
+        try {
+          const job = await queue.getJob(id);
+          if (job && job.taskId) jobTaskId = String(job.taskId);
+        } catch { /* fallback legacy task id */ }
         const us = String(url.searchParams.get('us') || '').trim();
-        const found = locateVerifyReport(runDir, us);
+        let found = null;
+        let runDir = '';
+        for (const taskId of [...new Set([jobTaskId, 'auto_docs_update'])]) {
+          const dir = path.resolve(store.runDirFor(taskId, id));
+          const hit = locateVerifyReport(dir, us);
+          if (hit) { found = hit; runDir = dir; break; }
+        }
         if (!found) return sendJson(res, 404, { error: 'not-found' });
         const target = wantMd ? found.mdPath : found.jsonPath;
         if (!target) return sendJson(res, 404, { error: 'not-found' });

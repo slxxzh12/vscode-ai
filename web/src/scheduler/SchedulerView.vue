@@ -130,7 +130,7 @@ function emptyForm() {
     name: '', enabled: true, once: false, cwd: '', filePath: '', type: 'ai', language: '', command: '',
     ai: { source: 'file', commandName: '', prompt: '' },
     schedule: { mode: 'interval', interval: { every: 30, unit: 'minute' }, daily: { at: '09:30', weekdays: [] } },
-    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, groupName: 'default', cleanupKeep: 0,
+    approvalRequired: false, onlyLocal: false, uniqueKey: '', weight: 0, partitionId: null, maxRunMilliSecond: 0, maxRunPerServer: 0, groupName: 'default', cleanupKeep: 0,
   };
 }
 function taskIcon(t: TaskView): string {
@@ -161,7 +161,7 @@ async function openEdit(task: TaskView) {
     language: task.language || '',
     command: task.command || '', ai: task.ai || { source: 'command', commandName: '', prompt: '' }, schedule: task.schedule,
     approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal, uniqueKey: task.uniqueKey || '',
-    weight: task.weight || 0, partitionId: task.partitionId ?? null, maxRunMilliSecond: task.maxRunMilliSecond || 0, groupName: task.groupName || 'default',
+    weight: task.weight || 0, partitionId: task.partitionId ?? null, maxRunMilliSecond: task.maxRunMilliSecond || 0, maxRunPerServer: task.maxRunPerServer || 0, groupName: task.groupName || 'default',
     cleanupKeep: Number.isInteger((task as any).cleanupKeep)
       ? (task as any).cleanupKeep
       : (((task.schedule as any)?.interval?.unit === 'second' || (task.schedule as any)?.interval?.unit === 'minute') ? 1 : 0),
@@ -457,6 +457,8 @@ async function save() {
   if (body.partitionId === '' || body.partitionId == null || !Number.isInteger(Number(body.partitionId))) body.partitionId = null;
   else body.partitionId = Number(body.partitionId);
   if (!body.maxRunMilliSecond) body.maxRunMilliSecond = null;
+  if (body.maxRunPerServer === '' || body.maxRunPerServer == null) delete body.maxRunPerServer;
+  else body.maxRunPerServer = Number(body.maxRunPerServer);
   if (!body.language) body.language = null;
   if (body.cleanupKeep === '' || body.cleanupKeep == null || !Number.isInteger(Number(body.cleanupKeep))) body.cleanupKeep = null;
   else body.cleanupKeep = Number(body.cleanupKeep);
@@ -1220,6 +1222,8 @@ onBeforeUnmount(() => {
           <div class="dim">{{ $t('sched.field.partition_hint') }}</div>
           <label class="inline">{{ $t('sched.field.max_run_ms') }} <input type="number" min="0" max="3600000" v-model.number="form.maxRunMilliSecond" class="num" /></label>
           <div class="dim">{{ $t('sched.field.max_run_hint') }}</div>
+          <label class="inline">{{ $t('sched.field.max_run_per_server') }} <input type="number" min="0" max="100" v-model.number="form.maxRunPerServer" class="num" /></label>
+          <div class="dim">{{ $t('sched.field.max_run_per_server_hint') }}</div>
           <label class="inline">{{ $t('sched.field.cleanup_keep') }}
             <el-input-number v-model="form.cleanupKeep" :min="0" :max="999" :step="1" size="small" controls-position="right" />
           </label>

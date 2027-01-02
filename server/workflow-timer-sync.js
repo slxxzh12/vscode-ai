@@ -71,6 +71,7 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
         entryFile: script,
         entryArgs: port ? [`--port=${port}`] : [],
         schedule, uniqueKey: key,
+        groupName: wf.groupName || 'default',
         ...(retentionMs ? { retentionMs } : {}),
         ...(isTimer ? { once: true, timerAt: Number(wf.timerAt) } : {}),
       };
@@ -85,12 +86,13 @@ export function syncTimerWorkflowTasks({ dir, store, logger = console, port = ''
         // 仅在有实际变化时写库：避免「定期重扫」每次都改任务导致引擎反复重排期、打乱周期节奏。
         const changed = existing.name !== input.name || existing.type !== 'shell' || existing.noAi !== true
           || existing.language !== input.language
+          || (existing.groupName || 'default') !== (input.groupName || 'default')
           || existing.command !== input.command || !sameJson(existing.schedule, input.schedule) || existing.uniqueKey !== input.uniqueKey
           || existing.workflowDir !== input.workflowDir || existing.entryFile !== input.entryFile || !sameJson(existing.entryArgs, input.entryArgs)
           || (Number(existing.retentionMs) || 0) !== (Number(retentionMs) || 0)
           || !!existing.once !== isTimer || (Number(existing.timerAt) || 0) !== (Number(desiredTimerAt) || 0);
         if (changed) {
-          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, language: input.language, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey, workflowDir: input.workflowDir, entryFile: input.entryFile, entryArgs: input.entryArgs, retentionMs: retentionMs || null, ...(isTimer ? { once: true, timerAt: desiredTimerAt } : {}) });
+          store.updateTask(id, { name: input.name, type: 'shell', noAi: true, groupName: input.groupName || 'default', language: input.language, command: input.command, schedule: input.schedule, uniqueKey: input.uniqueKey, workflowDir: input.workflowDir, entryFile: input.entryFile, entryArgs: input.entryArgs, retentionMs: retentionMs || null, ...(isTimer ? { once: true, timerAt: desiredTimerAt } : {}) });
           updated += 1;
         }
       }

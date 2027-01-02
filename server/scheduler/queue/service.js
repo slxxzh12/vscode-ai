@@ -6,11 +6,15 @@ import { resolveRetentionMs } from '../retention.js';
 import { classifyPeriod } from '@devflow/shared/peak-window';
 import { removeTaskTempFromJob } from '../temp-dir.js';
 import {
-  SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SCHED_URGENT_MIN_WEIGHT, normalizeTaskWeight, SchedulerJobStatus as S,
+  SCHED_QUEUE_TOPIC, SCHED_PARTITION_COUNT_DEFAULT, SCHED_URGENT_MIN_WEIGHT, normalizeTaskWeight, normalizeMaxRunPerServer, SchedulerJobStatus as S,
 } from '@devflow/shared/scheduler';
 
 function maxRunFor(task) {
   return clampMaxRun(task.maxRunMilliSecond);
+}
+
+function maxRunPerServerFor(task) {
+  return normalizeMaxRunPerServer(task && task.maxRunPerServer, task && task.type);
 }
 
 // 任务的工作流目录：AI/工作流任务取自 ai.workflowDir / workflowDir，代码生成取自 codegen.subtaskDir。
@@ -49,7 +53,7 @@ export function buildSnapshot(task, trigger, scheduledAt, createMachineId) {
       approvalRequired: !!task.approvalRequired, onlyLocal: !!task.onlyLocal,
       uniqueKey: task.uniqueKey || null, weight: normalizeTaskWeight(task.weight, task.type),
       partitionId: Number.isInteger(task.partitionId) && task.partitionId >= 0 ? task.partitionId : null,
-      maxRunMilliSecond: maxRunFor(task), groupName: task.groupName || 'default',
+      maxRunMilliSecond: maxRunFor(task), maxRunPerServer: maxRunPerServerFor(task), groupName: task.groupName || 'default',
       traceId: task.traceId || null,
       timerAt: Number(task.timerAt) > 0 ? Number(task.timerAt) : null,
       retentionMs: Number(task.retentionMs) > 0 ? Number(task.retentionMs) : null,
@@ -126,6 +130,7 @@ export function createQueueService({ repo, topic = SCHED_QUEUE_TOPIC, now = () =
       weight: normalizeTaskWeight(effectiveTask.weight, effectiveTask.type),
       runtime: null,
       maxRunMilliSecond: maxRunFor(effectiveTask),
+      maxRunPerServer: maxRunPerServerFor(effectiveTask),
       createIP: createIP || null,
       workIP: null,
       traceId: resolvedTraceId,

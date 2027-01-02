@@ -67,9 +67,52 @@ test('GET state 与 POST run 入队 codegen', async () => {
   assert.ok(enqueued.codegen.subtaskDir, 'codegen.subtaskDir 应有值');
   assert.ok(fs.existsSync(path.join(enqueued.codegen.subtaskDir, '001_任务提示词.md')));
   const normCode = path.resolve(dir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}`, 16), '同仓应按代码仓路径固定分区');
+  assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}#user:u`, 16), '同仓同用户应按代码仓+工号固定分区');
+  assert.equal(enqueued.codegen.branchUser, 'u');
+  assert.ok(enqueued.codegen.workDir.startsWith(path.join(dir, 'worktrees')), '每用户应使用独立 workDir');
   assert.equal(enqueued.uniqueKey, `${normCode}#US1`, '同一方案稳定一个 uniqueKey');
   assert.equal(enqueuedOpts.notBefore, undefined, '无 Timer 不延迟');
+});
+
+test('POST run：按仓+工号分区并使用每用户独立 workDir（不再按 US 建 worktree）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-wt-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-wt-code-'));
+  const workflowsDir = path.join(dir, 'workflows_timer');
+  const srcWf = path.join(workflowsDir, '300_代码生成工作流');
+  fs.mkdirSync(srcWf, { recursive: true });
+  fs.writeFileSync(path.join(srcWf, '100_读取需求与方案.md'), '# read\n');
+  let enqueued = null;
+  let stored = { id: 'wpc_repo_a', maxRunPerServer: 2 };
+  const scheduler = {
+    store: {
+      getTask: () => stored,
+      ensureTask: (id, input) => { stored = { id, ...input }; return { task: stored, created: true }; },
+      updateTask: (id, patch) => { stored = { ...stored, ...patch, id }; return { task: stored }; },
+      logFileFor: () => 'x.log', logPath: () => path.join(dir, 'x.log'),
+      runDirFor: () => dir, reportPath: () => path.join(dir, 'r.md'), reportFileFor: () => 'r.md',
+    },
+    queue: { topic: 'scheduler.jobs', partitionCount: async () => 16, enqueueTask: async (task) => { enqueued = task; return { job: { jobId: 'j_wt' } }; }, listJobs: async () => [] },
+    engine: { refreshAll() {}, manualRun: async () => {} },
+  };
+  const registry = {
+    read: () => ({ activeId: 'repo_a', pipelines: [{ id: 'repo_a', name: 'A', solutionDir: dir, codeDir: code }] }),
+    active: () => ({ id: 'repo_a', solutionDir: dir, codeDir: code }),
+    get: (id) => ({ id, solutionDir: dir, codeDir: code }),
+    configStore: () => ({ read: () => ({ autoDev: true, autoMerge: true, watch: true, baseBranch: 'master' }), write: (c) => c }),
+    add() {}, update() {}, remove() {}, setActive() {}, findByDir: () => null,
+  };
+  const mount = createWorkflowPipelineMount({ dir, registry, scheduler, stateFor: (id) => createStateStore({ file: path.join(dir, `state-${id}.json`) }), workflowsDir, resolveBranchUser: () => 'u' });
+  const res = fakeRes();
+  await mount(req('POST', '/api/pipeline/run', { id: 'repo_a', us: 'US1', head: '' }), res);
+  assert.equal(res.code, 200);
+  assert.ok(enqueued.codegen.workDir, '应写入每用户独立 workDir');
+  assert.ok(enqueued.codegen.workDir.startsWith(path.join(dir, 'worktrees')));
+  assert.ok(enqueued.codegen.workDir.endsWith(path.join('repo_a', 'u')), 'workDir 按工号命名');
+  assert.equal(enqueued.codegen.branchUser, 'u');
+  assert.ok(enqueued.codegen.subtaskDir.startsWith(code), '子任务工作流放在代码仓 .devflow 下，不写进 worktree');
+  const normCode = path.resolve(code).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  assert.equal(enqueued.partitionId, hashPartition('scheduler.jobs', `repo:${normCode}#user:u`, 16));
+  assert.equal(enqueued.codegen.codeDir, code, '原代码仓路径仍保留用于创建 worktree');
 });
 
 test('POST run：标题带 Timer 时按 notBefore 延迟入队，并清理任务定义 timerAt', async () => {

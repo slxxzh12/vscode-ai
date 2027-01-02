@@ -224,9 +224,15 @@ test('快照保留 shell.noAi 与 codegen 配置（消费端据此跳过 AI / �
   const { svc, driver } = await setup();
   const shellNoAi = (await svc.enqueueTask({ ...task, noAi: true })).job;
   assert.equal(JSON.parse(shellNoAi.paramStr).task.noAi, true);
+  const groupJob = (await svc.enqueueTask({ ...task, id: 'grp1', groupName: 'pipeline' })).job;
+  assert.equal(groupJob.groupName, 'pipeline');
+  assert.equal(JSON.parse(groupJob.paramStr).task.groupName, 'pipeline');
   const codegen = { us: 'US1', docsDir: 'D:/docs', codeDir: 'D:/code', base: 'master', autoMerge: true };
   const cgJob = (await svc.enqueueTask({ ...task, id: 'cg1', type: 'codegen', codegen })).job;
   assert.deepEqual(JSON.parse(cgJob.paramStr).task.codegen, codegen);
+  assert.equal(cgJob.maxRunPerServer, 1);
+  assert.equal(JSON.parse(cgJob.paramStr).task.maxRunPerServer, 1);
+  assert.equal(shellNoAi.maxRunPerServer, null);
   const aiSnap = JSON.parse((await svc.enqueueTask({ ...task, id: 'ai1', type: 'ai', ai: { source: 'prompt', prompt: 'x' } })).job.paramStr);
   assert.equal(aiSnap.task.noAi, undefined);
   assert.equal(aiSnap.task.codegen, undefined);

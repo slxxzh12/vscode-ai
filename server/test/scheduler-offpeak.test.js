@@ -165,6 +165,7 @@ test('�ɿ�ȱ��ʱ ensureSchema �ݵȲ��в�������', asy
   const cols = (await driver.query('PRAGMA table_info(t_sched_job)')).map((c) => String(c.name).toLowerCase());
   assert.ok(cols.includes('starttime'));
   assert.ok(cols.includes('category'));
+  assert.ok(cols.includes('maxrunperserver'));
   const idx = (await driver.query('PRAGMA index_list(t_sched_job)')).map((r) => String(r.name).toLowerCase());
   assert.ok(idx.includes('idx_category'));
   await driver.close();

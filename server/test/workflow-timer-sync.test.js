@@ -51,6 +51,26 @@ test('带 bundled .js 的 Every 工作流 → shell,noAi 任务；无变化重�
   assert.equal(r2.updated, 0);
 });
 
+test('流水线扫描脚本任务归入 groupName=pipeline，并随任务定义同步更新', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-kind-'));
+  const dir = mkWorkflow(root, '200_开发工作流【Every：15s】【Clean：30m】');
+  fs.writeFileSync(path.join(dir, '100_检查并加任务.js'), "fetch('/api/pipeline/run')\n");
+  const store = memStore();
+  const r1 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(r1.created, 1);
+  const t = store.listTasks()[0];
+  assert.equal(t.groupName, 'pipeline');
+  // 重扫无变化不重复更新
+  const r2 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(r2.updated, 0);
+  // 显式 meta 优先，且旧任务 groupName 不对时会被修正
+  fs.writeFileSync(path.join(dir, '.workflow.json'), JSON.stringify({ groupName: 'pipeline' }), 'utf8');
+  store.updateTask(t.id, { groupName: 'default' });
+  const r3 = syncTimerWorkflowTasks({ dir: root, store, logger: { warn() {} } });
+  assert.equal(r3.updated, 1);
+  assert.equal(store.getTask(t.id).groupName, 'pipeline');
+});
+
 test('removeMissing：工作流消失则对应定时任务删除，其余保留、非本模块任务不动', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wts-'));
   const dirA = mkWorkflow(root, '200_甲【Every：15s】');

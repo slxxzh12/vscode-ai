@@ -26,6 +26,7 @@ export interface SchedulerTask {
   partitionId?: number | null;
   traceId?: string | null;
   maxRunMilliSecond?: number | null;
+  maxRunPerServer?: number | null;
   retentionMs?: number | null;
   cleanupKeep?: number | null;
   groupName?: string | null;
@@ -80,6 +81,7 @@ export interface SchedulerJob {
   paramStr?: string;
   result?: string | null;
   maxRunMilliSecond?: number;
+  maxRunPerServer?: number | null;
   cleanTime?: number | null;
   retentionMs?: number | null;
 }
@@ -122,3 +124,5 @@ export const SCHED_PARTITION_COUNT_DEFAULT: number;
 export const SCHED_HEARTBEAT_MS: number;
 export const SCHED_WORKER_OFFLINE_MS: number;
 export const SCHED_REPORT_MAX_BYTES: number;
+export const SCHED_CODEGEN_MAX_RUN_PER_SERVER: number;
+export const SCHED_MAX_RUN_PER_SERVER: number;

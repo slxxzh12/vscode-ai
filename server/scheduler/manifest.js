@@ -71,6 +71,7 @@ export function toManifest(task, dir, runtime = null) {
   if (Number.isFinite(Number(task.weight))) m.weight = Number(task.weight);
   if (task.traceId) m.traceId = String(task.traceId);
   if (task.language) m.language = String(task.language);
+  if (Number(task.maxRunPerServer) > 0) m.maxRunPerServer = Number(task.maxRunPerServer);
   if (task.type === 'shell') m.command = task.command;
   if (task.type === 'ai') {
     m.ai = { ...(task.ai || {}) };
@@ -104,6 +105,7 @@ export function fromManifest(obj, dir) {
   if (Number.isFinite(Number(obj.weight))) task.weight = Number(obj.weight);
   if (obj.traceId) task.traceId = String(obj.traceId);
   if (obj.language) task.language = String(obj.language);
+  if (Number(obj.maxRunPerServer) > 0) task.maxRunPerServer = Number(obj.maxRunPerServer);
   if (obj.type === 'shell') task.command = obj.command;
   if (obj.type === 'ai') {
     task.ai = { ...(obj.ai || {}) };

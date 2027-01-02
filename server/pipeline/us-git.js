@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 function run(cwd, args, { timeoutMs = 120000 } = {}) {
   return new Promise((resolve) => {
@@ -33,6 +35,23 @@ export function sanitizeBranchUser(name) {
 export function branchFor(user) {
   const u = sanitizeBranchUser(user);
   return u ? `feature/${u}` : '';
+}
+
+// 同一用户多个方案并行生成时的独立分支（每个 US 一个分支，避免并行 push/PR 互相覆盖）。
+export function usBranchFor(user, us) {
+  const seg = String(us || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+    .pop()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 80);
+  const base = branchFor(user);
+  if (base && seg) return `${base}-${seg}`;
+  if (base) return base;
+  return seg ? `devflow/${seg}` : '';
 }
 
 export async function getGitUserName(cwd) {
@@ -136,9 +155,16 @@ export async function prepareWorkOnBase(cwd, { base = 'master', allowDirty = fal
 export async function pushToUserBranch(cwd, fromBranch, user) {
   const target = branchFor(user);
   if (!target) return { error: 'missing-user-name' };
+  return pushToBranch(cwd, fromBranch, target);
+}
+
+// 把 fromBranch 推到远端指定分支（允许 force-with-lease 覆盖历史，附带超时后的远端核对）。
+export async function pushToBranch(cwd, fromBranch, targetBranch) {
+  const target = String(targetBranch || '').trim();
+  if (!target) return { error: 'missing-target-branch' };
   const src = String(fromBranch || '').trim();
   if (!src) return { error: 'bad-args' };
-  // 用户分支是目标分支的镜像，允许强更（覆盖旧的分叉/残留），但仍用 lease 防止误删他人新提交。
+  // 目标分支允许强更（覆盖旧的分叉/残留），但仍用 lease 防止误删他人新提交。
   // 大仓/含构建产物时 push 可能超过 2 分钟，给足超时避免远端已更新但本地超时误判失败。
   const pushed = await run(cwd, ['push', '--force-with-lease', 'origin', `${src}:${target}`], { timeoutMs: 600000 });
   if (pushed.code === 0) return { ok: true, target };
@@ -152,6 +178,154 @@ export async function pushToUserBranch(cwd, fromBranch, user) {
     }
   } catch { /* fall through */ }
   return { error: 'push-rejected', message: pushed.stderr.trim() };
+}
+
+// 为单个 US 准备独立 git worktree（并行生成代码用）：不存在则新建独立分支并挂载 worktree，
+// 已存在（重试/续跑）则复用原工作区；allowDirty 时沿用上次失败留下的改动。
+export async function ensureWorktree(workDir, { repoDir, base = 'master', branch, allowDirty = false } = {}) {
+  const wd = String(workDir || '').trim();
+  const repo = String(repoDir || '').trim();
+  const br = String(branch || '').trim();
+  if (!wd || !repo || !br) return { error: 'bad-args' };
+  const b = String(base || '').trim() || 'master';
+  const fetched = await run(repo, ['fetch', 'origin']);
+  if (fetched.code !== 0) return { error: 'fetch-failed', message: fetched.stderr.trim() };
+  let exists = false;
+  try { exists = fs.statSync(wd).isDirectory(); } catch { exists = false; }
+  if (exists) {
+    const inside = await run(wd, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
+      try {
+        if (!fs.readdirSync(wd).length) fs.rmdirSync(wd); else return { error: 'worktree-invalid' };
+      } catch { return { error: 'worktree-invalid' }; }
+      exists = false;
+    }
+  }
+  if (!exists) {
+    try { fs.mkdirSync(path.dirname(wd), { recursive: true }); } catch { /* git 会报错 */ }
+    const remote = await run(repo, ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${b}`]);
+    const startRef = remote.code === 0 ? `origin/${b}` : b;
+    const hasBranch = await run(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${br}`]);
+    const args = hasBranch.code === 0
+      ? ['worktree', 'add', wd, br]
+      : ['worktree', 'add', '-b', br, wd, startRef];
+    const added = await run(repo, args);
+    if (added.code !== 0) return { error: 'worktree-add-failed', message: added.stderr.trim() };
+  } else {
+    const cur = await run(wd, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    if (cur.code === 0 && cur.stdout.trim() !== br) {
+      const co = await run(wd, ['checkout', br]);
+      if (co.code !== 0) return { error: 'checkout-failed', message: co.stderr.trim() };
+    }
+  }
+  if (!allowDirty) {
+    const status = await run(wd, ['status', '--porcelain']);
+    if (status.stdout.trim()) return { error: 'dirty-worktree' };
+  }
+  return { workBranch: br };
+}
+
+async function worktreeBranchHolder(repoDir, branch) {
+  const r = await run(repoDir, ['worktree', 'list', '--porcelain']);
+  if (r.code !== 0) return '';
+  let cur = '';
+  for (const line of r.stdout.split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) cur = line.slice('worktree '.length).trim();
+    else if (line.startsWith('branch ') && line.slice('branch '.length).trim() === `refs/heads/${branch}`) return cur;
+  }
+  return '';
+}
+
+// 编码前准备用户上传分支 feature/<工号>：
+//   - workDir 为独立 worktree（也兼容传主仓目录）；不存在则创建 worktree；
+//   - 本地已有该分支 → 直接挂载；本地无、远端有 → 从远端建（保留之前开发提交）；都没有 → 从最新目标分支新建；
+//   - 随后把最新目标分支合并进来，再开始按文档开发；
+//   - 该分支已被主仓或其他 worktree 占用时返回 branch-in-use。
+export async function prepareUserWorktree(workDir, { repoDir, base = 'master', user, allowDirty = false } = {}) {
+  const wd = String(workDir || '').trim();
+  const repo = String(repoDir || '').trim();
+  const u = sanitizeBranchUser(user);
+  if (!wd || !repo) return { error: 'bad-args' };
+  if (!u) return { error: 'missing-user-name' };
+  const branch = branchFor(u);
+  const b = String(base || '').trim() || 'master';
+  const fetched = await run(repo, ['fetch', 'origin']);
+  if (fetched.code !== 0) return { error: 'fetch-failed', message: fetched.stderr.trim() };
+
+  const sameDir = (a, c) => path.resolve(a).replace(/\\/g, '/').toLowerCase() === path.resolve(c).replace(/\\/g, '/').toLowerCase();
+  try { await run(repo, ['worktree', 'prune']); } catch { /* ignore */ }
+  let exists = false;
+  try { exists = fs.statSync(wd).isDirectory(); } catch { exists = false; }
+  if (exists) {
+    const inside = await run(wd, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
+      if (sameDir(wd, repo)) return { error: 'worktree-invalid' };
+      try { fs.rmSync(wd, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch { return { error: 'worktree-invalid' }; }
+      exists = false;
+    }
+  }
+  const holder = await worktreeBranchHolder(repo, branch);
+  if (holder && !sameDir(holder, wd)) return { error: 'branch-in-use', message: holder };
+  const hasRef = async (ref) => (await run(repo, ['show-ref', '--verify', '--quiet', ref])).code === 0;
+  const hasRemote = await hasRef(`refs/remotes/origin/${branch}`);
+  const hasLocal = await hasRef(`refs/heads/${branch}`);
+  const hasRemoteBase = await hasRef(`refs/remotes/origin/${b}`);
+  const baseRef = hasRemoteBase ? `origin/${b}` : b;
+
+  if (exists) {
+    const cur = await run(wd, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    if (cur.code === 0 && cur.stdout.trim() !== branch) {
+      const co = hasLocal
+        ? await run(wd, ['checkout', branch])
+        : await run(wd, ['checkout', '-b', branch, ...(hasRemote ? [`origin/${branch}`] : [baseRef])]);
+      if (co.code !== 0) return { error: 'checkout-failed', message: co.stderr.trim() };
+    }
+  } else {
+    try { fs.mkdirSync(path.dirname(wd), { recursive: true }); } catch { /* git 会报错 */ }
+    const startRef = hasRemote ? `origin/${branch}` : baseRef;
+    const args = hasLocal
+      ? ['worktree', 'add', wd, branch]
+      : ['worktree', 'add', '-b', branch, wd, startRef];
+    const added = await run(repo, args);
+    if (added.code !== 0) return { error: 'worktree-add-failed', message: added.stderr.trim() };
+  }
+
+  // 远端存在上传分支时以远端为准：本地分支落后或与远端分叉时对齐到 origin/<branch>
+  // （本地未推送旧提交不参与开发，留在 reflog）；仅本地领先（如上次 push 失败留下提交）时保留本地提交。
+  if (hasRemote) {
+    const isAnc = await run(wd, ['merge-base', '--is-ancestor', `origin/${branch}`, 'HEAD']);
+    if (isAnc.code !== 0) {
+      const st = await run(wd, ['status', '--porcelain']);
+      const dirty = st.code === 0 && !!st.stdout.trim();
+      if (!dirty) {
+        const aligned = await run(wd, ['reset', '--hard', `origin/${branch}`]);
+        if (aligned.code !== 0) return { error: 'reset-failed', message: aligned.stderr.trim() };
+      }
+    }
+  }
+
+  const merged = await run(wd, ['merge', '--no-edit', baseRef]);
+  if (merged.code !== 0) {
+    await run(wd, ['merge', '--abort']);
+    return { error: 'sync-failed', message: merged.stderr.trim() || merged.stdout.trim() };
+  }
+  if (!allowDirty) {
+    const status = await run(wd, ['status', '--porcelain']);
+    if (status.stdout.trim()) return { error: 'dirty-worktree' };
+  }
+  return { workBranch: branch };
+}
+
+export async function removeWorktree(repoDir, workDir) {
+  const repo = String(repoDir || '').trim();
+  const wd = String(workDir || '').trim();
+  if (!repo || !wd) return { error: 'bad-args' };
+  await run(repo, ['worktree', 'remove', '--force', wd]);
+  try {
+    if (fs.existsSync(wd)) fs.rmSync(wd, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch { /* best-effort */ }
+  await run(repo, ['worktree', 'prune']);
+  return { ok: true };
 }
 
 // 相对 base 的改动文件：受控文件（diff）+ 未跟踪文件（ls-files --others），用于自验证报告。
@@ -195,7 +369,7 @@ export async function commitAll(cwd, message) {
 
 export async function pushBranch(cwd, branch) {
   const first = await run(cwd, ['push', '-u', 'origin', branch]);
-  if (first.code === 0) return { ok: true, rebased: false };
+  if (first.code === 0) return { ok: true, target: branch, rebased: false };
   const pull = await run(cwd, ['pull', '--rebase', 'origin', branch]);
   if (pull.code !== 0) {
     await run(cwd, ['rebase', '--abort']);
@@ -203,6 +377,6 @@ export async function pushBranch(cwd, branch) {
   }
   const second = await run(cwd, ['push', '-u', 'origin', branch]);
   return second.code === 0
-    ? { ok: true, rebased: true }
+    ? { ok: true, target: branch, rebased: true }
     : { ok: false, error: 'push-rejected', message: second.stderr.trim() };
 }

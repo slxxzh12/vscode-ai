@@ -2,7 +2,7 @@ export const JOB_COLUMNS = [
   'jobId', 'parentJobId', 'topic', 'groupName', 'taskId', 'partitionId', 'uniqueKey', 'activeKey',
   'classname', 'methodName', 'paramStr', 'result', 'status', 'weight', 'runtime',
   'maxRunMilliSecond', 'createIP', 'workIP', 'traceId', 'createTime', 'lastUpdateTime',
-  'createMachineId', 'onlyLocal', 'startTime', 'category', 'cleanTime', 'retentionMs',
+  'createMachineId', 'onlyLocal', 'startTime', 'category', 'cleanTime', 'retentionMs', 'maxRunPerServer',
 ];
 
 export const WORK_COLUMNS = [
@@ -38,6 +38,7 @@ const MYSQL = [
     category VARCHAR(16) NULL,
     cleanTime BIGINT NULL,
     retentionMs BIGINT NULL,
+    maxRunPerServer INT NULL,
     KEY idx_claim (topic, status, partitionId, weight, createTime),
     KEY idx_clean (topic, status, cleanTime),
     KEY idx_task (topic, groupName, createTime),
@@ -101,7 +102,7 @@ const SQLITE = [
     maxRunMilliSecond INTEGER NOT NULL, createIP TEXT, workIP TEXT, traceId TEXT,
     createTime INTEGER NOT NULL, lastUpdateTime INTEGER NOT NULL,
     createMachineId TEXT, onlyLocal INTEGER NOT NULL DEFAULT 0,
-    startTime INTEGER, category TEXT, cleanTime INTEGER, retentionMs INTEGER
+    startTime INTEGER, category TEXT, cleanTime INTEGER, retentionMs INTEGER, maxRunPerServer INTEGER
   )`,
   'CREATE UNIQUE INDEX IF NOT EXISTS uk_active ON t_sched_job(activeKey)',
   'CREATE INDEX IF NOT EXISTS idx_claim ON t_sched_job(topic, status, partitionId, weight, createTime)',
@@ -173,6 +174,9 @@ async function migrateJobColumns(driver, dialect) {
   }
   if (!cols.has('retentionms')) {
     await driver.exec(`ALTER TABLE t_sched_job ADD COLUMN retentionMs ${dialect === 'mysql' ? 'BIGINT NULL' : 'INTEGER NULL'}`);
+  }
+  if (!cols.has('maxrunperserver')) {
+    await driver.exec(`ALTER TABLE t_sched_job ADD COLUMN maxRunPerServer ${dialect === 'mysql' ? 'INT NULL' : 'INTEGER NULL'}`);
   }
   try {
     if (dialect === 'mysql') {

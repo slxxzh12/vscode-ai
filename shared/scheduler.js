@@ -36,3 +36,19 @@ export function normalizeTaskWeight(value, type) {
   if (value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))) return Number(value);
   return isScanTaskType(type) ? SCHED_SCAN_TASK_WEIGHT : SCHED_DEFAULT_WEIGHT;
 }
+
+export const SCHED_CODEGEN_MAX_RUN_PER_SERVER = 1;
+export const SCHED_MAX_RUN_PER_SERVER = 100;
+
+// 单台服务器允许同时运行的同类任务上限：显式配置优先（0 表示不限制，最大 100）；
+// 未配置时生成代码类任务默认 1。
+export function normalizeMaxRunPerServer(value, type) {
+  if (value !== null && value !== undefined && value !== '') {
+    const n = Number(value);
+    if (Number.isFinite(n) && n >= 0) {
+      if (n <= 0) return null;
+      return Math.min(SCHED_MAX_RUN_PER_SERVER, Math.floor(n));
+    }
+  }
+  return type === 'codegen' ? SCHED_CODEGEN_MAX_RUN_PER_SERVER : null;
+}

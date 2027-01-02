@@ -20,11 +20,13 @@ async function runWith(folderMeta, codegenAgent, resolveAgent = null, aiBin = un
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
   let captured = null;
   const exec = createCodegenExecutor({
+    extractCommands: () => ({ commands: { test: 'echo test', build: 'echo build', package: '' } }),
+    runCommand: async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' }),
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
       commitAll: async () => ({ commit: 'c' }),
       pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
     },

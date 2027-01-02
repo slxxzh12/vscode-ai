@@ -49,6 +49,26 @@ test('init 任务可落库并写入/读取 manifest，重启后仍保留', () =>
   assert.deepEqual(manifest.init, { base });
 });
 
+test('maxRunPerServer：生成代码任务默认 1，可显式指定，0 表示不限制', () => {
+  const store = new SchedulerStore({ dir: tmpDir() });
+  const cg = store.createTask({
+    name: 'gen', enabled: true, type: 'codegen', codegen: { us: 'US1', docsDir: 'd', codeDir: 'c' },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  assert.equal(cg.maxRunPerServer, 1);
+  const sh = store.createTask(shellTask()).task;
+  assert.equal(sh.maxRunPerServer, null);
+  const two = store.createTask({ ...shellTask(), name: 'two', maxRunPerServer: 2 }).task;
+  assert.equal(two.maxRunPerServer, 2);
+  assert.equal(store.createTask({ ...shellTask(), name: 'bad', maxRunPerServer: -1 }).error, 'maxRunPerServer invalid');
+  assert.equal(store.createTask({ ...shellTask(), name: 'bad2', maxRunPerServer: 101 }).error, 'maxRunPerServer invalid');
+  const zero = store.createTask({
+    name: 'unlimited', enabled: true, type: 'codegen', maxRunPerServer: 0, codegen: { us: 'US1', docsDir: 'd', codeDir: 'c' },
+    schedule: { mode: 'interval', interval: { every: 365, unit: 'day' } },
+  }).task;
+  assert.equal(zero.maxRunPerServer, null);
+});
+
 test('任务语言字段：默认继承为 null，可设置并归一化', () => {
   const store = new SchedulerStore({ dir: tmpDir() });
   const { task } = store.createTask(shellTask());

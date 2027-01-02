@@ -87,6 +87,46 @@ test('列表按 createTime DESC, jobId DESC；summary 支持筛选', async () =>
   await driver.close();
 });
 
+test('pipeline 筛选命中 codegen 与 groupName=pipeline 的作业，排除其他 shell', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j_cg', { methodName: 'codegen' }));
+  await repo.insertJob(job('j_scan', { methodName: 'shell', groupName: 'pipeline' }));
+  await repo.insertJob(job('j_sh', { methodName: 'shell' }));
+  const rows = await repo.listJobs({ pipeline: true, limit: 10 });
+  assert.deepEqual(rows.map((r) => r.jobId).sort(), ['j_cg', 'j_scan']);
+  assert.equal((await repo.summary('scheduler.jobs', { pipeline: true })).total, 2);
+  await driver.close();
+});
+
+test('maxRunPerServer：同一台服务器同类任务达到上限时保持排队等待，不影响其他类型', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j_cg1', { methodName: 'codegen', maxRunPerServer: 1, createTime: 1 }));
+  await repo.insertJob(job('j_cg2', { methodName: 'codegen', maxRunPerServer: 1, createTime: 2 }));
+  await repo.insertJob(job('j_sh', { methodName: 'shell', createTime: 3 }));
+  const first = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w1:1', now: 10 });
+  assert.equal(first.jobId, 'j_cg1');
+  const second = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w1:1', now: 10 });
+  assert.equal(second.jobId, 'j_sh');
+  const third = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm1', hostport: 'w1:1', now: 10 });
+  assert.equal(third, null);
+  assert.equal((await repo.getJob('j_cg2')).status, 0);
+  // 另一台服务器仍可领取
+  const other = await repo.claim({ topic: 'scheduler.jobs', partitionId: 0, machineId: 'm2', hostport: 'w2:1', now: 10 });
+  assert.equal(other.jobId, 'j_cg2');
+  await driver.close();
+});
+
+test('maxRunPerServer：急件通道同样遵守单机上限并保持排队', async () => {
+  const { repo, driver } = await setup();
+  await repo.insertJob(job('j_cg_run', { methodName: 'codegen', maxRunPerServer: 1, status: 3, workIP: 'w1:1' }));
+  await repo.insertJob(job('j_cg_urgent', { methodName: 'codegen', maxRunPerServer: 1, weight: 800 }));
+  assert.equal(await repo.claimUrgent({ topic: 'scheduler.jobs', machineId: 'm1', hostport: 'w1:1', now: 10, minWeight: 800 }), null);
+  assert.equal((await repo.getJob('j_cg_urgent')).status, 0);
+  const other = await repo.claimUrgent({ topic: 'scheduler.jobs', machineId: 'm2', hostport: 'w2:1', now: 10, minWeight: 800 });
+  assert.equal(other.jobId, 'j_cg_urgent');
+  await driver.close();
+});
+
 test('claim 排序 weight DESC, createTime ASC, lastUpdateTime ASC；且只领 createTime<=now', async () => {
   const { repo, driver } = await setup();
   await repo.insertJob(job('j1', { partitionId: 0, createTime: 1, lastUpdateTime: 5, weight: 0 }));

@@ -65,7 +65,7 @@ describe('AutoCommitTasks 统计', () => {
     w.unmount();
   });
 
-  it('默认只展示前 20 条，超出时「查看更多」跳任务队列并按 codegen 筛选', async () => {
+  it('默认只展示前 20 条，超出时「查看更多」跳任务队列并按流水线任务筛选', async () => {
     const items: Record<string, any> = {};
     for (let i = 1; i <= 25; i += 1) {
       const us = `US${String(i).padStart(6, '0')}`;
@@ -86,7 +86,7 @@ describe('AutoCommitTasks 统计', () => {
     expect(more.text()).toContain('25');
     pendingSchedulerOpen.value = null;
     await more.trigger('click');
-    expect(pendingSchedulerOpen.value).toEqual({ type: 'codegen' });
+    expect(pendingSchedulerOpen.value).toEqual({ type: 'pipeline' });
     pendingSchedulerOpen.value = null;
     w.unmount();
   });

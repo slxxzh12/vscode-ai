@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { runGitRaw } from '../git-log.js';
 import * as defaultGit from '../pipeline/us-git.js';
 import { mergeUsBranch } from '../pipeline/us-merge.js';
 import { validateUsStructure as defaultValidateStructure } from '../pipeline/doc-gate.js';
+import { extractUsCommands } from '../pipeline/us-commands.js';
+import { parseAcceptance, buildVerifyReport, writeVerifyReport, localTimestamp, ACCEPT_DOC } from '../pipeline/us-verify.js';
 import { discoverAgentSessionId, isClaudeAgent } from '../agent-resume.js';
 import { resolveAgentRunArgsTemplate, agentRunFamily } from '../agent-run-args.js';
 import { AGENT_ENV, withAgentEnv } from '../agent-env.js';
@@ -40,17 +42,53 @@ function writeDoneMarker(docsDir, us, item) {
   } catch { /* best-effort */ }
 }
 
-// 单 US 执行器：AI 跑 300 工作流前三步 + 确定性 commit/push/PR/合并。
+function defaultRunCommand(command, { cwd, timeoutMs = 0, env = null } = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let done = false;
+    const finish = (r) => { if (done) return; done = true; resolve(r); };
+    let child;
+    try {
+      child = spawn(command, { cwd, shell: true, windowsHide: true, env: env ? { ...process.env, ...env } : process.env });
+    } catch (e) {
+      finish({ exitCode: null, timedOut: false, ok: false, stdout: '', stderr: String((e && e.message) || e) });
+      return;
+    }
+    const timer = timeoutMs > 0 ? setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    }, timeoutMs) : null;
+    if (timer) timer.unref?.();
+    child.stdout?.on('data', (c) => { if (stdout.length < 200000) stdout += String(c); });
+    child.stderr?.on('data', (c) => { if (stderr.length < 200000) stderr += String(c); });
+    child.on('error', (e) => {
+      if (timer) clearTimeout(timer);
+      finish({ exitCode: null, timedOut, ok: false, stdout, stderr: String((e && e.message) || e) });
+    });
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      const exitCode = Number.isInteger(code) ? code : -1;
+      finish({ exitCode, timedOut, ok: exitCode === 0 && !timedOut, stdout, stderr });
+    });
+  });
+}
+
+// 单 US 执行器：AI 跑 300 工作流前三步 + 确定性测试/构建 + 确定性 commit/push/PR/合并。
 export function createCodegenExecutor({
   appDir, workflowsDir, stateFor, logger = console, resolveBranchUser = () => '',
   git = defaultGit, merge = mergeUsBranch, validatePregate = defaultValidateStructure,
   docAuthorOf = defaultDocAuthorOf, now = Date.now,
   resolveAgent = () => null, agentRegistry = null, discover = discoverAgentSessionId,
   verifyDirFor = () => '', applySelfVerify = applySelfVerifySetup, sendEmailReport = null,
+  extractCommands = (usDir) => extractUsCommands(usDir), runCommand = defaultRunCommand,
 } = {}) {
   return async function runCodegen({ task, job, runner, ctx = null, logPath, remaining, aiBin, agentId = '', opencodeDataDir, stateFile = '' }) {
     const c = task.codegen || {};
-    const { id, us, docsDir, codeDir } = c;
+    const { id, us, docsDir, codeDir: origCodeDir } = c;
+    const workDir = String(c.workDir || '').trim();
+    const codeDir = workDir || origCodeDir;
     const base = c.base || 'master';
     const state = stateFor(id);
     const st = state.read();
@@ -98,15 +136,27 @@ export function createCodegenExecutor({
       }
     }
 
-    // 2) 作者 → 分支用户
+    // 2) 作者 → 分支用户（上传分支 feature/<工号>）
     const author = await docAuthorOf(docsDir, us);
     const c2 = state.read();
     c2.items[us] = { ...(c2.items[us] || item), docAuthor: author.name || null };
     state.write(c2);
-    const branchUser = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
+    let branchUser = String(c.branchUser || resolveBranchUser(author.name, author.email) || author.name || '').trim();
+    if (!branchUser && typeof git.getGitUserName === 'function') {
+      try { branchUser = String((await git.getGitUserName(origCodeDir)) || '').trim(); } catch { branchUser = ''; }
+    }
+    if (!branchUser) return fail('missing-user-name');
 
-    // 3) 基准分支
-    const prep = await git.prepareWorkOnBase(codeDir, { base, allowDirty: resumeDirty });
+    // 3) 切到最后要上传的用户分支 feature/<工号>（独立 worktree），合并最新目标分支后再按文档开发
+    let prep;
+    if (typeof git.prepareUserWorktree === 'function') {
+      prep = await git.prepareUserWorktree(codeDir, { repoDir: origCodeDir, base, user: branchUser, allowDirty: resumeDirty });
+    } else if (workDir && typeof git.ensureWorktree === 'function') {
+      const workBranch = typeof git.branchFor === 'function' ? git.branchFor(branchUser) : `feature/${branchUser}`;
+      prep = await git.ensureWorktree(workDir, { repoDir: origCodeDir, base, branch: workBranch, allowDirty: resumeDirty });
+    } else {
+      prep = { error: 'worktree-unsupported' };
+    }
     if (prep.error) return fail(prep.error);
 
     // 3.5) 通过流水线配置的目录找到「开发自验证」环境（测试启动环境），先按 verify.config.json 设置代码仓
@@ -336,7 +386,68 @@ export function createCodegenExecutor({
       return fail(ai.timedOut ? 'timeout' : 'ai-failed', sessionInfo);
     }
     const screenshots = listVerifyImages(shotsDir);
-    logInfo(`[codegen] ${us} 开发与自验证完成，验证截图=${screenshots.length ? screenshots.join(', ') : '（无）'}`);
+    logInfo(`[codegen] ${us} 开发完成，验证截图=${screenshots.length ? screenshots.join(', ') : '（无）'}`);
+
+    // 4.5) 每个方案开发完成后，按方案文档执行确定性测试/构建（test/build/package），失败不进入提交/合并
+    const failSession = () => (discoveredSessionId
+      ? { agentSessionId: discoveredSessionId, agentId: agentConfig?.id || '' }
+      : {});
+    const cmdInfo = extractCommands(path.join(docsDir, us)) || {};
+    if (cmdInfo.error) {
+      const err = String(cmdInfo.error);
+      logInfo(`[codegen] ${us} 缺少测试/构建命令：${err}`);
+      await notifyVerifyEmail(false, { stage: '测试与构建', error: err });
+      return fail(err, failSession());
+    }
+    const commandResults = {};
+    const verifyLogDir = ctx && ctx.outputDir
+      ? path.join(String(ctx.outputDir), 'us', us)
+      : (logPath ? path.dirname(logPath) : '');
+    if (verifyLogDir) { try { fs.mkdirSync(verifyLogDir, { recursive: true }); } catch { /* ignore */ } }
+    let verifyFailReason = '';
+    for (const name of ['test', 'build', 'package']) {
+      const command = cmdInfo.commands && cmdInfo.commands[name];
+      if (!command) continue;
+      const rem = typeof remaining === 'function' ? Number(remaining()) : 0;
+      const timeoutMs = Number.isFinite(rem) && rem > 0 ? Math.max(1000, Math.min(rem, 30 * 60 * 1000)) : 0;
+      logInfo(`[codegen] ${us} 执行 ${name}：${command}`);
+      const r = await runCommand(command, { cwd: codeDir, timeoutMs, env: agentEnv });
+      const exitCode = r && Number.isInteger(r.exitCode) ? r.exitCode : (r && r.exitCode != null ? r.exitCode : null);
+      commandResults[name] = { command, exitCode, timedOut: !!(r && r.timedOut), ok: !!(r && r.ok) };
+      if (verifyLogDir) {
+        try {
+          fs.writeFileSync(path.join(verifyLogDir, `${name}.log`), `${String((r && r.stdout) || '')}${r && r.stderr ? `\n${r.stderr}` : ''}`, 'utf8');
+        } catch { /* ignore */ }
+      }
+      if (!commandResults[name].ok) {
+        verifyFailReason = `${name}:${commandResults[name].timedOut ? 'timeout' : (exitCode == null ? 'failed' : `exit ${exitCode}`)}`;
+        break;
+      }
+    }
+    let changedFiles = [];
+    try {
+      if (git && typeof git.changedFilesSince === 'function') changedFiles = await git.changedFilesSince(codeDir, base);
+    } catch { changedFiles = []; }
+    let acceptance = [];
+    try { acceptance = parseAcceptance(fs.readFileSync(path.join(docsDir, us, ACCEPT_DOC), 'utf8')); } catch { acceptance = []; }
+    const preBranch = prep?.workBranch
+      || (branchUser && typeof git.branchFor === 'function' ? git.branchFor(branchUser) : (branchUser ? `feature/${branchUser}` : ''));
+    let preCommit = '';
+    if (typeof git.headCommit === 'function') { try { preCommit = await git.headCommit(codeDir); } catch { preCommit = ''; } }
+    const { report, failed } = buildVerifyReport({
+      us, branch: preBranch || null, commit: preCommit || null, base, changedFiles,
+      commands: commandResults, acceptance, generatedAt: localTimestamp(new Date(now())),
+    });
+    try {
+      if (verifyLogDir) writeVerifyReport({ report, logDir: verifyLogDir });
+    } catch { /* report best-effort */ }
+    if (verifyFailReason || (report && report.result === 'fail')) {
+      const detail = verifyFailReason || (failed && failed.join('; ')) || 'verify-failed';
+      logInfo(`[codegen] ${us} 测试/构建未通过：${detail}`);
+      await notifyVerifyEmail(false, { stage: '测试与构建', error: detail });
+      return fail('verify-failed', { ...failSession(), verifyError: detail });
+    }
+    logInfo(`[codegen] ${us} 测试与构建通过`);
     await notifyVerifyEmail(true, { stage: '开发与自验证完成', screenshots });
 
     // 5) 收尾：workflow 模式由工作流提示词/脚本完成提交、Push、PR/MR、合并；其余由执行器确定性地完成
@@ -348,7 +459,8 @@ export function createCodegenExecutor({
       if (typeof git.headCommit === 'function') {
         try { head = await git.headCommit(codeDir); } catch { head = ''; }
       }
-      const branch = branchUser && git.branchFor ? git.branchFor(branchUser) : (branchUser ? `feature/${branchUser}` : '');
+      const branch = prep?.workBranch
+        || (branchUser && typeof git.branchFor === 'function' ? git.branchFor(branchUser) : (branchUser ? `feature/${branchUser}` : ''));
       const fin = state.read();
       const done = {
         ...(fin.items[us] || item),
@@ -408,11 +520,12 @@ export function createCodegenExecutor({
         result: { commit: done.commit, branch: null, prUrl: null, mergeStatus: 'no-changes', delivery: 'no-changes' },
       };
     }
-    const user = branchUser || (git.getGitUserName ? await git.getGitUserName(codeDir) : '') || '';
-    if (!user) return fail('missing-user-name');
-    const pushed = await git.pushToUserBranch(codeDir, prep.workBranch, user);
-    if (pushed.error) return fail(pushed.error);
-    const branch = pushed.target;
+    const user = branchUser;
+    const pushed = typeof git.pushBranch === 'function'
+      ? await git.pushBranch(codeDir, prep.workBranch)
+      : await git.pushToUserBranch(codeDir, prep.workBranch, user);
+    if (!pushed || pushed.error || pushed.ok === false) return fail((pushed && pushed.error) || 'push-failed');
+    const branch = pushed.target || prep.workBranch;
     const autoMerge = c.autoMerge !== false;
     const screenshotRelPaths = screenshots.map((rel) => `.devflow/verify/${safeUs(us)}/${rel}`);
     logInfo(`[codegen] ${us} 发起合并，附验证截图 ${screenshotRelPaths.length} 张`);

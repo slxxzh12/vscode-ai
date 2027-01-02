@@ -183,8 +183,8 @@ async function load() {
 function open(jobId: string) {
   if (jobId) requestSchedulerOpen({ jobId, selectOnly: true });
 }
-function openCodegenJobs() {
-  requestSchedulerOpen({ type: 'codegen' });
+function openPipelineJobs() {
+  requestSchedulerOpen({ type: 'pipeline' });
 }
 
 function onResize() { chart?.resize(); }
@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
           <span class="at-go">{{ $t('codestat.docs.view_task') }} →</span>
         </button>
       </div>
-      <button v-if="hasMoreTasks" type="button" class="act-more" data-testid="auto-task-more" @click="openCodegenJobs">
+      <button v-if="hasMoreTasks" type="button" class="act-more" data-testid="auto-task-more" @click="openPipelineJobs">
         {{ $t('codestat.docs.auto_tasks_more', { n: tasks.length }) }} →
       </button>
     </template>

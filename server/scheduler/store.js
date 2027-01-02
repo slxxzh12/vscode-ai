@@ -5,7 +5,7 @@ import { manifestDirOf, writeManifest, removeManifest, scanManifests, fromManife
 import { traceIdFromTitle, parseTitleMarkers } from './trace-id.js';
 import { MAX_RUN_MS } from './limits.js';
 import { parseRetention, normalizeRetentionMs } from './retention.js';
-import { normalizeTaskWeight, isScanTaskType, SCHED_DEFAULT_WEIGHT, SCHED_SCAN_TASK_WEIGHT } from '@devflow/shared/scheduler';
+import { normalizeTaskWeight, normalizeMaxRunPerServer, isScanTaskType, SCHED_DEFAULT_WEIGHT, SCHED_SCAN_TASK_WEIGHT, SCHED_MAX_RUN_PER_SERVER } from '@devflow/shared/scheduler';
 
 const TYPES = new Set(['shell', 'ai', 'docs', 'codegen', 'init', 'docscan']);
 const UNITS = new Set(['second', 'minute', 'hour', 'day']);
@@ -74,6 +74,10 @@ export function validateTask(input) {
   if (t.partitionId !== undefined && t.partitionId !== null && t.partitionId !== '') {
     const p = Number(t.partitionId);
     if (!Number.isInteger(p) || p < 0) return { error: 'partitionId invalid' };
+  }
+  if (t.maxRunPerServer !== undefined && t.maxRunPerServer !== null && t.maxRunPerServer !== '') {
+    const n = Number(t.maxRunPerServer);
+    if (!Number.isInteger(n) || n < 0 || n > SCHED_MAX_RUN_PER_SERVER) return { error: 'maxRunPerServer invalid' };
   }
   if (sc.mode === 'interval') {
     const iv = sc.interval || {};
@@ -202,6 +206,7 @@ export class SchedulerStore {
       onlyLocal: !!input.onlyLocal,
       uniqueKey: input.uniqueKey ? String(input.uniqueKey).slice(0, 191) : null,
       weight: normalizeTaskWeight(input.weight, input.type),
+      maxRunPerServer: normalizeMaxRunPerServer(input.maxRunPerServer, input.type),
       partitionId: normPartitionId(input.partitionId),
       traceId: input.traceId ? String(input.traceId).slice(0, 64) : (markers.traceId || null),
       timerAt: Number(input.timerAt) > 0 ? Number(input.timerAt) : (markers.timerAt || null),
@@ -317,6 +322,7 @@ export class SchedulerStore {
       merged.timerAt = parseTitleMarkers(merged.name).timerAt || null;
     }
     if (merged.maxRunMilliSecond) merged.maxRunMilliSecond = Math.min(MAX_RUN_MS, Number(merged.maxRunMilliSecond));
+    merged.maxRunPerServer = normalizeMaxRunPerServer(merged.maxRunPerServer, merged.type);
     if (Object.prototype.hasOwnProperty.call(patch, 'retentionMs')) {
       merged.retentionMs = normalizeRetentionMs(patch.retentionMs);
     } else if (patch.name !== undefined) {

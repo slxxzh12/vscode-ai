@@ -74,6 +74,17 @@ test('GET /jobs 列表与汇总使用同一筛选条件', async () => {
   assert.deepEqual(sum.filters.to, 2000);
 });
 
+test('GET /jobs type=pipeline 按流水线任务筛选（codegen 或 groupName=pipeline）', async () => {
+  const { mount, calls } = setup();
+  await call(mount, 'GET', '/api/scheduler/jobs?type=pipeline');
+  const list = calls.find((c) => c.fn === 'listJobs');
+  const sum = calls.find((c) => c.fn === 'summary');
+  assert.equal(list.opts.pipeline, true);
+  assert.equal(list.opts.methodName, null);
+  assert.equal(sum.filters.pipeline, true);
+  assert.equal(sum.filters.methodName, null);
+});
+
 test('按父任务查作业时包含派生的子任务作业', async () => {
   const store = { getTask: (id) => (id === 't_parent' ? { id: 't_parent', oneOffTaskIds: ['t_child'], lastOneOffTaskId: 't_child' } : null) };
   const { mount, calls } = setup('master', store);

@@ -7,7 +7,7 @@ import { fetchCodeRepo, validateRemoteUrl, normalizeRemote, normalizeBranch } fr
 import { ensureDocsAgents, docsRepoRootOf } from '../docs-agents.js';
 import { writeOffset, commitOffset, selectScanTargets } from './detect.js';
 import { resetBaseline, markInterrupted } from './state.js';
-import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow, mrSubtaskPrompt } from './subtask.js';
+import { createSubtaskWorkflow, pruneSubtasks, findCodegenWorkflow, mrSubtaskPrompt, safeUs } from './subtask.js';
 import { hashPartition } from '../scheduler/queue/partition.js';
 import { parseTitleMarkers } from '../scheduler/trace-id.js';
 import { DEFAULT_US_CONFIG } from '../pipeline/us-config.js';
@@ -209,6 +209,16 @@ export function createWorkflowPipelineMount({
     const dir = String(codeDir || '').trim();
     return dir ? path.join(dir, '.devflow', 'workflows') : '';
   };
+  // 每个用户一个独立 worktree（对应上传分支 feature/<工号>）：不同用户可并行，同用户串行。
+  const worktreePathFor = (id, user) => path.join(dir, 'worktrees', safeUs(id || 'default'), safeUs(user || 'unknown'));
+  const branchUserFor = async (docsDir, us) => {
+    try {
+      const author = await docAuthorOf(docsDir, us);
+      const u = String(resolveBranchUser(author.name, author.email) || author.name || '').trim();
+      if (u) return sanitizeBranchUser(u);
+    } catch { /* fall through */ }
+    try { return sanitizeBranchUser((await getGitUserName(docsDir)) || ''); } catch { return ''; }
+  };
   const ensureWorkflowExclude = (codeDir) => {
     try {
       const gitDir = path.join(String(codeDir || '').trim(), '.git');
@@ -314,11 +324,15 @@ export function createWorkflowPipelineMount({
     let subtaskDir = String(prevCg.subtaskDir || '').trim();
     const verifyDir = String(prevCg.verifyDir || '').trim() || resolveVerify(id, entry);
     const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
+    const branchUser = await branchUserFor(docsDir, us);
+    if (!branchUser) return null;
+    const workDir = worktreePathFor(id, branchUser);
+    const workCodeDir = workDir || codeDir;
     if (!subtaskDir || !fs.existsSync(subtaskDir)) {
       const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
       ensureWorkflowExclude(codeDir);
       const sub = createSubtaskWorkflow({
-        subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+        subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir: workCodeDir, base: cfg.baseBranch || 'master',
         verifyDir, verifyDocs,
       });
       if (sub.error) return null;
@@ -326,11 +340,12 @@ export function createWorkflowPipelineMount({
     }
     const normPath = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     const partitionCount = await scheduler.queue.partitionCount();
-    const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
+    const partitionKey = `repo:${normPath(codeDir)}#user:${branchUser}`;
+    const partitionId = hashPartition(scheduler.queue.topic, partitionKey, partitionCount);
     const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
     const { start } = resolveResumeStart(taskId, prev.jobId);
     const task = ensureCodegenTask(id, {
-      us, docsDir, codeDir,
+      us, docsDir, codeDir, workDir, branchUser,
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
       provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
       uniqueKey, partitionId, subtaskDir, verifyDir,
@@ -489,9 +504,10 @@ export function createWorkflowPipelineMount({
     const pipelineName = pipelineNameOf(id);
     const input = {
       name: codegenTaskName(pipelineName, c.us),
-      enabled: true, once: true, type: 'codegen',
+      enabled: true, once: true, type: 'codegen', groupName: 'pipeline',
       codegen: {
         id, pipelineName, us: c.us, docsDir: c.docsDir, codeDir: c.codeDir,
+        workDir: c.workDir || '', branchUser: c.branchUser || '',
         base: c.base || 'master', autoMerge: c.autoMerge !== false, gateCheck: c.gateCheck !== false, agent: c.agent || '',
         provider: c.provider || 'auto', deliveryFrom: c.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
         subtaskDir: c.subtaskDir || '',
@@ -593,19 +609,24 @@ export function createWorkflowPipelineMount({
     const sourceWorkflowDir = findCodegenWorkflow(workflowsDir)?.dir || '';
     const verifyDir = resolveVerify(id, entry);
     const verifyDocs = verifyDir ? listVerifyDocs(verifyDir) : [];
+    const branchUser = await branchUserFor(docsDir, us);
+    if (!branchUser) return { error: 'missing-user-name' };
+    const workDir = worktreePathFor(id, branchUser);
+    const workCodeDir = workDir || codeDir;
     ensureWorkflowExclude(codeDir);
     const sub = createSubtaskWorkflow({
-      subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir, base: cfg.baseBranch || 'master',
+      subtaskRoot: subtaskRootFor(codeDir), sourceWorkflowDir, repoId: id, us, docsDir, codeDir: workCodeDir, base: cfg.baseBranch || 'master',
       verifyDir, verifyDocs,
     });
     if (sub.error) return { error: sub.error, message: sub.message };
-    // 同仓串行：分区按「代码仓路径」固定，跨仓不同分区可并行；同一方案稳定一个 uniqueKey 去重。
+    // 分区按「代码仓 + 工号」：同用户多方案串行，不同用户（不同 feature/<工号> 分支）可并行。
     const normPath = (p) => path.resolve(String(p || '')).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     const partitionCount = await scheduler.queue.partitionCount();
-    const partitionId = hashPartition(scheduler.queue.topic, `repo:${normPath(codeDir)}`, partitionCount);
+    const partitionKey = `repo:${normPath(codeDir)}#user:${branchUser}`;
+    const partitionId = hashPartition(scheduler.queue.topic, partitionKey, partitionCount);
     const uniqueKey = `${normPath(docsDir)}#${String(us).trim()}`;
     const task = ensureCodegenTask(id, {
-      us, docsDir, codeDir,
+      us, docsDir, codeDir, workDir, branchUser,
       base: cfg.baseBranch, autoMerge: cfg.autoMerge, gateCheck: cfg.gateCheck, agent: cfg.agent,
       provider: cfg.gitProvider || 'auto', deliveryFrom: cfg.deliveryFrom || DEFAULT_US_CONFIG.deliveryFrom,
       uniqueKey, partitionId, subtaskDir: sub.dir, verifyDir,

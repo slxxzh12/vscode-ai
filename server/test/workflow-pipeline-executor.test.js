@@ -6,6 +6,106 @@ import path from 'node:path';
 import { createCodegenExecutor } from '../workflow-pipeline/executor.js';
 import { createStateStore } from '../workflow-pipeline/state.js';
 
+const fastVerify = {
+  extractCommands: () => ({ commands: { test: 'echo test', build: 'echo build', package: '' } }),
+  runCommand: async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' }),
+};
+
+test('executor 开发完成后执行方案测试/构建并写入自验证报告', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-vf-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-vf-'));
+  const us = 'US000041-20260201-vf';
+  fs.mkdirSync(path.join(docs, us), { recursive: true });
+  fs.writeFileSync(path.join(docs, us, '验收清单.md'), '| # | 验收项 | 结果 |\n| --- | --- | --- |\n| A1 | 测试通过 | 待实施 |\n', 'utf8');
+  const stateFile = path.join(docs, 'state.json');
+  const state = createStateStore({ file: stateFile });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  const ran = [];
+  const exec = createCodegenExecutor({
+    ...fastVerify,
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+    resolveBranchUser: () => 'zhangsan', now: () => 2000,
+    docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
+    validatePregate: async () => ({ ok: true }),
+    extractCommands: () => ({ commands: { test: 'npm test', build: 'npm run build', package: '' } }),
+    runCommand: async (cmd, opts) => { ran.push({ cmd, cwd: opts.cwd }); return { ok: true, exitCode: 0, stdout: 'ok', stderr: '' }; },
+    git: {
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
+      commitAll: async () => ({ commit: 'c_vf' }),
+      pushToUserBranch: async () => ({ ok: true, target: 'feature/zhangsan' }),
+      changedFilesSince: async () => ['src/a.ts'],
+      headCommit: async () => 'head_vf',
+      branchFor: (u) => `feature/${u}`,
+    },
+    merge: async () => ({ ok: true, url: 'https://h/pr/3', provider: 'gitee', merged: true }),
+  });
+  const outDir = path.join(docs, 'run-vf');
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false } },
+    job: { jobId: 'j_vf' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    ctx: { outputDir: outDir },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(ran.map((x) => x.cmd), ['npm test', 'npm run build']);
+  assert.equal(ran.every((x) => x.cwd === code), true);
+  const report = JSON.parse(fs.readFileSync(path.join(outDir, 'us', us, 'verify-report.json'), 'utf8'));
+  assert.equal(report.result, 'pass');
+  assert.equal(report.commands.test.ok, true);
+  assert.equal(report.commands.build.ok, true);
+  assert.equal(report.acceptance.length, 1);
+});
+
+test('executor 测试失败：不提交不合并，任务标记 verify-failed 并留存报告', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-vff-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-vff-'));
+  const us = 'US000042-20260202-vff';
+  fs.mkdirSync(path.join(docs, us), { recursive: true });
+  const stateFile = path.join(docs, 'state.json');
+  const state = createStateStore({ file: stateFile });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  let committed = 0;
+  let merged = 0;
+  const exec = createCodegenExecutor({
+    ...fastVerify,
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+    resolveBranchUser: () => 'zhangsan', now: () => 3000,
+    docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
+    validatePregate: async () => ({ ok: true }),
+    extractCommands: () => ({ commands: { test: 'npm test', build: 'npm run build', package: '' } }),
+    runCommand: async (cmd) => (cmd === 'npm test'
+      ? { ok: false, exitCode: 1, stdout: 'boom', stderr: 'test failed' }
+      : { ok: true, exitCode: 0, stdout: '', stderr: '' }),
+    git: {
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
+      commitAll: async () => { committed += 1; return { commit: 'no' }; },
+      pushToUserBranch: async () => { throw new Error('should not push'); },
+      headCommit: async () => 'head_vff',
+      branchFor: (u) => `feature/${u}`,
+    },
+    merge: async () => { merged += 1; return { ok: true }; },
+  });
+  const outDir = path.join(docs, 'run-vff');
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, base: 'master', autoMerge: true, gateCheck: false } },
+    job: { jobId: 'j_vff' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    ctx: { outputDir: outDir },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'verify-failed');
+  assert.equal(committed, 0);
+  assert.equal(merged, 0);
+  assert.equal(state.read().items[us].status, 'failed');
+  assert.equal(state.read().items[us].error, 'verify-failed');
+  const report = JSON.parse(fs.readFileSync(path.join(outDir, 'us', us, 'verify-report.json'), 'utf8'));
+  assert.equal(report.result, 'fail');
+  assert.equal(report.commands.test.ok, false);
+  assert.equal(report.commands.build, undefined);
+});
+
 test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-'));
   const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-'));
@@ -16,6 +116,7 @@ test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
   const calls = [];
   const exec = createCodegenExecutor({
+    ...fastVerify,
     dir: path.dirname(file), appDir: path.resolve('.'),
     workflowsDir: path.join(docs, 'workflows'),
     stateFor: () => state,
@@ -24,7 +125,7 @@ test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
     docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
       commitAll: async () => ({ commit: 'abc123' }),
       pushToUserBranch: async () => ({ ok: true, target: 'feature/zhangsan' }),
       branchFor: (u) => `feature/${u}`,
@@ -46,6 +147,50 @@ test('executor 成功：提交/Push/PR + 写 state 与 void.done', async () => {
   assert.ok(fs.existsSync(path.join(docs, us, 'void.done')));
 });
 
+test('executor 用户 worktree 模式：切到 feature/<工号> 提交并推送（保留 worktree 供下次复用）', async () => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-wt-'));
+  const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-wt-'));
+  const work = path.join(code, 'wt-user');
+  const us = 'US000031-20260131-wt';
+  const file = path.join(docs, 'state.json');
+  const state = createStateStore({ file });
+  state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
+  const calls = { prepare: [], pushed: [], merged: [] };
+  const exec = createCodegenExecutor({
+    ...fastVerify,
+    appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
+    resolveBranchUser: () => 'zhangsan', now: () => 1000,
+    docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
+    validatePregate: async () => ({ ok: true }),
+    git: {
+      prepareUserWorktree: async (wd, opts) => { calls.prepare.push({ wd, ...opts }); return { workBranch: `feature/${opts.user}` }; },
+      commitAll: async () => ({ commit: 'c_wt' }),
+      pushBranch: async (wd, branch) => { calls.pushed.push({ wd, branch }); return { ok: true }; },
+    },
+    merge: async (args) => { calls.merged.push(args); return { ok: true, url: 'https://h/pr/2', provider: 'gitee', merged: true }; },
+  });
+  const r = await exec({
+    task: { codegen: { id: 'repo_x', us, docsDir: docs, codeDir: code, workDir: work, base: 'master', autoMerge: true, gateCheck: false } },
+    job: { jobId: 'j_wt' },
+    runner: { run: async () => ({ exitCode: 0 }) },
+    logPath: path.join(docs, 'ai.log'), remaining: () => 60000,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.branch, 'feature/zhangsan');
+  assert.equal(calls.prepare.length, 1);
+  assert.equal(calls.prepare[0].repoDir, code);
+  assert.equal(calls.prepare[0].wd, work);
+  assert.equal(calls.prepare[0].user, 'zhangsan');
+  assert.equal(calls.prepare[0].base, 'master');
+  assert.deepEqual(calls.pushed, [{ wd: work, branch: 'feature/zhangsan' }]);
+  assert.equal(calls.merged.length, 1, '推送后必须发起合并到目标分支');
+  assert.equal(calls.merged[0].branch, 'feature/zhangsan');
+  assert.equal(calls.merged[0].base, 'master');
+  assert.equal(calls.merged[0].autoMerge, true);
+  assert.equal(r.result.mergeStatus, 'merged');
+  assert.equal(r.result.prUrl, 'https://h/pr/2');
+});
+
 test('executor autoMerge=false 发起合并请求：写 void.doing 记录 prUrl、不写 void.done', async () => {
   const docs = fs.mkdtempSync(path.join(os.tmpdir(), 'exd-doing-'));
   const code = fs.mkdtempSync(path.join(os.tmpdir(), 'exc-doing-'));
@@ -57,12 +202,13 @@ test('executor autoMerge=false 发起合并请求：写 void.doing 记录 prUrl�
   const state = createStateStore({ file });
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
     resolveBranchUser: () => 'zhangsan', now: () => 1000,
     docAuthorOf: async () => ({ name: '张三', email: 'z@example.com' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
       commitAll: async () => ({ commit: 'abc123' }),
       pushToUserBranch: async () => ({ ok: true, target: 'feature/zhangsan' }),
     },
@@ -94,11 +240,12 @@ test('executor 在上次 interrupted 重试时允许保留脏工作区继续执�
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: { [us]: { status: 'pending', error: 'interrupted', attempts: 1 } } });
   let prepArgs = null;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async (_cwd, args) => { prepArgs = args; return { workBranch: 'master' }; },
+      prepareUserWorktree: async (_cwd, args) => { prepArgs = args; return { workBranch: `feature/${args.user}` }; },
       commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
     },
     merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
@@ -129,11 +276,12 @@ test('executor provider=workflow：完整执行工作流并注入上下文/环�
   let pushCalls = 0;
   let mergeCalls = 0;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
       commitAll: async () => { commitCalls += 1; return { commit: 'c' }; },
       pushToUserBranch: async () => { pushCalls += 1; return { ok: true, target: 'feature/u' }; },
       headCommit: async () => 'head123',
@@ -179,10 +327,11 @@ test('executor 使用 codegen.subtaskDir：--dir=父目录、--workflow=目录�
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
   let captured = null;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
-    git: { prepareWorkOnBase: async () => ({ workBranch: 'master' }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
+    git: { prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
     merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
   });
   const r = await exec({
@@ -208,10 +357,11 @@ test('executor 无 subtaskDir 回退全局 300 且带 --context', async () => {
   state.write({ solutionDir: docs, baseline: [], revs: {}, items: {} });
   let captured = null;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir, stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
-    git: { prepareWorkOnBase: async () => ({ workBranch: 'master' }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
+    git: { prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
     merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
   });
   const r = await exec({
@@ -242,10 +392,11 @@ test('executor 启动时记录 Agent 元数据并在发现会话 ID 后挂账', 
   };
   let discoverArgs = null;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(docs, 'workflows_timer'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1000, docAuthorOf: async () => ({ name: 'a', email: 'a@x' }),
     validatePregate: async () => ({ ok: true }),
-    git: { prepareWorkOnBase: async () => ({ workBranch: 'master' }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
+    git: { prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }), commitAll: async () => ({ commit: 'c' }), pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }) },
     merge: async () => ({ ok: true, merged: true, provider: 'gitee' }),
     resolveAgent: () => ({ id: 'nga', cmd: 'nga', resume: 'opencode' }),
     agentRegistry: registry,
@@ -290,11 +441,12 @@ test('executor 按配置目录找到开发自验证环境：设置代码仓、�
   let emailArgs = null;
   let mergeArgs = null;
   const exec = createCodegenExecutor({
+    ...fastVerify,
     appDir: path.resolve('.'), workflowsDir: path.join(root, 'workflows_timer'), stateFor: () => state,
     resolveBranchUser: () => 'u', now: () => 1000, docAuthorOf: async () => ({ name: 'a', email: 'a@example.com' }),
     validatePregate: async () => ({ ok: true }),
     git: {
-      prepareWorkOnBase: async () => ({ workBranch: 'master' }),
+      prepareUserWorktree: async (_cwd, args) => ({ workBranch: `feature/${args.user}` }),
       commitAll: async () => ({ commit: 'c' }),
       pushToUserBranch: async () => ({ ok: true, target: 'feature/u' }),
     },

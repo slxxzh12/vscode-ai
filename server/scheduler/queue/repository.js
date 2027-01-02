@@ -11,13 +11,14 @@ function pick(obj, fields) {
   return out;
 }
 
-function buildJobWhere({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null } = {}) {
+function buildJobWhere({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null, pipeline = false } = {}) {
   const where = [];
   const params = [];
   if (topic) { where.push('topic=?'); params.push(topic); }
   if (jobId) { where.push('jobId=?'); params.push(String(jobId)); }
   if (groupName) { where.push('groupName=?'); params.push(groupName); }
   if (methodName) { where.push('methodName=?'); params.push(String(methodName)); }
+  if (pipeline) { where.push('(methodName=? OR groupName=?)'); params.push('codegen', 'pipeline'); }
   if (traceId) { where.push('traceId=?'); params.push(traceId); }
   if (category) { where.push('category=?'); params.push(category); }
   if (from !== null && from !== undefined) { where.push('createTime>=?'); params.push(Number(from)); }
@@ -73,8 +74,8 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
     return r.changes ? { ok: true } : { error: 'not-found' };
   }
 
-  async function listJobs({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null, limit = 500, offset = 0 } = {}) {
-    const { where, params } = buildJobWhere({ topic, jobId, taskIds, status, partitionId, groupName, traceId, category, from, to, methodName });
+  async function listJobs({ topic = null, jobId = null, taskIds = null, status = null, partitionId = null, groupName = null, traceId = null, category = null, from = null, to = null, methodName = null, pipeline = false, limit = 500, offset = 0 } = {}) {
+    const { where, params } = buildJobWhere({ topic, jobId, taskIds, status, partitionId, groupName, traceId, category, from, to, methodName, pipeline });
     const sql = `SELECT * FROM t_sched_job ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY createTime DESC, jobId DESC LIMIT ? OFFSET ?`;
     params.push(Math.max(1, Math.min(5000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
     return driver.query(sql, params);
@@ -92,14 +93,23 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
               SELECT 1 FROM t_sched_job r
               WHERE r.topic=j.topic AND r.traceId=j.traceId AND r.status=3
             )
+            AND (
+              j.maxRunPerServer IS NULL OR j.maxRunPerServer<=0 OR
+              (SELECT COUNT(*) FROM t_sched_job r
+                WHERE r.topic=j.topic AND r.status=3 AND r.workIP=? AND r.methodName=j.methodName) < j.maxRunPerServer
+            )
           ORDER BY j.weight DESC, j.createTime ASC, j.lastUpdateTime ASC LIMIT 1`,
-        [topic, partitionId, machineId, now],
+        [topic, partitionId, machineId, now, hostport],
       );
       const row = rows[0];
       if (!row) return null;
       const r = await tx.run(
-        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=? AND status=0',
-        [hostport, now, now, category, row.jobId],
+        `UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=?
+          WHERE jobId=? AND status=0
+            AND (maxRunPerServer IS NULL OR maxRunPerServer<=0 OR
+              (SELECT c FROM (SELECT COUNT(*) AS c FROM t_sched_job r
+                WHERE r.topic=? AND r.status=3 AND r.workIP=? AND r.methodName=?) lim) < maxRunPerServer)`,
+        [hostport, now, now, category, row.jobId, topic, hostport, row.methodName],
       );
       if (!r.changes) return null;
       return { ...row, status: 3, workIP: hostport, lastUpdateTime: now, startTime: now, category };
@@ -122,14 +132,23 @@ export function createRepository(driver, { classify = (ts) => classifyPeriod(ts)
               SELECT 1 FROM t_sched_job r
               WHERE r.topic=j.topic AND r.traceId=j.traceId AND r.status=3
             )
+            AND (
+              j.maxRunPerServer IS NULL OR j.maxRunPerServer<=0 OR
+              (SELECT COUNT(*) FROM t_sched_job r
+                WHERE r.topic=j.topic AND r.status=3 AND r.workIP=? AND r.methodName=j.methodName) < j.maxRunPerServer
+            )
           ORDER BY j.weight DESC, j.createTime ASC, j.lastUpdateTime ASC LIMIT 1`,
-        [topic, threshold, machineId, now],
+        [topic, threshold, machineId, now, hostport],
       );
       const row = rows[0];
       if (!row) return null;
       const r = await tx.run(
-        'UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=? WHERE jobId=? AND status=0',
-        [hostport, now, now, category, row.jobId],
+        `UPDATE t_sched_job SET status=3, workIP=?, lastUpdateTime=?, startTime=?, category=?
+          WHERE jobId=? AND status=0
+            AND (maxRunPerServer IS NULL OR maxRunPerServer<=0 OR
+              (SELECT c FROM (SELECT COUNT(*) AS c FROM t_sched_job r
+                WHERE r.topic=? AND r.status=3 AND r.workIP=? AND r.methodName=?) lim) < maxRunPerServer)`,
+        [hostport, now, now, category, row.jobId, topic, hostport, row.methodName],
       );
       if (!r.changes) return null;
       return { ...row, status: 3, workIP: hostport, lastUpdateTime: now, startTime: now, category };
